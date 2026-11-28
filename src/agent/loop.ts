@@ -111,6 +111,7 @@ import {
   probeWouldLand,
 } from './readfirst.js';
 import { hasPositionArgs } from '../tools/edit.js';
+import { positionalEditsEnabled } from '../tools/_lineref.js';
 import {
   SUBAGENT_REPORT_DIRECTIVE,
   SUBAGENT_REPORT_FRAME,
@@ -1072,6 +1073,14 @@ export function withdrawalRemedy(toolNames: ReadonlySet<string>): string {
   return 'Answer from what you already have';
 }
 
+// #1132: the pause is where a model must edit and cannot fetch the bytes an old_string needs, while
+// the positional form needs only an anchor, or the N:hash a trimmed read's outline still carries.
+// Only when the positional edit is registered (same flag), so the pause is unchanged otherwise.
+export function positionalPauseHint(toolNames: ReadonlySet<string>): string {
+  if (!toolNames.has('edit') || !positionalEditsEnabled()) return '';
+  return "If you no longer have the exact text, edit can insert after a line containing a short string (insert_after), or replace start_line..end_line using the N:hash from an earlier read's gutter.";
+}
+
 // When reading comes back, said so a cornered model knows the pause is not the end of the turn:
 // inkling-2-mini stopped on its first paused round in 5 of 5 pauses with "the tools are paused, so I
 // cannot re-read", and kept working when told the pause would lift. A FAILED edit also ends the hold
@@ -1097,6 +1106,7 @@ function withdrawnLedgerLines(toolNames: ReadonlySet<string>): string[] {
       'Reading and searching are now PAUSED. Make the edit the task requires with the edit/write',
       'tools, state specifically what is still blocking you, or — if the change is already complete —',
       'say so and stop.',
+      ...(positionalPauseHint(toolNames) ? [positionalPauseHint(toolNames)] : []),
       withdrawalReturn(toolNames),
     ];
   }
@@ -1124,7 +1134,9 @@ export function buildWithdrawalDirective(toolNames: ReadonlySet<string>): string
     `(reika: this is deliberate, not a fault. ${withdrawnToolsPhrase(toolNames)} are paused ` +
     'because the work has repeated without making progress. Sending this call again now gets ' +
     `this same reply, so do not retry it. ${withdrawalRemedy(toolNames)}, state what is ` +
-    `specifically blocking you, or — if the change is already complete — say so and stop. ${withdrawalReturn(toolNames)})`
+    `specifically blocking you, or — if the change is already complete — say so and stop. ` +
+    (positionalPauseHint(toolNames) ? `${positionalPauseHint(toolNames)} ` : '') +
+    `${withdrawalReturn(toolNames)})`
   );
 }
 
@@ -4295,6 +4307,21 @@ export async function runTurn(opts: {
       if (!bouncedBlindEdit && !refusedArgEcho && liftsWithdrawal(call.name, changes))
         mutatedSinceWithdrawal = true;
       if (!bouncedBlindEdit && !refusedArgEcho && MUTATING_TOOLS.has(call.name)) {
+        // #1132: an edit while reads are paused is the case the pause hint invites, and the one place
+        // a throwaway insert could buy the reads back or a refused range stand in for a read.
+        if (withdrawInspection && call.name === 'edit') {
+          const form =
+            call.args.insert_after || call.args.insert_before
+              ? 'insert'
+              : call.args.start_line
+                ? 'range'
+                : 'old_string';
+          debugLog(
+            `[reika:debug] round=${i} edit-during-pause form=${form} ` +
+              `${summary.startsWith('Edited ') ? 'landed' : 'failed'} ` +
+              `+${diff?.added ?? 0}-${diff?.removed ?? 0} ${String(call.args.path ?? '')}\n`,
+          );
+        }
         // Track edit-recovery state: a failed edit (old_string not in the file, etc.) keeps the model
         // needing a re-read; a successful one clears it. Drives the withdrawal exemption + dead-end
         // stop. `Edited …` is the success prefix from tools/edit.ts; anything else is a non-apply.
