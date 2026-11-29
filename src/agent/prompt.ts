@@ -35,6 +35,10 @@ export function buildSystemPrompt(opts: {
   // neither, and naming one there is the #377 phantom pointer.
   canFetch?: boolean;
   canSearch?: boolean;
+  // Whether this turn's edit takes a position (#1132, REIKA_EDIT_POSITION). The gutter rule otherwise
+  // describes a gutter the read output no longer has and names only old_string, which steered
+  // inkling to Python patches when it lacked the exact text.
+  canEditByPosition?: boolean;
 }): string {
   const mode = opts.mode ?? 'agent';
   if (mode === 'chat') {
@@ -124,6 +128,7 @@ function buildGrindPrompt(opts: {
   sandbox?: boolean;
   canFetch?: boolean;
   canSearch?: boolean;
+  canEditByPosition?: boolean;
 }): string {
   // Named only when present (#589), in the order grindTools registers them — the #377 rule.
   const webTools = [opts.canSearch ? 'search' : '', opts.canFetch ? 'fetch_url' : '']
@@ -133,7 +138,7 @@ function buildGrindPrompt(opts: {
     'Pin down the task. Before your first tool call, state in a sentence or two what "done" means and anything ambiguous about the request.',
     'Look before you act. Find the code involved (grep through bash), read it, find how this codebase already handles similar things, and find the tests that cover it. Never guess a path.',
     'Choose deliberately. Name at least two ways to do it and pick one, in a sentence, saying why.',
-    'Make the smallest change that does the job. Read a file before you edit it. read output prefixes each line with `NNNNN│` — that gutter is NOT part of the file; copy only the text after `│` into old_string, verbatim including indentation.',
+    `Make the smallest change that does the job. Read a file before you edit it. ${gutterRule(opts.canEditByPosition)}`,
     'Prove it by running something. Run the existing tests. Then write and run a quick check for the edge cases your change touches — empty input, boundaries, error paths, whatever this task makes risky. Put throwaway checks in a temp dir (`mktemp -d`), not the project. A check you only reasoned through does not count. If a check fails, fix the code and run it again: that loop is the work, not a failure.',
     'Review your own diff. Run `git diff`, reread it as a reviewer would, and check the callers of anything whose behavior changed.',
     'Report honestly. In your final reply, say what you verified by running it, what you did not verify, and what is still uncertain.',
@@ -301,6 +306,7 @@ function buildAgentPrompt(opts: {
   sandbox?: boolean;
   canFetch?: boolean;
   canSearch?: boolean;
+  canEditByPosition?: boolean;
 }): string {
   // EXPERIMENT (#273): the subagent tool has carried its own trigger (">3 files, long reference
   // chains") since it was added, and the debug logs show it never gets called. The tool's real
@@ -337,7 +343,7 @@ function buildAgentPrompt(opts: {
           'When the request is to trace, explain, or summarize how something works across several files, your FIRST tool call is subagent: give it the question plus every path and symbol you already know, and ask for the chain with file and function names, not line numbers. Its reads stay out of your context and its report counts as tool output. A question one or two files answer, read yourself.',
         ]
       : []),
-    'Before edit, read the file to see exact text. read output prefixes each line with `NNNNN│` — that gutter is NOT part of the file; copy only the text after `│` into old_string, verbatim including indentation.',
+    `Before edit, read the file to see exact text. ${gutterRule(opts.canEditByPosition)}`,
     'If a tool call fails, do not give up — try a different tool (grep, list, read) to recover.',
     'Only the listed tools exist. Use their exact names.',
     'Before creating a new file in an existing directory, OR adding to a registry/list/array, you MUST read at least one existing example to learn its shape and exact exported interface. Never invent a structure.',
@@ -420,4 +426,13 @@ function buildChatPrompt(_bundle: ContextBundle): string {
     'You are a helpful assistant running in a terminal chat. Be concise and direct.',
     "You do not have access to the user's filesystem or shell in this mode. If web-search tools are available, use them only when the answer requires current information or external documentation.",
   ].join('\n\n');
+}
+
+// The read/edit gutter contract, shared by the agent and grind rules. Flag off it is the old sentence
+// byte for byte; on, it describes the hashed gutter and names the positional forms (#1132).
+function gutterRule(canEditByPosition?: boolean): string {
+  if (!canEditByPosition) {
+    return 'read output prefixes each line with `NNNNN│` — that gutter is NOT part of the file; copy only the text after `│` into old_string, verbatim including indentation.';
+  }
+  return 'read output prefixes each line with `N:hash│` — that gutter is NOT part of the file. To replace text you have in view, copy only the text after `│` into old_string, verbatim including indentation. When you no longer have the exact text, edit by position instead: insert_after or insert_before a short string from one line, or replace start_line..end_line written as the `N:hash` from the gutter.';
 }

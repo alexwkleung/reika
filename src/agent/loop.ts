@@ -915,7 +915,13 @@ export function promptGates(
   unattended?: boolean,
 ): Pick<
   Parameters<typeof buildSystemPrompt>[0],
-  'canAsk' | 'decideAlone' | 'canSubagent' | 'sandbox' | 'canFetch' | 'canSearch'
+  | 'canAsk'
+  | 'decideAlone'
+  | 'canSubagent'
+  | 'sandbox'
+  | 'canFetch'
+  | 'canSearch'
+  | 'canEditByPosition'
 > {
   const has = (name: string): boolean => tools.some(t => t.name === name);
   return {
@@ -925,6 +931,9 @@ export function promptGates(
     sandbox: sandbox && has('bash') && sandboxExecAvailable(),
     canFetch: has('fetch_url'),
     canSearch: has('search'),
+    canEditByPosition: tools.some(
+      t => t.name === 'edit' && 'insert_after' in (t.parameters.properties ?? {}),
+    ),
   };
 }
 
