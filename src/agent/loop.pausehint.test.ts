@@ -16,6 +16,9 @@ describe('pause names the positional edit', () => {
     process.env.REIKA_EDIT_POSITION = '1';
     expect(buildAgentLoopLedger([], true, agentTools)).toMatch(HINT);
     expect(buildWithdrawalDirective(agentTools)).toMatch(HINT);
+    expect(buildWithdrawalDirective(agentTools)).toMatch(
+      /writes nothing and the reply says what to fix, so make the edit directly/,
+    );
   });
 
   it('nowhere with the flag off, and not where edit is not offered', () => {

@@ -271,7 +271,7 @@ const POSITION_KEYS = ['insert_after', 'insert_before', 'start_line', 'end_line'
 export const positionalEditTool: Tool = {
   ...editTool,
   description:
-    'Change a file. Either replace one exact-match old_string with new_string (fails if missing or not unique), or give a position instead of old_string: insert_after/insert_before the one line containing a short string, or replace lines start_line..end_line, each written "N:hash" as copied from the read gutter.',
+    'Change a file. Either replace one exact-match old_string with new_string (fails if missing or not unique), or give a position instead of old_string: insert_after/insert_before the one line containing a short string, or replace lines start_line..end_line, each written "N:hash" as copied from the read gutter. A wrong position writes nothing and says what to fix.',
   parameters: {
     type: 'object',
     properties: {

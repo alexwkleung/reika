@@ -1078,7 +1078,9 @@ export function withdrawalRemedy(toolNames: ReadonlySet<string>): string {
 // Only when the positional edit is registered (same flag), so the pause is unchanged otherwise.
 export function positionalPauseHint(toolNames: ReadonlySet<string>): string {
   if (!toolNames.has('edit') || !positionalEditsEnabled()) return '';
-  return "If you no longer have the exact text, edit can insert after a line containing a short string (insert_after), or replace start_line..end_line using the N:hash from an earlier read's gutter.";
+  // The second sentence answers inkling's observed hesitation: it chose insert_after four rounds
+  // running and each time ran a read to confirm the anchor first, which the pause then refused.
+  return "If you no longer have the exact text, edit can insert after a line containing a short string (insert_after), or replace start_line..end_line using the N:hash from an earlier read's gutter. A wrong anchor or a stale hash writes nothing and the reply says what to fix, so make the edit directly rather than checking the file first.";
 }
 
 // When reading comes back, said so a cornered model knows the pause is not the end of the turn:
