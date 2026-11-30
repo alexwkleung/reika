@@ -16,7 +16,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - A subagent that edited and left type errors now hands back its report, with the errors
   appended. Before, the post-edit typecheck sent it back on its last round and the parent got
-  "reached max turns" instead of the report (#PR).
+  "reached max turns" instead of the report (#1139).
 
 ## [0.15.0] - 2026-11-27
 
