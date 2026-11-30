@@ -3792,6 +3792,7 @@ export async function runTurn(opts: {
       if (
         !assistantContent?.trim() &&
         response.finishReason !== 'length' &&
+        !subagentForceReport &&
         !opts.signal?.aborted
       ) {
         const retry = emptyReplyRetries < MAX_EMPTY_REPLY_RETRIES;
@@ -3819,7 +3820,13 @@ export async function runTurn(opts: {
       // dirty with a notice rather than looping. Fail-open: no baseline or an unrunnable final check
       // just lets the turn end. REIKA_TYPECHECK=0 leaves `typecheckBaseline` null (the capture
       // above never runs), so this whole branch collapses for free.
-      if (typecheckEnabled && typecheckBaseline !== null && !opts.signal?.aborted) {
+      // A subagent's report round has no next round: a send-back there fell out to the round-cap
+      // stop, and that message replaced the report the parent receives. Carry the errors on the
+      // report instead, as the stop message would have.
+      if (subagentForceReport) {
+        const addendum = (await reportTypecheckAtStop()).trim();
+        if (addendum) assistantMsg.content = `${assistantMsg.content ?? ''}\n\n${addendum}`.trim();
+      } else if (typecheckEnabled && typecheckBaseline !== null && !opts.signal?.aborted) {
         const final = await typecheck();
         const decision = decideTypecheckGate({
           baseline: typecheckBaseline,
@@ -3863,6 +3870,7 @@ export async function runTurn(opts: {
         PLAN_ALIGN &&
         planSteps &&
         editingStarted &&
+        !subagentForceReport &&
         opts.promptMode === 'agent' &&
         !opts.signal?.aborted
       ) {
