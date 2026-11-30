@@ -364,8 +364,8 @@ window.
 - **`REIKA_EDIT_POSITION`** — For a model that will not reproduce text it no longer has in
   context (#1132). An insert needs nothing from the file, and a range replace returns the lines it
   removed, so a wrong range shows on the next round. Both pass the read-first gate when they would
-  apply. Off by default until an A/B shows it helps without hurting a model that edits well with
-  `old_string`
+  apply. Off by default: in an A/B it moved a small model's edits into the edit tool without changing
+  how often runs succeeded, and a stronger model was unaffected (see [Limitations](limitations.md#editing-without-the-exact-text))
 - **`REIKA_PLAN_VERIFY`** — Advisory only, and it errs toward flagging too little rather than too
   much. `0` turns it off
 - **`REIKA_PLAN_ALIGN`** — `0` turns it off (the checklist itself stays)

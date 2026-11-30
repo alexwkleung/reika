@@ -125,6 +125,7 @@ cd your-project && reika
 | [测试过的模型](docs/zh/models.md)         | Reika 实际跑过的本地量化版本和 API                               |
 | [测量结果](docs/findings.md)              | 实测记录：什么坏了、什么撑住了，以及每个数字是怎么得到的         |
 | [平台](docs/zh/platforms.md)              | 运行要求、在弱机器上运行、Linux 和 Windows 上的差异              |
+| [局限（英文）](docs/limitations.md)       | 模型仍会遇到困难的地方、什么有帮助，以及框架做不到的事           |
 | [架构与注意事项](docs/zh/architecture.md) | 框架如何工作，以及已知限制                                       |
 | [贡献](CONTRIBUTING.md)                   | 脚本、设计理念、`AGENTS.md` 指引，以及外部贡献者指南             |
 | [更新日志](CHANGELOG.md)（英文）          | 每个版本的变更                                                   |

@@ -127,7 +127,8 @@ The same pages are on the website, [reikacode.com](https://reikacode.com).
 | [Tested models](docs/models.md)                  | Local quants and APIs Reika has been run against                                            |
 | [Findings](docs/findings.md)                     | The measured record: what broke, what held, and how each number was obtained                |
 | [Platforms](docs/platforms.md)                   | Requirements, running on a weak machine, what differs on Linux and Windows                  |
-| [Architecture and caveats](docs/architecture.md) | How the harness works, and known limitations                                                |
+| [Limitations](docs/limitations.md)               | Where a model still struggles, what helps, and what the harness can't do                    |
+| [Architecture and caveats](docs/architecture.md) | How the harness works                                                                       |
 | [Privacy and data](docs/privacy.md)              | Every network request Reika makes, every file it writes, and how to turn each one off       |
 | [Contributing](CONTRIBUTING.md)                  | Scripts, design philosophy, a pointer to `AGENTS.md`, and external contributor guidelines   |
 | [Changelog](CHANGELOG.md)                        | What changed in each release                                                                |
