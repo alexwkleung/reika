@@ -11,6 +11,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   contains a short string, or replace a range of lines checked against a short per-line hash that
   `read` then shows. It is for models that will not rebuild exact text they no longer have in
   context. Off by default (#1134).
+- Experimental: with `REIKA_TRIGGERED_PLAN=1`, an agent turn that has read six files without
+  changing any, or has started trimming its context, is asked once for a numbered plan of the
+  remaining steps, which then becomes the turn's checklist. Off by default (#PR).
 
 ### Fixed
 

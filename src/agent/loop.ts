@@ -104,6 +104,13 @@ import {
   type StepMatch,
 } from './plantrack.js';
 import {
+  buildTriggeredPlanDirective,
+  TRIGGERED_PLAN_CONTINUE,
+  triggeredPlanEnabled,
+  triggeredPlanFrom,
+  triggeredPlanReason,
+} from './triggeredplan.js';
+import {
   ReadFirstGate,
   buildReadFirstDirective,
   oldStringProvesBytes,
@@ -2005,8 +2012,13 @@ export async function runTurn(opts: {
   // every successful edit/write after it replayed — so progress carries across turns with no stored
   // state (the same recompute-each-turn discipline as the distillation above). null on plan-less
   // histories, i.e. every ordinary agent turn.
-  const planSteps: PlanStep[] | null =
+  let planSteps: PlanStep[] | null =
     opts.promptMode === 'agent' ? seedPlanProgress(opts.history) : null;
+  // Triggered plan (#1136): files read before the turn's first change, and whether the one request
+  // for a plan has been made.
+  const filesReadBeforeEdit = new Set<string>();
+  const shrinksAtTurnStart = shrink.sheds + shrink.folds;
+  let triggeredPlanTried = false;
   if (planSteps) {
     opts.onPlanProgress?.(planSteps);
     debugLog(
@@ -2383,6 +2395,116 @@ export async function runTurn(opts: {
       // composition produces exactly buildSteadySystem(...) + ledgers — the warm path
       // (buildRoundZeroPrefix) reproduces round 0 through that helper, and the drift tests in
       // warm.test.ts lock the two together.
+      // Triggered plan (#1136): once per turn, an agent turn that has read many files without a
+      // change, or has started trimming, is asked for a numbered plan in a call-free round. A reply
+      // that parses as one is committed as the turn's plan, so the checklist, its ledger below and
+      // the done-gate take over; anything else is dropped and the round runs as it would have.
+      if (
+        triggeredPlanEnabled() &&
+        (opts.promptMode ?? 'agent') === 'agent' &&
+        // Minimal and grind run a fixed procedure of their own; a subagent ends in a report.
+        !opts.minimalPrompt &&
+        !opts.grindPrompt &&
+        !opts.reportAtCap &&
+        !triggeredPlanTried &&
+        !opts.signal?.aborted
+      ) {
+        const reason = triggeredPlanReason({
+          round: i,
+          lastRound: i === opts.config.maxTurns - 1,
+          editingStarted,
+          hasPlan: planSteps !== null,
+          filesRead: filesReadBeforeEdit.size,
+          shrinksThisTurn: shrink.sheds + shrink.folds - shrinksAtTurnStart,
+        });
+        if (reason) {
+          triggeredPlanTried = true;
+          const directive = buildTriggeredPlanDirective(reason, filesReadBeforeEdit.size);
+          opts.onMessage({
+            role: 'system',
+            tone: 'info',
+            emphasis: 'line',
+            content:
+              reason === 'files'
+                ? `${filesReadBeforeEdit.size} files read with no change yet — asking the model for a plan of the remaining steps.`
+                : 'Context is being trimmed with no change yet — asking the model for a plan of the remaining steps.',
+          });
+          opts.onPhase?.('thinking');
+          const planTools = lastSentTools ?? opts.tools;
+          try {
+            const reply = await callModel({
+              system: prefixStable ? baseSystem : baseSystem + '\n\n' + directive,
+              history: opts.history,
+              // Same tools as the last request, calls forbidden by tool_choice (#426).
+              tools: planTools,
+              toolChoice: 'none',
+              config: withGenReserve(opts.config, genReserve),
+              onContentDelta: opts.onContentDelta,
+              onReasoningDelta: opts.onReasoningDelta,
+              onPromptProgress: opts.onPromptProgress,
+              signal: opts.signal,
+              calibration,
+              maxTokens: window
+                ? computeMaxTokens({
+                    contextWindow: window,
+                    promptTokens: Math.round(rawEstimate() * calibration),
+                    userMaxTokens: opts.config.maxTokens,
+                    modelMaxOutput: opts.config.maxOutputTokens,
+                  })
+                : opts.config.maxTokens,
+              prefixStable,
+              stampRenders: false,
+              nativeImages: opts.nativeImages,
+              trailingNote: prefixStable ? directive : undefined,
+              // Its own prefix-cache line, as the compaction note's round has (#426), so the next
+              // round's line compares against the request the engine last saw.
+              onRequest: debugEnabled()
+                ? msgs => {
+                    const d = prefixTrace.record(msgs, {
+                      trailingNote: prefixStable,
+                      tools: toolsToChatTools(planTools),
+                    });
+                    const pct =
+                      d.totalChars > 0 ? Math.round((d.stableChars / d.totalChars) * 100) : 100;
+                    debugLog(
+                      `[reika:debug] prefix-cache round=${i} phase=plan cause=${d.cause} ` +
+                        `stable=${d.stableChars}/${d.totalChars}c (${pct}%)\n`,
+                    );
+                  }
+                : undefined,
+            });
+            if (opts.signal?.aborted) {
+              commitAborted(opts, '', undefined, turnStart, fetchedUrls);
+              return;
+            }
+            const plan = triggeredPlanFrom(reply);
+            debugLog(
+              `[reika:debug] round=${i} triggered-plan reason=${reason} files=${filesReadBeforeEdit.size} ` +
+                `${plan ? `steps=${plan.steps.length}` : 'rejected'} ` +
+                `content=${reply.content?.length ?? 0}c reasoning=${reply.reasoning?.length ?? 0}c\n`,
+            );
+            if (plan) {
+              const planMsg: Message = {
+                role: 'assistant',
+                content: plan.text,
+                reasoning: reply.reasoning,
+                planFinal: true,
+              };
+              opts.history.push(planMsg);
+              opts.onMessage(planMsg);
+              opts.history.push({ role: 'user', content: TRIGGERED_PLAN_CONTINUE, harness: true });
+              planSteps = seedPlanProgress(opts.history);
+              if (planSteps) opts.onPlanProgress?.(planSteps);
+            }
+          } catch (err) {
+            if (opts.signal?.aborted) {
+              commitAborted(opts, '', undefined, turnStart, fetchedUrls);
+              return;
+            }
+            debugLog(`[reika:debug] round=${i} triggered-plan failed err=${String(err)}\n`);
+          }
+        }
+      }
       const suffixParts: string[] = [];
       // First: this is settled context, not a directive, and the directives below are ordered by how
       // close to generation they need to sit. Order must match buildSteadySystem's composition or
@@ -4260,6 +4382,7 @@ export async function runTurn(opts: {
         const tracePath = traceReadPath(opts.bundle.cwd, String(call.args.path ?? ''));
         const traceOffset = Number(call.args.offset ?? 1);
         traceKey = `${tracePath}\0${traceOffset}`;
+        if (!editingStarted) filesReadBeforeEdit.add(tracePath);
         const { cls, repeats } = readTrace.record(
           tracePath,
           traceOffset,
@@ -4279,6 +4402,7 @@ export async function runTurn(opts: {
         // ignoring it bounced 12 of 14 edits on lfm2.5 T2 runs, 10 of 11 that would have landed.
         groundsPath = shellRead.path;
         traceKey = `${shellRead.path}\0${shellRead.offset}`;
+        if (!editingStarted) filesReadBeforeEdit.add(shellRead.path);
         const { cls, repeats } = readTrace.record(
           shellRead.path,
           shellRead.offset,
