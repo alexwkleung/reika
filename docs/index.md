@@ -75,6 +75,9 @@ docs:
   - title: Platforms
     details: macOS, Linux and Windows
     link: /platforms
+  - title: Limitations
+    details: Where a model still struggles, and what helps
+    link: /limitations
   - title: Architecture
     details: How a turn is put together
     link: /architecture

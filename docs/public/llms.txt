@@ -14,6 +14,7 @@ Install with `npm i -g @alexwkleung/reika`, `pnpm add -g @alexwkleung/reika` or 
 - [Instructions and skills](https://raw.githubusercontent.com/alexwkleung/reika/main/docs/skills.md): AGENTS.md loading, skills as slash commands, and plain-English skill routing
 - [Models](https://raw.githubusercontent.com/alexwkleung/reika/main/docs/models.md): local quants and API models Reika has been run against
 - [Platforms](https://raw.githubusercontent.com/alexwkleung/reika/main/docs/platforms.md): requirements and differences on macOS, Linux and Windows
+- [Limitations](https://raw.githubusercontent.com/alexwkleung/reika/main/docs/limitations.md): where a model still struggles, what helps, and what the harness can't do
 
 ## Background
 

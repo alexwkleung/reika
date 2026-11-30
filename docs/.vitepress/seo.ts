@@ -21,6 +21,8 @@ export const pageDescriptions: Record<string, string> = {
     'Local quantized models and hosted API models Reika has been run against, with notes on what each one handled.',
   'platforms.md':
     'Running Reika on macOS, Linux and Windows (WSL): Node.js requirements, what differs per platform, and running on a weak machine.',
+  'limitations.md':
+    'Where a model still struggles with Reika: big tasks on small context windows, run-to-run variance, editing without the exact text, language-specific checks and platform differences.',
   'architecture.md':
     'How a Reika turn is put together: bootstrap, repo map, context management, prompt caching and what the harness does at each step.',
   'context.md':
