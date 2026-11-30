@@ -12,6 +12,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `read` then shows. It is for models that will not rebuild exact text they no longer have in
   context. Off by default (#1134).
 
+### Fixed
+
+- A subagent that edited and left type errors now hands back its report, with the errors
+  appended. Before, the post-edit typecheck sent it back on its last round and the parent got
+  "reached max turns" instead of the report (#1139).
+
 ## [0.15.0] - 2026-11-27
 
 ### Added
