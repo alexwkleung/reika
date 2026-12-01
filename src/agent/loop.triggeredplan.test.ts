@@ -55,7 +55,7 @@ function makeBundle(cwd: string): ContextBundle {
   };
 }
 
-function makeConfig(): Config {
+function makeConfig(over: Partial<Config> = {}): Config {
   return {
     baseURL: 'http://localhost',
     apiKey: 'x',
@@ -76,6 +76,10 @@ function makeConfig(): Config {
     skillAuto: 'off',
     anon: false,
     sandbox: false,
+    // Small enough that six short reads pass half the compaction threshold, which the file count
+    // needs, and large enough that nothing is shed or folded.
+    contextWindow: 3000,
+    ...over,
   };
 }
 
@@ -97,14 +101,14 @@ describe('triggered plan (#1136)', () => {
     else process.env.REIKA_TRIGGERED_PLAN = saved;
   });
 
-  async function run(scripted: ModelResponse[]): Promise<Message[]> {
+  async function run(scripted: ModelResponse[], over: Partial<Config> = {}): Promise<Message[]> {
     h.scripted.push(...scripted);
     const history: Message[] = [];
     await runTurn({
       userInput: 'refactor the f files',
       history,
       bundle: makeBundle(cwd),
-      config: makeConfig(),
+      config: makeConfig(over),
       tools: [readTool, writeTool],
       payloads: new PayloadStore(),
       onMessage: () => {},
@@ -120,7 +124,7 @@ describe('triggered plan (#1136)', () => {
     const history = await run([...reads(), { content: PLAN, toolCalls: undefined }]);
     const planRound = h.captured[TRIGGER_MIN_FILES];
     expect(planRound.toolChoice).toBe('none');
-    expect(planRound.system).toContain('plan request (reika');
+    expect(planRound.system + (planRound.trailingNote ?? '')).toContain('plan request (reika');
     const plan = history.find(m => m.role === 'assistant' && m.planFinal) as
       | (Message & { role: 'assistant' })
       | undefined;
@@ -129,7 +133,8 @@ describe('triggered plan (#1136)', () => {
       true,
     );
     // The round after the plan carries its checklist.
-    expect(h.captured[TRIGGER_MIN_FILES + 1].system).toContain('plan progress');
+    const next = h.captured[TRIGGER_MIN_FILES + 1];
+    expect(next.system + (next.trailingNote ?? '')).toContain('plan progress');
   });
 
   it('drops a reply that is not a plan and runs the round as before', async () => {
@@ -139,13 +144,20 @@ describe('triggered plan (#1136)', () => {
       { content: 'I will keep reading.', toolCalls: undefined },
     ]);
     expect(history.some(m => m.role === 'assistant' && m.planFinal)).toBe(false);
-    expect(h.captured[TRIGGER_MIN_FILES + 1].system).not.toContain('plan progress');
+    const next = h.captured[TRIGGER_MIN_FILES + 1];
+    expect(next.system + (next.trailingNote ?? '')).not.toContain('plan progress');
   });
 
   it('asks only once per turn', async () => {
     process.env.REIKA_TRIGGERED_PLAN = '1';
     await run([...reads(), { content: 'no', toolCalls: undefined }, read('f0.ts', 'again')]);
     expect(h.captured.filter(c => c.toolChoice === 'none')).toHaveLength(1);
+  });
+
+  it('never asks on a roomy window, where six reads are ordinary exploration', async () => {
+    process.env.REIKA_TRIGGERED_PLAN = '1';
+    await run(reads(), { contextWindow: 1_000_000 });
+    expect(h.captured.some(c => c.toolChoice === 'none')).toBe(false);
   });
 
   it('never asks with the flag off', async () => {
@@ -175,7 +187,14 @@ describe('triggeredPlanReason', () => {
     hasPlan: false,
     filesRead: 0,
     shrinksThisTurn: 0,
+    fill: 0.6,
   };
+  it('counts files only past the fill share, and never with no known window', () => {
+    const many = { ...base, filesRead: TRIGGER_MIN_FILES };
+    expect(triggeredPlanReason({ ...many, fill: 0.2 })).toBeNull();
+    expect(triggeredPlanReason({ ...many, fill: undefined })).toBeNull();
+    expect(triggeredPlanReason({ ...base, fill: undefined, shrinksThisTurn: 1 })).toBe('trim');
+  });
   it('fires on files read or a trim, and not otherwise', () => {
     expect(triggeredPlanReason({ ...base, filesRead: TRIGGER_MIN_FILES })).toBe('files');
     expect(triggeredPlanReason({ ...base, shrinksThisTurn: 1 })).toBe('trim');

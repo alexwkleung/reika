@@ -14,6 +14,11 @@ export function triggeredPlanEnabled(): boolean {
 // 32k the first trim came after seven distinct files and no change; six fires just before it.
 export const TRIGGER_MIN_FILES = 6;
 
+// The file count fires only once the prompt is past this share of the compaction threshold. Reading
+// six files on a roomy window is ordinary exploration, and the plan exists for a model that is
+// losing what it read. A trim already means pressure, so it needs no gate.
+export const TRIGGER_MIN_FILL = 0.5;
+
 export type TriggerReason = 'files' | 'trim';
 
 export function triggeredPlanReason(o: {
@@ -23,9 +28,11 @@ export function triggeredPlanReason(o: {
   hasPlan: boolean;
   filesRead: number;
   shrinksThisTurn: number;
+  // Prompt estimate over the compaction threshold; undefined with no known window.
+  fill: number | undefined;
 }): TriggerReason | null {
   if (o.round < 1 || o.lastRound || o.editingStarted || o.hasPlan) return null;
-  if (o.filesRead >= TRIGGER_MIN_FILES) return 'files';
+  if (o.filesRead >= TRIGGER_MIN_FILES && (o.fill ?? 0) >= TRIGGER_MIN_FILL) return 'files';
   if (o.shrinksThisTurn > 0) return 'trim';
   return null;
 }
@@ -42,6 +49,7 @@ export function buildTriggeredPlanDirective(reason: TriggerReason, filesRead: nu
     'file or change, each naming the file it touches in backticks, and the command that checks it if',
     'there is one. Do not call any tool in this reply. Reika keeps the list as your checklist, and you',
     'continue from step 1 on the next round.',
+    'If the task needs no change to any file (a question to answer), reply with only: no plan',
   ].join('\n');
 }
 

@@ -2416,6 +2416,10 @@ export async function runTurn(opts: {
           hasPlan: planSteps !== null,
           filesRead: filesReadBeforeEdit.size,
           shrinksThisTurn: shrink.sheds + shrink.folds - shrinksAtTurnStart,
+          fill: window
+            ? (rawEstimate() * Math.max(calibration, COMPACTION_CALIBRATION_FLOOR)) /
+              compactThreshold(window, minGen())
+            : undefined,
         });
         if (reason) {
           triggeredPlanTried = true;
