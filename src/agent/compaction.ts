@@ -41,7 +41,7 @@ const COMPACT_SAFETY = 0.9;
 // Tokens of room available for the prompt: the window minus the generation reserve.
 // Compaction targets this so kept history + recap leave room for the model's reply.
 // Guards a nonsensical reserve ≥ window by falling back to half the window.
-function availTokens(window: number, minGen: number): number {
+export function availTokens(window: number, minGen: number): number {
   const avail = window - minGen;
   return avail > 0 ? avail : Math.floor(window / 2);
 }
@@ -170,6 +170,20 @@ export function compactHistory(
   const point = foldPoint(history, contextWindow, calibration, minGen);
   if (!point) return 0;
   const { recapStart, keepFrom, avail, calib } = point;
+  return foldRange(history, recapStart, keepFrom, avail, calib, note);
+}
+
+// Folds history[recapStart, keepFrom) into one recap message in place. compactHistory picks the
+// range by budget; the step fold (#1136) picks it by plan step, so the two share the splice.
+export function foldRange(
+  history: Message[],
+  recapStart: number,
+  keepFrom: number,
+  avail: number,
+  calib: number,
+  note?: CompactionNote,
+): number {
+  if (keepFrom <= recapStart) return 0;
 
   // #251: carry the turn's task-defining payload THROUGH the fold, verbatim. batchAgePayloads
   // already exempts it from aging (#227), but compaction removed it outright, and the recap records

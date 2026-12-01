@@ -14,6 +14,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - Experimental: with `REIKA_TRIGGERED_PLAN=1`, an agent turn that has read six files without
   changing any, or has started trimming its context, is asked once for a numbered plan of the
   remaining steps, which then becomes the turn's checklist. Off by default (#1141).
+- Experimental: with `REIKA_STEP_FOLD=1`, an agent turn with a plan that checks off a step on a
+  tight window asks for a note on what the step found and folds the work since the plan into it,
+  so the next step starts with room for its own files. Off by default (#PR).
 
 ### Fixed
 

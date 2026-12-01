@@ -30,6 +30,8 @@ import {
 } from '../provider/budget.js';
 import {
   compactHistory,
+  availTokens,
+  foldRange,
   shouldCompact,
   compactThreshold,
   gatherPlanFindings,
@@ -89,6 +91,7 @@ import { READ_DEFAULT_LIMIT } from '../tools/read.js';
 import { recordFollowed, spillStatsEnabled } from '../tools/_spillstats.js';
 import {
   seedPlanProgress,
+  latestPlanMarker,
   parsePlanSteps,
   planChanged,
   refineTarget,
@@ -110,6 +113,14 @@ import {
   triggeredPlanFrom,
   triggeredPlanReason,
 } from './triggeredplan.js';
+import {
+  buildStepFoldDirective,
+  nextOpenStep,
+  stepFoldContinue,
+  stepFoldDue,
+  stepFoldEnabled,
+  stepsSettled,
+} from './stepfold.js';
 import {
   ReadFirstGate,
   buildReadFirstDirective,
@@ -2019,6 +2030,9 @@ export async function runTurn(opts: {
   const filesReadBeforeEdit = new Set<string>();
   const shrinksAtTurnStart = shrink.sheds + shrink.folds;
   let triggeredPlanTried = false;
+  // Step fold (#1136): steps settled when the turn started or at the last fold, so a step checked
+  // before this turn never triggers one.
+  let stepFoldAt = planSteps ? stepsSettled(planSteps) : 0;
   if (planSteps) {
     opts.onPlanProgress?.(planSteps);
     debugLog(
@@ -2498,7 +2512,10 @@ export async function runTurn(opts: {
               opts.onMessage(planMsg);
               opts.history.push({ role: 'user', content: TRIGGERED_PLAN_CONTINUE, harness: true });
               planSteps = seedPlanProgress(opts.history);
-              if (planSteps) opts.onPlanProgress?.(planSteps);
+              if (planSteps) {
+                opts.onPlanProgress?.(planSteps);
+                stepFoldAt = stepsSettled(planSteps);
+              }
             }
           } catch (err) {
             if (opts.signal?.aborted) {
@@ -2506,6 +2523,141 @@ export async function runTurn(opts: {
               return;
             }
             debugLog(`[reika:debug] round=${i} triggered-plan failed err=${String(err)}\n`);
+          }
+        }
+      }
+      // Step fold (#1136): a plan step just settled on a tight window. Ask for a note on what it
+      // established, then fold everything after the plan into it. No note, no fold: a deep fold
+      // without one drops the findings the remaining steps need.
+      if (
+        stepFoldEnabled() &&
+        (opts.promptMode ?? 'agent') === 'agent' &&
+        !opts.minimalPrompt &&
+        !opts.grindPrompt &&
+        !opts.reportAtCap &&
+        planSteps &&
+        window &&
+        i < opts.config.maxTurns - 1 &&
+        !opts.signal?.aborted
+      ) {
+        const settled = stepsSettled(planSteps);
+        const planMsg = latestPlanMarker(opts.history)?.message;
+        const planIdx = planMsg ? opts.history.indexOf(planMsg) : -1;
+        const spanChars =
+          planIdx >= 0
+            ? opts.history.slice(planIdx + 1).reduce((n, m) => n + JSON.stringify(m).length, 0)
+            : 0;
+        const fill =
+          (rawEstimate() * Math.max(calibration, COMPACTION_CALIBRATION_FLOOR)) /
+          compactThreshold(window, minGen());
+        if (
+          planIdx >= 0 &&
+          stepFoldDue({
+            done: settled,
+            doneAtLastFold: stepFoldAt,
+            total: planSteps.length,
+            fill,
+            spanChars,
+          })
+        ) {
+          stepFoldAt = settled;
+          const next = nextOpenStep(planSteps);
+          const directive = buildStepFoldDirective(next);
+          opts.onMessage({
+            role: 'system',
+            tone: 'info',
+            emphasis: 'line',
+            content: `Plan step done — asking the model for a note before folding the work since the plan.`,
+          });
+          opts.onPhase?.('thinking');
+          const foldTools = lastSentTools ?? opts.tools;
+          let text = '';
+          try {
+            const reply = await callModel({
+              system: prefixStable ? baseSystem : baseSystem + '\n\n' + directive,
+              history: opts.history,
+              tools: foldTools,
+              toolChoice: 'none',
+              config: withGenReserve(opts.config, genReserve),
+              onContentDelta: opts.onContentDelta,
+              onReasoningDelta: opts.onReasoningDelta,
+              onPromptProgress: opts.onPromptProgress,
+              signal: opts.signal,
+              calibration,
+              maxTokens: computeMaxTokens({
+                contextWindow: window,
+                promptTokens: Math.round(rawEstimate() * calibration),
+                userMaxTokens: opts.config.maxTokens,
+                modelMaxOutput: opts.config.maxOutputTokens,
+              }),
+              prefixStable,
+              stampRenders: false,
+              nativeImages: opts.nativeImages,
+              trailingNote: prefixStable ? directive : undefined,
+              onRequest: debugEnabled()
+                ? msgs => {
+                    const d = prefixTrace.record(msgs, {
+                      trailingNote: prefixStable,
+                      tools: toolsToChatTools(foldTools),
+                    });
+                    const pct =
+                      d.totalChars > 0 ? Math.round((d.stableChars / d.totalChars) * 100) : 100;
+                    debugLog(
+                      `[reika:debug] prefix-cache round=${i} phase=step-note cause=${d.cause} ` +
+                        `stable=${d.stableChars}/${d.totalChars}c (${pct}%)\n`,
+                    );
+                  }
+                : undefined,
+            });
+            if (opts.signal?.aborted) {
+              commitAborted(opts, '', undefined, turnStart, fetchedUrls);
+              return;
+            }
+            text = clampCompactionNote(reply.content?.trim() || reply.reasoning?.trim() || '');
+            if (text) {
+              opts.onMessage({
+                role: 'assistant',
+                content: text,
+                reasoning: reply.reasoning,
+                compactionNote: true,
+              } as Message);
+            }
+          } catch (err) {
+            if (opts.signal?.aborted) {
+              commitAborted(opts, '', undefined, turnStart, fetchedUrls);
+              return;
+            }
+            debugLog(`[reika:debug] round=${i} step-fold note failed err=${String(err)}\n`);
+          } finally {
+            opts.onReasoningReset?.();
+          }
+          const removed = text
+            ? foldRange(
+                opts.history,
+                planIdx + 1,
+                opts.history.length,
+                availTokens(window, minGen()),
+                Math.max(calibration, COMPACTION_CALIBRATION_FLOOR),
+                { n: shrink.folds + 1, text },
+              )
+            : 0;
+          debugLog(
+            `[reika:debug] round=${i} step-fold settled=${settled}/${planSteps.length} ` +
+              `fill=${fill.toFixed(2)} span=${spanChars}c note=${text.length}c removed=${removed}\n`,
+          );
+          if (removed > 0) {
+            opts.history.push({ role: 'user', content: stepFoldContinue(next), harness: true });
+            shrink.folds++;
+            opts.onShrink?.(
+              { kind: 'fold', round: i, removed, recapChars: text.length },
+              { ...shrink },
+            );
+            opts.onMessage({
+              role: 'system',
+              tone: 'info',
+              emphasis: 'line',
+              content: `Context compacted (fold ${shrink.folds}) — folded the ${removed} messages since the plan into the step note.`,
+            });
           }
         }
       }
