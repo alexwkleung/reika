@@ -40,7 +40,14 @@ What helps, in rough order:
 1. **Plan first.** [Vibe](usage.md#vibe) and [plan](usage.md#plan) mode have the model write a plan,
    then work through it step by step instead of holding the whole task at once. On that
    refactor at 32k, inkling-2-mini made edits in 3 of 3 vibe runs and 1 of 3 agent runs
-   ([#1136](https://github.com/alexwkleung/reika/issues/1136)).
+   ([#1136](https://github.com/alexwkleung/reika/issues/1136)). To stay in agent mode,
+   `REIKA_TRIGGERED_PLAN=1` (experimental, off by default; see
+   [Configuration](configuration.md#loop-breaking-and-context-management)) asks for that plan
+   partway through instead, once the context starts trimming before any change. In our runs
+   inkling-2-mini then made a change in 6 of 6 runs against 2 of 3 without it, never stopped at
+   the first pause, and twice got past the first step
+   ([runs](https://github.com/alexwkleung/reika/pull/1141#issuecomment-7326141894)). It doesn't
+   make the model faster, and the comparison is small.
 2. **Smaller tasks.** One file or one change per prompt fits where a whole feature doesn't.
 3. **A larger window**, if the machine can hold one: start the model server with a bigger context.
    Reika reads the window from a local server, or from the models.dev catalog for a hosted one, so
