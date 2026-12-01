@@ -41,10 +41,20 @@ describe('Working words', () => {
     const app = render(<Working words={words} />);
     const first = words.find(w => plain(app.lastFrame()).includes(`${w}…`));
     expect(first).toBeDefined();
-    await vi.advanceTimersByTimeAsync(80 * (ticksPerWord(first!) + 1));
-    const second = words.find(w => plain(app.lastFrame()).includes(`${w}…`));
+    // Stepped one tick at a time: a fixed one-tick margin past the switch read the frame before it
+    // landed on a slow CI runner (the interval starts with the mount's effect, not at time 0).
+    const hold = ticksPerWord(first!);
+    let ticks = 0;
+    let second = first;
+    while (second === first && ticks < hold * 3) {
+      await vi.advanceTimersByTimeAsync(80);
+      ticks++;
+      second = words.find(w => plain(app.lastFrame()).includes(`${w}…`));
+    }
     expect(second).toBeDefined();
     expect(second).not.toBe(first);
+    // The word is held for its full sweep before it changes.
+    expect(ticks).toBeGreaterThanOrEqual(hold);
     app.unmount();
   });
 
