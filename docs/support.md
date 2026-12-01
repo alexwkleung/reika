@@ -43,5 +43,7 @@ GitHub Sponsors accepts sponsorships from organizations as well as from individu
 - **Questions, ideas and model reports:** [GitHub Discussions](https://github.com/alexwkleung/reika/discussions),
   where the answer helps the next person too.
 - **Security issues:** report privately, as described in [SECURITY.md](../SECURITY.md). Please don't
-  email them or open a public issue.
+  email them or open a public issue. Fixes are announced under **Security** in the
+  [changelog](../CHANGELOG.md) and as published
+  [security advisories](https://github.com/alexwkleung/reika/security/advisories).
 - **Anything else:** [hello@reikacode.com](mailto:hello@reikacode.com).
