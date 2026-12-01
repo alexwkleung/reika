@@ -16,7 +16,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   remaining steps, which then becomes the turn's checklist. Off by default (#1141).
 - Experimental: with `REIKA_STEP_FOLD=1`, an agent turn with a plan that checks off a step on a
   tight window asks for a note on what the step found and folds the work since the plan into it,
-  so the next step starts with room for its own files. Off by default (#PR).
+  so the next step starts with room for its own files. Off by default (#1146).
 
 ### Fixed
 
