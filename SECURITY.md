@@ -4,6 +4,8 @@
 
 Only the latest release gets security fixes. Reika is 0.x, so a fix ships in the next minor or patch release, not as a backport.
 
+A security fix is listed under **Security** in the changelog for the release that ships it, and announced with a published GitHub [security advisory](https://github.com/alexwkleung/reika/security/advisories).
+
 ## Reporting a vulnerability
 
 Please report privately, through GitHub's [private vulnerability reporting](https://github.com/alexwkleung/reika/security/advisories/new) (the repository's **Security** tab, then **Report a vulnerability**). Don't open a public issue for a bypass: it shows everyone how to do it before there is a fix.
