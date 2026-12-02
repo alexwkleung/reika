@@ -546,6 +546,11 @@ export function seedPlanProgress(history: Message[]): PlanStep[] | null {
   const marker = latestPlanMarker(history);
   if (!marker || marker.steps.length === 0) return null;
   const steps = marker.steps;
+  const settled = marker.message.role === 'assistant' ? marker.message.planSettled : undefined;
+  for (const s of steps) {
+    if (settled?.done.includes(s.n)) s.done = true;
+    else if (settled?.waived.includes(s.n)) s.waived = true;
+  }
   for (let i = marker.index + 1; i < history.length; i++) {
     const m = history[i];
     const edited = editedPathFrom(m);
@@ -555,11 +560,23 @@ export function seedPlanProgress(history: Message[]): PlanStep[] | null {
       // Same order as the live loop: the files a command changed, then the command itself.
       if (m.changes) applyTreeChanges(steps, m.changes);
       if (m.command?.text && ranSuccessfully(m)) applyCommand(steps, m.command.text);
-    } else if (m.role === 'system' && m.planWaived) {
-      for (const s of steps) if (m.planWaived.includes(s.n) && !s.done) s.waived = true;
     }
   }
   return steps;
+}
+
+// Writes the settled steps onto the plan message, for the two cases where the evidence behind them
+// does not survive in history: a waiver (the done-gate's decision, which no message records) and a
+// check-off whose edit a compaction fold is about to remove. The system notice that used to carry
+// waivers never reached the model history seedPlanProgress reads (#1153).
+export function recordPlanSettled(history: Message[], steps: PlanStep[]): void {
+  const marker = latestPlanMarker(history);
+  if (!marker || marker.message.role !== 'assistant') return;
+  if (marker.steps.length !== steps.length) return;
+  marker.message.planSettled = {
+    done: steps.filter(s => s.done).map(s => s.n),
+    waived: steps.filter(s => s.waived).map(s => s.n),
+  };
 }
 
 function stepLine(s: PlanStep): string {

@@ -1256,6 +1256,15 @@ describe('compactHistory keeps the live plan', () => {
     expect(seedPlanProgress(h)).toHaveLength(2);
   });
 
+  // #1153: the fold removes the edit that checked step 1 off, so the plan has to carry it.
+  it('keeps the steps the folded edits checked off', () => {
+    const h = history({ role: 'user', content: 'execute the plan above' }, edit(1, 'a.ts'));
+    expect(seedPlanProgress(h)?.map(s => s.done)).toEqual([true, false]);
+    compactHistory(h, W);
+    expect(h.some(m => m.role === 'tool' && m.callId === 'e1')).toBe(false);
+    expect(seedPlanProgress(h)?.map(s => s.done)).toEqual([true, false]);
+  });
+
   it('folds the plan when no user message follows it, rather than send two assistant turns', () => {
     const h = history({ role: 'assistant', content: 'starting' });
     compactHistory(h, W);

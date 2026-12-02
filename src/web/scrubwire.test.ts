@@ -52,6 +52,7 @@ const assistant: Role<'assistant'> = {
   interrupted: true,
   planFinal: true,
   planChecks: { at: LEAK.length, missing: [LEAK], deadUrls: [{ url: LEAK, error: LEAK }] },
+  planSettled: { done: [1], waived: [2] },
   reasoningAged: false,
   argsAged: false,
   continuationTail: false,
@@ -90,7 +91,6 @@ const system: Role<'system'> = {
   tone: 'info',
   emphasis: 'line',
   nested: false,
-  planWaived: [1],
   skipAutosave: false,
 };
 const compaction: Role<'compaction'> = { role: 'compaction', content: LEAK, nested: false };

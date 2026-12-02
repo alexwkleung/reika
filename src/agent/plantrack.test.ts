@@ -453,11 +453,14 @@ describe('seedPlanProgress', () => {
 
   it('replays content matches, successful bash runs, and gate waivers', () => {
     const steps = seedPlanProgress([
-      plan(
-        '1. Change `margin-bottom: 3px` in `src/Wrong.tsx`\n' +
-          '2. Run `npm test -w @kana/ui`\n' +
-          '3. Edit `src/never-touched.ts`',
-      ),
+      {
+        ...plan(
+          '1. Change `margin-bottom: 3px` in `src/Wrong.tsx`\n' +
+            '2. Run `npm test -w @kana/ui`\n' +
+            '3. Edit `src/never-touched.ts`',
+        ),
+        planSettled: { done: [], waived: [3] },
+      } as Message,
       {
         role: 'tool',
         callId: 'c1',
@@ -484,11 +487,6 @@ describe('seedPlanProgress', () => {
         summary: 'Ran: npm test (exit 1, 4120 bytes output)',
         command: { text: 'npm test', outputTail: '', outputTruncated: false },
         exitCode: 1,
-      },
-      {
-        role: 'system',
-        content: 'Plan gate: step 3 not observed done after retry — waived.',
-        planWaived: [3],
       },
     ]);
     expect(steps?.map(s => s.done)).toEqual([true, true, false]);

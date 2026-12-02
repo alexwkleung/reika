@@ -55,6 +55,7 @@ const fullAssistant: Full<'assistant'> = {
   interrupted: true,
   planFinal: true,
   planChecks: { at: 3, missing: ['x'], deadUrls: [] },
+  planSettled: { done: [1], waived: [2] },
   reasoningAged: true,
   argsAged: true,
   continuationTail: true,
@@ -81,7 +82,6 @@ const fullSystem: Full<'system'> = {
   tone: 'warn',
   emphasis: 'lead',
   nested: true,
-  planWaived: [2],
   skipAutosave: true,
 };
 const fullCompaction: Full<'compaction'> = { role: 'compaction', content: 'recap', nested: true };

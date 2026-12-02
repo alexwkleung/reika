@@ -12,7 +12,7 @@ import {
   lastUserMessageIndex,
   taskSpecIndex,
 } from '../provider/toolcall.js';
-import { latestPlanMarker, seedPlanProgress } from './plantrack.js';
+import { latestPlanMarker, recordPlanSettled, seedPlanProgress } from './plantrack.js';
 import { parseSavedPage } from '../tools/fetch.js';
 import { parseSearchQuery } from '../tools/search.js';
 
@@ -187,6 +187,8 @@ function keptPlan(history: Message[], point: { recapStart: number; keepFrom: num
   if (history[at + 1].role !== 'user') return [];
   const steps = seedPlanProgress(history);
   if (!steps || steps.every(s => s.done || s.waived)) return [];
+  // The fold removes the edits and commands that checked steps off, so the plan keeps the result.
+  recordPlanSettled(history, steps);
   return [at, at + 1];
 }
 

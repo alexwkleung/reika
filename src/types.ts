@@ -78,6 +78,11 @@ export type Message =
       // text appended to `content` from `at` on; the scrollback cuts there and draws these as a
       // block instead, so the note never renders as a `---` line of prose.
       planChecks?: PlanChecks;
+      // Set only on a plan (planFinal): the step numbers already settled when the steps' own
+      // evidence may be gone — waived by the done-gate, or checked off by edits a compaction fold
+      // removed. seedPlanProgress rebuilds the checklist from history each turn, so this is what
+      // carries those steps across a turn boundary and a fold (#1153). Never sent to the model.
+      planSettled?: { done: number[]; waived: number[] };
       // EXPERIMENT (REIKA_PREFIX_STABLE): reasoning dropped from requests by batch aging. Sticky
       // on the shared message object so the boundary — and the inference engine's prompt-cache
       // prefix — holds across rounds and turns. See agent/compaction.ts batchAgePayloads.
@@ -137,11 +142,6 @@ export type Message =
       // notice gets 'lead' without asking.
       emphasis?: 'line' | 'lead';
       nested?: boolean;
-      // Set only on the plan done-gate's give-up notice: the step numbers waived after the model
-      // was bounced once and finished anyway. The plan tracker recomputes from history each turn
-      // (agent/plantrack.ts seedPlanProgress), so the waiver must ride a message to survive —
-      // without it every later turn would re-bounce the same adjudicated step.
-      planWaived?: number[];
       // About this launch rather than the conversation — the startup notices, the exit summary.
       // Left out of the auto-save (#1), or every resume would replay them and stack a new set.
       skipAutosave?: boolean;

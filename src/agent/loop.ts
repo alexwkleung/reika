@@ -95,6 +95,7 @@ import {
   applyEdit as applyPlanEdit,
   applyCommand as applyPlanCommand,
   applyTreeChanges as applyPlanTreeChanges,
+  recordPlanSettled,
   buildPlanProgressLedger,
   decidePlanGate,
   waiveUnchecked,
@@ -4017,17 +4018,12 @@ export async function runTurn(opts: {
         }
         if (gate.action === 'waive') {
           // Budget spent: adjudicate the leftovers instead of leaving them pending, so later turns
-          // don't re-bounce steps the model was already asked about. The waived numbers ride the
-          // notice message (planWaived) — that's what lets the stateless per-turn recompute
-          // (seedPlanProgress) restore the waiver.
-          const waived = waiveUnchecked(planSteps);
+          // don't re-bounce steps the model was already asked about. The waiver is recorded on the
+          // plan message, which is in the model history the next turn's seedPlanProgress reads.
+          waiveUnchecked(planSteps);
+          recordPlanSettled(opts.history, planSteps);
           opts.onPlanProgress?.(planSteps);
-          opts.onMessage({
-            role: 'system',
-            tone: 'warn',
-            content: gate.userNotice ?? '',
-            planWaived: waived,
-          });
+          opts.onMessage({ role: 'system', tone: 'warn', content: gate.userNotice ?? '' });
         }
       }
       // The plan handoff hint (#614): a plan-mode turn ends with the plan, and nothing in it says
