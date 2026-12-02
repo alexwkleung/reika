@@ -368,7 +368,7 @@ window.
   apply. Off by default: in an A/B it moved a small model's edits into the edit tool without changing
   how often runs succeeded, and a stronger model was unaffected (see [Limitations](limitations.md#editing-without-the-exact-text))
 - **`REIKA_TRIGGERED_PLAN`** — For a small model on a tight window that keeps reading and re-reading
-  instead of starting the change (#1136). Vibe and plan mode give such a model one step to work on;
+  instead of starting the change (#1136; whether to turn it on is #1155). Vibe and plan mode give such a model one step to work on;
   this asks for that plan mid-turn, from what it has read so far. Off by default until runs show it
   helps
 - **`REIKA_PLAN_VERIFY`** — Advisory only, and it errs toward flagging too little rather than too
