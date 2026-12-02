@@ -96,8 +96,8 @@ Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that or
 | --------- | ---------------------------------------------------------------------------- |
 | `agent`   | The default: the model reads, edits, and runs commands                       |
 | `plan`    | Read-only exploration that ends in a written plan; `/implement` runs it      |
-| `vibe`    | Plans first, then implements the plan, on every prompt                       |
 | `minimal` | Shell only, with no repo map or project context loaded upfront               |
+| `vibe`    | Plans first, then implements the plan, on every prompt                       |
 | `grind`   | Agent turns run a fixed, careful procedure: define done, test, review        |
 | `chat`    | Plain conversation with a separate history; web tools only                   |
 | `shell`   | Your input runs as a shell command, and the output joins the agent's context |

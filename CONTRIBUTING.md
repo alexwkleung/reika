@@ -17,8 +17,8 @@ The docs site is a workspace member, so a plain `pnpm install` at the root insta
 
 ## Scripts
 
-- `pnpm run dev` — run the CLI with `tsx`
-- `pnpm run build` — compile TS to a clean `dist/` (tests excluded, via `tsconfig.build.json`)
+- `pnpm run dev` — build the web page, then run the CLI with `tsx`
+- `pnpm run build` — bundle `src/` into a clean `dist/` with esbuild (`scripts/build.mjs`), the web page included
 - `pnpm run typecheck` — TypeScript only
 - `pnpm run lint` / `lint:fix`
 - `pnpm run format` / `format:check`

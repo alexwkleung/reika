@@ -106,6 +106,10 @@ ones, and old reasoning goes along with them. A shed result collapses to its sum
 - A subagent's report keeps its opening.
 - A very small result keeps its bytes, because re-reading it would cost more than holding it.
 
+After the output, the arguments of old tool calls (an edit's text, a long shell command) are cut to a
+short stub, since their effect is already in the files and the results
+([`REIKA_AGE_ARGS`](configuration.md#loop-breaking-and-context-management)).
+
 The current round is never shed, and neither is the payload that defined the task. When anything has
 been shed, the next request tells the model that those results are gone and can be run again.
 The scrollback says so too (`Context trimmed (shed 2) — 4 older tool outputs are now summary-only to
