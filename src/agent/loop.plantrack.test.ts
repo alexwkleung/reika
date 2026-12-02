@@ -163,6 +163,35 @@ describe('plan progress tracking (integration)', () => {
     ).toBe(true);
   });
 
+  // #1153: the waiver rode a system notice, which reaches the scrollback but not the model history
+  // the next turn rebuilds the checklist from, so a waived step came back open and was asked for
+  // again.
+  it('keeps a waived step waived on the next turn', async () => {
+    h.scripted.push(
+      writeResponse('src/app.ts', 'export const app = 1;\n'),
+      finalResponse('all done'),
+      finalResponse('still done'),
+    );
+    const history: Message[] = [
+      { role: 'user', content: 'plan the thing' },
+      { role: 'assistant', content: PLAN, planFinal: true },
+    ];
+    const first = await run(cwd, history);
+    expect(first.messages.some(m => m.role === 'system' && m.content.includes('waived'))).toBe(
+      true,
+    );
+    expect(seedPlanProgress(history)?.map(s => s.waived)).toEqual([false, true, false]);
+
+    // Next turn edits again and finishes: step 2 was decided, so the gate must not send it back.
+    vi.mocked(callModel).mockClear();
+    h.scripted.push(writeResponse('src/other.ts', 'export const x = 1;\n'), finalResponse('ok'));
+    const second = await run(cwd, history);
+    expect(vi.mocked(callModel)).toHaveBeenCalledTimes(2);
+    expect(
+      second.messages.some(m => m.role === 'system' && m.content.startsWith('Plan gate')),
+    ).toBe(false);
+  });
+
   it('checks off via content when the plan names the wrong file, and via a successful command', async () => {
     // The observed transcript: the plan pinned a CSS change to the component file; the model
     // correctly edited the stylesheet. The step's quoted snippet in the write's diff checks it

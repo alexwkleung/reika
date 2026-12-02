@@ -16,7 +16,7 @@ describe('resolveUserPath', () => {
   });
 
   it('expands ~/ prefixes', () => {
-    expect(resolveUserPath('/some/cwd', '~/Git/kana')).toBe(join(homedir(), 'Git', 'kana'));
+    expect(resolveUserPath('/some/cwd', '~/Git/project')).toBe(join(homedir(), 'Git', 'project'));
   });
 
   it('resolves other paths against cwd', () => {

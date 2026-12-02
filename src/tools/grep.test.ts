@@ -58,7 +58,7 @@ describe('grepTool', () => {
 
   it('accepts glob-style include filters ("*.css", "**/*.css")', async () => {
     await mkdir(join(cwd, 'nested'), { recursive: true });
-    await writeFile(join(cwd, 'nested', 'styles.css'), '.kana-sidebar { color: red; }', 'utf8');
+    await writeFile(join(cwd, 'nested', 'styles.css'), '.app-sidebar { color: red; }', 'utf8');
     await writeFile(join(cwd, 'nested', 'app.ts'), 'const sidebar = 1;', 'utf8');
     for (const include of ['*.css', '**/*.css', '.css']) {
       const result = await grepTool.run({ pattern: 'sidebar', include }, { cwd, ignore: ignore() });
