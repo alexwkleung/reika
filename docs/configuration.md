@@ -24,18 +24,19 @@ window.
 
 ## Endpoint, models and profiles
 
-| Key                  | Default                    | What                                                                                                                                                                            |
-| -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REIKA_BASE_URL`     | `http://localhost:9931/v1` | OpenAI-compatible endpoint                                                                                                                                                      |
-| `REIKA_MODEL`        | _required_                 | Model name, or a comma-separated list of models served by the same `REIKA_BASE_URL`.                                                                                            |
-| `REIKA_API_KEY`      | `no-key`                   | Cloud API key (any non-empty for local)                                                                                                                                         |
-| `REIKA_PROFILES`     | _unset_                    | Comma-separated names of extra profiles, each defined by `REIKA_<NAME>_MODEL` / `_BASE_URL` / `_API_KEY` (plus optional `_MAX_TOKENS` / `_CONTEXT_WINDOW` / `_MIN_GEN_TOKENS`). |
-| `REIKA_MODE_MODELS`  | _unset_                    | Model each mode runs on, as `<mode>=<model\|profile>` pairs: `plan=kimi,grind=qwen3-coder`.                                                                                     |
-| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, or `chat` (shell isn't a launchable default).                                                          |
+| Key                  | Default                    | What                                                                                                                                                                                        |
+| -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_BASE_URL`     | `http://localhost:9931/v1` | OpenAI-compatible endpoint                                                                                                                                                                  |
+| `REIKA_MODEL`        | _required_                 | Model name, or a comma-separated list of models served by the same `REIKA_BASE_URL`.                                                                                                        |
+| `REIKA_API_KEY`      | `no-key`                   | Cloud API key (any non-empty for local)                                                                                                                                                     |
+| `REIKA_PROFILES`     | _unset_                    | Comma-separated names of extra profiles, each defined by `REIKA_<NAME>_MODEL` / `_BASE_URL` / `_API_KEY` (plus optional `_MAX_TOKENS` / `_CONTEXT_WINDOW` / `_MIN_GEN_TOKENS` / `_VISION`). |
+| `REIKA_MODE_MODELS`  | _unset_                    | Model each mode runs on, as `<mode>=<model\|profile>` pairs: `plan=kimi,grind=qwen3-coder`.                                                                                                 |
+| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, or `chat` (shell isn't a launchable default).                                                                      |
 
 - **`REIKA_MODEL`** — First is the default; switch with `/model <name>`
-- **`REIKA_PROFILES`** — For a model behind a different endpoint or key. See [Multiple
-  models](#multiple-models)
+- **`REIKA_PROFILES`** — For a model behind a different endpoint or key. `REIKA_<NAME>_MODEL` takes
+  a comma-separated list like `REIKA_MODEL`: the first is the profile's model, and each of the rest
+  is switchable by its own name on the same endpoint and key. See [Multiple models](#multiple-models)
 - **`REIKA_MODE_MODELS`** — The mode a turn runs in picks the model, at startup and on every mode
   switch, ahead of the profile the last session saved. A mode with no entry runs the session's own
   model, so leaving a mapped mode brings you back to it. A `/model` you pick by hand outranks the map
@@ -77,6 +78,7 @@ window.
 | `REIKA_SANDBOX`            | `1` on macOS            | Run model-chosen shell commands under a kernel-enforced local sandbox (Seatbelt, via the system `sandbox-exec` — no bundled dependency).                                                                                                                                                                                                                                                                      |
 | `REIKA_BASH_TIMEOUT_MS`    | `1800000`               | Wall-clock ceiling on a single bash command, ms (30 min — a slow build or a full test suite).                                                                                                                                                                                                                                                                                                                 |
 | `REIKA_BASH_IDLE_MS`       | `300000`                | Kill a bash command that has written nothing for this long, ms (5 min).                                                                                                                                                                                                                                                                                                                                       |
+| `REIKA_TYPECHECK`          | `1`                     | The post-edit typecheck: after a turn's edits Reika runs the project's own `tsc --noEmit` and sends the model back to fix errors the edits introduced. `0` turns the whole check off.                                                                                                                                                                                                                         |
 | `REIKA_REQUEST_TIMEOUT_MS` | `0` (wait indefinitely) | How long the model server may send **nothing at all** before the request is aborted, ms.                                                                                                                                                                                                                                                                                                                      |
 
 - **`REIKA_AUTO_APPROVE`** — Leave it unset to keep `/approvals off` available as a session toggle;
@@ -107,6 +109,10 @@ window.
 - **`REIKA_BASH_TIMEOUT_MS`** — `0` disables
 - **`REIKA_BASH_IDLE_MS`** — A hung command (a server, a watcher, a prompt waiting on input) goes
   silent, so this bound catches it without shortening the ceiling for real work. `0` disables
+- **`REIKA_TYPECHECK`** — TypeScript/JavaScript projects only, and it skips itself where there is
+  no `tsconfig.json` or no local `tsc`, so it costs nothing elsewhere. `0` is for a project that
+  verifies types its own way, or finds a whole-program `tsc` run twice per turn too slow. See
+  `REIKA_TSCONFIG` under [Diagnostics](#diagnostics) for picking the config
 - **`REIKA_REQUEST_TIMEOUT_MS`** — Unset, Reika waits as long as it takes. llama.cpp can send
   nothing while it prefills, and a model streamed off SSD can be silent for a very long time and
   still be working (Node's own default would kill the turn at 300s). Esc cancels a server that really
@@ -239,6 +245,7 @@ window.
 | `REIKA_DEBUG_FILE`       | _unset_                             | One file for the `REIKA_DEBUG` log instead of one per session. Always appended to and never cleaned up, so use it when an experiment should accumulate across runs                                                            |
 | `REIKA_ENTROPY`          | _unset_                             | `1` asks the server for per-token logprobs, so the `REIKA_DEBUG` drift lines report the model's real predictive entropy (and how surprised it was by its own output) instead of the entropy of the text alone.                |
 | `REIKA_TSCONFIG`         | _unset_                             | Overrides the tsconfig the post-edit typecheck uses (relative to cwd, or absolute).                                                                                                                                           |
+| `REIKA_AUTOSAVE`         | `1`                                 | Saves every session as it runs, unredacted, under `~/.config/reika/history/projects/<project>/`, which is what `/resume` lists. `0` stops Reika writing conversations to disk. See [Privacy](privacy.md)                      |
 | `REIKA_SPILL_STATS`      | _unset_                             | `1` appends one JSON line to a stats file for each over-cap tool result, and for each call that opens a saved result file.                                                                                                    |
 | `REIKA_SPILL_STATS_FILE` | `~/.config/reika/spill-stats.jsonl` | Path for the `REIKA_SPILL_STATS` file. Always appended to: unlike the debug log, it is meant to accumulate across sessions                                                                                                    |
 
@@ -292,6 +299,7 @@ window.
 | `REIKA_LOGIT_RECOVERY`      | `1`               | Before stopping a reasoning loop, tries one last round with a mild one-off `logit_bias` (−4, capped, tool-name tokens exempt) that down-weights the loop's own recurring tokens. llama.cpp only (it needs the native `/tokenize` endpoint) and inactive under `REIKA_REASONING_LOOP=0`. If it doesn't help, the turn stops as it would have.                                                                                                       |
 | `REIKA_CONVERGE_RETRY`      | `1`               | In plan and agent mode, makes one steered retry before giving up: a strong instruction naming the failure ("you looped and kept re-questioning yourself; commit to one analysis and do it") instead of stopping cold.                                                                                                                                                                                                                              |
 | `REIKA_VERBATIM_ABORT`      | `1`               | Cuts a single runaway reasoning block mid-stream instead of letting it run to the `max_tokens` limit. It cuts on a self-repeat ratio that tightens as the block grows, or on an absolute length ceiling for spirals that circle without repeating words. A length cut with little repetition is carried forward like a token-limit cut (`REIKA_CONTINUE`); a degenerate one recovers by mode (plan mode writes the plan, agent mode gets a nudge). |
+| `REIKA_REASONING_CEIL`      | `32000`           | The absolute length, in chars (≈ 8000 tokens), at which `REIKA_VERBATIM_ABORT` cuts a single reasoning block whatever its repeat ratio. A measurement knob: lower it to reach the ceiling cut in a bench run. Must be a positive integer; anything else keeps the default. Leave unset otherwise.                                                                                                                                                  |
 | `REIKA_CONTENT_SPIN`        | `1`               | Cuts a reply that repeats itself almost word for word in its visible output (ratio ≥0.8 past 16,000 chars) rather than letting it run to the `max_tokens` limit. Stricter than the reasoning cut: content is the deliverable, and a long table or switch-heavy code repeats its shape legitimately. The round is discarded and retried with a notice naming the repetition. `0` turns it off.                                                      |
 | `REIKA_SELF_AWARE`          | `1`               | One line in the agent and plan prompts saying the model runs inside reika, with the paths to the shipped `docs/`, the skills directories and the saved sessions. It is scoped to questions about Reika itself, so it doesn't pull the model into those paths otherwise.                                                                                                                                                                            |
 | `REIKA_CALLER_CHECK`        | `1`               | One agent-prompt rule: after changing what a function accepts, returns or throws, find and read every caller and fix any the change breaks.                                                                                                                                                                                                                                                                                                        |
@@ -430,9 +438,9 @@ window.
 ## Experimental flags
 
 These features are still being trialled, and all are **off by default** in code (set `1` to
-enable). [`.env.example`](../.env.example) turns on every flag in the table below except
-`REIKA_ANON` and `REIKA_SUBAGENT_NUDGE` (the nudge is superseded by `REIKA_SUBAGENT_PRESSURE` above). The rest are
-worth enabling for a better experience now, and become defaults once tested further. That is what
+enable). [`.env.example`](../.env.example) lists each one commented out
+(`REIKA_SUBAGENT_NUDGE` is superseded by `REIKA_SUBAGENT_PRESSURE` above). A flag
+becomes a default once tested further. That is what
 happened to `REIKA_SPILL`, `REIKA_PLAN_HANDOFF`, `REIKA_SUBAGENT_PRESSURE`, `REIKA_PLAN_VERIFY`,
 `REIKA_PLAN_ALIGN`, `REIKA_LOGIT_RECOVERY`, `REIKA_CONVERGE_RETRY` and `REIKA_VERBATIM_ABORT`, which
 is why they sit in the table above rather than here. The "Loop breaking & spiral handling", "Modes"
@@ -556,7 +564,7 @@ What it does, in order:
 3. **A `/model` you pick by hand outranks the map for the rest of the session**: from then on, mode
    switches leave the model where you put it. `/new` keeps that model as the session's own, and the
    map applies over it again.
-4. Headless (`-p --mode=plan`) honors it too, since there is no `/model` there: the config decides.
+4. Headless (`-p --mode plan`) honors it too, since there is no `/model` there: the config decides.
 
 ## Last session state
 
@@ -576,8 +584,8 @@ session.`). The precedence is:
 3. **The last session** — `state.json`.
 4. **`.env` files** — `REIKA_DEFAULT_MODE` / `REIKA_MODEL` there are the defaults the saved state overrides.
 
-Only the launchable modes are remembered (agent, plan, minimal, grind, vibe); ending in chat or
-shell keeps the last work mode on record. A mode's own model is never saved as a profile: it is
+Only the launchable modes are remembered (agent, plan, vibe, minimal, grind, chat); ending in
+shell keeps the last mode on record. A mode's own model is never saved as a profile: it is
 read from `REIKA_MODE_MODELS` again on every launch, so removing an entry puts the session back on
 its own model rather than leaving it stuck on that mode's. A saved profile the config no longer has
 (a removed `REIKA_PROFILES` entry, or an ad-hoc `/model some-new-model` that was never in `.env`)

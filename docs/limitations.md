@@ -96,7 +96,7 @@ The sandbox, Chrome-based web search and image OCR each work differently or not 
 ## The sandbox contains, it doesn't hide
 
 The sandbox stops a model's commands from writing outside the project or reaching the network.
-Loopback stays open, and so do `git`, `gh` and `hf` commands that only read. It doesn't stop them
+Loopback stays open, and so do `git`, `gh`, `glab` and `hf` commands that only read. It doesn't stop them
 from reading files: everything under your home directory stays readable, so running Reika from a
 broad directory such as `$HOME` keeps writes confined but not your files private. It's protection
 against a confused model, not a determined attacker. It's macOS only, and a command that

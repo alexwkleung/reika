@@ -146,7 +146,8 @@ Two measured prompt-level attempts, both instructive:
   It is a prompt-level bet with a real downside — re-fetching aged results is exactly the loop the
   read-loop ladder exists to catch — so it shipped flagged off, and a single-variable A/B split the way
   the feature predicts: the baseline reconstructed a dropped diff from memory and only then doubted
-  itself, the ledger arm re-fetched it. The re-fetch loop never appeared. For that one, transcripts were
+  itself, the ledger arm re-fetched it. The re-fetch loop never appeared, and it has been on by default
+  since 2026-09-18. For that one, transcripts were
   the only instrument that saw anything.
 - The subagent nudge ("this looks trace-shaped, delegate it") measured over-eager at round 0 and lost its
   A/B to the compaction note alone, so it stays off. Its mid-session successor is triggered by a harness
@@ -238,8 +239,8 @@ $$
 
 The bash spill fixtures (3 runs each on one model) are the clearest example of measuring the baseline
 honestly. With the flag on, five of six runs followed the pointer to the saved artifact, and all three
-one-shot runs read it as the very next call. With the flag off, the tasks still got answered: one model
-recomputed the verdict with `wc -l`, another re-ran its checker more narrowly. So what the feature buys
+one-shot runs read it as the very next call. With the flag off, the tasks still got answered: one fixture
+recomputed the verdict with `wc -l`, the other re-ran its checker more narrowly. So what the feature buys
 is a re-execution avoided, not a question that could not be answered — a smaller claim, and the true one.
 
 ## What didn't work

@@ -9,8 +9,8 @@ assumed. Reika is Apache-2.0, so lifting code is fine as long as you keep the li
 [NOTICE](../NOTICE).
 
 The short version: **individual modules lift out easily, and the agent loop doesn't.** `src/` is
-about 52k lines across 213 files, one concept per file, so most subsystems are a file or two with
-few local imports. The exception is [`src/agent/loop.ts`](../src/agent/loop.ts) (~4,500 lines), where
+about 54k lines across 227 files, one concept per file, so most subsystems are a file or two with
+few local imports. The exception is [`src/agent/loop.ts`](../src/agent/loop.ts) (~4,900 lines), where
 context management, loop breaking, the plan gates and the provider latches all meet. Fork the
 pieces, not the loop.
 
@@ -31,15 +31,15 @@ local imports and a colocated test usually lifts out too; check its imports befo
 
 ### Shell safety
 
-| Module                                            | What it does                                                                                                                                                                                      | Local imports                |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| [`tools/_heredoc.ts`](../src/tools/_heredoc.ts)   | A small shell lexer: which `<<` is an operator, where a heredoc body ends, which text is quoted. Reports what it cannot read exactly as uncertain so callers can fail closed                      | none                         |
-| [`tools/_carriers.ts`](../src/tools/_carriers.ts) | A table of command wrappers (`sudo`, `env`, `timeout`, `nice`, …): their value-taking flags, and whether they change what the command means                                                       | none                         |
-| [`tools/_readonly.ts`](../src/tools/_readonly.ts) | Two predicates: "provably read-only" (an allowlist that must under-allow) and "inspection escape" (catches a looping model reading through the shell). Why there are two is explained in the file | `_heredoc`, `_carriers`      |
-| [`tools/_danger.ts`](../src/tools/_danger.ts)     | Which bash commands need a human: destructive commands, publishing, package installs at any scope, network verbs in command position                                                              | the three above, `_markdown` |
-| [`tools/_sandbox.ts`](../src/tools/_sandbox.ts)   | A macOS Seatbelt profile generator plus a per-command network classifier, with no proxy layer                                                                                                     | `_heredoc`, `_readonly`      |
-| [`tools/_treediff.ts`](../src/tools/_treediff.ts) | Diffs for files a shell command changed, with git as the change detector instead of parsing the command                                                                                           | `_diff`, `_writetargets`     |
-| [`tools/_spill.ts`](../src/tools/_spill.ts)       | Writes a capped tool result in full to a session temp file, and gives the model a short path it can page with `read`                                                                              | none                         |
+| Module                                            | What it does                                                                                                                                                                                      | Local imports                     |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| [`tools/_heredoc.ts`](../src/tools/_heredoc.ts)   | A small shell lexer: which `<<` is an operator, where a heredoc body ends, which text is quoted. Reports what it cannot read exactly as uncertain so callers can fail closed                      | none                              |
+| [`tools/_carriers.ts`](../src/tools/_carriers.ts) | A table of command wrappers (`sudo`, `env`, `timeout`, `nice`, …): their value-taking flags, and whether they change what the command means                                                       | none                              |
+| [`tools/_readonly.ts`](../src/tools/_readonly.ts) | Two predicates: "provably read-only" (an allowlist that must under-allow) and "inspection escape" (catches a looping model reading through the shell). Why there are two is explained in the file | `_heredoc`, `_carriers`           |
+| [`tools/_danger.ts`](../src/tools/_danger.ts)     | Which bash commands need a human: destructive commands, publishing, package installs at any scope, network verbs in command position                                                              | the three above, `_markdown`      |
+| [`tools/_sandbox.ts`](../src/tools/_sandbox.ts)   | A macOS Seatbelt profile generator plus a per-command network classifier, with no proxy layer                                                                                                     | `_heredoc`, `_readonly`           |
+| [`tools/_treediff.ts`](../src/tools/_treediff.ts) | Diffs for files a shell command changed, with git as the change detector instead of parsing the command                                                                                           | `_diff`, `_writetargets`, `limit` |
+| [`tools/_spill.ts`](../src/tools/_spill.ts)       | Writes a capped tool result in full to a session temp file, and gives the model a short path it can page with `read`                                                                              | none                              |
 
 ### Network and engine
 
@@ -52,7 +52,7 @@ local imports and a colocated test usually lifts out too; check its imports befo
 | [`provider/dispatcher.ts`](../src/provider/dispatcher.ts)       | Lifts undici's 300s timeouts, which kill a turn mid-prefill, without adding a dependency                                                                                        | `debug`                              |
 | [`provider/contextwindow.ts`](../src/provider/contextwindow.ts) | Asks the engine for its context window: llama.cpp's per-slot `n_ctx` or vLLM's `max_model_len`, never the trained length, which claims 131k on a server started with `-c 24576` | `version`                            |
 | [`provider/modellimits.ts`](../src/provider/modellimits.ts)     | Falls back to the models.dev catalog for a hosted endpoint's window and output cap, matched by base URL rather than by model id alone                                           | `_hosts`, `version`, `contextwindow` |
-| [`search/_chrome.ts`](../src/search/_chrome.ts)                 | A dependency-free CDP client and browser host: discovery, a hidden launch, reattach                                                                                             | `debug`, `search/types`              |
+| [`search/_chrome.ts`](../src/search/_chrome.ts)                 | A dependency-free CDP client and browser host: discovery, a hidden launch, reattach                                                                                             | `debug`, `_sandbox`, `search/types`  |
 
 ### Context and repo
 
@@ -60,7 +60,7 @@ local imports and a colocated test usually lifts out too; check its imports befo
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------- |
 | [`context/repomap.ts`](../src/context/repomap.ts)     | A repo map from a per-language regex table, with no parser dependency                                                          | `limit`       |
 | [`context/gitignore.ts`](../src/context/gitignore.ts) | Loads nested `.gitignore` files re-rooted to their own directory, plus `.git/info/exclude`, into one matcher                   | `_walk`       |
-| [`tools/_deps.ts`](../src/tools/_deps.ts)             | Checks the packages an edit imports against what is installed, so a hallucinated dependency surfaces at edit time (JS/TS only) | none          |
+| [`tools/_deps.ts`](../src/tools/_deps.ts)             | Checks the packages an edit imports against what is installed, so a hallucinated dependency surfaces at edit time (JS/TS only) | types only    |
 | [`check/typecheck.ts`](../src/check/typecheck.ts)     | Runs `tsc --noEmit` before and after a turn's edits and reports only the errors the edits introduced; fails open               | `_sandbox`    |
 
 ### Loop instrumentation
@@ -90,8 +90,9 @@ One function worth taking on its own: `extractToolCallsFromContent` in
 (`<tool_call>{json}`, Hermes `<function=…>`, pythonic `fn(k=v)`). The file around it is
 Reika-specific; the function isn't.
 
-Each module has a colocated `*.test.ts`. For the permission-boundary files (`_readonly`, `_danger`,
-`_sandbox`) the tests are worth taking as well, since they enumerate the bypasses that were found.
+Nearly every module has a colocated `*.test.ts` (`_carriers` and `latches` are covered through their
+callers' tests). For the permission-boundary files (`_readonly`, `_danger`, `_sandbox`) the tests
+are worth taking as well, since they enumerate the bypasses that were found.
 
 ## What lifts out as a design, not as code
 
