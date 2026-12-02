@@ -3,14 +3,12 @@ import type { NativeImage } from '../agent/attachments.js';
 import type { ChatMessageParam, ChatTool } from './transport.js';
 import { imageContentPart } from './transport.js';
 import { DEFAULT_MIN_GEN_TOKENS } from './budget.js';
+import { CHARS_PER_TOKEN } from './tokens.js';
 import type { EndpointLatches } from './latches.js';
 
 type ShapeLatches = Pick<EndpointLatches, 'reasoningRoundtrip' | 'toolMessageName'> &
   Partial<Pick<EndpointLatches, 'noteOnToolResult'>>;
 
-// Keep in sync with CHARS_PER_TOKEN in ./tokens.ts — the heuristic that maps the
-// token-denominated window to the char-denominated payload length.
-const CHARS_PER_TOKEN = 4;
 // Use only this fraction of the computed budget, as slack against estimate error and the
 // learned calibration lagging a step behind a sudden content shift.
 const BUDGET_SAFETY = 0.9;

@@ -1,6 +1,7 @@
 import type { Message, ToolCall } from '../types.js';
 import { compactionNoteHeader } from './compactionreport.js';
 import { DEFAULT_MIN_GEN_TOKENS } from '../provider/budget.js';
+import { CHARS_PER_TOKEN } from '../provider/tokens.js';
 import {
   AGE_CALL_ARGS,
   AGED_ARGS_MIN_CHARS,
@@ -15,8 +16,6 @@ import { latestPlanMarker } from './plantrack.js';
 import { parseSavedPage } from '../tools/fetch.js';
 import { parseSearchQuery } from '../tools/search.js';
 
-// Keep in sync with CHARS_PER_TOKEN in ../provider/tokens.ts.
-const CHARS_PER_TOKEN = 4;
 // Post-compaction budgets as a fraction of the *available* window (total minus the
 // generation reserve): recent turns kept verbatim, and the recap of everything older.
 // Sized conservatively so kept + recap + system stays under the trigger even when a model
