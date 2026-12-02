@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ignore from 'ignore';
@@ -8,7 +8,7 @@ import { PayloadStore } from '../store/payloads.js';
 import type { Config, ContextBundle, Message } from '../types.js';
 import { writeTool } from '../tools/write.js';
 import { bashTool } from '../tools/bash.js';
-import type { PlanStep } from './plantrack.js';
+import { seedPlanProgress, type PlanStep } from './plantrack.js';
 
 // Drive the real runTurn loop with a scripted model to exercise the plan-progress flow end to end
 // (#68/#71): seed from a planFinal message, check a step off on a successful write, bounce a turn
@@ -242,6 +242,37 @@ describe('plan progress tracking (integration)', () => {
         m.role === 'user' && m.content.includes('[ ] 2.'),
     );
     expect(sentBack).toHaveLength(1);
+  });
+
+  // #1143: a command that only took lines out of a file the step names did none of a step that
+  // adds, so it must neither tick the step nor leave the step looking done at the next turn.
+  it('ignores a deletion-only change for an adding step, and replays the same verdict', async () => {
+    await mkdir(join(cwd, 'src'));
+    await writeFile(join(cwd, 'src/app.ts'), 'export const app = 1;\nconst stray = 2;\n');
+    h.scripted.push(
+      bashResponse("printf 'export const app = 1;\\n' > src/app.ts"),
+      finalResponse('all done'),
+      bashResponse("printf 'export const extra = 3;\\n' >> src/app.ts"),
+      finalResponse('done for real'),
+    );
+    const priorHistory: Message[] = [
+      { role: 'user', content: 'plan the thing' },
+      { role: 'assistant', content: '1. Add `extra` to `src/app.ts`', planFinal: true },
+    ];
+
+    const { history, messages, snapshots } = await run(cwd, priorHistory);
+
+    const receipts = messages.flatMap(m =>
+      m.role === 'system' && m.content.startsWith('Plan') ? [m.content] : [],
+    );
+    // The deletion did not tick step 1, so the early finish was sent back; the addition then did.
+    expect(receipts).toEqual([
+      expect.stringContaining('Plan gate: step 1 unchecked'),
+      expect.stringContaining('Plan: all 1 steps have observed evidence'),
+    ]);
+    expect(snapshots.at(-1)?.map(s => s.done)).toEqual([true]);
+    // The next turn's replay reaches the same checklist from the saved messages.
+    expect(seedPlanProgress(history)?.map(s => s.done)).toEqual([true]);
   });
 
   it('does not gate a turn whose shell commands changed nothing', async () => {

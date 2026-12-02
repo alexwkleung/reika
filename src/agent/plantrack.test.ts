@@ -3,6 +3,7 @@ import type { Message } from '../types.js';
 import {
   applyCommand,
   applyEdit,
+  applyTreeChanges,
   buildPlanProgressLedger,
   decidePlanGate,
   MAX_PLAN_GATE_ROUNDS,
@@ -301,6 +302,74 @@ describe('applyEdit', () => {
     expect(steps[0].snippets).toEqual([]);
     expect(applyEdit(steps, 'src/other.ts', 'import { parsePlanSteps } from x')).toBeNull();
   });
+
+  // #1143: deleting lines is not doing a step that asked for something else.
+  it('does not check a step off for a deletion-only edit unless the step asks for removal', () => {
+    const steps = parsePlanSteps(
+      '1. Add a `timeout` option to `src/a.ts`\n2. Remove the unused helper from `src/b.ts`',
+    );
+    expect(steps.map(s => s.removes)).toEqual([false, true]);
+    expect(applyEdit(steps, 'src/a.ts', '- const stray = 1;', { added: 0, removed: 1 })).toBeNull();
+    expect(applyEdit(steps, 'src/b.ts', '- function old() {}', { added: 0, removed: 1 })).toEqual({
+      index: 1,
+      by: 'path',
+    });
+    // The same file edited with an addition is evidence again.
+    expect(applyEdit(steps, 'src/a.ts', '+ timeout?: number;', { added: 1, removed: 0 })).toEqual({
+      index: 0,
+      by: 'path',
+    });
+  });
+
+  it('passes a deletion-only edit to a later removal step naming the same file', () => {
+    const steps = parsePlanSteps(
+      '1. Add the new flag to `src/a.ts`\n2. Delete the old flag from `src/a.ts`',
+    );
+    expect(applyEdit(steps, 'src/a.ts', '- old: true,', { added: 0, removed: 1 })?.index).toBe(1);
+    expect(steps.map(s => s.done)).toEqual([false, true]);
+  });
+
+  it('reads removal intent from prose only, never from quoted code', () => {
+    const steps = parsePlanSteps('1. In `src/a.ts`, add `delete cache[key]` after the lookup');
+    expect(steps[0].removes).toBe(false);
+    for (const verb of ['Inline', 'Move', 'Rename', 'Clean up', 'Drop']) {
+      expect(parsePlanSteps(`1. ${verb} the helper in \`src/a.ts\``)[0].removes).toBe(true);
+    }
+    expect(parsePlanSteps('1. Fix the dropdown in `src/a.tsx`')[0].removes).toBe(false);
+  });
+
+  it('content-matches on changed lines only, not the context around them', () => {
+    const steps = parsePlanSteps('1. Change `margin-bottom: 3px` in `src/Wrong.tsx`');
+    const contextOnly = ['  margin-bottom: 3px;', '+ color: red;'].join('\n');
+    expect(applyEdit(steps, 'src/styles.css', contextOnly)).toBeNull();
+  });
+});
+
+describe('applyTreeChanges', () => {
+  it('applies each changed file, with a deleted file counted as a deletion', () => {
+    const steps = parsePlanSteps('1. Add a test to `src/a.test.ts`\n2. Update `src/b.ts`');
+    const match = applyTreeChanges(steps, {
+      more: 0,
+      files: [
+        {
+          path: 'src/a.test.ts',
+          kind: 'deleted',
+          hunks: [{ text: '- it()', startLine: 1, oldStartLine: 1 }],
+          added: 0,
+          removed: 1,
+        },
+        {
+          path: 'src/b.ts',
+          kind: 'modified',
+          hunks: [{ text: '+ x', startLine: 1, oldStartLine: 1 }],
+          added: 1,
+          removed: 0,
+        },
+      ],
+    });
+    expect(match).toEqual({ index: 1, by: 'path' });
+    expect(steps.map(s => s.done)).toEqual([false, true]);
+  });
 });
 
 describe('applyCommand', () => {
@@ -317,6 +386,14 @@ describe('applyCommand', () => {
     ).toBe(0);
     expect(applyCommand(steps, 'npm test -w @kana/ui')).toBe(1);
     expect(applyCommand(steps, 'npm test -w @kana/ui')).toBe(-1);
+  });
+
+  it('needs the quoted command to end where the run does, not run on into another script', () => {
+    const steps = parsePlanSteps('1. Run `npm run lint`\n2. Run `npm test -w x`');
+    expect(applyCommand(steps, 'npm run lint:fix')).toBe(-1);
+    expect(applyCommand(steps, 'npm test -w xy')).toBe(-1);
+    expect(applyCommand(steps, 'npm run lint && npm test -w x')).toBe(0);
+    expect(applyCommand(steps, '(npm test -w x)')).toBe(1);
   });
 
   it('does not treat prose or paths as commands', () => {
@@ -416,6 +493,47 @@ describe('seedPlanProgress', () => {
     ]);
     expect(steps?.map(s => s.done)).toEqual([true, true, false]);
     expect(steps?.map(s => s.waived)).toEqual([false, false, true]);
+  });
+
+  // The live loop checks a step off from the files a bash command changed; before #1143 the replay
+  // did not, so the tick vanished at the next turn and the done-gate asked for the step again.
+  it('replays the files a bash command changed, even when the command exited non-zero', () => {
+    const steps = seedPlanProgress([
+      plan('1. Edit `src/a.ts`\n2. Run `npm test -w x`'),
+      {
+        role: 'tool',
+        callId: 'c1',
+        summary: 'Ran: sed -i s/a/b/ src/a.ts (exit 1, 0 bytes output)',
+        command: { text: 'sed -i s/a/b/ src/a.ts', outputTail: '', outputTruncated: false },
+        exitCode: 1,
+        changes: {
+          more: 0,
+          files: [
+            {
+              path: 'src/a.ts',
+              kind: 'modified',
+              hunks: [{ text: '- a\n+ b', startLine: 1, oldStartLine: 1 }],
+              added: 1,
+              removed: 1,
+            },
+          ],
+        },
+      },
+    ]);
+    expect(steps?.map(s => s.done)).toEqual([true, false]);
+  });
+
+  it('replays a deletion-only edit as no evidence for a step that adds', () => {
+    const steps = seedPlanProgress([
+      plan('1. Add a field to `src/a.ts`'),
+      {
+        role: 'tool',
+        callId: 'c1',
+        summary: 'Edited src/a.ts at line 3 (-2)',
+        diff: { text: '- x\n- y', path: 'src/a.ts', added: 0, removed: 2 },
+      },
+    ]);
+    expect(steps?.map(s => s.done)).toEqual([false]);
   });
 });
 
