@@ -19,7 +19,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - A plan step the done-gate waived stays waived on later turns, and steps already checked off stay
   checked after older context is compacted. Before, both came back as open and the model was asked
-  for them again (#PR).
+  for them again (#1154).
 - Compacting older context no longer drops a plan that still has open steps. Before, the next
   turn found no plan, so the checklist and the check for unfinished steps were gone (#1152).
 - The plan checklist no longer ticks a step for an edit that only removed lines, unless the step
