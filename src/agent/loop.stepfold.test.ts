@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ignore from 'ignore';
@@ -167,6 +167,78 @@ describe('step fold (#1136)', () => {
     // The round after the fold sends the folded history, not the reads.
     const after = h.captured[h.captured.length - 1];
     expect(after.roles).not.toContain('tool');
+  });
+
+  // A tick means a file the step names was edited, not that the edit works. Folding a step whose
+  // edit broke the build dropped the bytes the repair needed (#1146's runs), so the fold waits for
+  // the edits to typecheck, and does not rerun tsc until another edit lands.
+  it('holds the fold while the edits introduce type errors, and folds once they are fixed', async () => {
+    process.env.REIKA_STEP_FOLD = '1';
+    const runs = join(cwd, 'tsc-runs.log');
+    const bin = join(cwd, 'node_modules', '.bin');
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(cwd, 'tsconfig.json'), '{}', 'utf8');
+    await writeFile(
+      join(bin, 'tsc'),
+      [
+        '#!/bin/sh',
+        `echo run >> "${runs}"`,
+        `if grep -qI BREAKME "$PWD/a.ts"; then`,
+        "  printf 'a.ts(1,1): error TS2322: BREAKME sentinel present.\\n'",
+        'fi',
+        'exit 0',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await chmod(join(bin, 'tsc'), 0o755);
+    const edit = (id: string, from: string, to: string): ModelResponse => ({
+      content: '',
+      toolCalls: [{ id, name: 'edit', args: { path: 'a.ts', old_string: from, new_string: to } }],
+    });
+    const tscRuns = async () => (await readFile(runs, 'utf8')).trim().split('\n').length;
+
+    h.scripted.push(
+      read('a.ts', 'r1'),
+      read('b.ts', 'r2'),
+      edit('e1', 'export const a = 1;', 'export const a = "BREAKME";'),
+      read('b.ts', 'r3'),
+      edit('e2', 'export const a = "BREAKME";', 'export const a = 2;'),
+      { content: NOTE, toolCalls: undefined },
+    );
+    let runsAtNote = 0;
+    const history: Message[] = [
+      { role: 'user', content: 'plan the change', mode: 'plan' },
+      { role: 'assistant', content: PLAN, planFinal: true },
+    ];
+    const { callModel } = await import('../provider/client.js');
+    const real = vi.mocked(callModel).getMockImplementation()!;
+    vi.mocked(callModel).mockImplementation(async o => {
+      if (o.toolChoice === 'none') runsAtNote = await tscRuns();
+      return real(o);
+    });
+    try {
+      await runTurn({
+        userInput: 'execute the plan above',
+        history,
+        bundle: makeBundle(cwd),
+        config: makeConfig({ typecheck: true }),
+        tools: [readTool, editTool],
+        payloads: new PayloadStore(),
+        onMessage: () => {},
+        promptMode: 'agent',
+      });
+    } finally {
+      vi.mocked(callModel).mockImplementation(real);
+    }
+    // The note round came after the fix, not after the breaking edit (calls: read, read, break,
+    // read, fix, note).
+    expect(h.captured.findIndex(c => c.toolChoice === 'none')).toBe(5);
+    expect(noteRounds()).toHaveLength(1);
+    expect(history.some(m => m.role === 'compaction')).toBe(true);
+    // tsc before the note: the baseline, the check that held the fold, and the check after the fix.
+    // The read between them reran nothing.
+    expect(runsAtNote).toBe(3);
   });
 
   it('does not fold without a note', async () => {

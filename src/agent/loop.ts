@@ -173,6 +173,7 @@ import {
   type Diagnostic,
   decideTypecheckGate,
   detectTsProject,
+  introducedDiagnostics,
   runTypecheck,
   stopTypecheckReport,
 } from '../check/typecheck.js';
@@ -2033,6 +2034,10 @@ export async function runTurn(opts: {
   // Step fold (#1136): steps settled when the turn started or at the last fold, so a step checked
   // before this turn never triggers one.
   let stepFoldAt = planSteps ? stepsSettled(planSteps) : 0;
+  // Edits that landed this turn (edit/write, or files a bash command changed). The step fold's
+  // typecheck reruns only when this moved since the check that found errors, not every round.
+  let landedEdits = 0;
+  let stepFoldBrokenAt: number | undefined;
   if (planSteps) {
     opts.onPlanProgress?.(planSteps);
     debugLog(
@@ -2550,7 +2555,7 @@ export async function runTurn(opts: {
         const fill =
           (rawEstimate() * Math.max(calibration, COMPACTION_CALIBRATION_FLOOR)) /
           compactThreshold(window, minGen());
-        if (
+        const due =
           planIdx >= 0 &&
           stepFoldDue({
             done: settled,
@@ -2558,8 +2563,28 @@ export async function runTurn(opts: {
             total: planSteps.length,
             fill,
             spanChars,
-          })
-        ) {
+          });
+        // A tick is the harness seeing a file the step names edited, not the step working. Folding
+        // a step whose edit broke the build drops the bytes its repair needs (measured on #1146), so
+        // the fold waits until the edits typecheck no worse than the turn's baseline. stepFoldAt is
+        // left alone, so the fold runs once they do. A check that cannot run folds as before.
+        let held = false;
+        if (due && typecheckEnabled && typecheckBaseline !== null) {
+          if (stepFoldBrokenAt === landedEdits) {
+            held = true;
+          } else {
+            const out = await typecheck();
+            const introduced = out.ran
+              ? introducedDiagnostics(typecheckBaseline, out.diagnostics).length
+              : 0;
+            held = introduced > 0;
+            stepFoldBrokenAt = held ? landedEdits : undefined;
+            debugLog(
+              `[reika:debug] round=${i} step-fold typecheck ran=${out.ran} introduced=${introduced}\n`,
+            );
+          }
+        }
+        if (due && !held && !opts.signal?.aborted) {
           stepFoldAt = settled;
           const next = nextOpenStep(planSteps);
           const directive = buildStepFoldDirective(next);
@@ -4625,6 +4650,7 @@ export async function runTurn(opts: {
         // needing a re-read; a successful one clears it. Drives the withdrawal exemption + dead-end
         // stop. `Edited …` is the success prefix from tools/edit.ts; anything else is a non-apply.
         if (summary.startsWith('Edited ') || summary.startsWith('Wrote ')) {
+          landedEdits++;
           lastEditFailed = false;
           lastEditFailure = undefined;
           editRecoveryGroundingTried = false;
@@ -4686,6 +4712,7 @@ export async function runTurn(opts: {
       // diff is the observation. One command can land several files, so each is applied. Keyed on
       // `bash` rather than on `changes` alone, though only bash sets it today: a tool that both
       // reported changes AND ran the edit block above would check two steps off for one edit.
+      if (call.name === 'bash' && changes && changes.files.length > 0) landedEdits++;
       if (planSteps && call.name === 'bash' && changes) {
         const match = applyPlanTreeChanges(planSteps, changes);
         if (match) {

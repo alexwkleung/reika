@@ -11,6 +11,7 @@ import {
   AGE_LOW_FRACTION,
 } from './compaction.js';
 import { estimateRequestTokens } from '../provider/tokens.js';
+import { seedPlanProgress } from './plantrack.js';
 
 describe('shouldCompact', () => {
   it('is false without a context window', () => {
@@ -1215,5 +1216,64 @@ describe('compactHistory across repeated folds (#275)', () => {
     const recap = (history.find(m => m.role === 'compaction') as { content: string }).content;
     expect(recap).toContain(ask);
     expect(recap).toContain('The task this turn is working on');
+  });
+});
+
+// Step fold (#1136): a pressure fold used to take the live plan with it, so no later step fold could
+// find one and the next turn rebuilt no checklist. Under REIKA_STEP_FOLD it keeps the plan and the
+// user message after it.
+describe('compactHistory keeps the live plan under the step fold', () => {
+  const PLAN_TEXT = '1. Change `a.ts`\n2. Change `b.ts`';
+  const history = (afterPlan: Message): Message[] => [
+    { role: 'user', content: 'plan it' },
+    ...turn(1, 'x.ts').slice(1),
+    { role: 'assistant', content: PLAN_TEXT, planFinal: true },
+    afterPlan,
+    ...turn(2, 'a.ts').slice(1),
+    ...turn(3, 'b.ts'),
+    ...turn(4, 'c.ts'),
+  ];
+  const withFlag = (on: boolean, fn: () => void) => {
+    const saved = process.env.REIKA_STEP_FOLD;
+    if (on) process.env.REIKA_STEP_FOLD = '1';
+    else delete process.env.REIKA_STEP_FOLD;
+    try {
+      fn();
+    } finally {
+      if (saved === undefined) delete process.env.REIKA_STEP_FOLD;
+      else process.env.REIKA_STEP_FOLD = saved;
+    }
+  };
+
+  it('keeps the plan and the request after it, behind the recap', () => {
+    withFlag(true, () => {
+      const h = history({ role: 'user', content: 'execute the plan above' });
+      const before = h.length;
+      const removed = compactHistory(h, W);
+      expect(removed).toBeGreaterThan(0);
+      expect(h).toHaveLength(before - removed + 1);
+      expect(h[1].role).toBe('compaction');
+      expect(h[1].role === 'compaction' && h[1].content).not.toContain(PLAN_TEXT);
+      expect(h[2]).toMatchObject({ role: 'assistant', planFinal: true });
+      expect(h[3]).toMatchObject({ role: 'user', content: 'execute the plan above' });
+      expect(seedPlanProgress(h)).toHaveLength(2);
+    });
+  });
+
+  it('folds the plan as before with the flag off', () => {
+    withFlag(false, () => {
+      const h = history({ role: 'user', content: 'execute the plan above' });
+      compactHistory(h, W);
+      expect(h.some(m => m.role === 'assistant' && m.planFinal)).toBe(false);
+      expect(seedPlanProgress(h)).toBeNull();
+    });
+  });
+
+  it('folds the plan when no user message follows it, rather than send two assistant turns', () => {
+    withFlag(true, () => {
+      const h = history({ role: 'assistant', content: 'starting' });
+      compactHistory(h, W);
+      expect(h.some(m => m.role === 'assistant' && m.planFinal)).toBe(false);
+    });
   });
 });
