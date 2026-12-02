@@ -246,8 +246,10 @@ Two things follow for any harness that reads a results page:
 ### Use a persistent browser profile, not a fresh headless one
 
 A fresh headless profile is the shape search engines CAPTCHA. A persistent `--user-data-dir` is the
-anti-bot mechanism, and a bot check is something a human solves once: after one manual solve, the
-profile has been served normally since. Raise the window and wait for the human rather than retrying
+anti-bot mechanism, and a bot check is something a human solves once: after one manual solve on
+Brave, the profile has been served normally since. DuckDuckGo's check has not appeared in practice
+yet (150 searches from a fresh profile, none challenged), so whether its solve persists is unknown.
+Raise the window and wait for the human rather than retrying
 with backoff, since the check does not clear on its own.
 
 ### Gate a sandbox's network-denial message on the output, not the command
