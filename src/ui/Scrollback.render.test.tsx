@@ -42,7 +42,7 @@ describe('Scrollback tool-call label', () => {
   });
 
   it('hides an edit’s old_string/new_string but keeps the path', () => {
-    const longCss = '.kana-model-select {\n  flex: 1;\n  min-width: 0;\n}';
+    const longCss = '.app-model-select {\n  flex: 1;\n  min-width: 0;\n}';
     const messages: Message[] = [
       {
         role: 'assistant',
@@ -70,7 +70,7 @@ describe('Scrollback tool-call label', () => {
   it('keeps the "↳ " prefix intact when a long tool summary wraps', () => {
     const summary =
       'Edit failed: old_string not found in packages/ui/src/styles.css. Closest match ' +
-      'starts at line 378 (".kana-model-select {") but line 379 differs: expected ' +
+      'starts at line 378 (".app-model-select {") but line 379 differs: expected ' +
       '"flex: 1;", file has "font: inherit;". Re-read there and copy verbatim.';
     const messages: Message[] = [{ role: 'tool', callId: 't1', summary }];
 
@@ -1844,12 +1844,12 @@ describe('Scrollback stacked read labels', () => {
   // name themselves, so a stacked grep must not be reformatted into `Found:`.
   it('does not touch the verb of any other tool', () => {
     const rows = resultRows([
-      readResult('t1', 'Found 3 matches for /kana/ — showing 3'),
+      readResult('t1', 'Found 3 matches for /app/ — showing 3'),
       readResult('t2', 'Listed 12 entries in src'),
       readResult('t3', 'Ran: npm ci'),
     ]);
     expect(rows).toEqual([
-      '↳ Found 3 matches for /kana/ — showing 3',
+      '↳ Found 3 matches for /app/ — showing 3',
       '↳ Listed 12 entries in src',
       '↳ Ran: npm ci',
     ]);

@@ -96,7 +96,7 @@ describe('parsePlanSteps', () => {
         'Test checks at end:',
         '',
         '- `npm run typecheck --workspaces --if-present`',
-        '- `npm test -w @kana/server -w @kana/ui`',
+        '- `npm test -w @example/server -w @example/ui`',
         '- `npm run lint`',
       ].join('\n'),
     );
@@ -144,7 +144,7 @@ describe('parsePlanSteps', () => {
         '',
         'npm run typecheck --workspaces --if-present',
         'npm run lint',
-        'npm test -w @kana/server -w @kana/ui',
+        'npm test -w @example/server -w @example/ui',
         '',
         '(No test changes needed — this is a pure CSS tweak.)',
       ].join('\n'),
@@ -159,7 +159,7 @@ describe('parsePlanSteps', () => {
     expect(steps[1].commands).toEqual([
       'npm run typecheck --workspaces --if-present',
       'npm run lint',
-      'npm test -w @kana/server -w @kana/ui',
+      'npm test -w @example/server -w @example/ui',
     ]);
   });
 
@@ -180,13 +180,13 @@ describe('parsePlanSteps', () => {
         '2. Run the checks',
         '```',
         '$ npm run lint',
-        'npm test -w @kana/ui',
+        'npm test -w @example/ui',
         '```',
       ].join('\n'),
     );
     expect(steps).toHaveLength(2);
     expect(steps[0].commands).toEqual([]);
-    expect(steps[1].commands).toEqual(['npm run lint', 'npm test -w @kana/ui']);
+    expect(steps[1].commands).toEqual(['npm run lint', 'npm test -w @example/ui']);
   });
 
   it('never extracts commands from prose starting with English runner words', () => {
@@ -207,9 +207,9 @@ describe('parsePlanSteps', () => {
         'npm run typecheck --workspaces --if-present',
         'npm run lint',
         '3. Run UI tests:',
-        'npm test -w @kana/ui',
+        'npm test -w @example/ui',
         '4. Verify visually in dev server:',
-        'npm run dev -w @kana/web',
+        'npm run dev -w @example/web',
       ].join('\n'),
     );
     expect(steps).toHaveLength(4);
@@ -217,7 +217,7 @@ describe('parsePlanSteps', () => {
       'npm run typecheck --workspaces --if-present',
       'npm run lint',
     ]);
-    expect(steps[2].commands).toEqual(['npm test -w @kana/ui']);
+    expect(steps[2].commands).toEqual(['npm test -w @example/ui']);
     expect(steps[3].commands).toEqual([]);
   });
 
@@ -245,14 +245,14 @@ describe('parsePlanSteps', () => {
         '',
         '### Verification',
         '1. Run `npm run typecheck --workspaces --if-present` to confirm nothing breaks.',
-        '2. Run `npm test -w @kana/ui` to confirm the build passes.',
+        '2. Run `npm test -w @example/ui` to confirm the build passes.',
         '3. Visual check: open the dropdown and confirm items are tighter.',
       ].join('\n'),
     );
     expect(steps.map(s => s.n)).toEqual([1, 2, 3, 4]);
     expect(steps[0].paths).toEqual(['packages/ui/src/styles.css']);
     expect(steps[1].commands).toEqual(['npm run typecheck --workspaces --if-present']);
-    expect(steps[2].commands).toEqual(['npm test -w @kana/ui']);
+    expect(steps[2].commands).toEqual(['npm test -w @example/ui']);
     // The visual check has no observable signal — display-only, never gated.
     expect(steps[3].paths).toEqual([]);
     expect(steps[3].commands).toEqual([]);
@@ -375,17 +375,17 @@ describe('applyTreeChanges', () => {
 describe('applyCommand', () => {
   it('checks a command step off when a successful run contains it, wrapper prefixes included', () => {
     const steps = parsePlanSteps(
-      '1. Run `npm run typecheck --workspaces --if-present && npm run lint`\n2. Run `npm test -w @kana/ui`',
+      '1. Run `npm run typecheck --workspaces --if-present && npm run lint`\n2. Run `npm test -w @example/ui`',
     );
     expect(steps[0].commands).toHaveLength(1);
     expect(
       applyCommand(
         steps,
-        'cd ~/Git/kana && npm run typecheck --workspaces --if-present && npm run lint',
+        'cd ~/Git/project && npm run typecheck --workspaces --if-present && npm run lint',
       ),
     ).toBe(0);
-    expect(applyCommand(steps, 'npm test -w @kana/ui')).toBe(1);
-    expect(applyCommand(steps, 'npm test -w @kana/ui')).toBe(-1);
+    expect(applyCommand(steps, 'npm test -w @example/ui')).toBe(1);
+    expect(applyCommand(steps, 'npm test -w @example/ui')).toBe(-1);
   });
 
   it('needs the quoted command to end where the run does, not run on into another script', () => {
@@ -456,7 +456,7 @@ describe('seedPlanProgress', () => {
       {
         ...plan(
           '1. Change `margin-bottom: 3px` in `src/Wrong.tsx`\n' +
-            '2. Run `npm test -w @kana/ui`\n' +
+            '2. Run `npm test -w @example/ui`\n' +
             '3. Edit `src/never-touched.ts`',
         ),
         planSettled: { done: [], waived: [3] },
@@ -475,8 +475,12 @@ describe('seedPlanProgress', () => {
       {
         role: 'tool',
         callId: 'c2',
-        summary: 'Ran: cd /x && npm test -w @kana/ui (100 bytes output)',
-        command: { text: 'cd /x && npm test -w @kana/ui', outputTail: '', outputTruncated: false },
+        summary: 'Ran: cd /x && npm test -w @example/ui (100 bytes output)',
+        command: {
+          text: 'cd /x && npm test -w @example/ui',
+          outputTail: '',
+          outputTruncated: false,
+        },
         exitCode: 0,
       },
       // A red run must not check anything off. Since #200 it reports as `Ran:` like any other
