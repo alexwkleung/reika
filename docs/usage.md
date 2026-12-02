@@ -75,11 +75,14 @@ While a written plan is being implemented, the UI shows its numbered steps as a 
 are checked off from what Reika sees happen, never from the model's own claim of progress. There are
 three signals:
 
-- a successful `edit`/`write` to a file the step names;
-- a step-quoted code snippet appearing in a successful edit's diff, so a plan that names the wrong file
-  still checks off when the model edits the right one (the receipt says so);
+- a successful `edit`/`write`, or a `bash` command that changed the file, to a file the step names;
+- a step-quoted code snippet appearing in the lines an edit changed, so a plan that names the wrong
+  file still checks off when the model edits the right one (the receipt says so);
 - a successful (exit-0) `bash` run containing the step's quoted command, so "run typecheck/tests" steps
-  complete.
+  complete. `npm run lint` does not match `npm run lint:fix`.
+
+An edit that only removes lines, or a deleted file, counts only for a step that asks for something
+to go away (remove, delete, move, rename, inline…).
 
 Progress is worked out from history each turn, so it carries across turns. Steps with none of these
 signals are shown but can't be checked off automatically.

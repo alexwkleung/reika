@@ -94,6 +94,7 @@ import {
   refineTarget,
   applyEdit as applyPlanEdit,
   applyCommand as applyPlanCommand,
+  applyTreeChanges as applyPlanTreeChanges,
   buildPlanProgressLedger,
   decidePlanGate,
   waiveUnchecked,
@@ -101,7 +102,6 @@ import {
   MAX_PLAN_GATE_ROUNDS,
   type PlanStep,
   type PlanMarker,
-  type StepMatch,
 } from './plantrack.js';
 import {
   buildTriggeredPlanDirective,
@@ -4492,7 +4492,12 @@ export async function runTurn(opts: {
           // facts, not the model's own claim of progress. The receipt is stashed and emitted AFTER
           // the tool chip below (same placement rule as toolNotice).
           if (planSteps) {
-            const match = applyPlanEdit(planSteps, diff?.path ?? summary.split(' ')[1], diff?.text);
+            const match = applyPlanEdit(
+              planSteps,
+              diff?.path ?? summary.split(' ')[1],
+              diff?.text,
+              diff,
+            );
             if (match) {
               opts.onPlanProgress?.(planSteps);
               const done = planSteps.filter(s => s.done).length;
@@ -4530,11 +4535,7 @@ export async function runTurn(opts: {
       // `bash` rather than on `changes` alone, though only bash sets it today: a tool that both
       // reported changes AND ran the edit block above would check two steps off for one edit.
       if (planSteps && call.name === 'bash' && changes) {
-        let match: StepMatch | null = null;
-        for (const f of changes.files) {
-          const hit = applyPlanEdit(planSteps, f.path, f.hunks.map(hk => hk.text).join('\n'));
-          if (hit) match = hit;
-        }
+        const match = applyPlanTreeChanges(planSteps, changes);
         if (match) {
           opts.onPlanProgress?.(planSteps);
           const done = planSteps.filter(s => s.done).length;
