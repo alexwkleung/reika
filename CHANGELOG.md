@@ -18,7 +18,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 ### Fixed
 
 - Compacting older context no longer drops a plan that still has open steps. Before, the next
-  turn found no plan, so the checklist and the check for unfinished steps were gone (#PR).
+  turn found no plan, so the checklist and the check for unfinished steps were gone (#1152).
 - The plan checklist no longer ticks a step for an edit that only removed lines, unless the step
   asks for a removal; no longer matches quoted code against the unchanged lines around an edit, or
   a step's `npm run lint` against a run of `npm run lint:fix`; and keeps a step a shell command
