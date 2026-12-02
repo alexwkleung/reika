@@ -1,4 +1,4 @@
-import type { Message } from '../types.js';
+import type { Message, TreeChanges } from '../types.js';
 
 // Plan progress tracking (#68/#71). The written plan (the `planFinal` message) is parsed into
 // numbered steps, and steps are checked off from harness-observed facts — never from model
@@ -28,6 +28,10 @@ export type PlanStep = {
   // Shell commands the step quotes (`npm test …`). Checked off by a successful bash run containing
   // them; enforced by the gate like paths. A step with none of the three is display-only.
   commands: string[];
+  // The step's prose asks for something to go away (remove, delete, move, inline…). Only such a
+  // step may be checked off by an edit that only deletes lines (#1143). Optional so a step built
+  // by hand (tests, the wire) reads as not asking.
+  removes?: boolean;
   done: boolean;
   // Set when the done-gate spent its bounce and the model finished anyway: adjudicated, not done.
   // A waived step is never re-asked on later turns and renders distinctly (~) in the UI/ledger.
@@ -137,6 +141,13 @@ const MIN_SNIPPET_CHARS = 8;
 const NON_IDENTIFIER_CHAR = /[^A-Za-z0-9_$.]/;
 const MAX_SNIPPETS_PER_STEP = 6;
 
+// Prose that asks for lines or files to go away. Word forms are spelled out because a stem would
+// over-match (`drop` in dropdown, `mov` in movie); a move, rename, inline or extract deletes on one
+// side, so those count too. Read on the step's prose only — code in a fence or a backtick span
+// (`delete obj.key`) is not a request.
+const REMOVAL_INTENT =
+  /\b(?:remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing|ion)|drop(?:s|ped|ping)?|strip(?:s|ped|ping)?|prun(?:e|es|ed|ing)|eliminat(?:e|es|ed|ing|ion)|get(?:ting)? rid|clean(?:s|ed|ing)?[ -]?up|unused|dead code|revert(?:s|ed|ing)?|undo(?:es|ing)?|mov(?:e|es|ed|ing)|renam(?:e|es|ed|ing)|inlin(?:e|es|ed|ing)|extract(?:s|ed|ing)?|consolidat(?:e|es|ed|ing)|merg(?:e|es|ed|ing)|de-?dup\w*|simplif(?:y|ies|ied|ying)|trim(?:s|med|ming)?|collaps(?:e|es|ed|ing)|shorten(?:s|ed|ing)?)\b/i;
+
 function collapseWhitespace(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
@@ -148,6 +159,7 @@ function extractStepRefs(body: string): {
   paths: string[];
   snippets: string[];
   commands: string[];
+  removes: boolean;
 } {
   const paths: string[] = [];
   const snippets: string[] = [];
@@ -201,8 +213,9 @@ function extractStepRefs(body: string): {
     const c = commandLineOf(line);
     if (c) addCommand(c);
   }
-  for (const m of noFences.replace(/`[^`\n]*`/g, ' ').matchAll(BARE_PATH)) addPath(m[1]);
-  return { paths, snippets, commands };
+  const prose = noFences.replace(/`[^`\n]*`/g, ' ');
+  for (const m of prose.matchAll(BARE_PATH)) addPath(m[1]);
+  return { paths, snippets, commands, removes: REMOVAL_INTENT.test(prose) };
 }
 
 // A top-level bullet line. `+` is deliberately excluded — unfenced diff lines start with it.
@@ -297,6 +310,19 @@ function pathsMatch(planPath: string, editedPath: string): boolean {
 
 export type StepMatch = { index: number; by: 'path' | 'content' };
 
+// What an edit changed: the diff's own line counts. Absent when a message carries none.
+export type EditCounts = { added: number; removed: number };
+
+// The diff's changed lines (`+ `/`- `), prefix dropped. Context rows are left out: a snippet in
+// the three lines around an edit is code the edit sat beside, not code it wrote or replaced.
+function changedLines(diffText: string): string {
+  const out: string[] = [];
+  for (const line of diffText.split('\n')) {
+    if (line.startsWith('+') || line.startsWith('-')) out.push(line.slice(2));
+  }
+  return out.join('\n');
+}
+
 // Check off the EARLIEST pending step matching a successful edit. Earliest-first is what keeps two
 // steps touching the same file from both flipping on one edit — plan order is the only
 // deterministic tiebreak available. Path match is tried across all steps first; only when NO step
@@ -304,28 +330,59 @@ export type StepMatch = { index: number; by: 'path' | 'content' };
 // the edit's diff pins the step even though the plan named a different (wrong) file — the observed
 // failure where the model correctly routes around a mis-pathed plan and the tracker used to sit at
 // 0 forever. Returns null when nothing matches.
+//
+// An edit that only deletes lines (or a deleted file) is evidence only for a step whose prose asks
+// for removal (#1143): a model clearing out a stray block, or `rm`-ing a scratch copy, in a file a
+// step names to ADD something has done none of that step, and the tick sent it on to the next one.
 export function applyEdit(
   steps: PlanStep[],
   editedPath: string,
   diffText?: string,
+  counts?: EditCounts,
 ): StepMatch | null {
+  const deletionOnly = counts !== undefined && counts.added === 0 && counts.removed > 0;
+  const eligible = (s: PlanStep) => !s.done && !s.waived && (!deletionOnly || s.removes === true);
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
-    if (!s.done && !s.waived && s.paths.some(p => pathsMatch(p, editedPath))) {
+    if (eligible(s) && s.paths.some(p => pathsMatch(p, editedPath))) {
       s.done = true;
       return { index: i, by: 'path' };
     }
   }
   if (diffText) {
+    const changed = changedLines(diffText);
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i];
-      if (!s.done && !s.waived && s.snippets.some(sn => diffText.includes(sn))) {
+      if (eligible(s) && s.snippets.some(sn => changed.includes(sn))) {
         s.done = true;
         return { index: i, by: 'content' };
       }
     }
   }
   return null;
+}
+
+// Every file a bash command changed (#278), each applied like an edit. One command can land several
+// files, so this can check several steps off; the last match is returned for the receipt. Shared by
+// the live loop and the replay, so a shell edit's tick survives the turn boundary.
+export function applyTreeChanges(steps: PlanStep[], changes: TreeChanges): StepMatch | null {
+  let match: StepMatch | null = null;
+  for (const f of changes.files) {
+    const hit = applyEdit(steps, f.path, f.hunks.map(h => h.text).join('\n'), f);
+    if (hit) match = hit;
+  }
+  return match;
+}
+
+// Whether a run contains the step's command as a whole command: the next character must end it.
+// Without that `npm run lint` matched `npm run lint:fix` and `npm test` matched `npm test:e2e`,
+// different scripts. The start is left loose on purpose, so `pnpm test` still answers `npm test`.
+function containsCommand(ran: string, command: string): boolean {
+  for (let at = ran.indexOf(command); at >= 0; at = ran.indexOf(command, at + 1)) {
+    const next = ran[at + command.length];
+    if (next === undefined || /[\s;&|)]/.test(next)) return true;
+  }
+  return false;
 }
 
 // Check off the EARLIEST pending step whose quoted command is contained in a successful bash run
@@ -335,7 +392,7 @@ export function applyCommand(steps: PlanStep[], commandText: string): number {
   const ran = collapseWhitespace(commandText);
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
-    if (!s.done && !s.waived && s.commands.some(c => ran.includes(c))) {
+    if (!s.done && !s.waived && s.commands.some(c => containsCommand(ran, c))) {
       s.done = true;
       return i;
     }
@@ -481,7 +538,8 @@ export function planChanged(previous: string, next: string): boolean {
 }
 
 // Rebuild the checklist from history: the most recent written plan, with every successful
-// edit/write (path or content match), successful bash run (command match), and gate waiver marker
+// edit/write and file a bash command changed (path or content match), successful bash run (command
+// match), and gate waiver marker
 // after it replayed. null when there's no plan or it yields no numbered steps — ordinary agent
 // turns cost one backwards scan and nothing else.
 export function seedPlanProgress(history: Message[]): PlanStep[] | null {
@@ -492,9 +550,11 @@ export function seedPlanProgress(history: Message[]): PlanStep[] | null {
     const m = history[i];
     const edited = editedPathFrom(m);
     if (edited && m.role === 'tool') {
-      applyEdit(steps, edited, m.diff?.text);
-    } else if (m.role === 'tool' && m.command?.text && ranSuccessfully(m)) {
-      applyCommand(steps, m.command.text);
+      applyEdit(steps, edited, m.diff?.text, m.diff);
+    } else if (m.role === 'tool' && (m.changes || m.command?.text)) {
+      // Same order as the live loop: the files a command changed, then the command itself.
+      if (m.changes) applyTreeChanges(steps, m.changes);
+      if (m.command?.text && ranSuccessfully(m)) applyCommand(steps, m.command.text);
     } else if (m.role === 'system' && m.planWaived) {
       for (const s of steps) if (m.planWaived.includes(s.n) && !s.done) s.waived = true;
     }

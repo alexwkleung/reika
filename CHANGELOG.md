@@ -17,6 +17,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- The plan checklist no longer ticks a step for an edit that only removed lines, unless the step
+  asks for a removal; no longer matches quoted code against the unchanged lines around an edit, or
+  a step's `npm run lint` against a run of `npm run lint:fix`; and keeps a step a shell command
+  checked off when the next turn starts (#1143).
 - A subagent that edited and left type errors now hands back its report, with the errors
   appended. Before, the post-edit typecheck sent it back on its last round and the parent got
   "reached max turns" instead of the report (#1139).
