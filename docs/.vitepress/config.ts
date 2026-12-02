@@ -96,6 +96,7 @@ export default defineConfigWithTheme<TranslationTheme>({
               { text: '上下文管理（英文）', link: '/zh/context' },
               { text: '基于 Reika 构建（英文）', link: '/zh/building-on-reika' },
               { text: '研究结果（英文）', link: '/zh/findings' },
+              { text: '默认值的决定方式（英文）', link: '/zh/defaults' },
             ],
           },
           {
@@ -237,6 +238,7 @@ export default defineConfigWithTheme<TranslationTheme>({
           { text: 'Context management', link: '/context' },
           { text: 'Building on Reika', link: '/building-on-reika' },
           { text: 'Findings', link: '/findings' },
+          { text: 'How defaults are decided', link: '/defaults' },
         ],
       },
       {

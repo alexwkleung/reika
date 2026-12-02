@@ -268,18 +268,4 @@ is a re-execution avoided, not a question that could not be answered — a small
 
 ## How these were measured
 
-- **Every default-on feature leaves a baseline arm behind.** `REIKA_*=0` turns the feature off, so the
-  same fixture can be run with and without it and the two runs compared.
-- **Runs validate their own arms.** Each session logs the flags it ran under, and the report scripts
-  refuse to diff arms whose flag lines are identical — that is a variance baseline, not a result — or
-  whose build never emitted the feature's debug line, meaning the flag was read by nothing.
-- **Multiple runs, always.** A local quantized model is not deterministic, so a single run says very
-  little; the fixtures are run three or more times per arm. Some fixtures are kept _because_ they fail,
-  for what the failure documents.
-- **The instrument has to be able to see the thing.** For some findings the debug log was blind — the
-  dropped-payload A/B was only visible in the transcripts — and for others the log is the only place the
-  number exists at all: `prefix-cache reprocess=<tok> est=<s> rate=<tok/s>`, `read-trace`,
-  `reasoning-loop`, `verbatim-abort … reason=length|ratio … ceil=`, and an `entropy` line per round.
-- **Report scripts over impressions.** `evals/prefixcost-report.ts` prices prefill per event;
-  `readtrace-report.ts` and the other `*-report.ts` scripts diff two debug logs and print the
-  difference.
+The method, and the evidence behind each default, are on [How defaults are decided](defaults.md#how-these-were-measured).
