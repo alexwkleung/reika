@@ -1,6 +1,7 @@
 import type { Message, ToolCall } from '../types.js';
 import { compactionNoteHeader } from './compactionreport.js';
 import { DEFAULT_MIN_GEN_TOKENS } from '../provider/budget.js';
+import { CHARS_PER_TOKEN } from '../provider/tokens.js';
 import {
   AGE_CALL_ARGS,
   AGED_ARGS_MIN_CHARS,
@@ -11,13 +12,10 @@ import {
   lastUserMessageIndex,
   taskSpecIndex,
 } from '../provider/toolcall.js';
-import { latestPlanMarker } from './plantrack.js';
-import { stepFoldEnabled } from './stepfold.js';
+import { latestPlanMarker, seedPlanProgress } from './plantrack.js';
 import { parseSavedPage } from '../tools/fetch.js';
 import { parseSearchQuery } from '../tools/search.js';
 
-// Keep in sync with CHARS_PER_TOKEN in ../provider/tokens.ts.
-const CHARS_PER_TOKEN = 4;
 // Post-compaction budgets as a fraction of the *available* window (total minus the
 // generation reserve): recent turns kept verbatim, and the recap of everything older.
 // Sized conservatively so kept + recap + system stays under the trigger even when a model
@@ -175,22 +173,26 @@ export function compactHistory(
   return foldRange(history, recapStart, keepFrom, avail, calib, note, keptPlan(history, point));
 }
 
-// Step fold (#1136): a pressure fold took the live plan with it, after which no step fold could find
-// a plan to fold behind, and the next turn rebuilt no checklist. Keep the plan and the user message
-// after it (the "execute" request, or the triggered plan's harness turn), so turns still alternate
-// once the recap moves to the system block. With no user message after the plan, nothing is kept:
-// two assistant messages in a row is a shape some chat templates refuse.
+// A fold that took the plan message took the plan: the next turn's seedPlanProgress found none, so
+// the checklist, the progress ledger, the plan done-gate and /implement's anchor all went with it.
+// Keep the plan and the user message after it (the request to carry it out), so turns still
+// alternate once the recap moves to the system block. With no user message after the plan, nothing
+// is kept: two assistant messages in a row is a shape some chat templates refuse. A plan with every
+// step settled has nothing left to track, so it folds like any other message.
 function keptPlan(history: Message[], point: { recapStart: number; keepFrom: number }): number[] {
-  if (!stepFoldEnabled()) return [];
   const plan = latestPlanMarker(history);
   if (!plan || plan.steps.length === 0) return [];
-  const at = history.indexOf(plan.message);
+  const at = plan.index;
   if (at < point.recapStart || at + 1 >= point.keepFrom) return [];
-  return history[at + 1].role === 'user' ? [at, at + 1] : [];
+  if (history[at + 1].role !== 'user') return [];
+  const steps = seedPlanProgress(history);
+  if (!steps || steps.every(s => s.done || s.waived)) return [];
+  return [at, at + 1];
 }
 
-// Folds history[recapStart, keepFrom) into one recap message in place. compactHistory picks the
-// range by budget; the step fold (#1136) picks it by plan step, so the two share the splice.
+// Folds history[recapStart, keepFrom) into one recap message in place, leaving the `keep` indices
+// out of the recap and putting them back, in order, after it. compactHistory picks the range by
+// budget; the step fold (#1136) picks it by plan step, so the two share the splice.
 export function foldRange(
   history: Message[],
   recapStart: number,
@@ -198,7 +200,6 @@ export function foldRange(
   avail: number,
   calib: number,
   note?: CompactionNote,
-  // Indices in [recapStart, keepFrom) left out of the recap and kept, in order, after it.
   keep: number[] = [],
 ): number {
   if (keepFrom - recapStart <= keep.length) return 0;

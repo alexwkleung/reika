@@ -7,7 +7,7 @@ import { messagesToChatParams, toolsToChatTools } from './toolcall.js';
 // context-fill gauge and a compaction trigger. We deliberately avoid pulling in a real
 // tokenizer (tiktoken et al.) — see the "defer heavy libs at small-model scale" note.
 // Calibrate against the provider's reported `prompt_tokens` when one is available.
-const CHARS_PER_TOKEN = 4;
+export const CHARS_PER_TOKEN = 4;
 
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / CHARS_PER_TOKEN);
