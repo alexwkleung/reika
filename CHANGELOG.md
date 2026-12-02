@@ -17,6 +17,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `/help` no longer says `@<path>` works only in agent mode; it inlines a file in every mode but
+  shell (#1159).
 - A plan step the done-gate waived stays waived on later turns, and steps already checked off stay
   checked after older context is compacted. Before, both came back as open and the model was asked
   for them again (#1154).
