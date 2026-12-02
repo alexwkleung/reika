@@ -11,6 +11,7 @@ import {
   AGE_LOW_FRACTION,
 } from './compaction.js';
 import { estimateRequestTokens } from '../provider/tokens.js';
+import { seedPlanProgress } from './plantrack.js';
 
 describe('shouldCompact', () => {
   it('is false without a context window', () => {
@@ -1215,5 +1216,58 @@ describe('compactHistory across repeated folds (#275)', () => {
     const recap = (history.find(m => m.role === 'compaction') as { content: string }).content;
     expect(recap).toContain(ask);
     expect(recap).toContain('The task this turn is working on');
+  });
+});
+
+// A fold that took the plan message took the plan: the next turn's seedPlanProgress found none, and
+// the checklist, ledger, done-gate and /implement's anchor went with it.
+describe('compactHistory keeps the live plan', () => {
+  const PLAN_TEXT = '1. Change `a.ts`\n2. Change `b.ts`';
+  const history = (afterPlan: Message, between: Message[] = []): Message[] => [
+    { role: 'user', content: 'plan it' },
+    ...turn(1, 'x.ts').slice(1),
+    { role: 'assistant', content: PLAN_TEXT, planFinal: true },
+    afterPlan,
+    ...between,
+    ...turn(2, 'a.ts').slice(1),
+    ...turn(3, 'b.ts'),
+    ...turn(4, 'c.ts'),
+  ];
+  const edit = (n: number, path: string): Message[] => [
+    { role: 'assistant', content: '', toolCalls: [{ id: `e${n}`, name: 'edit', args: { path } }] },
+    {
+      role: 'tool',
+      callId: `e${n}`,
+      summary: `Edited ${path} at line 1 (+1 -0)`,
+      diff: { text: '+ x', path, added: 1, removed: 0 },
+    },
+  ];
+
+  it('keeps the plan and the request after it, behind the recap', () => {
+    const h = history({ role: 'user', content: 'execute the plan above' });
+    const before = h.length;
+    const removed = compactHistory(h, W);
+    expect(removed).toBeGreaterThan(0);
+    expect(h).toHaveLength(before - removed + 1);
+    expect(h[1].role).toBe('compaction');
+    expect(h[1].role === 'compaction' && h[1].content).not.toContain(PLAN_TEXT);
+    expect(h[2]).toMatchObject({ role: 'assistant', planFinal: true });
+    expect(h[3]).toMatchObject({ role: 'user', content: 'execute the plan above' });
+    expect(seedPlanProgress(h)).toHaveLength(2);
+  });
+
+  it('folds the plan when no user message follows it, rather than send two assistant turns', () => {
+    const h = history({ role: 'assistant', content: 'starting' });
+    compactHistory(h, W);
+    expect(h.some(m => m.role === 'assistant' && m.planFinal)).toBe(false);
+  });
+
+  it('folds a plan whose steps are all settled', () => {
+    const h = history({ role: 'user', content: 'execute the plan above' }, [
+      ...edit(1, 'a.ts'),
+      ...edit(2, 'b.ts'),
+    ]);
+    compactHistory(h, W);
+    expect(h.some(m => m.role === 'assistant' && m.planFinal)).toBe(false);
   });
 });
