@@ -95,7 +95,7 @@ export function helpText(keys: readonly string[] = TUI_HELP_KEYS): string {
     '  /<server>:<tool>   call an MCP tool directly (JSON args, or the bare string for a one-arg tool)',
     '  /search <query>    search the web: the model runs one search and answers from the results',
     '  /exit, /quit       exit reika (prints summary)',
-    '  @<path>            in agent mode, inline a file as context',
+    '  @<path>            outside shell mode, inline a file as context',
     ...keys,
   ].join('\n');
 }
