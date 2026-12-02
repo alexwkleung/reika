@@ -22,6 +22,7 @@ Install with `npm i -g @alexwkleung/reika`, `pnpm add -g @alexwkleung/reika` or 
 - [Context management](https://raw.githubusercontent.com/alexwkleung/reika/main/docs/context.md): how the context window is divided, what is shed or folded as it fills, and what survives
 - [Building on Reika](https://raw.githubusercontent.com/alexwkleung/reika/main/docs/building-on-reika.md): for harness builders, which modules lift out, what is small-model tuning, and the decisions that were measured
 - [Findings](https://raw.githubusercontent.com/alexwkleung/reika/main/docs/findings.md): what broke, what was tried and what held, with the measurements
+- [How defaults are decided](https://raw.githubusercontent.com/alexwkleung/reika/main/docs/defaults.md): how an experiment becomes a default, and the evidence behind each one
 
 ## Optional
 

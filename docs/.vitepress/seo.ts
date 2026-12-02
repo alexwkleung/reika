@@ -31,6 +31,8 @@ export const pageDescriptions: Record<string, string> = {
     "For harness builders: which of Reika's modules lift out whole, which ideas transfer as designs, what is small-model tuning, and the decisions that were measured.",
   'findings.md':
     'What running 8–35B models at Q2–Q4 on small context windows taught: what broke, what was tried and what held, with measurements.',
+  'defaults.md':
+    'How an experiment becomes a Reika default, and for each default whether it was measured, judged on risk, or is still waiting on a run.',
   'blog/index.md':
     'Engineering notes and measured findings from building Reika, a coding agent harness for small local models.',
   'support.md':
