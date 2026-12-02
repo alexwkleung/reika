@@ -47,7 +47,8 @@ What helps, in rough order:
    inkling-2-mini then made a change in 6 of 6 runs against 2 of 3 without it, never stopped at
    the first pause, and twice got past the first step
    ([runs](https://github.com/alexwkleung/reika/pull/1141#issuecomment-7326141894)). It doesn't
-   make the model faster, and the comparison is small.
+   make the model faster, and the comparison is small; more runs are tracked in
+   [#1155](https://github.com/alexwkleung/reika/issues/1155).
 2. **Smaller tasks.** One file or one change per prompt fits where a whole feature doesn't.
 3. **A larger window**, if the machine can hold one: start the model server with a bigger context.
    Reika reads the window from a local server, or from the models.dev catalog for a hosted one, so
