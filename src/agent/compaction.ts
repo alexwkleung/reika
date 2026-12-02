@@ -12,7 +12,7 @@ import {
   lastUserMessageIndex,
   taskSpecIndex,
 } from '../provider/toolcall.js';
-import { latestPlanMarker } from './plantrack.js';
+import { latestPlanMarker, seedPlanProgress } from './plantrack.js';
 import { parseSavedPage } from '../tools/fetch.js';
 import { parseSearchQuery } from '../tools/search.js';
 
@@ -126,7 +126,8 @@ export function wouldFold(
   calibration = 1,
   minGen = DEFAULT_MIN_GEN_TOKENS,
 ): boolean {
-  return foldPoint(history, contextWindow, calibration, minGen) !== null;
+  const point = foldPoint(history, contextWindow, calibration, minGen);
+  return point !== null && point.keepFrom - point.recapStart > keptPlan(history, point).length;
 }
 
 // Will this shrink event end in a fold? Answered BEFORE the batch-age shed runs, on a throwaway
@@ -169,6 +170,38 @@ export function compactHistory(
   const point = foldPoint(history, contextWindow, calibration, minGen);
   if (!point) return 0;
   const { recapStart, keepFrom, avail, calib } = point;
+  return foldRange(history, recapStart, keepFrom, avail, calib, note, keptPlan(history, point));
+}
+
+// A fold that took the plan message took the plan: the next turn's seedPlanProgress found none, so
+// the checklist, the progress ledger, the plan done-gate and /implement's anchor all went with it.
+// Keep the plan and the user message after it (the request to carry it out), so turns still
+// alternate once the recap moves to the system block. With no user message after the plan, nothing
+// is kept: two assistant messages in a row is a shape some chat templates refuse. A plan with every
+// step settled has nothing left to track, so it folds like any other message.
+function keptPlan(history: Message[], point: { recapStart: number; keepFrom: number }): number[] {
+  const plan = latestPlanMarker(history);
+  if (!plan || plan.steps.length === 0) return [];
+  const at = plan.index;
+  if (at < point.recapStart || at + 1 >= point.keepFrom) return [];
+  if (history[at + 1].role !== 'user') return [];
+  const steps = seedPlanProgress(history);
+  if (!steps || steps.every(s => s.done || s.waived)) return [];
+  return [at, at + 1];
+}
+
+// Folds history[recapStart, keepFrom) into one recap message in place, leaving the `keep` indices
+// out of the recap and putting them back, in order, after it.
+export function foldRange(
+  history: Message[],
+  recapStart: number,
+  keepFrom: number,
+  avail: number,
+  calib: number,
+  note?: CompactionNote,
+  keep: number[] = [],
+): number {
+  if (keepFrom - recapStart <= keep.length) return 0;
 
   // #251: carry the turn's task-defining payload THROUGH the fold, verbatim. batchAgePayloads
   // already exempts it from aging (#227), but compaction removed it outright, and the recap records
@@ -194,18 +227,21 @@ export function compactHistory(
   //
   // Only a recap written since the newest user message is this turn's. One from before it holds an
   // earlier task, and carrying it would present that task as this one under the header above.
-  const span = history.slice(recapStart, keepFrom);
+  const span = history.slice(recapStart, keepFrom).filter((_, k) => !keep.includes(recapStart + k));
+  const kept = keep.map(k => history[k]);
   const turnStart = Math.max(recapStart, lastUserMessageIndex(history) + 1);
   const preserved =
     carriedSpecBlock(history.slice(turnStart, keepFrom)) ??
     electSpecBlock(history, recapStart, keepFrom);
 
   const recap = buildRecap(span, avail, calib, note);
-  history.splice(recapStart, keepFrom - recapStart, {
-    role: 'compaction',
-    content: preserved ? `${preserved}\n\n${recap}` : recap,
-  });
-  return keepFrom - recapStart;
+  history.splice(
+    recapStart,
+    keepFrom - recapStart,
+    { role: 'compaction', content: preserved ? `${preserved}\n\n${recap}` : recap },
+    ...kept,
+  );
+  return keepFrom - recapStart - kept.length;
 }
 
 // EXPERIMENT (REIKA_PREFIX_STABLE, issue #69): batch payload aging. In prefix-stable mode payloads

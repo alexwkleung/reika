@@ -84,7 +84,8 @@ three signals:
 An edit that only removes lines, or a deleted file, counts only for a step that asks for something
 to go away (remove, delete, move, rename, inline…).
 
-Progress is worked out from history each turn, so it carries across turns. Steps with none of these
+Progress is worked out from history each turn, so it carries across turns. When older context is
+compacted, the plan and the request after it are kept as long as a step is still open. Steps with none of these
 signals are shown but can't be checked off automatically.
 
 **Plan alignment** (on by default; `REIKA_PLAN_ALIGN=0` turns it off) shows the checklist to the model

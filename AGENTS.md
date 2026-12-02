@@ -610,7 +610,7 @@ reading why:
   fill gauge keeps the raw learned factor; only the compact-or-not choice uses the floored one.
   It snaps the keep-boundary _back_ over `tool` messages
   to a tool-call-group start (so no tool result is orphaned from its `tool_call`) and pins the
-  original user task verbatim, recapping only what follows. Snapping back rather than forward to
+  original user task verbatim, recapping only what follows. It also keeps the live plan (`keptPlan`) and the user message after it while a step is open: folded, the next turn's `seedPlanProgress` found no plan, and the checklist, ledger, done-gate and `/implement` anchor went with it. Snapping back rather than forward to
   a user message is what lets it compact _within_ a single long turn — e.g. a read-heavy
   plan-mode exploration that has one user message and no later boundary; the old user-only snap
   found nothing and no-op'd, so the request grew unbounded. Keep/recap budgets are sized off the
