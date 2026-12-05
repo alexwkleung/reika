@@ -12,6 +12,7 @@
 
 ## 本地
 
+- Qwen4 35B A3B (UD-IQ2_XXS)
 - Inkling 2 Mini (UD-Q2_K_XL)
 - LFM2.5 24B A2B (UD-IQ3_XXS)
 - Mellum2.1 12B A2.5B Thinking (Q4_K_M)
