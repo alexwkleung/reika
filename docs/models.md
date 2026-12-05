@@ -14,6 +14,7 @@ few steps. Use them for short, well-scoped tasks.
 
 ## Local
 
+- Qwen4 35B A3B (UD-IQ2_XXS)
 - Inkling 2 Mini (UD-Q2_K_XL)
 - LFM2.5 24B A2B (UD-IQ3_XXS)
 - Mellum2.1 12B A2.5B Thinking (Q4_K_M)
@@ -22,7 +23,6 @@ few steps. Use them for short, well-scoped tasks.
 - DeepSeek V4 Flash 0731 (UD-IQ3_XXS; chat mode; minimal mode; via SSD streaming)
 - Muse Glimmer 30B (IQ3_XXS)
 - Qwen3.8 27B (UD-IQ3_XXS)
-- Qwen4 35B A3B (UD-IQ2_XXS)
 - Qwen3.6 35B A3B (UD-IQ2_M)
 - Qwen3.6 35B A3B (UD-IQ2_XXS)
 - Ornith 1.0 35B (UD-IQ2_M)
