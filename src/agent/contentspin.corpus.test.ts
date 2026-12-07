@@ -9,9 +9,14 @@ import { CONTENT_SPIN_DEBOUNCE, contentSpinSignal } from './contentspin.js';
 
 type Entry = { id: string; label: 'loop' | 'healthy'; model: string; note: string; text: string };
 
-const CORPUS: Entry[] = JSON.parse(
-  readFileSync(new URL('./contentspin.corpus.json', import.meta.url), 'utf8'),
-);
+// Stored as lines so a grep hit prints one line, not a 35KB block.
+type StoredEntry = Omit<Entry, 'text'> & { text: string[] };
+
+const CORPUS: Entry[] = (
+  JSON.parse(
+    readFileSync(new URL('./contentspin.corpus.json', import.meta.url), 'utf8'),
+  ) as StoredEntry[]
+).map(e => ({ ...e, text: e.text.join('\n') }));
 
 // Stepped at the loop's own debounce, so a reply that loops and then recovers is judged on the prefix
 // where it looped, not on its final score.
