@@ -10,9 +10,12 @@ import { liveSpinSignal, verbatimAbortThreshold } from './reasoningtrace.js';
 
 type Entry = { id: string; label: 'loop' | 'healthy'; model: string; note: string; text: string };
 
-const CORPUS: Entry[] = JSON.parse(
-  readFileSync(new URL('./reasoningtrace.corpus.json', import.meta.url), 'utf8'),
-);
+// Stored as lines so a grep hit prints one line, not a 35KB block.
+const CORPUS: Entry[] = (
+  JSON.parse(
+    readFileSync(new URL('./reasoningtrace.corpus.json', import.meta.url), 'utf8'),
+  ) as (Omit<Entry, 'text'> & { text: string[] })[]
+).map(e => ({ ...e, text: e.text.join('\n') }));
 
 // The loop re-checks every REASONING_SPIN_DEBOUNCE (400) chars; stepping the same way means a block
 // that loops and then recovers is judged on the prefix where it looped, not on its final score.
