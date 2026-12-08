@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -576,5 +577,77 @@ describe('subagent bounded return (#340)', () => {
     expect(tools[calls - 1].payload).toContain('Answer from their reports');
     // The refused spawn never reached the model.
     expect(vi.mocked(callModel).mock.calls.length).toBe(1 + MAX_SUBAGENTS_PER_TURN + calls);
+  });
+});
+
+// #1137: a subagent that edits hands back its report, not the bytes. The harness names what it
+// changed in the summary (which survives aging) and in a payload footer, from the tree diff when
+// there is a repo and from the subagent's own results when there is not.
+describe('changed-file hand-back (#1137)', () => {
+  let cwd: string;
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'reika-subchanged-'));
+    await writeFile(join(cwd, 'a.ts'), 'export const a = 1;\n', 'utf8');
+    h.scripted.length = 0;
+    h.captured.length = 0;
+    h.stream.length = 0;
+  });
+  afterEach(async () => {
+    await rm(cwd, { recursive: true, force: true });
+  });
+
+  const writeCall = (path: string, content: string, id = 'w1'): ModelResponse => ({
+    content: '',
+    toolCalls: [{ id, name: 'write', args: { path, content } }],
+  });
+
+  async function delegate(subRounds: ModelResponse[]): Promise<Message & { role: 'tool' }> {
+    const history: Message[] = [];
+    h.scripted.push(subagentResponse('add c.ts'), ...subRounds, final('done'));
+    await runTurn({
+      userInput: 'go',
+      history,
+      bundle: makeBundle(cwd),
+      config: makeConfig({ subagentMaxTurns: 3 }),
+      tools: [readTool, writeTool, subagentTool],
+      payloads: new PayloadStore(),
+      onMessage: () => {},
+    });
+    return history.find(m => m.role === 'tool') as Message & { role: 'tool' };
+  }
+
+  it('names the files from the tree diff, with counts, and leaves out the parent’s own edits', async () => {
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd,
+        stdio: 'ignore',
+        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
+      });
+    git('init', '-q');
+    git('-c', 'user.email=octocat@example.com', '-c', 'user.name=octocat', 'add', '.');
+    git('-c', 'user.email=octocat@example.com', '-c', 'user.name=octocat', 'commit', '-qm', 'init');
+    // Dirty before the subagent runs: the parent's work, not the subagent's.
+    await writeFile(join(cwd, 'a.ts'), 'export const a = 2;\n', 'utf8');
+    const msg = await delegate([
+      writeCall('c.ts', 'export const c = 3;\nexport const d = 4;\n'),
+      final('Report: wrote c.ts'),
+    ]);
+    expect(msg.summary).toMatch(/^Subagent completed \(\d+ chars\); changed 1 file: c\.ts$/);
+    expect(msg.payload).toContain('Report: wrote c.ts');
+    expect(msg.payload).toContain('the subagent changed 1 file: c.ts (new, +2)');
+    expect(msg.payload).toContain('read a file before you edit it');
+    expect(msg.payload).not.toContain('a.ts');
+  });
+
+  it('falls back to the subagent’s own results outside a repo', async () => {
+    const msg = await delegate([writeCall('c.ts', 'export const c = 3;\n'), final('Report')]);
+    expect(msg.summary).toContain('; changed 1 file: c.ts');
+    expect(msg.payload).toContain('the subagent changed 1 file: c.ts.');
+  });
+
+  it('adds nothing when the subagent changed nothing', async () => {
+    const msg = await delegate([readResponse('a.ts'), final('Report: read a')]);
+    expect(msg.summary).toMatch(/^Subagent completed \(\d+ chars\)$/);
+    expect(msg.payload).not.toContain('the subagent changed');
   });
 });

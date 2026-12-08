@@ -127,8 +127,14 @@ import {
   MAX_SUBAGENTS_PER_TURN,
   MAX_SUBAGENTS_PER_ROUND,
   type SubagentBudget,
+  type SubagentChanges,
+  buildChangedFilesNote,
   buildCoverageNote,
+  changedFilesSummary,
+  changesFromHistory,
 } from './subagentreport.js';
+import { changesSince, snapshotTree } from '../tools/_treediff.js';
+import { changeLabel } from '../display/format.js';
 import {
   COMPACTION_REPORT_RETRY,
   compactionNotePrefill,
@@ -4776,6 +4782,24 @@ function commitAgentLoopStop(
 
 type RunTurnOpts = Parameters<typeof runTurn>[0];
 
+// What the subagent changed on disk (#1137): the tree diff around the run when there is one, which
+// gives net counts and catches what no tool result names; otherwise the subagent's own records.
+// changesSince's null means both "nothing changed" and "git could not answer", so it falls back to
+// the records too: a file listed needlessly costs the parent a read, one left off a blind edit.
+async function subagentChanges(
+  before: Awaited<ReturnType<typeof snapshotTree>>,
+  subHistory: Message[],
+): Promise<SubagentChanges | null> {
+  const diff = before?.root ? await changesSince(before).catch(() => null) : null;
+  if (diff) {
+    return {
+      files: diff.files.map(f => ({ path: f.path, label: changeLabel(f) })),
+      more: diff.more,
+    };
+  }
+  return changesFromHistory(subHistory);
+}
+
 function makeSpawnSubagent(
   parent: RunTurnOpts,
   budget: SubagentBudget,
@@ -4827,6 +4851,10 @@ function makeSpawnSubagent(
     const sameEngine =
       subConfig.model === parent.config.model && subConfig.baseURL === parent.config.baseURL;
     if (!sameEngine) parent.onDecodeRate?.(undefined);
+
+    // Before the run, so the parent's own uncommitted edits are the baseline rather than reported
+    // as the subagent's. Null outside a repo or past the dirty-entry cap.
+    const before = await snapshotTree(parent.bundle.cwd, '').catch(() => null);
 
     parent.onSubagent?.(true);
     try {
@@ -4886,11 +4914,17 @@ function makeSpawnSubagent(
     // What the task named that the subagent never opened — the parent's cue to re-spawn for the
     // remainder instead of reading it into its own context. See subagentreport.ts.
     const coverage = buildCoverageNote(sub.task, subHistory);
+    const changed = await subagentChanges(before, subHistory);
     return {
-      summary: usedDifferentModel
-        ? `Subagent (${subConfig.model}) completed (${result.length} chars)`
-        : `Subagent completed (${result.length} chars)`,
-      payload: (result || '(no output)') + (coverage ? `\n\n${coverage}` : ''),
+      summary:
+        (usedDifferentModel
+          ? `Subagent (${subConfig.model}) completed (${result.length} chars)`
+          : `Subagent completed (${result.length} chars)`) +
+        (changed ? changedFilesSummary(changed) : ''),
+      payload:
+        (result || '(no output)') +
+        (coverage ? `\n\n${coverage}` : '') +
+        (changed ? `\n\n${buildChangedFilesNote(changed)}` : ''),
     };
   };
 }
