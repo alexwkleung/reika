@@ -160,54 +160,60 @@ describe('packStatus chip hops', () => {
   ];
 
   it('leaves a chip on its line when the line above makes room but no row is saved', () => {
-    const before = packStatus(bar('1234'), 16, null, 0);
+    const before = packStatus(bar('aaaa'), 16, null, 0);
     expect(texts(before.lines)).toEqual([
-      ['1234', 'bbbb'],
+      ['aaaa', 'bbbb'],
       ['cccc', 'dddddddd'],
     ]);
     // A fresh fit pulls `cccc` up, and pushes it back down when the first chip grows again.
-    expect(texts(packChips(bar('12'), 16))).toEqual([['12', 'bbbb', 'cccc'], ['dddddddd']]);
-    const after = packStatus(bar('12'), 16, before, 1000);
+    expect(texts(packChips(bar('aa'), 16))).toEqual([['aa', 'bbbb', 'cccc'], ['dddddddd']]);
+    const after = packStatus(bar('aa'), 16, before, 1000);
     expect(texts(after.lines)).toEqual([
-      ['12', 'bbbb'],
+      ['aa', 'bbbb'],
       ['cccc', 'dddddddd'],
     ]);
   });
 
   it('moves only the overflow when a line is outgrown, if that costs no row', () => {
-    const before = packStatus(bar('12'), 16, null, 0);
-    const after = packStatus(bar('1234'), 16, before, 1000);
+    const before = packStatus(bar('aa'), 16, null, 0);
+    const after = packStatus(bar('aaaa'), 16, before, 1000);
     expect(after.rows).toBe(2);
     expect(texts(after.lines)).toEqual([
-      ['1234', 'bbbb'],
+      ['aaaa', 'bbbb'],
       ['cccc', 'dddddddd'],
     ]);
   });
 });
 
-describe('packStatus reworded chips', () => {
-  it('re-fits when a chip changes its words, not only its numbers', () => {
-    // The screenshot case: a long prefill label broke the bar after the status chip, and the
-    // short `thinking` that replaced it kept that break with the rest of its line empty.
+describe('packStatus outgrown line', () => {
+  it('fits what follows an outgrown line fresh, not behind the old break', () => {
+    // At 82 columns `thinking · 9s` just fits on the first line; at 10s it is pushed down, and the
+    // old break before the token chip left it alone on a line for the rest of the turn.
     const bar = (status: string): Chip[] => [
       chip('agent (shift+tab to cycle)'),
+      chip('auto approve'),
+      chip('qwen4-35b-a3b'),
+      chip('turn 0'),
       chip(status),
       chip('~6.1k↑ ~0↓'),
-      chip('ctx 6k'),
+      chip('ctx 6.1k/65k (11% of 57k)'),
+      chip('PR #1169'),
       chip('ctrl-c to abort'),
     ];
-    const before = packStatus(bar('Processing context 45% · ~2m left · 14s'), 40, null, 0);
+    const before = packStatus(bar('thinking · 9s'), 82, null, 0);
     expect(texts(before.lines)).toEqual([
-      ['agent (shift+tab to cycle)'],
-      ['Processing context 45% · ~2m left · 14s'],
-      ['~6.1k↑ ~0↓', 'ctx 6k', 'ctrl-c to abort'],
+      ['agent (shift+tab to cycle)', 'auto approve', 'qwen4-35b-a3b', 'turn 0', 'thinking · 9s'],
+      ['~6.1k↑ ~0↓', 'ctx 6.1k/65k (11% of 57k)', 'PR #1169', 'ctrl-c to abort'],
     ]);
-    const after = packStatus(bar('thinking · 14s'), 40, before, 1000);
+    const after = packStatus(bar('thinking · 10s'), 82, before, 1000);
     expect(texts(after.lines)).toEqual([
-      ['agent (shift+tab to cycle)'],
-      ['thinking · 14s', '~6.1k↑ ~0↓', 'ctx 6k'],
+      ['agent (shift+tab to cycle)', 'auto approve', 'qwen4-35b-a3b', 'turn 0'],
+      ['thinking · 10s', '~6.1k↑ ~0↓', 'ctx 6.1k/65k (11% of 57k)', 'PR #1169'],
       ['ctrl-c to abort'],
     ]);
+    // And it stays put as the timer keeps ticking.
+    const later = packStatus(bar('thinking · 28s'), 82, after, 18_000);
+    expect(later.lines.map(l => l.length)).toEqual(after.lines.map(l => l.length));
   });
 });
 
