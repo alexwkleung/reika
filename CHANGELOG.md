@@ -15,7 +15,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - On a narrow terminal the status bar no longer keeps a line break left by a long status (such as
   the context-processing progress) after it shortens to `thinking`, which left that line nearly
-  empty.
+  empty (#1169).
 
 ## [0.16.0] - 2026-12-03
 
