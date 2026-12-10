@@ -126,3 +126,54 @@ export function buildCoverageNote(task: string, history: Message[]): string {
     'again rather than reading them here.)'
   );
 }
+
+// Changed-file hand-back (#1137). A subagent that edits leaves the parent with its report and not
+// the bytes, so the parent's next edit to one of those files is made from memory of a summary: the
+// read-first gate bounces it or its `old_string` misses. The list comes from the harness's own tree
+// diff (tools/_treediff.ts, a snapshot taken around the run), never from the report, so a file the
+// report leaves out still shows. Outside a repo, or when the snapshot is refused, it falls back to
+// what the subagent's own edit/write/bash results recorded, without counts.
+export type SubagentChange = { path: string; label?: string };
+export type SubagentChanges = { files: SubagentChange[]; more: number };
+
+// Paths in first-touched order, deduped. Summing per-call counts would misstate the net change
+// (an edit and its revert read as +4 -4), so the fallback names the files and nothing more.
+export function changesFromHistory(history: Message[]): SubagentChanges | null {
+  const seen = new Set<string>();
+  const files: SubagentChange[] = [];
+  let more = 0;
+  const add = (path: string) => {
+    if (seen.has(path)) return;
+    seen.add(path);
+    files.push({ path });
+  };
+  for (const m of history) {
+    if (m.role !== 'tool') continue;
+    if (m.diff?.path) add(m.diff.path);
+    for (const f of m.changes?.files ?? []) add(f.path);
+    more += m.changes?.more ?? 0;
+  }
+  return files.length > 0 ? { files, more } : null;
+}
+
+function changedCount(c: SubagentChanges): string {
+  const n = c.files.length + c.more;
+  return `${n} file${n === 1 ? '' : 's'}`;
+}
+
+// Rides the tool summary, which is what survives payload aging: the parent may come back to these
+// files after the report has aged out, the same reason fetch_url keeps its locator there.
+export function changedFilesSummary(c: SubagentChanges): string {
+  const more = c.more > 0 ? ` and ${c.more} more` : '';
+  return `; changed ${changedCount(c)}: ${c.files.map(f => f.path).join(', ')}${more}`;
+}
+
+// The payload's footer: the same list with counts, and the fact the parent acts on.
+export function buildChangedFilesNote(c: SubagentChanges): string {
+  const list = c.files.map(f => (f.label ? `${f.path} ${f.label}` : f.path)).join(', ');
+  const more = c.more > 0 ? `, and ${c.more} more` : '';
+  return (
+    `(reika: the subagent changed ${changedCount(c)}: ${list}${more}. You have its report, not ` +
+    'their current contents: read a file before you edit it.)'
+  );
+}

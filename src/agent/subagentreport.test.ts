@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { Message } from '../types.js';
 import {
   SUBAGENT_REPORT_DIRECTIVE,
+  buildChangedFilesNote,
   buildCoverageNote,
+  changedFilesSummary,
+  changesFromHistory,
   extractTaskPaths,
   readPathsIn,
 } from './subagentreport.js';
@@ -113,5 +116,45 @@ describe('SUBAGENT_REPORT_DIRECTIVE', () => {
     expect(SUBAGENT_REPORT_DIRECTIVE).toContain('file and function names');
     expect(SUBAGENT_REPORT_DIRECTIVE).toContain('"Not covered:"');
     expect(SUBAGENT_REPORT_DIRECTIVE).toContain('do not ask to continue');
+  });
+});
+
+describe('changesFromHistory (#1137)', () => {
+  const tool = (extra: Partial<Message & { role: 'tool' }>): Message => ({
+    role: 'tool',
+    callId: 'c',
+    summary: 's',
+    ...extra,
+  });
+  it('collects edit/write diffs and bash tree changes in first-touched order, deduped', () => {
+    const diff = (path: string) => ({ text: '', path, added: 1, removed: 0 });
+    const file = (path: string) => ({
+      path,
+      kind: 'modified' as const,
+      hunks: [],
+      added: 1,
+      removed: 0,
+    });
+    const got = changesFromHistory([
+      { role: 'user', content: 'go' },
+      tool({ diff: diff('src/b.ts') }),
+      tool({ changes: { files: [file('src/a.ts'), file('src/b.ts')], more: 2 } }),
+      tool({ diff: diff('src/a.ts') }),
+    ]);
+    expect(got).toEqual({ files: [{ path: 'src/b.ts' }, { path: 'src/a.ts' }], more: 2 });
+  });
+  it('is null when nothing changed', () => {
+    expect(changesFromHistory([tool({ payload: 'read' })])).toBeNull();
+  });
+});
+
+describe('changed-file summary and note (#1137)', () => {
+  const c = { files: [{ path: 'a.ts', label: '(+3 -1)' }, { path: 'b.ts' }], more: 1 };
+  it('counts the files past the list in the total', () => {
+    expect(changedFilesSummary(c)).toBe('; changed 3 files: a.ts, b.ts and 1 more');
+    expect(buildChangedFilesNote(c)).toBe(
+      '(reika: the subagent changed 3 files: a.ts (+3 -1), b.ts, and 1 more. You have its ' +
+        'report, not their current contents: read a file before you edit it.)',
+    );
   });
 });

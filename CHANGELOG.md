@@ -3,6 +3,14 @@
 User-facing changes in each release: fixes, changed behavior or defaults, new or renamed config
 keys, commands and tools. Reika is 0.x, so a minor version may change behavior and config.
 
+## [Unreleased]
+
+### Changed
+
+- A subagent that changed files now says which ones: the tool result names them, and its report
+  ends with each file's line counts and a reminder to read a file before editing it, since the
+  parent has the report and not the files (#1167).
+
 ## [0.16.0] - 2026-12-03
 
 ### Added
