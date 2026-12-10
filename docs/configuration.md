@@ -131,7 +131,8 @@ window.
 
 - **`REIKA_SUBAGENT_MAX_TURNS`** — Keep it tighter than `REIKA_MAX_TURNS`
 - **`REIKA_SUBAGENT_EXTEND`** — Progress means that one of its last three rounds changed a file, or
-  two of them read lines it had not read before. A subagent that is looping, or whose context is full
+  two of them read lines it had not read before. For the first extension only, a command that printed
+  something new counts as reading. A subagent that is looping, or whose context is full
   or already trimmed, reports at its budget as usual, so on a small window this rarely does anything.
   Each extension shows as a line in the conversation, and `REIKA_DEBUG` logs every decision as
   `subagent-extend`. Off by default until runs show it helps (#1137)

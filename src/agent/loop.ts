@@ -2143,6 +2143,7 @@ export async function runTurn(opts: {
             compactThreshold(window, minGen())
           : undefined,
         progressing: extendProgress.progressingBefore(i),
+        progressingByOutput: extendProgress.progressingBefore(i, true),
       });
       debugLog(
         `[reika:debug] round=${i} subagent-extend ${decision.cap > roundCap ? 'granted' : 'refused'} ` +
@@ -4421,6 +4422,9 @@ export async function runTurn(opts: {
         !refused && call.name === 'bash' && exitCode === 0
           ? await traceBashRead(String(call.args.command ?? ''), opts.bundle.cwd)
           : undefined;
+      // Before flagRepeatedCall, whose note would make a repeated output look new.
+      if (!refused && call.name === 'bash' && exitCode === 0 && !shellRead)
+        extendProgress?.noteOutput(i, payload ?? '');
       if (!refused && call.name === 'read' && contentHash) {
         // Read-first (#72): the model now holds this file's bytes (or knows its true length, for an
         // offset-past-end read). Grounding is applied after the tool message is pushed, since it

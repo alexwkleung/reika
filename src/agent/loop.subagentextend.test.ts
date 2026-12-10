@@ -5,6 +5,7 @@ import ignore from 'ignore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelResponse } from '../provider/client.js';
 import { PayloadStore } from '../store/payloads.js';
+import { bashTool } from '../tools/bash.js';
 import { readTool } from '../tools/read.js';
 import { writeTool } from '../tools/write.js';
 import type { Config, Message } from '../types.js';
@@ -45,6 +46,11 @@ const read = (path: string): ModelResponse => ({
 const write = (path: string): ModelResponse => ({
   content: '',
   toolCalls: [{ id: `c${n++}`, name: 'write', args: { path, content: 'export const z = 1;\n' } }],
+});
+// Chained, so it is not recognized as a one-file read.
+const bash = (text: string): ModelResponse => ({
+  content: '',
+  toolCalls: [{ id: `c${n++}`, name: 'bash', args: { command: `echo ${text}; true` } }],
 });
 
 describe('progress-extended subagent cap (#1137)', () => {
@@ -102,7 +108,7 @@ describe('progress-extended subagent cap (#1137)', () => {
         sandbox: false,
         ...over,
       },
-      tools: [readTool, writeTool],
+      tools: [readTool, writeTool, bashTool],
       payloads: new PayloadStore(),
       onMessage: m => shown.push(m),
       reportAtCap,
@@ -126,6 +132,24 @@ describe('progress-extended subagent cap (#1137)', () => {
   it('extends on one landed edit', async () => {
     const { reportRound } = await run([write('new.ts'), ...FILES.map(read)]);
     expect(reportRound).toBe(6);
+  });
+
+  // The run this came from: six rounds of piped greps, cut off one round before the edit.
+  it('extends once on new command output, then wants an edit or new lines', async () => {
+    const script = Array.from({ length: 12 }, (_, i) => bash(`line${i}`));
+    const { reportRound } = await run(script, { maxTurns: 4 });
+    expect(reportRound).toBe(7);
+  });
+
+  it('extends again when the extra rounds land an edit', async () => {
+    const script = [...['a', 'b', 'c', 'd', 'e'].map(bash), write('new.ts'), ...FILES.map(read)];
+    const { reportRound } = await run(script, { maxTurns: 4 });
+    expect(reportRound).toBe(8);
+  });
+
+  it('does not take the same output twice for progress', async () => {
+    const { reportRound } = await run([bash('same'), bash('same'), bash('same')], { maxTurns: 4 });
+    expect(reportRound).toBe(4);
   });
 
   it('reports at the cap when only one round read anything new', async () => {

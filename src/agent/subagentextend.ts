@@ -17,11 +17,13 @@ const LOOKBACK_ROUNDS = 3;
 // replays a change to this rule over saved sessions.
 const MIN_READING_ROUNDS = 2;
 
-export type RoundProgress = { edited: boolean; readNew: boolean };
+export type RoundProgress = { edited: boolean; readNew: boolean; newOutput: boolean };
 
-export function isProgressing(rounds: readonly RoundProgress[]): boolean {
+// `countOutput` also takes a command that printed something new as reading. See decideExtension.
+export function isProgressing(rounds: readonly RoundProgress[], countOutput = false): boolean {
   const recent = rounds.slice(-LOOKBACK_ROUNDS);
-  return recent.some(r => r.edited) || recent.filter(r => r.readNew).length >= MIN_READING_ROUNDS;
+  const reading = recent.filter(r => r.readNew || (countOutput && r.newOutput));
+  return recent.some(r => r.edited) || reading.length >= MIN_READING_ROUNDS;
 }
 
 type LineRange = { lo: number; hi: number };
@@ -41,9 +43,11 @@ function covers(ranges: readonly LineRange[], lo: number, hi: number): boolean {
 export class SubagentProgress {
   private rounds: RoundProgress[] = [];
   private seen = new Map<string, LineRange[]>();
+  private outputs = new Set<string>();
 
   private at(round: number): RoundProgress {
-    while (this.rounds.length <= round) this.rounds.push({ edited: false, readNew: false });
+    while (this.rounds.length <= round)
+      this.rounds.push({ edited: false, readNew: false, newOutput: false });
     return this.rounds[round];
   }
 
@@ -59,11 +63,18 @@ export class SubagentProgress {
     this.seen.set(path, ranges);
   }
 
+  // The output of a successful command that is not a one-file read (those go to noteRead).
+  noteOutput(round: number, output: string): void {
+    if (!output.trim() || output.startsWith('(no output)') || this.outputs.has(output)) return;
+    this.outputs.add(output);
+    this.at(round).newOutput = true;
+  }
+
   // Whether the rounds before `round` were getting somewhere.
-  progressingBefore(round: number): boolean {
+  progressingBefore(round: number, countOutput = false): boolean {
     if (round < 1) return false;
     this.at(round - 1);
-    return isProgressing(this.rounds.slice(0, round));
+    return isProgressing(this.rounds.slice(0, round), countOutput);
   }
 }
 
@@ -76,6 +87,7 @@ export function linesReadIn(summary: string): LineRange | undefined {
 
 export type ExtendReason =
   | 'progress'
+  | 'new-output'
   | 'ceiling'
   | 'looping'
   | 'reads-paused'
@@ -85,6 +97,9 @@ export type ExtendReason =
 
 // Asked on the round that would be the report round. Context comes before progress: past the first
 // trim a subagent is losing what it read, and a clean window is the reason it exists.
+// New command output earns the first extension only. Ignored, a subagent that looked up types through
+// piped greps was cut off one round before its edit; counted every time, almost any command passes
+// and the cap is just higher.
 export function decideExtension(o: {
   baseCap: number;
   cap: number;
@@ -94,6 +109,8 @@ export function decideExtension(o: {
   // Prompt estimate over the compaction threshold; undefined with no known window.
   fill: number | undefined;
   progressing: boolean;
+  // The same question with new command output counted as reading.
+  progressingByOutput: boolean;
 }): { cap: number; reason: ExtendReason } {
   const ceiling = o.baseCap * EXTEND_MAX_FACTOR;
   const keep = (reason: ExtendReason) => ({ cap: o.cap, reason });
@@ -102,6 +119,8 @@ export function decideExtension(o: {
   if ((o.fill ?? 0) >= 1) return keep('full');
   if (o.looping) return keep('looping');
   if (o.readsPaused) return keep('reads-paused');
-  if (!o.progressing) return keep('stalled');
-  return { cap: Math.min(o.cap + EXTEND_ROUNDS, ceiling), reason: 'progress' };
+  const extended = Math.min(o.cap + EXTEND_ROUNDS, ceiling);
+  if (o.progressing) return { cap: extended, reason: 'progress' };
+  if (o.progressingByOutput && o.cap === o.baseCap) return { cap: extended, reason: 'new-output' };
+  return keep('stalled');
 }

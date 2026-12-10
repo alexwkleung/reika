@@ -35,6 +35,7 @@ type Round = {
   edited: boolean;
   searched: boolean;
   otherBash: boolean;
+  newOutput: boolean;
   looping: boolean;
   fill?: number;
 };
@@ -42,15 +43,23 @@ type Sub = { file: string; model: string; task: string; rounds: Round[]; edits: 
 
 const progressed = (r: Round) => r.newLines > 0 || r.edited;
 const recent = (rs: Round[]) => rs.slice(-LOOKBACK);
+const asProgress = (r: Round) => ({
+  edited: r.edited,
+  readNew: r.newLines > 0,
+  newOutput: r.newOutput,
+});
 const RULES: Record<string, (done: Round[]) => boolean> = {
   'any of last 3': d => recent(d).some(progressed),
   '2 of last 3': d => recent(d).filter(progressed).length >= 2,
   'all of last 3': d => recent(d).every(progressed),
   'last round': d => progressed(d[d.length - 1]),
   'new file or edit, last 3': d => recent(d).some(r => r.newFile || r.edited),
-  // The shipped rule.
-  'edit, or 2 of 3 reading': d =>
-    isProgressing(d.map(r => ({ edited: r.edited, readNew: r.newLines > 0 }))),
+  'edit, or 2 of 3 reading': d => isProgressing(d.map(asProgress)),
+  // The shipped rule: new command output counts as reading for the first extension only.
+  'same, output once': d =>
+    isProgressing(d.map(asProgress)) ||
+    (d.length === CAP - 1 && isProgressing(d.map(asProgress), true)),
+  'same, output always': d => isProgressing(d.map(asProgress), true),
   'edit, last 3': d => recent(d).some(r => r.edited),
 };
 const grants = (rule: (d: Round[]) => boolean, done: Round[]) =>
@@ -66,6 +75,7 @@ function analyse(msgs: Message[], cwd: string, window: number | undefined): Roun
   const calls = new Map<string, { name: string; args: Record<string, unknown> }>();
   const rounds: Round[] = [];
   const live: Message[] = [];
+  const outputs = new Set<string>();
   let reasoningLoop = false;
   const close = () => {
     const r = rounds.at(-1);
@@ -92,6 +102,7 @@ function analyse(msgs: Message[], cwd: string, window: number | undefined): Roun
         edited: false,
         searched: false,
         otherBash: false,
+        newOutput: false,
         looping: false,
       });
       for (const c of m.toolCalls ?? []) calls.set(c.id, { name: c.name, args: c.args });
@@ -125,7 +136,14 @@ function analyse(msgs: Message[], cwd: string, window: number | undefined): Roun
           count: b.range.count ?? (m.payload ?? '').split('\n').length,
           via: 'bash',
         };
-      else r.otherBash = true;
+      else {
+        r.otherBash = true;
+        const out = m.payload ?? '';
+        if (m.exitCode === 0 && out.trim() && !out.startsWith('(no output)') && !outputs.has(out)) {
+          outputs.add(out);
+          r.newOutput = true;
+        }
+      }
     }
     if (!read) continue;
     const key = traceReadPath(cwd, read.path);

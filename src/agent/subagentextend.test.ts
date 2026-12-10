@@ -7,15 +7,23 @@ import {
   linesReadIn,
 } from './subagentextend.js';
 
-const edit = { edited: true, readNew: false };
-const read = { edited: false, readNew: true };
-const idle = { edited: false, readNew: false };
+const idle = { edited: false, readNew: false, newOutput: false };
+const edit = { ...idle, edited: true };
+const read = { ...idle, readNew: true };
+const output = { ...idle, newOutput: true };
 
 describe('isProgressing', () => {
   it('takes one recent edit, but asks for sustained reading', () => {
     expect(isProgressing([idle, edit, idle, idle])).toBe(true);
     expect(isProgressing([idle, read, read])).toBe(true);
     expect(isProgressing([read, read, read, idle, idle, read])).toBe(false);
+  });
+
+  it('takes new output as reading only when asked to', () => {
+    expect(isProgressing([output, output, output])).toBe(false);
+    expect(isProgressing([output, idle, output], true)).toBe(true);
+    expect(isProgressing([read, idle, output], true)).toBe(true);
+    expect(isProgressing([idle, idle, output], true)).toBe(false);
   });
 
   it('ignores an edit older than the lookback', () => {
@@ -50,6 +58,18 @@ describe('SubagentProgress', () => {
     expect(p.progressingBefore(4)).toBe(false);
   });
 
+  it('counts an output once, and an empty one never', () => {
+    const p = new SubagentProgress();
+    p.noteOutput(0, 'a');
+    p.noteOutput(1, 'b');
+    expect(p.progressingBefore(2, true)).toBe(true);
+    expect(p.progressingBefore(2)).toBe(false);
+    p.noteOutput(2, 'a');
+    p.noteOutput(3, '(no output)');
+    p.noteOutput(4, '');
+    expect(p.progressingBefore(5, true)).toBe(false);
+  });
+
   it('has nothing to go on before the first round', () => {
     expect(new SubagentProgress().progressingBefore(0)).toBe(false);
   });
@@ -72,12 +92,19 @@ describe('decideExtension', () => {
     trims: 0,
     fill: 0.5,
     progressing: true,
+    progressingByOutput: true,
   };
 
   it('grants a few rounds at a time, up to twice the configured cap', () => {
     expect(decideExtension(ok)).toEqual({ cap: 10 + EXTEND_ROUNDS, reason: 'progress' });
     expect(decideExtension({ ...ok, cap: 19 }).cap).toBe(20);
     expect(decideExtension({ ...ok, cap: 20 })).toEqual({ cap: 20, reason: 'ceiling' });
+  });
+
+  it('lets new output earn the first extension only', () => {
+    const byOutput = { ...ok, progressing: false };
+    expect(decideExtension(byOutput)).toEqual({ cap: 13, reason: 'new-output' });
+    expect(decideExtension({ ...byOutput, cap: 13 })).toEqual({ cap: 13, reason: 'stalled' });
   });
 
   it('grants with no known window', () => {
@@ -89,7 +116,7 @@ describe('decideExtension', () => {
     [{ readsPaused: true }, 'reads-paused'],
     [{ trims: 1 }, 'trimmed'],
     [{ fill: 1 }, 'full'],
-    [{ progressing: false }, 'stalled'],
+    [{ progressing: false, progressingByOutput: false }, 'stalled'],
   ])('keeps the cap on %o', (over, reason) => {
     expect(decideExtension({ ...ok, ...over })).toEqual({ cap: 10, reason });
   });
