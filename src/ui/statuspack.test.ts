@@ -185,6 +185,38 @@ describe('packStatus chip hops', () => {
   });
 });
 
+describe('packStatus outgrown line', () => {
+  it('fits what follows an outgrown line fresh, not behind the old break', () => {
+    // At 82 columns `thinking · 9s` just fits on the first line; at 10s it is pushed down, and the
+    // old break before the token chip left it alone on a line for the rest of the turn.
+    const bar = (status: string): Chip[] => [
+      chip('agent (shift+tab to cycle)'),
+      chip('auto approve'),
+      chip('qwen4-35b-a3b'),
+      chip('turn 0'),
+      chip(status),
+      chip('~6.1k↑ ~0↓'),
+      chip('ctx 6.1k/65k (11% of 57k)'),
+      chip('PR #1169'),
+      chip('ctrl-c to abort'),
+    ];
+    const before = packStatus(bar('thinking · 9s'), 82, null, 0);
+    expect(texts(before.lines)).toEqual([
+      ['agent (shift+tab to cycle)', 'auto approve', 'qwen4-35b-a3b', 'turn 0', 'thinking · 9s'],
+      ['~6.1k↑ ~0↓', 'ctx 6.1k/65k (11% of 57k)', 'PR #1169', 'ctrl-c to abort'],
+    ]);
+    const after = packStatus(bar('thinking · 10s'), 82, before, 1000);
+    expect(texts(after.lines)).toEqual([
+      ['agent (shift+tab to cycle)', 'auto approve', 'qwen4-35b-a3b', 'turn 0'],
+      ['thinking · 10s', '~6.1k↑ ~0↓', 'ctx 6.1k/65k (11% of 57k)', 'PR #1169'],
+      ['ctrl-c to abort'],
+    ]);
+    // And it stays put as the timer keeps ticking.
+    const later = packStatus(bar('thinking · 28s'), 82, after, 18_000);
+    expect(later.lines.map(l => l.length)).toEqual(after.lines.map(l => l.length));
+  });
+});
+
 describe('packStatus row dwell', () => {
   // Three 4-wide chips fill a 12-column pane's two rows; the optional one is what buys the second.
   const withChip = [chip('aaaa'), chip('bbbb'), chip('cccc')];
