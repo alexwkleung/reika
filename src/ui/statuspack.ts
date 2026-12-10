@@ -79,8 +79,9 @@ function spreadByOneLine(lines: Chip[][]): Chip[][] | null {
 
 // This frame's chips packed with the previous frame's BREAKS kept, which is all that survives: the
 // chips' text changes every tick and only their order is fixed. A line the bar has outgrown pushes
-// its overflow onto the next one and keeps every other break, so one chip moves instead of the
-// whole bar re-flowing. Null when the chip list changed shape under the breaks (a mode switch, the
+// its overflow onto the next line, and everything after it is fitted fresh: keeping the old break
+// after the pushed chip left it alone on a line of its own (`thinking · 10s` outgrowing line one
+// at 82 columns), with room to spare beside it for the whole turn. Null when the chip list changed shape under the breaks (a mode switch, the
 // PR chip appearing, a shed adding its count), where a break from the old bar means nothing.
 function heldBreaks(chips: Chip[], width: number, prev: StatusPack): Chip[][] | null {
   const count = prev.lines.reduce((n, line) => n + line.length, 0);
@@ -94,10 +95,13 @@ function heldBreaks(chips: Chip[], width: number, prev: StatusPack): Chip[][] | 
   const lines: Chip[][] = [];
   let line: Chip[] = [];
   let used = 0;
+  let overflowed = false;
   chips.forEach((chip, i) => {
     const w = chipWidth(chip);
     const need = line.length === 0 ? w : used + SEP.length + w;
-    if (line.length > 0 && (starts.has(i) || need > width)) {
+    const held = starts.has(i) && !overflowed;
+    if (line.length > 0 && (held || need > width)) {
+      if (!held) overflowed = true;
       lines.push(line);
       line = [chip];
       used = w;

@@ -11,6 +11,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   ends with each file's line counts and a reminder to read a file before editing it, since the
   parent has the report and not the files (#1167).
 
+### Fixed
+
+- On a narrow terminal, when the status bar's timer grows too long for its line, the status chip
+  now moves down beside the chips after it, instead of sitting alone on a line of its own for the
+  rest of the turn (#1169).
+
 ## [0.16.0] - 2026-12-03
 
 ### Added
