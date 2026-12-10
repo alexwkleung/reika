@@ -9,7 +9,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - Experimental: with `REIKA_SUBAGENT_EXTEND=1`, a subagent that is still changing files or reading
   new code at its round budget gets 3 more rounds at a time, up to twice the budget, instead of being
-  cut off to report. Off by default.
+  cut off to report. Off by default (#1168).
 
 ### Changed
 
