@@ -160,27 +160,53 @@ describe('packStatus chip hops', () => {
   ];
 
   it('leaves a chip on its line when the line above makes room but no row is saved', () => {
-    const before = packStatus(bar('aaaa'), 16, null, 0);
+    const before = packStatus(bar('1234'), 16, null, 0);
     expect(texts(before.lines)).toEqual([
-      ['aaaa', 'bbbb'],
+      ['1234', 'bbbb'],
       ['cccc', 'dddddddd'],
     ]);
     // A fresh fit pulls `cccc` up, and pushes it back down when the first chip grows again.
-    expect(texts(packChips(bar('aa'), 16))).toEqual([['aa', 'bbbb', 'cccc'], ['dddddddd']]);
-    const after = packStatus(bar('aa'), 16, before, 1000);
+    expect(texts(packChips(bar('12'), 16))).toEqual([['12', 'bbbb', 'cccc'], ['dddddddd']]);
+    const after = packStatus(bar('12'), 16, before, 1000);
     expect(texts(after.lines)).toEqual([
-      ['aa', 'bbbb'],
+      ['12', 'bbbb'],
       ['cccc', 'dddddddd'],
     ]);
   });
 
   it('moves only the overflow when a line is outgrown, if that costs no row', () => {
-    const before = packStatus(bar('aa'), 16, null, 0);
-    const after = packStatus(bar('aaaa'), 16, before, 1000);
+    const before = packStatus(bar('12'), 16, null, 0);
+    const after = packStatus(bar('1234'), 16, before, 1000);
     expect(after.rows).toBe(2);
     expect(texts(after.lines)).toEqual([
-      ['aaaa', 'bbbb'],
+      ['1234', 'bbbb'],
       ['cccc', 'dddddddd'],
+    ]);
+  });
+});
+
+describe('packStatus reworded chips', () => {
+  it('re-fits when a chip changes its words, not only its numbers', () => {
+    // The screenshot case: a long prefill label broke the bar after the status chip, and the
+    // short `thinking` that replaced it kept that break with the rest of its line empty.
+    const bar = (status: string): Chip[] => [
+      chip('agent (shift+tab to cycle)'),
+      chip(status),
+      chip('~6.1k↑ ~0↓'),
+      chip('ctx 6k'),
+      chip('ctrl-c to abort'),
+    ];
+    const before = packStatus(bar('Processing context 45% · ~2m left · 14s'), 40, null, 0);
+    expect(texts(before.lines)).toEqual([
+      ['agent (shift+tab to cycle)'],
+      ['Processing context 45% · ~2m left · 14s'],
+      ['~6.1k↑ ~0↓', 'ctx 6k', 'ctrl-c to abort'],
+    ]);
+    const after = packStatus(bar('thinking · 14s'), 40, before, 1000);
+    expect(texts(after.lines)).toEqual([
+      ['agent (shift+tab to cycle)'],
+      ['thinking · 14s', '~6.1k↑ ~0↓', 'ctx 6k'],
+      ['ctrl-c to abort'],
     ]);
   });
 });

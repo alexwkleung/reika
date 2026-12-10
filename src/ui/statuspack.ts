@@ -77,14 +77,27 @@ function spreadByOneLine(lines: Chip[][]): Chip[][] | null {
   return null;
 }
 
+// A chip's text with its numbers taken out: `1m 09s`, `0s` and `6.1k↑` read as one number each,
+// so a ticking timer or a growing count keeps its shape while a status that changes its words
+// (`Processing context 45% · ~2m left` → `thinking`) does not.
+function chipShape(chip: Chip): string {
+  return chip
+    .map(seg => seg.text)
+    .join('')
+    .replace(/\d+(?:\.\d+)?[a-z%]*/gi, '#')
+    .replace(/#(?: #)+/g, '#');
+}
+
 // This frame's chips packed with the previous frame's BREAKS kept, which is all that survives: the
-// chips' text changes every tick and only their order is fixed. A line the bar has outgrown pushes
+// chips' numbers change every tick and only their order is fixed. A line the bar has outgrown pushes
 // its overflow onto the next one and keeps every other break, so one chip moves instead of the
 // whole bar re-flowing. Null when the chip list changed shape under the breaks (a mode switch, the
-// PR chip appearing, a shed adding its count), where a break from the old bar means nothing.
+// PR chip appearing, a shed adding its count, a status that changed its words), where a break from
+// the old bar means nothing: a long prefill label left the bar broken after a short `thinking`.
 function heldBreaks(chips: Chip[], width: number, prev: StatusPack): Chip[][] | null {
-  const count = prev.lines.reduce((n, line) => n + line.length, 0);
-  if (count !== chips.length) return null;
+  const before = prev.lines.flat();
+  if (before.length !== chips.length) return null;
+  if (before.some((chip, i) => chipShape(chip) !== chipShape(chips[i]!))) return null;
   const starts = new Set<number>();
   let at = 0;
   for (const line of prev.lines) {
