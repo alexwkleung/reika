@@ -127,3 +127,12 @@ describe('shimmer sweep (#914)', () => {
     app.unmount();
   });
 });
+
+describe('Working timer', () => {
+  it('draws the turn time after the label, and nothing without one', () => {
+    expect(plain(render(<Working label="Thinking" elapsed={69} />).lastFrame())).toContain(
+      'Thinking… · 1m 09s',
+    );
+    expect(plain(render(<Working label="Pasting" />).lastFrame())).toMatch(/Pasting…$/);
+  });
+});

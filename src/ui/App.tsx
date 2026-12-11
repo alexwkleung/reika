@@ -1022,10 +1022,7 @@ export function App() {
   const statusWidth = useContentWidth();
   const statusProps: StatusProps = {
     model: config?.profiles[activeProfile]?.model ?? config?.model ?? '',
-    turns: messages.filter(m => m.role === 'assistant').length,
-    // Null outside a model turn: a shell run or a /cd is busy with no phase of its own.
-    status: status === 'busy' ? (phase ?? 'thinking') : status,
-    elapsed: status === 'busy' ? elapsed : null,
+    busy: status === 'busy',
     usage: withLiveUsage(usage, liveUsage),
     contextTokens: lastUsage?.promptTokens ?? estimatedContext,
     contextWindow: statusWindow,
@@ -1211,6 +1208,7 @@ export function App() {
                             : undefined))
               }
               words={config?.workingWords ? WORKING_WORDS : undefined}
+              elapsed={elapsed}
               accent={
                 typechecking
                   ? theme.info
