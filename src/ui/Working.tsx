@@ -108,7 +108,7 @@ export function Working({
           })}
       {/* Outside the shimmer: a number the glow sweeps over reads as flickering. */}
       {elapsed !== undefined ? (
-        <Text color={theme.muted}>{` ${formatElapsed(elapsed)}`}</Text>
+        <Text color={theme.muted}>{` · ${formatElapsed(elapsed)}`}</Text>
       ) : null}
     </Box>
   );
