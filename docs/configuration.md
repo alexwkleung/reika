@@ -126,9 +126,17 @@ window.
 | `REIKA_SUBAGENT_BASE_URL`  | _falls back_         | Override server for subagents                                                                                                                                                                                                                                                                                       |
 | `REIKA_SUBAGENT_API_KEY`   | _falls back_         | Override key for subagents                                                                                                                                                                                                                                                                                          |
 | `REIKA_SUBAGENT_MAX_TURNS` | `10`                 | Subagent round budget. The last round is a report round: every tool is withdrawn and the subagent is told to write up what it has, with a "Not covered" list, so the parent always gets a report, never `(reached max turns…)`.                                                                                     |
+| `REIKA_SUBAGENT_EXTEND`    | `0`                  | Experimental. `1` gives a subagent that is still making progress at its round budget 3 more rounds at a time, up to twice the budget.                                                                                                                                                                               |
 | `REIKA_SUBAGENT_PRESSURE`  | `1`                  | Suggests a subagent mid-session: when a `grep`/`glob` result spans 4+ files and reading them would push the request over the compaction threshold, the result gets a one-line footer pointing at `subagent`. It shows up in the tool output at the moment the model decides, rather than as a standing prompt rule. |
 
 - **`REIKA_SUBAGENT_MAX_TURNS`** — Keep it tighter than `REIKA_MAX_TURNS`
+- **`REIKA_SUBAGENT_EXTEND`** — Progress means that one of its last three rounds changed a file, or
+  two of them read lines it had not read before. For the first extension only, a command that printed
+  something new counts as reading. A subagent that is looping, whose context is full, or that
+  trimmed its context in the last three rounds reports at its budget as usual. One that trimmed
+  earlier and has moved on is extended if the extra rounds still fit before the next trim.
+  Each extension shows as a line in the conversation, and `REIKA_DEBUG` logs every decision as
+  `subagent-extend`. Off by default until runs show it helps (#1137)
 - **`REIKA_SUBAGENT_PRESSURE`** — Once per turn, and never inside a subagent. Preferred over
   `REIKA_SUBAGENT_NUDGE`, which sends trace-shaped requests to a subagent from the first round and
   pays for that run whether or not the parent was short of room. Needs a known context window (without one there is no
