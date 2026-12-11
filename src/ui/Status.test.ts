@@ -219,9 +219,7 @@ describe('formatCache', () => {
 describe('statusRows', () => {
   const props = {
     model: 'qwen3-coder-30b-a3b-instruct',
-    turns: 3,
-    status: 'thinking',
-    elapsed: 12,
+    busy: true,
     usage: { promptTokens: 123_456, completionTokens: 4567 },
     contextTokens: 11_249,
     contextWindow: 24_000,
@@ -236,8 +234,6 @@ describe('statusRows', () => {
   };
   const statusRows = (p: StatusProps, width: number, prev?: StatusPack | null): number =>
     packStatus(statusChips(p), width, prev).rows;
-  const flips = (counts: number[]): number =>
-    counts.filter((n, i) => i > 0 && n !== counts[i - 1]).length;
 
   it('is one row on a wide pane and grows as the pane narrows', () => {
     expect(statusRows({ ...props, model: 'test-model' }, 200)).toBe(1);
@@ -252,38 +248,14 @@ describe('statusRows', () => {
     );
   });
 
-  it('keeps the row a round had when the timer resets, given the frame before (#948)', () => {
-    // A pane where the timer's five characters are what buys the bar's last line.
-    const long = { ...props, status: 'streaming', elapsed: 69 };
-    const reset = { ...long, elapsed: 0 };
-    const width = Array.from({ length: 70 }, (_, i) => i + 32).find(
-      w => packChips(statusChips(long), w).length > packChips(statusChips(reset), w).length,
-    );
-    expect(width).toBeDefined();
-    const before = packStatus(statusChips(long), width!);
-    // A fresh fit drops that line at the reset; the held one keeps it.
-    expect(packChips(statusChips(reset), width!)).toHaveLength(before.lines.length - 1);
-    expect(packStatus(statusChips(reset), width!, before).lines).toHaveLength(before.lines.length);
-  });
-
-  it('holds its rows through a round whose phase flips on every tool call (#948)', () => {
-    // `streaming` and `tool` are five columns apart, and the phase flips between them at every call,
-    // so a bar fitted fresh gains and loses its last row with each one — a row that comes and goes,
-    // taking the live region and the input box with it.
-    const round = Array.from({ length: 60 }, (_, t) => ({
-      ...props,
-      elapsed: t,
-      status: t % 14 < 2 ? 'thinking' : t % 14 < 10 ? 'streaming' : 'tool',
-    }));
-    const width = 53;
-    const fresh = flips(round.map(p => packChips(statusChips(p), width).length));
-    let pack: StatusPack | null = null;
-    const held: number[] = [];
-    for (const p of round) {
-      pack = packStatus(statusChips(p), width, pack);
-      held.push(pack.lines.length);
-    }
-    expect(fresh).toBeGreaterThan(4);
-    expect(flips(held)).toBeLessThanOrEqual(1);
+  it('draws the same chips for the whole of a turn: only abort and exit differ', () => {
+    // The phase and the timer moved to the spinner: as chips they changed every second, and on a
+    // narrow pane each change could move the bar's last row and the input box with it (#948).
+    const text = (p: StatusProps) => statusChips(p).map(c => c.map(seg => seg.text).join(''));
+    const busy = text(props);
+    const idle = text({ ...props, busy: false });
+    expect(busy.slice(0, -1)).toEqual(idle.slice(0, -1));
+    expect(busy.at(-1)).toBe('ctrl-c to abort');
+    expect(idle.at(-1)).toBe('ctrl-c to exit');
   });
 });

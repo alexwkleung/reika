@@ -6,9 +6,7 @@ import type { Chip } from './statuspack.js';
 
 const BASE = {
   model: 'Qwen2.5-Coder',
-  turns: 2,
-  status: 'idle',
-  elapsed: null,
+  busy: false,
   usage: { promptTokens: 0, completionTokens: 0 },
 };
 
@@ -106,7 +104,6 @@ describe('Status wrap', () => {
   const FULL = {
     ...BASE,
     model: 'qwen3-coder-30b-a3b-instruct',
-    turns: 12,
     usage: { promptTokens: 123_456, completionTokens: 4567 },
     contextTokens: 11_249,
     contextWindow: 24_000,
@@ -137,8 +134,8 @@ describe('Status wrap', () => {
     expect(rows).toEqual([
       'agent (shift+tab to cycle)',
       'auto approve',
-      'qwen3-coder-30b-a3b-instruct · turn 12',
-      'idle · 123k↑ 4.6k↓ · 21 tok/s',
+      'qwen3-coder-30b-a3b-instruct',
+      '123k↑ 4.6k↓ · 21 tok/s',
       'ctx 11k/24k (70% of 16k)',
       '3 sheds · 1 fold · 80% cached (9.0k)',
       'PR #99 · ctrl-c to exit',
@@ -153,7 +150,7 @@ describe('Status wrap', () => {
     const rows = withColumns(100, () =>
       lines(render(<Status {...BASE} pr={{ number: 99 }} />).lastFrame()),
     );
-    expect(rows).toEqual(['Qwen2.5-Coder · turn 2 · idle · PR #99 · ctrl-c to exit']);
+    expect(rows).toEqual(['Qwen2.5-Coder · PR #99 · ctrl-c to exit']);
   });
 
   it('draws the packing it is handed, so the frame is budgeted for the rows it takes', () => {
@@ -172,7 +169,7 @@ describe('Status wrap', () => {
     // Left to itself the same bar packs fresh at the live width, which is what a bar rendered on
     // its own (a test, a standalone render) does.
     const own = withColumns(100, () => lines(render(<Status {...BASE} />).lastFrame()));
-    expect(own).toEqual(['Qwen2.5-Coder · turn 2 · idle · ctrl-c to exit']);
+    expect(own).toEqual(['Qwen2.5-Coder · ctrl-c to exit']);
   });
 
   it('re-packs when the terminal is resized, without anything else re-rendering', async () => {

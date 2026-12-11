@@ -8,7 +8,6 @@ import {
   contextFill,
   formatCache,
   formatContext,
-  formatElapsed,
   formatShrink,
   formatTokensPerSecond,
   kFormat,
@@ -29,9 +28,9 @@ export type { Chip } from './statuspack.js';
 
 export type StatusProps = {
   model: string;
-  turns: number;
-  status: string;
-  elapsed: number | null;
+  // A turn is running: the last chip offers abort instead of exit. The round's phase and timer are
+  // the spinner's (Working), not the bar's: a chip that ticks every second moved the bar's rows.
+  busy: boolean;
   usage: Usage;
   contextTokens?: number | null;
   contextWindow?: number;
@@ -110,9 +109,7 @@ export function Status(props: StatusProps) {
 
 export function statusChips({
   model,
-  turns,
-  status,
-  elapsed,
+  busy,
   usage,
   contextTokens,
   contextWindow,
@@ -127,8 +124,6 @@ export function statusChips({
   modeTag,
   exitArmed,
 }: StatusProps): Chip[] {
-  const busy = elapsed !== null;
-  const timer = busy ? ` · ${formatElapsed(elapsed)}` : '';
   const keys = busy ? 'ctrl-c to abort' : 'ctrl-c to exit';
   const approx = usage.estimated ? '~' : '';
   const tokens =
@@ -175,7 +170,7 @@ export function statusChips({
   if (unattended && autoApprove !== 'bypass' && modeTag !== 'chat' && modeTag !== 'shell') {
     chips.push([{ text: 'unattended', color: theme.autoApprove }]);
   }
-  chips.push(muted(model), muted(`turn ${turns}`), muted(`${status}${timer}`));
+  chips.push(muted(model));
   if (tokens) chips.push(muted(tokens));
   if (rate) chips.push(muted(rate));
   if (ctx) chips.push([{ text: ctx, color: ctxColor }]);

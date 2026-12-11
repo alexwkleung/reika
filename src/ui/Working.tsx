@@ -13,6 +13,7 @@ import {
   ticksPerWord,
 } from '../display/workingwords.js';
 import { shimmerBase, shimmerRamp } from '../display/shimmer.js';
+import { formatElapsed } from '../display/format.js';
 
 // Lighter braille "dots" spinner — its dot-mass sits nearer the text's x-height,
 // so it reads as vertically aligned with the label (the fuller circular braille
@@ -39,10 +40,13 @@ export function Working({
   label,
   accent = theme.accent,
   words,
+  elapsed,
 }: {
   label?: string;
   accent?: string;
   words?: readonly string[];
+  // Seconds into the turn, drawn after the label; absent for a wait that is not a turn (a paste).
+  elapsed?: number;
 }) {
   const pool = label === undefined && words && words.length > 0 ? words : null;
   const [clock, setClock] = useState<Clock>(() => ({
@@ -102,6 +106,10 @@ export function Working({
               </Text>
             );
           })}
+      {/* Outside the shimmer: a number the glow sweeps over reads as flickering. */}
+      {elapsed !== undefined ? (
+        <Text color={theme.muted}>{` ${formatElapsed(elapsed)}`}</Text>
+      ) : null}
     </Box>
   );
 }
