@@ -7,6 +7,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The status bar no longer shows `idle`/`thinking` or `turn N`: the turn's timer is on the
+  spinner line instead (`Pondering… · 1m 09s`), so the bar stops changing every second (#1170).
 - A subagent that changed files now says which ones: the tool result names them, and its report
   ends with each file's line counts and a reminder to read a file before editing it, since the
   parent has the report and not the files (#1167).

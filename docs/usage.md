@@ -307,7 +307,7 @@ turn carries on, so you can capture a run that looks off and hand the file to an
 aborting first. A transcript saved this way is marked (`midTurn` on the JSONL meta line,
 `# state: mid-turn` in the `.txt`).
 
-The header also records the status bar's numbers at save time (turn count, session tokens sent and
+The header also records the session's numbers at save time (turn count, session tokens sent and
 received, current context against the window, and how much of the last prompt came from cache), so a
 shared transcript carries them without a screenshot of the footer:
 
