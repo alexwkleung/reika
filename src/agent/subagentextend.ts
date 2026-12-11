@@ -1,3 +1,5 @@
+import { READ_COST_TOKENS } from './subagentpressure.js';
+
 // EXPERIMENT (#1137, REIKA_SUBAGENT_EXTEND=1, default off): a subagent that is still getting
 // somewhere at its round cap gets a few more rounds before the report round, up to twice the cap.
 // A higher fixed cap was measured and bought nothing, because subagents use whatever they are given;
@@ -16,8 +18,16 @@ const LOOKBACK_ROUNDS = 3;
 // reading has to be sustained; a landed edit is strong evidence on its own. evals/subagentcap-replay.ts
 // replays a change to this rule over saved sessions.
 const MIN_READING_ROUNDS = 2;
+// What the extension's rounds are expected to add to the prompt: the subagent pressure footer's
+// per-read guess, one read a round.
+export const EXTEND_GROWTH_TOKENS = EXTEND_ROUNDS * READ_COST_TOKENS;
 
-export type RoundProgress = { edited: boolean; readNew: boolean; newOutput: boolean };
+export type RoundProgress = {
+  edited: boolean;
+  readNew: boolean;
+  newOutput: boolean;
+  trimmed?: boolean;
+};
 
 // `countOutput` also takes a command that printed something new as reading. See decideExtension.
 export function isProgressing(rounds: readonly RoundProgress[], countOutput = false): boolean {
@@ -49,6 +59,16 @@ export class SubagentProgress {
     while (this.rounds.length <= round)
       this.rounds.push({ edited: false, readNew: false, newOutput: false });
     return this.rounds[round];
+  }
+
+  // A shed or a fold during this round.
+  noteTrim(round: number): void {
+    this.at(round).trimmed = true;
+  }
+
+  // Whether a trim landed in the rounds the progress question looks at.
+  trimmedBefore(round: number): boolean {
+    return this.rounds.slice(Math.max(0, round - LOOKBACK_ROUNDS), round).some(r => r.trimmed);
   }
 
   noteEdit(round: number): void {
@@ -93,10 +113,14 @@ export type ExtendReason =
   | 'reads-paused'
   | 'trimmed'
   | 'full'
+  | 'no-room'
   | 'stalled';
 
-// Asked on the round that would be the report round. Context comes before progress: past the first
-// trim a subagent is losing what it read, and a clean window is the reason it exists.
+// Asked on the round that would be the report round. Context comes before progress, judged like
+// progress on the last few rounds: a trim there means the subagent is still re-reading what it lost.
+// One that trimmed earlier and has moved on may continue if the extension fits; otherwise it would
+// shed again and spend the rounds re-reading (most capped subagents at 32k shed once, and a quarter
+// were still progressing after it, #1137).
 // New command output earns the first extension only. Ignored, a subagent that looked up types through
 // piped greps was cut off one round before its edit; counted every time, almost any command passes
 // and the cap is just higher.
@@ -105,9 +129,12 @@ export function decideExtension(o: {
   cap: number;
   looping: boolean;
   readsPaused: boolean;
-  trims: number;
-  // Prompt estimate over the compaction threshold; undefined with no known window.
+  trimmedRecently: boolean;
+  trimmedEarlier: boolean;
+  // Prompt estimate over the compaction threshold, now and with EXTEND_GROWTH_TOKENS added;
+  // undefined with no known window.
   fill: number | undefined;
+  projectedFill: number | undefined;
   progressing: boolean;
   // The same question with new command output counted as reading.
   progressingByOutput: boolean;
@@ -115,8 +142,9 @@ export function decideExtension(o: {
   const ceiling = o.baseCap * EXTEND_MAX_FACTOR;
   const keep = (reason: ExtendReason) => ({ cap: o.cap, reason });
   if (o.cap >= ceiling) return keep('ceiling');
-  if (o.trims > 0) return keep('trimmed');
+  if (o.trimmedRecently) return keep('trimmed');
   if ((o.fill ?? 0) >= 1) return keep('full');
+  if (o.trimmedEarlier && (o.projectedFill ?? 0) >= 1) return keep('no-room');
   if (o.looping) return keep('looping');
   if (o.readsPaused) return keep('reads-paused');
   const extended = Math.min(o.cap + EXTEND_ROUNDS, ceiling);

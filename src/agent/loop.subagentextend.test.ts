@@ -72,6 +72,7 @@ describe('progress-extended subagent cap (#1137)', () => {
   async function run(script: ModelResponse[], over: Partial<Config> = {}, reportAtCap = true) {
     const history: Message[] = [];
     const shown: Message[] = [];
+    const shrinks: number[] = [];
     h.scripted.push(...script);
     await runTurn({
       userInput: 'trace it',
@@ -111,12 +112,13 @@ describe('progress-extended subagent cap (#1137)', () => {
       tools: [readTool, writeTool, bashTool],
       payloads: new PayloadStore(),
       onMessage: m => shown.push(m),
+      onShrink: e => shrinks.push(e.round),
       reportAtCap,
     });
     const last = history.at(-1) as Message & { role: 'assistant' };
     const reportRound = h.sent.findIndex(s => s.toolChoice === 'none') + 1;
     const notices = shown.filter(m => m.role === 'system').map(m => m.content);
-    return { last, reportRound, notices };
+    return { last, reportRound, notices, shrinks };
   }
 
   it('moves the report round while new files are read, and stops at twice the cap', async () => {
@@ -167,6 +169,22 @@ describe('progress-extended subagent cap (#1137)', () => {
     for (const f of FILES) await writeFile(join(cwd, f), big.join('\n'), 'utf8');
     const { reportRound } = await run(FILES.map(read), { contextWindow: 16000, maxTurns });
     expect(reportRound).toBe(maxTurns);
+  });
+
+  // The small-window case #1137's gate refused outright: one shed early, then new files every round.
+  it('extends after an early trim when the subagent has moved on and the rounds fit', async () => {
+    const big = Array.from({ length: 290 }, (_, i) => `export const v${i} = '${'x'.repeat(90)}';`);
+    const bigFiles = Array.from({ length: 9 }, (_, i) => `big${i}.ts`);
+    for (const f of bigFiles) await writeFile(join(cwd, f), big.join('\n'), 'utf8');
+    const { notices, shrinks } = await run([...bigFiles, ...FILES].map(read), {
+      contextWindow: 64000,
+      maxTurns: 14,
+    });
+    expect(shrinks).toEqual([8]);
+    expect(notices.filter(t => t.startsWith('Subagent still making progress'))).toEqual([
+      'Subagent still making progress — extended to 17 rounds',
+      'Subagent still making progress — extended to 20 rounds',
+    ]);
   });
 
   it('leaves the cap alone with the flag off', async () => {

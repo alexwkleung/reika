@@ -135,6 +135,7 @@ import {
 } from './subagentreport.js';
 import {
   decideExtension,
+  EXTEND_GROWTH_TOKENS,
   linesReadIn,
   subagentExtendEnabled,
   SubagentProgress,
@@ -2128,6 +2129,10 @@ export async function runTurn(opts: {
       );
     }
     if (extendProgress && i === roundCap - 1) {
+      const extendTokens = window
+        ? rawEstimate() * Math.max(calibration, COMPACTION_CALIBRATION_FLOOR)
+        : undefined;
+      const extendThreshold = window ? compactThreshold(window, minGen()) : 1;
       const decision = decideExtension({
         baseCap: opts.config.maxTurns,
         cap: roundCap,
@@ -2137,11 +2142,13 @@ export async function runTurn(opts: {
             .length > 0,
         // A change since the pause lifts it, but only further down this round.
         readsPaused: withdrawnSince !== undefined && !mutatedSinceWithdrawal,
-        trims: shrink.sheds + shrink.folds - shrinksAtTurnStart,
-        fill: window
-          ? (rawEstimate() * Math.max(calibration, COMPACTION_CALIBRATION_FLOOR)) /
-            compactThreshold(window, minGen())
-          : undefined,
+        trimmedRecently: extendProgress.trimmedBefore(i),
+        trimmedEarlier: shrink.sheds + shrink.folds > shrinksAtTurnStart,
+        fill: extendTokens !== undefined ? extendTokens / extendThreshold : undefined,
+        projectedFill:
+          extendTokens !== undefined
+            ? (extendTokens + EXTEND_GROWTH_TOKENS) / extendThreshold
+            : undefined,
         progressing: extendProgress.progressingBefore(i),
         progressingByOutput: extendProgress.progressingBefore(i, true),
       });
@@ -3009,6 +3016,7 @@ export async function runTurn(opts: {
             `bulk=${aged.bulk} crumbs=${aged.crumbs} args=${aged.args} kept=${aged.kept} short=${aged.short}\n`,
         );
         shrink.sheds++;
+        extendProgress?.noteTrim(i);
         opts.onShrink?.({ kind: 'age', round: i, ...aged }, { ...shrink });
       }
     }
@@ -3057,6 +3065,7 @@ export async function runTurn(opts: {
       }
       if (removed > 0) {
         shrink.folds++;
+        extendProgress?.noteTrim(i);
         const recapChars = recap?.content.length ?? 0;
         opts.onShrink?.({ kind: 'fold', round: i, removed, recapChars }, { ...shrink });
         // The recap size is in the notice because stacked recaps are a known failure (#275: 4.1k

@@ -75,6 +75,17 @@ describe('SubagentProgress', () => {
   });
 });
 
+describe('SubagentProgress.trimmedBefore', () => {
+  it('sees a trim only in the last three rounds before the decision', () => {
+    const p = new SubagentProgress();
+    p.noteTrim(5);
+    expect(p.trimmedBefore(5)).toBe(false);
+    expect(p.trimmedBefore(6)).toBe(true);
+    expect(p.trimmedBefore(8)).toBe(true);
+    expect(p.trimmedBefore(9)).toBe(false);
+  });
+});
+
 describe('linesReadIn', () => {
   it('reads the returned range, open-ended when it reached the end of the file', () => {
     expect(linesReadIn('Read src/a.ts lines 1-300 of 480')).toEqual({ lo: 1, hi: 300 });
@@ -89,8 +100,10 @@ describe('decideExtension', () => {
     cap: 10,
     looping: false,
     readsPaused: false,
-    trims: 0,
+    trimmedRecently: false,
+    trimmedEarlier: false,
     fill: 0.5,
+    projectedFill: 0.8,
     progressing: true,
     progressingByOutput: true,
   };
@@ -107,6 +120,14 @@ describe('decideExtension', () => {
     expect(decideExtension({ ...byOutput, cap: 13 })).toEqual({ cap: 13, reason: 'stalled' });
   });
 
+  it('grants after an earlier trim when the extension fits', () => {
+    expect(decideExtension({ ...ok, trimmedEarlier: true }).reason).toBe('progress');
+  });
+
+  it('lets a subagent that never trimmed grow past the threshold', () => {
+    expect(decideExtension({ ...ok, projectedFill: 1.2 }).reason).toBe('progress');
+  });
+
   it('grants with no known window', () => {
     expect(decideExtension({ ...ok, fill: undefined }).reason).toBe('progress');
   });
@@ -114,8 +135,9 @@ describe('decideExtension', () => {
   it.each([
     [{ looping: true }, 'looping'],
     [{ readsPaused: true }, 'reads-paused'],
-    [{ trims: 1 }, 'trimmed'],
+    [{ trimmedRecently: true, trimmedEarlier: true }, 'trimmed'],
     [{ fill: 1 }, 'full'],
+    [{ trimmedEarlier: true, projectedFill: 1 }, 'no-room'],
     [{ progressing: false, progressingByOutput: false }, 'stalled'],
   ])('keeps the cap on %o', (over, reason) => {
     expect(decideExtension({ ...ok, ...over })).toEqual({ cap: 10, reason });
