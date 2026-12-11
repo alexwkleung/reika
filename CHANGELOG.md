@@ -3,6 +3,15 @@
 User-facing changes in each release: fixes, changed behavior or defaults, new or renamed config
 keys, commands and tools. Reika is 0.x, so a minor version may change behavior and config.
 
+## [Unreleased]
+
+### Fixed
+
+- When a model launches Electron or Chromium inside the sandbox and the launch dies on
+  `Failed to initialize sandbox`, the output now says why: the app can't start its own sandbox
+  inside Reika's, and `--no-sandbox` fixes it with the GPU still on. A model told nothing
+  reached for `--disable-gpu` instead, which drops to software rendering (#1173).
+
 ## [0.17.0] - 2026-12-11
 
 ### Changed

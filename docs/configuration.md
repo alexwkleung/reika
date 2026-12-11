@@ -103,7 +103,11 @@ window.
   commit. Deleting them is still allowed, so removing a nested repo works, except for the project's
   own `.git`. The cost is that `git init`, `git clone`, `git submodule add` and `git worktree add`
   all write these files, so creating a repo is a command you run yourself, and a test suite that
-  creates repos in a temp dir fails under the sandbox. macOS only: on Linux it reports unavailable
+  creates repos in a temp dir fails under the sandbox. Electron and Chromium can't start their own
+  sandbox inside this one, so a model launching one passes `--no-sandbox` (the GPU still works) and a
+  temp `--user-data-dir`; Reika tells it so when a launch fails. Building a DMG writes into the
+  mounted image under `/Volumes`, which stays refused, so packaging is a command you run yourself.
+  macOS only: on Linux it reports unavailable
   and behaves as before, since bubblewrap's `--unshare-net` gives the child its own loopback and would block the host's model server. `0`
   disables
 - **`REIKA_BASH_TIMEOUT_MS`** — `0` disables

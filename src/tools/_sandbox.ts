@@ -1009,6 +1009,11 @@ function withoutPsDenials(output: string): string {
   return output.replace(PS_DENIAL_LINE_RE, '');
 }
 
+// Chromium's own line when its GPU, renderer or network process cannot apply its Seatbelt profile:
+// macOS refuses a sandbox inside one, and every sandboxed command already runs in ours (#1172). At a
+// line start only, so a grep hit or a test title quoting it is not one.
+const CHROMIUM_NESTED_SANDBOX_RE = /^\s*Failed to initialize sandbox\./m;
+
 // `curl -s` prints nothing on a denial and exits 6 (could not resolve) or 7 (could not connect) —
 // the one shape the output gate cannot see, so the exit status has to carry it.
 const CURL_RE = /(?:^|[|;&(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*curl(?![\w./-])/;
@@ -1102,6 +1107,17 @@ export function sandboxFooter(
       '`ps`/`top` cannot be run under the local sandbox at all — that "Operation not permitted" is ' +
         'the sandbox, not process state. Read /proc-style equivalents a plain file read can answer ' +
         '(a pid file, `lsof`, the output of the command you started) instead of retrying it.',
+    );
+  }
+  // On the text alone, as the write line is: the launch is usually piped (`electron . 2>&1 | tail`),
+  // which hides the exit status. Measured on Electron 41 under the profile: `--no-sandbox` alone runs
+  // with the GPU (Metal) on, so `--disable-gpu`, where a model goes next, only costs it the GPU.
+  if (CHROMIUM_NESTED_SANDBOX_RE.test(output)) {
+    lines.push(
+      'Chromium/Electron cannot start its own sandbox inside this one (macOS refuses a sandbox ' +
+        'within a sandbox), so its GPU and renderer processes die at launch — not a bug in the app. ' +
+        'Launch it with `--no-sandbox`; that keeps the GPU, so do not add `--disable-gpu`. Pass ' +
+        '`--user-data-dir=` a temp dir too, since its default profile under ~/Library is not writable here.',
     );
   }
   const curlDenied = CURL_RE.test(command) && (code === 6 || code === 7);
