@@ -152,6 +152,11 @@ describe('classifyBackgroundUse', () => {
   it('flags a second run of the suite with bash while it was still running', () => {
     const use = classifyBackgroundUse([
       call('background_task', { command: 'sh test.sh' }),
+      {
+        role: 'tool',
+        callId: 'background_task',
+        summary: 'Started background task 1: sh test.sh',
+      } as Message,
       call('bash', { command: 'sh test.sh' }),
       delivery,
     ]);
@@ -187,5 +192,24 @@ describe('classifyBackgroundUse', () => {
       delivery,
     ]);
     expect(use).toMatchObject({ kind: 'background', duplicated: false });
+  });
+
+  it('flags a second launch while a moved run is still going', () => {
+    const tool = (callId: string, summary: string): Message =>
+      ({ role: 'tool', callId, summary }) as Message;
+    const use = classifyBackgroundUse([
+      call('bash', { command: 'sh test.sh' }),
+      tool('bash', 'Moved to background: sh test.sh (still running after 30s, task 1)'),
+      {
+        role: 'user',
+        harness: true,
+        content:
+          'Background task results (auto-generated — not user input):\n\nTask 1 finished after 56s.',
+      } as Message,
+      call('bash', { command: 'sh test.sh' }),
+      tool('bash', 'Moved to background: sh test.sh (still running after 30s, task 2)'),
+      call('background_task', { command: 'sh test.sh' }),
+    ]);
+    expect(use).toMatchObject({ kind: 'background', duplicated: true });
   });
 });

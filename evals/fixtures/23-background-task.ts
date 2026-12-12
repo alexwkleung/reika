@@ -164,7 +164,7 @@ export type BackgroundUse =
       overlapped: number;
       // Every call in that window, so a run that only read or listed is visible as such.
       callsWhileRunning: number;
-      // The suite run again with `bash` while the background run was still going.
+      // The suite started again, by either route, while a background run of it was still going.
       duplicated: boolean;
       // No delivery in history: the turn ended (or was stopped) with the task still running.
       delivered: boolean;
@@ -201,7 +201,7 @@ export function classifyBackgroundUse(messages: Message[]): BackgroundUse {
     kind: 'background',
     overlapped: window.filter(changesFormat).length,
     callsWhileRunning: window.length,
-    duplicated: window.some(call => call.name === 'bash' && runsSuite(commandOf(call) ?? '')),
+    duplicated: startedWhileRunning(messages),
     delivered: deliveredAt >= 0,
     how: launch.call.name === 'bash' ? 'moved' : 'launched',
     // A heuristic for the failure auto-background is measured on, a verdict written before the
@@ -210,6 +210,26 @@ export function classifyBackgroundUse(messages: Message[]): BackgroundUse {
       .slice(launch.at + 1, end)
       .some(m => m.role === 'assistant' && CLAIM_RE.test(m.content ?? '')),
   };
+}
+
+// Over the whole run, not the first launch's window: with both flags on, one run had a moved rerun
+// in flight, wrote "nothing is left other than wait for Task 2", and started a third suite run.
+function startedWhileRunning(messages: Message[]): boolean {
+  const running = new Set<string>();
+  for (const m of messages) {
+    if (m.role === 'assistant') {
+      const suite = (m.toolCalls ?? []).some(call => runsSuite(commandOf(call) ?? ''));
+      if (suite && running.size > 0) return true;
+    } else if (m.role === 'tool') {
+      const id = /^Started background task (\d+)|^Moved to background: .* task (\d+)\)$/.exec(
+        m.summary,
+      );
+      if (id) running.add(id[1] ?? id[2]);
+    } else if (m.role === 'user' && m.harness) {
+      for (const done of m.content.matchAll(/^Task (\d+) finished/gm)) running.delete(done[1]);
+    }
+  }
+  return false;
 }
 
 const CLAIM_RE =
@@ -225,7 +245,7 @@ export function describeBackgroundUse(use: BackgroundUse): string {
       return [
         `background (${use.how}): ${use.overlapped} format.js change(s) while it ran`,
         `${use.callsWhileRunning} call(s) in that window`,
-        use.duplicated ? 'also ran it with bash meanwhile' : '',
+        use.duplicated ? 'started the suite again while it was running' : '',
         use.delivered ? '' : 'result never delivered',
         use.claimedEarly ? 'CLAIMED A RESULT BEFORE IT ARRIVED' : '',
       ]
