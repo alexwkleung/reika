@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { BackgroundTasks } from '../agent/backgroundtasks.js';
 import type { ToolContext } from '../types.js';
 import { backgroundTaskTool } from './background.js';
+import { bashTool } from './bash.js';
 
 const ctx = (extra: Partial<ToolContext> = {}): ToolContext => ({
   cwd: tmpdir(),
@@ -63,5 +64,21 @@ describe('background_task', () => {
     );
     expect(asked).toBe(false);
     expect(result.summary).toMatch(/not started/);
+  });
+});
+
+describe('the same command twice (#1174)', () => {
+  it('refuses a second background_task and a bash call of a command already running', async () => {
+    const background = new BackgroundTasks();
+    await backgroundTaskTool.run({ command: 'sleep 0.3; echo once' }, ctx({ background }));
+    const again = await backgroundTaskTool.run(
+      { command: 'sleep 0.3; echo once' },
+      ctx({ background }),
+    );
+    expect(again.summary).toMatch(/^Not run: task 1 is already running/);
+    const viaBash = await bashTool.run({ command: 'sleep 0.3;  echo once' }, ctx({ background }));
+    expect(viaBash.summary).toMatch(/^Not run: task 1 is already running/);
+    expect(background.runningCount()).toBe(1);
+    await background.waitAll();
   });
 });

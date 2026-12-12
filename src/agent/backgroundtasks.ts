@@ -155,6 +155,20 @@ export class BackgroundTasks {
     });
   }
 
+  // A command already running here, by either route. Refused at the call rather than asked of the
+  // model: with both flags on, qwen4 wrote that it would wait for task 2 and started the same suite
+  // again in the same step. Whitespace-insensitive and nothing more, so it never refuses a different
+  // command that only looks alike.
+  alreadyRunning(command: string): string | undefined {
+    const key = normalizeCommand(command);
+    const same = [...this.running.values()].find(t => normalizeCommand(t.command) === key);
+    if (!same) return undefined;
+    return (
+      `Not run: task ${same.id} is already running \`${same.command}\` in the background. ` +
+      'Its result is sent to you when it finishes; do not start it again.'
+    );
+  }
+
   // Whether a run may be moved here at all: the same cap a launch is held to.
   canAdopt(): boolean {
     return !this.turnSignal?.aborted && this.running.size < this.maxRunning;
@@ -295,4 +309,8 @@ export function movedToBackgroundResult(
         'nothing is left, finish your reply and the turn waits for the result.]',
     ].join('\n'),
   };
+}
+
+function normalizeCommand(command: string): string {
+  return command.trim().replace(/\s+/g, ' ');
 }

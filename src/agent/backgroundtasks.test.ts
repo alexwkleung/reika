@@ -167,3 +167,16 @@ describe('BackgroundTasks.runOrMove', () => {
     expect(tasks.hasFinished()).toBe(false);
   });
 });
+
+describe('BackgroundTasks.alreadyRunning', () => {
+  it('names a running task with the same command, ignoring whitespace only', async () => {
+    const tasks = new BackgroundTasks();
+    let finish!: () => void;
+    tasks.start('sh  test.sh', () => new Promise(r => (finish = () => r({ summary: 'ok' }))));
+    expect(tasks.alreadyRunning('sh test.sh ')).toMatch(/^Not run: task 1 is already running/);
+    expect(tasks.alreadyRunning('sh test.sh 2>&1 | tail')).toBeUndefined();
+    finish();
+    await tasks.waitAll();
+    expect(tasks.alreadyRunning('sh test.sh')).toBeUndefined();
+  });
+});
