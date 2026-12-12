@@ -19,6 +19,7 @@ import {
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
 import { changesSince, snapshotTree } from './_treediff.js';
+import { SLOW_BASH_HINT_MS, slowBashFooter } from '../agent/backgroundtasks.js';
 
 // Two bounds, because "long-running" and "stuck" are different shapes (#408). A build or a test
 // suite keeps writing for as long as it runs; a command the model should never have started — a
@@ -64,7 +65,9 @@ export const bashTool: Tool = {
     // heredoc, a formatter) gets the same visual diff the edit tool gives (#278). Both halves run
     // in the dispatch gap, off the model's clock, and fail open.
     const snapshot = await snapshotTree(ctx.cwd, command);
-    const result = await execStream(command, ctx, sandbox);
+    const started = Date.now();
+    const ran = await execStream(command, ctx, sandbox);
+    const result = withSlowRunFooter(ran, Date.now() - started, ctx);
     if (!snapshot) return result;
     const changes = await changesSince(snapshot);
     // Without a repo the detector is the command text, which sees far less. Said once per cwd, on
@@ -87,6 +90,18 @@ export const bashTool: Tool = {
     return { ...rest, ...(changes ? { changes } : {}), ...(notice ? { notice } : {}) };
   },
 };
+
+// Only where background_task is offered (`ctx.background`, #1174), and only for a run that finished:
+// a killed command is not one to start again, in the background or otherwise.
+export function withSlowRunFooter(
+  result: ToolResult,
+  durationMs: number,
+  ctx: ToolContext,
+): ToolResult {
+  if (!ctx.background || durationMs < SLOW_BASH_HINT_MS) return result;
+  if (!result.summary.startsWith('Ran: ') || result.payload === undefined) return result;
+  return { ...result, payload: result.payload + slowBashFooter(durationMs) };
+}
 
 // What every shell command passes before it runs, whether `bash` waits for it or `background_task`
 // does not (#1174): one gate, so the two cannot disagree about what prompts or what is sandboxed.

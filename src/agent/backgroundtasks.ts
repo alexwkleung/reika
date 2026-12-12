@@ -19,6 +19,10 @@ export const MAX_RUNNING_BACKGROUND_TASKS = 2;
 // not truncate and aging never sheds, so it is held to what a pasted URL gets. The end of the run,
 // since that is where a test or build puts its verdict; the rest goes to the spill file.
 export const BACKGROUND_OUTPUT_CHARS = 4096;
+// A `bash` run this long gets SLOW_BASH_FOOTER-style advice in its output. Observed, never
+// forecast: with no hint in the prompt the model never picked background_task (0/3 on qwen4), and
+// a user who expects autonomy will not say a command is slow.
+export const SLOW_BASH_HINT_MS = 30_000;
 
 export type FinishedTask = {
   id: number;
@@ -192,4 +196,14 @@ export function backgroundReceipt(t: FinishedTask): string {
           ? 'killed, '
           : `exit ${exit}, `;
   return `Background task ${t.id} finished: ${t.command} (${status}${formatDurationMs(t.durationMs)})`;
+}
+
+// The line under a slow `bash` result while background_task is offered. In the payload, never the
+// summary: the summary feeds the repeat detector and survives aging, where this is advice for the
+// next decision only — usually the confirming rerun the same turn.
+export function slowBashFooter(durationMs: number): string {
+  return (
+    `\n[This command took ${formatDurationMs(durationMs)}. If you run it again while there is other ` +
+    'work to do, background_task runs it without blocking you.]'
+  );
 }

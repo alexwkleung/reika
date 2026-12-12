@@ -386,7 +386,8 @@ window.
   helps
 - **`REIKA_BACKGROUND_TASK`** — For a long test or build run the model need not sit idle through
   (#1174). Shell commands only, at most two at once, under the same approval, sandbox and time
-  limits as `bash`. Off by default until runs show a model keeps working while one runs
+  limits as `bash`. A `bash` run that took over 30s gets a line pointing at the tool for the
+  next run. Off by default until runs show a model keeps working while one runs
 - **`REIKA_PLAN_VERIFY`** — Advisory only, and it errs toward flagging too little rather than too
   much. `0` turns it off
 - **`REIKA_PLAN_ALIGN`** — `0` turns it off (the checklist itself stays)
