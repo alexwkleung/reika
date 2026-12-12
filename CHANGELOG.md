@@ -5,6 +5,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ## [Unreleased]
 
+### Added
+
+- Experimental `background_task` tool, off by default (`REIKA_BACKGROUND_TASK=1`): in agent mode
+  the model can start a long shell command, such as a test suite or a build, and keep working
+  while it runs. The output is sent to the model when it finishes, a turn that ends first waits
+  for it, and anything still running when the turn ends is stopped (#1175).
+
 ### Fixed
 
 - When a model launches Electron or Chromium inside the sandbox and the launch dies on
