@@ -138,6 +138,11 @@ describe('background_task in a turn', () => {
         expect.stringMatching(/^Background task 1 finished: sleep 0.3; echo bg-done \(exit 0/),
       ]),
     );
+    expect(emitted).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'system', tone: 'info', emphasis: 'lead' }),
+      ]),
+    );
     expect(history.at(-1)).toMatchObject({ role: 'assistant', content: 'tests passed' });
     expectAppendOnly(h.sent);
   });

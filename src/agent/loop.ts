@@ -1514,8 +1514,10 @@ async function deliverBackgroundResults(
   const last = history.at(-1);
   if (last?.role === 'user' && last.harness) last.content = `${last.content ?? ''}\n\n${content}`;
   else history.push({ role: 'user', content, harness: true });
+  // `lead` tints "Background task N finished:" like "Plan ready": an info line is otherwise muted
+  // past its marker, and this one reports work that ran on the user's behalf.
   for (const t of finished) {
-    onMessage({ role: 'system', tone: 'info', content: backgroundReceipt(t) });
+    onMessage({ role: 'system', tone: 'info', emphasis: 'lead', content: backgroundReceipt(t) });
   }
   debugLog(
     `[reika:debug] round=${round} background-deliver tasks=${finished.map(t => t.id).join(',')} ` +
