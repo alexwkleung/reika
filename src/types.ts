@@ -33,6 +33,10 @@ export type Message =
       // 47-char heredoc echo, exactly two rounds after each nudge — and the model then correctly
       // re-fetched the issue, which is the #251/#252 cascade the nudge exists to avoid.
       harness?: boolean;
+      // The background tasks (#1174) this harness message delivers. A delivery is no tool message,
+      // so this is what the plan checklist replays (seedPlanProgress) for a run that finished in the
+      // background. Never serialized into a request.
+      background?: BackgroundOutcome[];
       // Which mode the turn this prompt opened actually ran in. Stamped by the UI on real turns
       // only (never on `meta` command echoes, which happen between turns), so a saved transcript
       // says what each turn was — a plan turn and an agent turn look identical otherwise. Vibe
@@ -208,6 +212,14 @@ export type DiffHunk = { text: string; startLine: number; oldStartLine: number }
 
 // The changed files that got a diff, and how many more changed past the cap.
 export type TreeChanges = { files: FileChange[]; more: number };
+
+export type BackgroundOutcome = {
+  id: number;
+  command: string;
+  summary: string;
+  exitCode?: number | null;
+  changes?: TreeChanges;
+};
 
 export type ToolResult = {
   summary: string;

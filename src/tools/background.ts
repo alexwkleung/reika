@@ -1,5 +1,6 @@
 import type { Tool } from '../types.js';
-import { clearBashCommand, execStream } from './bash.js';
+import { clearBashCommand, execStream, withTreeChanges } from './bash.js';
+import { snapshotTree } from './_treediff.js';
 
 // EXPERIMENT (#1174): REIKA_BACKGROUND_TASK=1 puts this tool in agent mode's list, default off.
 // Read per call like REIKA_ASK, and only ever at session start by the tool list, which is part of
@@ -43,8 +44,12 @@ export const backgroundTaskTool: Tool = {
     const cleared = await clearBashCommand(command, ctx);
     if ('declined' in cleared) return cleared.declined;
     // No onProgress: the live region belongs to whatever the model does next.
+    const snapshot = await snapshotTree(ctx.cwd, command);
     const id = tasks.start(command, signal =>
-      execStream(command, { ...ctx, onProgress: undefined, signal }, cleared.sandbox),
+      withTreeChanges(
+        execStream(command, { ...ctx, onProgress: undefined, signal }, cleared.sandbox),
+        snapshot,
+      ),
     );
     return {
       summary: `Started background task ${id}: ${command}`,

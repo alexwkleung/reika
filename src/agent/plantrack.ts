@@ -560,6 +560,12 @@ export function seedPlanProgress(history: Message[]): PlanStep[] | null {
       // Same order as the live loop: the files a command changed, then the command itself.
       if (m.changes) applyTreeChanges(steps, m.changes);
       if (m.command?.text && ranSuccessfully(m)) applyCommand(steps, m.command.text);
+    } else if (m.role === 'user' && m.background) {
+      // A run that finished in the background (#1174), in the same order as a foreground one.
+      for (const o of m.background) {
+        if (o.changes) applyTreeChanges(steps, o.changes);
+        if (ranSuccessfully(o)) applyCommand(steps, o.command);
+      }
     }
   }
   return steps;

@@ -273,7 +273,12 @@ export function backgroundReceipt(t: FinishedTask): string {
         : exit === null
           ? 'killed, '
           : `exit ${exit}, `;
-  return `Background task ${t.id} finished: ${t.command} (${status}${formatDurationMs(t.durationMs)})`;
+  const files = t.result.changes?.files.map(f => f.path) ?? [];
+  const more = files.length - 3 + (t.result.changes?.more ?? 0);
+  const changed = files.length
+    ? `; changed ${files.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+    : '';
+  return `Background task ${t.id} finished: ${t.command} (${status}${formatDurationMs(t.durationMs)}${changed})`;
 }
 
 // The line under a slow `bash` result while background_task is offered. In the payload, never the

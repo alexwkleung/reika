@@ -2,6 +2,7 @@ import { isAbsolute, relative } from 'node:path';
 import type {
   ApprovalAnswer,
   ApprovalRequest,
+  BackgroundOutcome,
   Config,
   ContextBundle,
   EditFailure,
@@ -1502,18 +1503,39 @@ export async function runTurn(
 // append, so the cache holds, and never a rewrite of the launching call's result. Joined to a
 // harness message this round already queued (a gate's send-back, a decline reason), because two
 // user messages in a row is a shape some chat templates refuse.
+//
+// A task's tree diff spans its whole run, so it also holds what the model changed meanwhile. A file
+// the model's own calls touched since the launch round is dropped from it: counted twice, it could
+// check off a second plan step for one edit. The cost is missing a file both of them changed.
 async function deliverBackgroundResults(
   background: BackgroundTasks | undefined,
   history: Message[],
   onMessage: (msg: Message) => void,
   round: number,
-): Promise<boolean> {
-  if (!background?.hasFinished()) return false;
+  touched: Map<string, number>,
+): Promise<BackgroundOutcome[] | null> {
+  if (!background?.hasFinished()) return null;
   const finished = background.takeFinished();
+  for (const t of finished) {
+    const changes = t.result.changes;
+    if (!changes) continue;
+    const since = round - t.roundsAgo;
+    const files = changes.files.filter(f => (touched.get(f.path) ?? -1) < since);
+    t.result.changes = files.length ? { files, more: changes.more } : undefined;
+  }
+  const outcomes: BackgroundOutcome[] = finished.map(t => ({
+    id: t.id,
+    command: t.command,
+    summary: t.result.summary,
+    ...(t.result.exitCode !== undefined ? { exitCode: t.result.exitCode } : {}),
+    ...(t.result.changes ? { changes: t.result.changes } : {}),
+  }));
   const content = await formatBackgroundResults(finished);
   const last = history.at(-1);
-  if (last?.role === 'user' && last.harness) last.content = `${last.content ?? ''}\n\n${content}`;
-  else history.push({ role: 'user', content, harness: true });
+  if (last?.role === 'user' && last.harness) {
+    last.content = `${last.content ?? ''}\n\n${content}`;
+    last.background = [...(last.background ?? []), ...outcomes];
+  } else history.push({ role: 'user', content, harness: true, background: outcomes });
   // `lead` tints "Background task N finished:" like "Plan ready": an info line is otherwise muted
   // past its marker, and this one reports work that ran on the user's behalf.
   for (const t of finished) {
@@ -1523,7 +1545,7 @@ async function deliverBackgroundResults(
     `[reika:debug] round=${round} background-deliver tasks=${finished.map(t => t.id).join(',')} ` +
       `chars=${content.length}\n`,
   );
-  return true;
+  return outcomes;
 }
 
 async function runTurnRounds(opts: {
@@ -2122,10 +2144,47 @@ async function runTurnRounds(opts: {
   const refinePlan: PlanMarker | null =
     opts.promptMode === 'plan' && opts.allowRefine !== false ? refineTarget(opts.history) : null;
 
+  // Files the model's own calls changed, by the round they changed in: a background task's diff
+  // leaves these out (deliverBackgroundResults).
+  const touchedByCalls = new Map<string, number>();
+  // A delivered background run counts as a foreground one would: files it changed are editing (the
+  // done-gates key off it), and it checks plan steps off by those files and by its command.
+  const deliverBackground = async (round: number): Promise<boolean> => {
+    const outcomes = await deliverBackgroundResults(
+      background,
+      opts.history,
+      opts.onMessage,
+      round,
+      touchedByCalls,
+    );
+    if (!outcomes) return false;
+    for (const o of outcomes) {
+      if (didMutate('bash', o.changes)) editingStarted = true;
+      if (!planSteps) continue;
+      const checked: number[] = [];
+      const byFile = o.changes ? applyPlanTreeChanges(planSteps, o.changes) : null;
+      if (byFile) checked.push(planSteps[byFile.index].n);
+      const byCommand = ranSuccessfully(o) ? applyPlanCommand(planSteps, o.command) : -1;
+      if (byCommand >= 0) checked.push(planSteps[byCommand].n);
+      if (!checked.length) continue;
+      opts.onPlanProgress?.(planSteps);
+      const done = planSteps.filter(s => s.done).length;
+      opts.onMessage({
+        role: 'system',
+        tone: 'info',
+        content:
+          done === planSteps.length
+            ? `Plan: all ${planSteps.length} steps have observed evidence (checklist complete).`
+            : `Plan step ${checked.join(', ')}: background task ${o.id} gave evidence (${done}/${planSteps.length} with evidence).`,
+      });
+    }
+    return true;
+  };
+
   for (let i = 0; i < opts.config.maxTurns; i++) {
     if (background) {
       background.round = i;
-      await deliverBackgroundResults(background, opts.history, opts.onMessage, i);
+      await deliverBackground(i);
     }
     if (opts.signal?.aborted) {
       commitAborted(opts, '', undefined, turnStart, fetchedUrls);
@@ -4060,10 +4119,7 @@ async function runTurnRounds(opts: {
             opts.onBackgroundWait?.(0);
           }
         }
-        if (
-          !opts.signal?.aborted &&
-          (await deliverBackgroundResults(background, opts.history, opts.onMessage, i))
-        ) {
+        if (!opts.signal?.aborted && (await deliverBackground(i))) {
           continue;
         }
       }
@@ -4685,6 +4741,8 @@ async function runTurnRounds(opts: {
               : `Plan step ${planSteps[idx].n}: a command it quotes ran (${done}/${planSteps.length} with evidence).`;
         }
       }
+      if (diff?.path) touchedByCalls.set(diff.path, i);
+      for (const f of changes?.files ?? []) touchedByCalls.set(f.path, i);
       const payloadId = payload ? opts.payloads.put(payload) : undefined;
       const toolMsg: Message = {
         role: 'tool',

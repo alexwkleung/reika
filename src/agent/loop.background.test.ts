@@ -1,4 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import ignore from 'ignore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelResponse } from '../provider/client.js';
@@ -6,6 +8,7 @@ import { PayloadStore } from '../store/payloads.js';
 import type { Config, ContextBundle, Message, Tool } from '../types.js';
 import { backgroundTaskTool } from '../tools/background.js';
 import { bashTool } from '../tools/bash.js';
+import { writeTool } from '../tools/write.js';
 
 // Background tasks (#1174) through the real runTurn: the result is appended at a round boundary
 // (never written into an earlier message), a turn that finishes early is held for it, and whatever
@@ -203,5 +206,59 @@ describe('background_task in a turn', () => {
     const delivered = history.find(m => m.role === 'user' && m.harness);
     expect(contentOf(delivered)).toContain('only-once');
     expectAppendOnly(h.sent);
+  });
+});
+
+// A run delivered from the background counts as a foreground one would (#1174): the files it wrote
+// and its command check plan steps off, and a file the model wrote itself meanwhile is left out of
+// the task's changes, so one edit cannot check off two steps.
+describe('background results and the plan checklist', () => {
+  beforeEach(() => {
+    h.scripted = [];
+    h.sent = [];
+  });
+
+  it('checks steps off from a delivered run, leaving out the files the model wrote', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-bgplan-'));
+    h.scripted = [
+      launch('sleep 0.6; echo a > gen.ts; echo b > shared.ts; : npm test'),
+      {
+        content: '',
+        toolCalls: [{ id: 'w', name: 'write', args: { path: 'shared.ts', content: 'x\n' } }],
+        finishReason: 'tool_calls',
+      },
+      { content: 'waiting on the task', finishReason: 'stop' },
+      { content: 'all three done', finishReason: 'stop' },
+    ];
+    const history: Message[] = [
+      { role: 'user', content: 'plan it' },
+      {
+        role: 'assistant',
+        content: '1. Create `gen.ts`\n2. Update `shared.ts`\n3. Run `npm test`',
+        planFinal: true,
+      },
+    ];
+    const emitted: Message[] = [];
+    await runTurn({
+      userInput: 'execute the plan above',
+      history,
+      bundle: { ...makeBundle(), cwd: dir },
+      config: makeConfig(),
+      tools: [backgroundTaskTool, writeTool, bashTool],
+      payloads: new PayloadStore(),
+      onMessage: m => emitted.push(m),
+      promptMode: 'agent',
+    });
+    const lines = info(emitted);
+    const receipt = lines.find(l => l.startsWith('Background task 1 finished'));
+    expect(receipt).toMatch(/; changed gen\.ts\)$/);
+    expect(lines).toContain('Plan: all 3 steps have observed evidence (checklist complete).');
+    const delivered = history.find(m => m.role === 'user' && m.harness);
+    expect(delivered?.role === 'user' && delivered.background?.[0]).toMatchObject({
+      id: 1,
+      exitCode: 0,
+      changes: { files: [expect.objectContaining({ path: 'gen.ts' })] },
+    });
+    await rm(dir, { recursive: true, force: true });
   });
 });

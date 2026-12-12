@@ -18,7 +18,7 @@ import {
 } from './_sandbox.js';
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
-import { changesSince, snapshotTree } from './_treediff.js';
+import { type TreeSnapshot, changesSince, snapshotTree } from './_treediff.js';
 import {
   AUTO_BACKGROUND_AFTER_MS,
   MOVED_OUTPUT_CHARS,
@@ -77,11 +77,10 @@ export const bashTool: Tool = {
     // in the dispatch gap, off the model's clock, and fail open.
     const snapshot = await snapshotTree(ctx.cwd, command);
     const started = Date.now();
-    const outcome = await runMaybeMoved(command, ctx, sandbox);
+    const outcome = await runMaybeMoved(command, ctx, sandbox, snapshot);
     if ('moved' in outcome) return outcome.moved;
     const result = withSlowRunFooter(outcome.result, Date.now() - started, ctx);
     if (!snapshot) return result;
-    const changes = await changesSince(snapshot);
     // Without a repo the detector is the command text, which sees far less. Said once per cwd, on
     // the first shell command there, so the narrower coverage is stated before it's discovered —
     // and never in the model's context, where it could act on none of it.
@@ -99,7 +98,7 @@ export const bashTool: Tool = {
         }
       : result.notice;
     const { notice: _drop, ...rest } = result;
-    return { ...rest, ...(changes ? { changes } : {}), ...(notice ? { notice } : {}) };
+    return { ...rest, ...(notice ? { notice } : {}) };
   },
 };
 
@@ -111,10 +110,11 @@ async function runMaybeMoved(
   command: string,
   ctx: ToolContext,
   sandbox: SandboxRequest | undefined,
+  snapshot: TreeSnapshot | null,
 ): Promise<{ result: ToolResult } | { moved: ToolResult }> {
   const tasks = ctx.background;
   if (!backgroundAutoEnabled() || !tasks?.canAdopt()) {
-    return { result: await execStream(command, ctx, sandbox) };
+    return { result: await withTreeChanges(execStream(command, ctx, sandbox), snapshot) };
   }
   let output = '';
   let foreground = true;
@@ -125,7 +125,8 @@ async function runMaybeMoved(
   };
   const outcome = await tasks.runOrMove(
     command,
-    signal => execStream(command, { ...ctx, onProgress, signal }, sandbox),
+    signal =>
+      withTreeChanges(execStream(command, { ...ctx, onProgress, signal }, sandbox), snapshot),
     AUTO_BACKGROUND_AFTER_MS,
   );
   if ('result' in outcome) return outcome;
@@ -133,6 +134,18 @@ async function runMaybeMoved(
   return {
     moved: movedToBackgroundResult(command, outcome.movedId, AUTO_BACKGROUND_AFTER_MS, output),
   };
+}
+
+// The tree diff is taken when the command ends, not when the call returns: a run moved to the
+// background (or started there) may write files long after its call came back (#1174).
+export async function withTreeChanges(
+  run: Promise<ToolResult>,
+  snapshot: TreeSnapshot | null,
+): Promise<ToolResult> {
+  const result = await run;
+  if (!snapshot) return result;
+  const changes = await changesSince(snapshot);
+  return changes ? { ...result, changes } : result;
 }
 
 // Only where background_task is offered (`ctx.background`, #1174), and only for a run that finished:
