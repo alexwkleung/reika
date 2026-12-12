@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import type { ToolResult } from '../types.js';
+import {
+  BACKGROUND_OUTPUT_CHARS,
+  BackgroundTasks,
+  backgroundReceipt,
+  buildBackgroundTaskLedger,
+  formatBackgroundResults,
+} from './backgroundtasks.js';
+
+function deferred(): { promise: Promise<ToolResult>; resolve: (r: ToolResult) => void } {
+  let resolve!: (r: ToolResult) => void;
+  const promise = new Promise<ToolResult>(r => (resolve = r));
+  return { promise, resolve };
+}
+
+describe('BackgroundTasks', () => {
+  it('refuses past the running cap and names what is running', () => {
+    const tasks = new BackgroundTasks(undefined, 1);
+    expect(tasks.refusal()).toBeUndefined();
+    tasks.start('npm test', () => deferred().promise);
+    expect(tasks.refusal()).toMatch(/1 already running \(task 1 \(`npm test`\)\)/);
+  });
+
+  it('refuses once the turn is stopped', () => {
+    const turn = new AbortController();
+    turn.abort();
+    expect(new BackgroundTasks(turn.signal).refusal()).toMatch(/turn was stopped/);
+  });
+
+  it('holds a finished task until taken, with the rounds since its launch', async () => {
+    const tasks = new BackgroundTasks();
+    tasks.round = 2;
+    const run = deferred();
+    tasks.start('npm test', () => run.promise);
+    expect(tasks.runningCount()).toBe(1);
+    run.resolve({ summary: 'Ran: npm test (exit 1, 3 bytes output)', payload: 'red', exitCode: 1 });
+    await tasks.waitAll();
+    expect(tasks.runningCount()).toBe(0);
+    tasks.round = 5;
+    const [done] = tasks.takeFinished();
+    expect(done).toMatchObject({ id: 1, command: 'npm test', roundsAgo: 3 });
+    expect(tasks.hasFinished()).toBe(false);
+  });
+
+  it('turns a throw into a result rather than losing the task', async () => {
+    const tasks = new BackgroundTasks();
+    tasks.start('x', () => Promise.reject(new Error('boom')));
+    await tasks.waitAll();
+    expect(tasks.takeFinished()[0].result.summary).toContain('boom');
+  });
+
+  it('kills what is running, and delivers nothing for it', async () => {
+    const tasks = new BackgroundTasks();
+    let seen: AbortSignal | undefined;
+    tasks.start('sleep 100', signal => {
+      seen = signal;
+      return new Promise(resolve =>
+        signal.addEventListener('abort', () => resolve({ summary: 'Bash aborted' })),
+      );
+    });
+    expect(tasks.killAll()).toEqual([{ id: 1, command: 'sleep 100' }]);
+    expect(seen?.aborted).toBe(true);
+    await tasks.waitAll();
+    expect(tasks.hasFinished()).toBe(false);
+  });
+
+  it('passes the turn abort to the task and does not list it as killed', async () => {
+    const turn = new AbortController();
+    const tasks = new BackgroundTasks(turn.signal);
+    tasks.start(
+      'sleep 100',
+      signal => new Promise(() => signal.addEventListener('abort', () => {})),
+    );
+    turn.abort();
+    expect(tasks.killAll()).toEqual([]);
+  });
+});
+
+describe('formatBackgroundResults', () => {
+  const finished = (payload: string, roundsAgo = 0) => ({
+    id: 1,
+    command: 'npm test',
+    result: { summary: 'Ran: npm test (exit 1, 9 bytes output)', payload, exitCode: 1 },
+    durationMs: 72_000,
+    roundsAgo,
+  });
+
+  it('carries the summary and the whole of a short output', async () => {
+    const text = await formatBackgroundResults([finished('1 failed\n')]);
+    expect(text).toContain('auto-generated — not user input');
+    expect(text).toContain('Task 1 finished after 1m 12s. Ran: npm test (exit 1');
+    expect(text).toContain('1 failed');
+    expect(text).not.toContain('rounds ago');
+  });
+
+  it('says when the run predates later rounds', async () => {
+    expect(await formatBackgroundResults([finished('x', 3)])).toContain('started 3 rounds ago');
+  });
+
+  it('keeps the end of a long output, cut at a line', async () => {
+    const lines = Array.from({ length: 2000 }, (_, n) => `line ${n}`).join('\n');
+    const text = await formatBackgroundResults([finished(lines)]);
+    expect(text).toContain('…(earlier output omitted');
+    expect(text).toContain('line 1999');
+    expect(text).not.toContain('line 0\n');
+    const body = text.slice(text.indexOf('\n', text.indexOf('omitted')) + 1);
+    expect(body.length).toBeLessThanOrEqual(BACKGROUND_OUTPUT_CHARS);
+    expect(body.startsWith('line ')).toBe(true);
+  });
+});
+
+describe('buildBackgroundTaskLedger', () => {
+  it('is absent with nothing running', () => {
+    expect(buildBackgroundTaskLedger([])).toBeUndefined();
+  });
+
+  it('names each running task and says not to wait or restart', () => {
+    const text = buildBackgroundTaskLedger([{ id: 2, command: 'pnpm build', elapsedMs: 42_000 }]);
+    expect(text).toContain('- task 2: `pnpm build` (running 42s)');
+    expect(text).toContain('do not start them again or wait for them');
+  });
+});
+
+describe('backgroundReceipt', () => {
+  it('states how the run ended', () => {
+    const base = { id: 1, command: 'npm test', durationMs: 5000, roundsAgo: 0 };
+    expect(backgroundReceipt({ ...base, result: { summary: '', exitCode: 1 } })).toBe(
+      'Background task 1 finished: npm test (exit 1, 5s)',
+    );
+    expect(backgroundReceipt({ ...base, result: { summary: '' } })).toBe(
+      'Background task 1 finished: npm test (5s)',
+    );
+  });
+});

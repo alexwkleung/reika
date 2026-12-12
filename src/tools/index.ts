@@ -8,6 +8,7 @@ import { positionalEditsEnabled } from './_lineref.js';
 import { writeTool } from './write.js';
 import { bashTool, grindBashTool, minimalBashTool, readOnlyBashTool } from './bash.js';
 import { subagentTool } from './subagent.js';
+import { backgroundTaskEnabled, backgroundTaskTool } from './background.js';
 import { askUserTool } from './ask.js';
 import { fetchUrlTool } from './fetch.js';
 import { createSearchTool } from './search.js';
@@ -37,6 +38,9 @@ export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[
     ...webTools(config, opts),
   ];
   if (askEnabled()) tools.push(askUserTool);
+  // Agent mode only for now (#1174): plan mode cannot mutate, and grind and minimal are a fixed
+  // work surface whose runs are what is being measured.
+  if (backgroundTaskEnabled()) tools.push(backgroundTaskTool);
   return tools;
 }
 

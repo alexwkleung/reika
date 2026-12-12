@@ -56,32 +56,9 @@ export const bashTool: Tool = {
     const command = String(args.command ?? '').trim();
     if (!command) return { summary: 'Bash failed: empty command' };
 
-    // The danger scan runs whether or not there is a modal to raise, because it decides two things
-    // now, not one: whether to *ask*, and whether the command runs sandboxed (#163). Hoisted out of
-    // the conditional it used to sit in — under `bypass` `requestApproval` is undefined, so the scan
-    // never ran, and a sandbox keyed on it would have covered nothing in exactly the autonomous
-    // configuration this exists for. The signal was always computed one line before the prompt; this
-    // is the same signal feeding both decisions, not a second classifier.
-    const warnings = detectDangerousPatterns(command, ctx.cwd);
-    // A git/gh command keeps the network unprompted (`networkAllowedFor`), so a remote the model
-    // was never handed is the fetch guard's leak shape by another road (#550). Joining the warnings
-    // is the whole mechanism: it prompts under `safe`, and under `bypass` a flagged command never
-    // gets the network allow. `hf` is in the allow list too, but it names a repo id rather than a
-    // URL, so the extraction below (`_exfil.ts`'s NETWORK_SEGMENT_RE) has nothing to read there.
-    const remote = networkAllowedFor(command)
-      ? remoteUrlRisk(command, ctx.sourcedUrls?.())
-      : undefined;
-    if (remote) warnings.push(remote);
-    if (ctx.requestApproval) {
-      const ok = await ctx.requestApproval({
-        tool: 'bash',
-        subject: ctx.cwd,
-        preview: command,
-        warnings: warnings.length > 0 ? warnings : undefined,
-      });
-      if (!ok) return { summary: declineSummary('Bash', `: ${command}`, ctx) };
-    }
-    const sandbox = decideSandbox(command, warnings, ctx);
+    const cleared = await clearBashCommand(command, ctx);
+    if ('declined' in cleared) return cleared.declined;
+    const { sandbox } = cleared;
 
     // Bracket the run with a working-tree snapshot so an edit made through the shell (`sed -i`, a
     // heredoc, a formatter) gets the same visual diff the edit tool gives (#278). Both halves run
@@ -110,6 +87,40 @@ export const bashTool: Tool = {
     return { ...rest, ...(changes ? { changes } : {}), ...(notice ? { notice } : {}) };
   },
 };
+
+// What every shell command passes before it runs, whether `bash` waits for it or `background_task`
+// does not (#1174): one gate, so the two cannot disagree about what prompts or what is sandboxed.
+export async function clearBashCommand(
+  command: string,
+  ctx: ToolContext,
+): Promise<{ declined: ToolResult } | { sandbox: SandboxRequest | undefined }> {
+  // The danger scan runs whether or not there is a modal to raise, because it decides two things
+  // now, not one: whether to *ask*, and whether the command runs sandboxed (#163). Hoisted out of
+  // the conditional it used to sit in — under `bypass` `requestApproval` is undefined, so the scan
+  // never ran, and a sandbox keyed on it would have covered nothing in exactly the autonomous
+  // configuration this exists for. The signal was always computed one line before the prompt; this
+  // is the same signal feeding both decisions, not a second classifier.
+  const warnings = detectDangerousPatterns(command, ctx.cwd);
+  // A git/gh command keeps the network unprompted (`networkAllowedFor`), so a remote the model
+  // was never handed is the fetch guard's leak shape by another road (#550). Joining the warnings
+  // is the whole mechanism: it prompts under `safe`, and under `bypass` a flagged command never
+  // gets the network allow. `hf` is in the allow list too, but it names a repo id rather than a
+  // URL, so the extraction below (`_exfil.ts`'s NETWORK_SEGMENT_RE) has nothing to read there.
+  const remote = networkAllowedFor(command)
+    ? remoteUrlRisk(command, ctx.sourcedUrls?.())
+    : undefined;
+  if (remote) warnings.push(remote);
+  if (ctx.requestApproval) {
+    const ok = await ctx.requestApproval({
+      tool: 'bash',
+      subject: ctx.cwd,
+      preview: command,
+      warnings: warnings.length > 0 ? warnings : undefined,
+    });
+    if (!ok) return { declined: { summary: declineSummary('Bash', `: ${command}`, ctx) } };
+  }
+  return { sandbox: decideSandbox(command, warnings, ctx) };
+}
 
 /**
  * Which commands run sandboxed, and with what (#163). One sentence: a flagged command a human just

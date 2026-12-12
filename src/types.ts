@@ -1,3 +1,4 @@
+import type { BackgroundTasks } from './agent/backgroundtasks.js';
 import type { Ignore } from 'ignore';
 import type { McpServerConfig } from './mcp/config.js';
 import type { Skill } from './skills/skills.js';
@@ -368,6 +369,9 @@ export type ToolContext = {
   askedQuestions?: string[];
   onProgress?: (chunk: string) => void;
   spawnSubagent?: (opts: { task: string }) => Promise<ToolResult>;
+  // The turn's background tasks (#1174, agent/backgroundtasks.ts). Undefined where the turn has no
+  // `background_task` tool, and the tool then refuses rather than starting what nothing would deliver.
+  background?: BackgroundTasks;
   // Bash bounds, ms, threaded from Config; undefined falls back to the bash tool's own defaults.
   // The ceiling is wall-clock; idle is time without output — the one that catches a hung command.
   bashTimeoutMs?: number;

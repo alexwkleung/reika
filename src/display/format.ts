@@ -138,7 +138,11 @@ export function mcpStartupLine(servers: readonly McpServerConfig[]): string | un
 // is user-facing, where the one-word shape every other tool has reads better than a raw
 // snake_case identifier. Only names needing an override are listed; everything else capitalizes.
 // Both the rendered label and the hanging-wrap width math go through this, so they cannot drift.
-const TOOL_LABELS: Record<string, string> = { ask_user: 'Ask', fetch_url: 'Fetch' };
+const TOOL_LABELS: Record<string, string> = {
+  ask_user: 'Ask',
+  fetch_url: 'Fetch',
+  background_task: 'Background',
+};
 
 export function toolLabel(name: string): string {
   const override = TOOL_LABELS[name];
@@ -175,6 +179,7 @@ const TOOL_VERBS: Record<string, string> = {
   search: 'Searching',
   ask_user: 'Asking',
   subagent: 'Delegating',
+  background_task: 'Starting',
 };
 
 // Anything unlisted still gets an honest row rather than none: the label is ephemeral and carries
