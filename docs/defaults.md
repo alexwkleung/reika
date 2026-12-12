@@ -83,6 +83,7 @@ rather than experiments, and are covered in [Tools](tools.md) and [Configuration
 | Editing by line position       | `REIKA_EDIT_POSITION=1`   | **Unmeasured.** Waiting on 3+ runs per arm on two models.                                                                      | #1132        |
 | Planning mid-turn              | `REIKA_TRIGGERED_PLAN=1`  | **Unmeasured.** Waiting on 3+ runs per arm on two models.                                                                      | #1136, #1155 |
 | Background shell commands      | `REIKA_BACKGROUND_TASK=1` | **Measured, narrow.** qwen4 used it 3/4 when told the suite is slow, 0/3 when not; inkling 0/3. Slow-`bash` footer unmeasured. | #1174        |
+| Background slow `bash` runs    | `REIKA_BACKGROUND_AUTO=1` | **Unmeasured.** Does a model keep working, and not report a result it has not seen?                                            | #1174        |
 | Engine logprobs                | `REIKA_ENTROPY=1`         | **Measurement only.** Nothing reads the numbers yet; they are being observed before anything is built on them.                 | #134         |
 | Spill size log                 | `REIKA_SPILL_STATS=1`     | **Measurement only.** Records how often and how big over-cap tool output is in real use, sizes only.                           |              |
 

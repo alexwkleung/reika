@@ -7,7 +7,11 @@ const ran: ToolResult = {
   summary: 'Ran: sh test.sh (exit 1, 900 bytes output)',
   payload: 'FAIL 23',
 };
-const offered = { cwd: '/repo', background: new BackgroundTasks() } as unknown as ToolContext;
+const offered = {
+  cwd: '/repo',
+  background: new BackgroundTasks(),
+  toolNames: new Set(['bash', 'background_task']),
+} as unknown as ToolContext;
 const notOffered = { cwd: '/repo' } as unknown as ToolContext;
 
 describe('withSlowRunFooter', () => {
@@ -23,6 +27,11 @@ describe('withSlowRunFooter', () => {
 
   it('says nothing where background_task is not offered', () => {
     expect(withSlowRunFooter(ran, 56_000, notOffered)).toBe(ran);
+  });
+
+  it('says nothing where only auto-background made the registry (no tool to point at)', () => {
+    const autoOnly = { ...offered, toolNames: new Set(['bash']) } as unknown as ToolContext;
+    expect(withSlowRunFooter(ran, 56_000, autoOnly)).toBe(ran);
   });
 
   it('says nothing for a killed run', () => {

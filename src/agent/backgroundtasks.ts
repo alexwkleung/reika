@@ -23,6 +23,14 @@ export const BACKGROUND_OUTPUT_CHARS = 4096;
 // forecast: with no hint in the prompt the model never picked background_task (0/3 on qwen4), and
 // a user who expects autonomy will not say a command is slow.
 export const SLOW_BASH_HINT_MS = 30_000;
+// REIKA_BACKGROUND_AUTO: the same number, so a run long enough to earn the footer is the one moved.
+export const AUTO_BACKGROUND_AFTER_MS = SLOW_BASH_HINT_MS;
+// What the moved call hands back of the output so far: enough to show a first failure.
+export const MOVED_OUTPUT_CHARS = 2000;
+
+export function backgroundAutoEnabled(): boolean {
+  return process.env.REIKA_BACKGROUND_AUTO === '1';
+}
 
 export type FinishedTask = {
   id: number;
@@ -94,6 +102,62 @@ export class BackgroundTasks {
       });
     this.running.set(id, { id, command, startedAt, startedRound, controller, done });
     return id;
+  }
+
+  // REIKA_BACKGROUND_AUTO: run `command` as an ordinary call, and move it here only if it is still
+  // running after `afterMs`. A run that finishes first is the call's own result and is never
+  // delivered again; a moved one is a task like any other (ledger, delivery, the wait, the kill).
+  runOrMove(
+    command: string,
+    run: (signal: AbortSignal) => Promise<ToolResult>,
+    afterMs: number,
+  ): Promise<{ result: ToolResult } | { movedId: number }> {
+    return new Promise(resolve => {
+      const controller = new AbortController();
+      const onTurnAbort = (): void => controller.abort();
+      this.turnSignal?.addEventListener('abort', onTurnAbort, { once: true });
+      const startedAt = Date.now();
+      const startedRound = this.round;
+      let id: number | undefined;
+      let settle!: () => void;
+      const done = new Promise<void>(r => (settle = r));
+      // Moved synchronously inside the timer, so a run settling in the same tick sees `id` set and
+      // is delivered later rather than lost between the two outcomes.
+      const timer = setTimeout(() => {
+        id = this.nextId++;
+        this.running.set(id, { id, command, startedAt, startedRound, controller, done });
+        resolve({ movedId: id });
+      }, afterMs);
+      void run(controller.signal)
+        .catch((err: unknown): ToolResult => ({
+          summary: `Bash failed: ${command} (${String(err)})`,
+        }))
+        .then(result => {
+          clearTimeout(timer);
+          this.turnSignal?.removeEventListener('abort', onTurnAbort);
+          if (id === undefined) {
+            resolve({ result });
+            return;
+          }
+          this.running.delete(id);
+          if (!controller.signal.aborted) {
+            this.finished.push({
+              id,
+              command,
+              result,
+              durationMs: Date.now() - startedAt,
+              roundsAgo: 0,
+              startedRound,
+            });
+          }
+          settle();
+        });
+    });
+  }
+
+  // Whether a run may be moved here at all: the same cap a launch is held to.
+  canAdopt(): boolean {
+    return !this.turnSignal?.aborted && this.running.size < this.maxRunning;
   }
 
   runningCount(): number {
@@ -206,4 +270,29 @@ export function slowBashFooter(durationMs: number): string {
     `\n[This command took ${formatDurationMs(durationMs)}. If you run it again while there is other ` +
     'work to do, background_task runs it without blocking you.]'
   );
+}
+
+// The result of a `bash` call the harness moved to the background. Says plainly that the verdict
+// is not known: the failure this arm is measured on is a small model reporting a result it never saw.
+export function movedToBackgroundResult(
+  command: string,
+  id: number,
+  afterMs: number,
+  outputSoFar: string,
+): ToolResult {
+  const tail =
+    outputSoFar.length > MOVED_OUTPUT_CHARS
+      ? `…(earlier output omitted)\n${outputSoFar.slice(-MOVED_OUTPUT_CHARS)}`
+      : outputSoFar;
+  return {
+    summary: `Moved to background: ${command} (still running after ${formatDurationMs(afterMs)}, task ${id})`,
+    payload: [
+      tail.trim() ? `Output so far:\n${tail}` : 'No output so far.',
+      '',
+      `[Still running after ${formatDurationMs(afterMs)}, so it now runs in the background as ` +
+        `task ${id}. Its result is not known yet: do not report it or act as if you have seen it. ` +
+        'It is sent to you when it finishes. Keep working on what does not depend on it; if ' +
+        'nothing is left, finish your reply and the turn waits for the result.]',
+    ].join('\n'),
+  };
 }

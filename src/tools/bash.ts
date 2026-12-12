@@ -19,7 +19,14 @@ import {
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
 import { changesSince, snapshotTree } from './_treediff.js';
-import { SLOW_BASH_HINT_MS, slowBashFooter } from '../agent/backgroundtasks.js';
+import {
+  AUTO_BACKGROUND_AFTER_MS,
+  MOVED_OUTPUT_CHARS,
+  SLOW_BASH_HINT_MS,
+  backgroundAutoEnabled,
+  movedToBackgroundResult,
+  slowBashFooter,
+} from '../agent/backgroundtasks.js';
 
 // Two bounds, because "long-running" and "stuck" are different shapes (#408). A build or a test
 // suite keeps writing for as long as it runs; a command the model should never have started — a
@@ -66,8 +73,9 @@ export const bashTool: Tool = {
     // in the dispatch gap, off the model's clock, and fail open.
     const snapshot = await snapshotTree(ctx.cwd, command);
     const started = Date.now();
-    const ran = await execStream(command, ctx, sandbox);
-    const result = withSlowRunFooter(ran, Date.now() - started, ctx);
+    const outcome = await runMaybeMoved(command, ctx, sandbox);
+    if ('moved' in outcome) return outcome.moved;
+    const result = withSlowRunFooter(outcome.result, Date.now() - started, ctx);
     if (!snapshot) return result;
     const changes = await changesSince(snapshot);
     // Without a repo the detector is the command text, which sees far less. Said once per cwd, on
@@ -91,6 +99,38 @@ export const bashTool: Tool = {
   },
 };
 
+// REIKA_BACKGROUND_AUTO (#1174): a command still running past the threshold is moved to the turn's
+// background tasks and the call returns at once, so a shell-first model that never picks
+// background_task is not held by its first slow run either. At the task cap, or with no task
+// registry, it runs as it always has. Output streams to the live region only while it is the call's.
+async function runMaybeMoved(
+  command: string,
+  ctx: ToolContext,
+  sandbox: SandboxRequest | undefined,
+): Promise<{ result: ToolResult } | { moved: ToolResult }> {
+  const tasks = ctx.background;
+  if (!backgroundAutoEnabled() || !tasks?.canAdopt()) {
+    return { result: await execStream(command, ctx, sandbox) };
+  }
+  let output = '';
+  let foreground = true;
+  const onProgress = (chunk: string): void => {
+    output += chunk;
+    if (output.length > MOVED_OUTPUT_CHARS * 4) output = output.slice(-MOVED_OUTPUT_CHARS * 2);
+    if (foreground) ctx.onProgress?.(chunk);
+  };
+  const outcome = await tasks.runOrMove(
+    command,
+    signal => execStream(command, { ...ctx, onProgress, signal }, sandbox),
+    AUTO_BACKGROUND_AFTER_MS,
+  );
+  if ('result' in outcome) return outcome;
+  foreground = false;
+  return {
+    moved: movedToBackgroundResult(command, outcome.movedId, AUTO_BACKGROUND_AFTER_MS, output),
+  };
+}
+
 // Only where background_task is offered (`ctx.background`, #1174), and only for a run that finished:
 // a killed command is not one to start again, in the background or otherwise.
 export function withSlowRunFooter(
@@ -98,7 +138,8 @@ export function withSlowRunFooter(
   durationMs: number,
   ctx: ToolContext,
 ): ToolResult {
-  if (!ctx.background || durationMs < SLOW_BASH_HINT_MS) return result;
+  if (!ctx.background || !ctx.toolNames?.has('background_task')) return result;
+  if (durationMs < SLOW_BASH_HINT_MS) return result;
   if (!result.summary.startsWith('Ran: ') || result.payload === undefined) return result;
   return { ...result, payload: result.payload + slowBashFooter(durationMs) };
 }

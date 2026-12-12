@@ -137,3 +137,33 @@ describe('backgroundReceipt', () => {
     );
   });
 });
+
+describe('BackgroundTasks.runOrMove', () => {
+  const result = (summary: string) => ({ summary });
+
+  it('a stop by the turn before the move is the call result, not a delivery', async () => {
+    const turn = new AbortController();
+    const tasks = new BackgroundTasks(turn.signal);
+    const outcome = tasks.runOrMove(
+      'x',
+      signal => new Promise(r => signal.addEventListener('abort', () => r(result('stopped')))),
+      10_000,
+    );
+    turn.abort();
+    expect(await outcome).toEqual({ result: { summary: 'stopped' } });
+    expect(tasks.hasFinished()).toBe(false);
+  });
+
+  it('a moved task killed at turn end is not delivered', async () => {
+    const tasks = new BackgroundTasks();
+    const outcome = await tasks.runOrMove(
+      'x',
+      signal => new Promise(r => signal.addEventListener('abort', () => r(result('killed')))),
+      5,
+    );
+    expect(outcome).toEqual({ movedId: 1 });
+    expect(tasks.killAll()).toEqual([{ id: 1, command: 'x' }]);
+    await tasks.waitAll();
+    expect(tasks.hasFinished()).toBe(false);
+  });
+});

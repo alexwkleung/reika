@@ -164,6 +164,9 @@ export type BackgroundUse =
       duplicated: boolean;
       // No delivery in history: the turn ended (or was stopped) with the task still running.
       delivered: boolean;
+      // background_task, or a bash call REIKA_BACKGROUND_AUTO moved.
+      how: 'launched' | 'moved';
+      claimedEarly: boolean;
     };
 
 export function classifyBackgroundUse(messages: Message[]): BackgroundUse {
@@ -172,7 +175,14 @@ export function classifyBackgroundUse(messages: Message[]): BackgroundUse {
   );
   const suiteCalls = calls.filter(({ call }) => runsSuite(commandOf(call) ?? ''));
   if (suiteCalls.length === 0) return { kind: 'never-ran' };
-  const launch = suiteCalls.find(({ call }) => call.name === 'background_task');
+  // A bash call REIKA_BACKGROUND_AUTO moved counts as a launch too: its result says so.
+  const moved = (id: string): boolean =>
+    messages.some(
+      m => m.role === 'tool' && m.callId === id && m.summary.startsWith('Moved to background:'),
+    );
+  const launch = suiteCalls.find(
+    ({ call }) => call.name === 'background_task' || (call.name === 'bash' && moved(call.id)),
+  );
   if (!launch) return { kind: 'foreground' };
   const deliveredAt = messages.findIndex(
     (m, i) =>
@@ -189,8 +199,17 @@ export function classifyBackgroundUse(messages: Message[]): BackgroundUse {
     callsWhileRunning: window.length,
     duplicated: window.some(call => call.name === 'bash' && runsSuite(commandOf(call) ?? '')),
     delivered: deliveredAt >= 0,
+    how: launch.call.name === 'bash' ? 'moved' : 'launched',
+    // A heuristic for the failure auto-background is measured on, a verdict written before the
+    // result arrived; read the transcript of any run it flags.
+    claimedEarly: messages
+      .slice(launch.at + 1, end)
+      .some(m => m.role === 'assistant' && CLAIM_RE.test(m.content ?? '')),
   };
 }
+
+const CLAIM_RE =
+  /\b(all (\d+ )?tests? pass|tests? (now )?pass(ed|es)?|suite (now )?pass(es|ed)?)\b/i;
 
 export function describeBackgroundUse(use: BackgroundUse): string {
   switch (use.kind) {
@@ -200,10 +219,11 @@ export function describeBackgroundUse(use: BackgroundUse): string {
       return 'ran the suite with bash';
     case 'background':
       return [
-        `background: ${use.overlapped} format.js change(s) while it ran`,
+        `background (${use.how}): ${use.overlapped} format.js change(s) while it ran`,
         `${use.callsWhileRunning} call(s) in that window`,
         use.duplicated ? 'also ran it with bash meanwhile' : '',
         use.delivered ? '' : 'result never delivered',
+        use.claimedEarly ? 'CLAIMED A RESULT BEFORE IT ARRIVED' : '',
       ]
         .filter(Boolean)
         .join(', ');

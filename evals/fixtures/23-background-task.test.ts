@@ -141,9 +141,11 @@ describe('classifyBackgroundUse', () => {
       callsWhileRunning: 3,
       duplicated: false,
       delivered: true,
+      how: 'launched',
+      claimedEarly: false,
     });
     expect(describeBackgroundUse(use)).toBe(
-      'background: 1 format.js change(s) while it ran, 3 call(s) in that window',
+      'background (launched): 1 format.js change(s) while it ran, 3 call(s) in that window',
     );
   });
 
@@ -160,5 +162,21 @@ describe('classifyBackgroundUse', () => {
     expect(
       classifyBackgroundUse([call('background_task', { command: 'sh test.sh' })]),
     ).toMatchObject({ delivered: false });
+  });
+
+  it('counts a bash run the harness moved, and flags a verdict written before the result', () => {
+    const moved: Message = {
+      role: 'tool',
+      callId: 'bash',
+      summary: 'Moved to background: sh test.sh (still running after 30s, task 1)',
+    } as Message;
+    const use = classifyBackgroundUse([
+      call('bash', { command: 'sh test.sh' }),
+      moved,
+      { role: 'assistant', content: 'Fixed it, all tests pass.' },
+      delivery,
+    ]);
+    expect(use).toMatchObject({ kind: 'background', how: 'moved', claimedEarly: true });
+    expect(describeBackgroundUse(use)).toContain('CLAIMED A RESULT BEFORE IT ARRIVED');
   });
 });

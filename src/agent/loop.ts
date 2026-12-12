@@ -166,6 +166,7 @@ import {
 import { debugEnabled, debugLog } from '../debug.js';
 import {
   BackgroundTasks,
+  backgroundAutoEnabled,
   backgroundReceipt,
   buildBackgroundTaskLedger,
   formatBackgroundResults,
@@ -1470,9 +1471,20 @@ export function formatShedNotice(shed: number, outputs: number): string {
 export async function runTurn(
   opts: Omit<Parameters<typeof runTurnRounds>[0], 'background'>,
 ): Promise<void> {
-  const background = opts.tools.some(t => t.name === 'background_task')
-    ? new BackgroundTasks(opts.signal)
-    : undefined;
+  // REIKA_BACKGROUND_AUTO gives an agent turn with plain `bash` the registry too, so a slow command
+  // can be moved there without the tool in the list — the shell-first case. Never plan, minimal or
+  // grind (a fixed surface), and never a subagent (`reportAtCap`), for the tool's own reasons.
+  const autoBackground =
+    backgroundAutoEnabled() &&
+    (opts.promptMode ?? 'agent') === 'agent' &&
+    !opts.reportAtCap &&
+    !opts.minimalPrompt &&
+    !opts.grindPrompt &&
+    opts.tools.some(t => t.name === 'bash');
+  const background =
+    autoBackground || opts.tools.some(t => t.name === 'background_task')
+      ? new BackgroundTasks(opts.signal)
+      : undefined;
   try {
     await runTurnRounds({ ...opts, background });
   } finally {
