@@ -70,6 +70,9 @@ const pauseTool: Tool = {
   },
 };
 
+// Every onBackgroundWait value the turn reported, in order.
+let waits: number[] = [];
+
 async function run(maxTurns?: number): Promise<{ history: Message[]; emitted: Message[] }> {
   const history: Message[] = [];
   const emitted: Message[] = [];
@@ -81,6 +84,7 @@ async function run(maxTurns?: number): Promise<{ history: Message[]; emitted: Me
     tools: [backgroundTaskTool, pauseTool, bashTool],
     payloads: new PayloadStore(),
     onMessage: m => emitted.push(m),
+    onBackgroundWait: n => waits.push(n),
     promptMode: 'agent',
   });
   return { history, emitted };
@@ -108,6 +112,7 @@ describe('background_task in a turn', () => {
   beforeEach(() => {
     h.scripted = [];
     h.sent = [];
+    waits = [];
   });
 
   it('holds a turn that finishes early, then hands the result over for one more round', async () => {
@@ -125,7 +130,9 @@ describe('background_task in a turn', () => {
     expect(contentOf(delivered)).toContain('Task 1 finished');
     expect(contentOf(delivered)).toContain('bg-done');
     expect(h.sent[2].system).not.toContain('Background tasks still running');
-    expect(info(emitted).some(l => l.startsWith('Waiting for a background task'))).toBe(true);
+    // The hold is a busy label, set and cleared, never a scrollback line.
+    expect(waits).toEqual([1, 0]);
+    expect(info(emitted).some(l => l.startsWith('Waiting'))).toBe(false);
     expect(info(emitted)).toEqual(
       expect.arrayContaining([
         expect.stringMatching(/^Background task 1 finished: sleep 0.3; echo bg-done \(exit 0/),
@@ -145,10 +152,10 @@ describe('background_task in a turn', () => {
       },
       { content: 'done', finishReason: 'stop' },
     ];
-    const { emitted } = await run();
+    await run();
     expect(h.sent).toHaveLength(3);
     expect(contentOf(h.sent[2].history.at(-1))).toContain('quick');
-    expect(info(emitted).some(l => l.startsWith('Waiting'))).toBe(false);
+    expect(waits).toEqual([]);
     expectAppendOnly(h.sent);
   });
 

@@ -287,3 +287,8 @@ export function formatCache(cachedTokens?: number, contextTokens?: number | null
   const pct = Math.round((cachedTokens / contextTokens) * 100);
   return cachedTokens > 0 ? `${pct}% cached (${kFormat(cachedTokens)})` : `${pct}% cached`;
 }
+
+// The busy label while a turn is held for its background tasks (#1174), in both front ends.
+export function backgroundWaitLabel(tasks: number): string {
+  return tasks === 1 ? 'Waiting for a background task' : `Waiting for ${tasks} background tasks`;
+}

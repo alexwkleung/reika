@@ -1563,6 +1563,10 @@ async function runTurnRounds(opts: {
   // true while that one round runs, false when it settles. Drives the busy indicator's label so the
   // in-progress intervention is visible; the durable record is the persistent system receipt, not this.
   onRecovering?: (active: boolean) => void;
+  // Ephemeral, human-only: how many background tasks the turn is held for (#1174), 0 when the hold
+  // ends. In-progress status, so a busy label and not a scrollback line; the "finished" receipt that
+  // follows is the durable record.
+  onBackgroundWait?: (tasks: number) => void;
   // Ephemeral, human-only hint that the current reasoning block looks like it may be spinning (long
   // AND locally repetitive). Drives a busy-indicator relabel so the user can decide to abort or wait
   // — a soft signal, never an automated cutoff (mid-stream we can't know if a semantic spiral will
@@ -4046,15 +4050,13 @@ async function runTurnRounds(opts: {
         const running = background.runningList();
         if (running.length > 0) {
           debugLog(`[reika:debug] round=${i} background-hold tasks=${running.length}\n`);
-          opts.onMessage({
-            role: 'system',
-            tone: 'info',
-            content:
-              `Waiting for ${running.length === 1 ? 'a background task' : `${running.length} background tasks`} ` +
-              `before ending the turn: ${running.map(t => t.command).join(', ')}`,
-          });
           opts.onPhase?.('tool');
-          await background.waitAll();
+          opts.onBackgroundWait?.(running.length);
+          try {
+            await background.waitAll();
+          } finally {
+            opts.onBackgroundWait?.(0);
+          }
         }
         if (
           !opts.signal?.aborted &&

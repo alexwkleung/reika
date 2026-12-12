@@ -1,7 +1,7 @@
 import { commandTail } from '../../display/commandtail.js';
 import { CommandChip } from './MessageRow.js';
 import { useEffect, useRef, useState } from 'react';
-import { prefillLabel, toolTimer, toolVerb } from '../../display/format.js';
+import { backgroundWaitLabel, prefillLabel, toolTimer, toolVerb } from '../../display/format.js';
 import { planWindow } from '../../display/planwindow.js';
 import { foldedLiveFields } from '../../display/reasoningfold.js';
 import { shimmerBase, shimmerRamp } from '../../display/shimmer.js';
@@ -38,6 +38,8 @@ export function busyLabel(live: WireLive): { text: string | null; tone: string }
   const prefill = prefillLabel(live.promptProgress ?? undefined);
   if (live.typechecking) return { text: 'Typechecking', tone: 'info' };
   if (prefill) return { text: prefill, tone: 'prefill' };
+  if (live.backgroundWait > 0)
+    return { text: backgroundWaitLabel(live.backgroundWait), tone: 'info' };
   if (live.recovering) return { text: 'Recovering from a loop', tone: 'info' };
   if (live.looping) return { text: 'Thinking — may be looping', tone: 'warning' };
   if (live.note) return { text: 'Writing compaction note', tone: 'info' };

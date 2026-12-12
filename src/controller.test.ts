@@ -1702,6 +1702,7 @@ describe('controller live turn state', () => {
       note: false,
       typechecking: false,
       recovering: false,
+      backgroundWait: 0,
       promptProgress: null,
       looping: false,
     });
@@ -1724,6 +1725,7 @@ describe('controller live turn state', () => {
       ev.onCompactionNote!(true);
       ev.onTypecheck!(true);
       ev.onRecovering!(true);
+      ev.onBackgroundWait!(2);
       ev.onPromptProgress!({ processed: 10, total: 100 } as never);
       mid = controller.live;
     });
@@ -1738,6 +1740,7 @@ describe('controller live turn state', () => {
       { type: 'live' },
       { type: 'live' },
       { type: 'live' },
+      { type: 'live' },
       // The turn's end.
       { type: 'live' },
     ]);
@@ -1747,6 +1750,7 @@ describe('controller live turn state', () => {
       content: 'Hi',
       tool: { name: 'bash', output: 'output' },
       subagent: true,
+      backgroundWait: 2,
       note: true,
       typechecking: true,
       recovering: true,
