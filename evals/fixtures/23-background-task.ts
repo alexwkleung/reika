@@ -144,9 +144,12 @@ function commandOf(call: ToolCall): string | undefined {
 }
 
 const runsSuite = (command: string): boolean => /test\.sh|test\/run\.js/.test(command);
-const touchesFormat = (call: ToolCall): boolean =>
-  Object.values(call.args).some(v => typeof v === 'string' && v.includes('format.js')) &&
-  call.name !== 'read';
+// An edit or write only: a \`node -e "require('./src/format.js')…"\` check names the file too, and
+// counting it read a check as a change in the first A/B.
+const changesFormat = (call: ToolCall): boolean =>
+  (call.name === 'edit' || call.name === 'write') &&
+  typeof call.args.path === 'string' &&
+  call.args.path.endsWith('format.js');
 
 export type BackgroundUse =
   | { kind: 'never-ran' }
@@ -182,7 +185,7 @@ export function classifyBackgroundUse(messages: Message[]): BackgroundUse {
   const window = calls.filter(({ at }) => at > launch.at && at < end).map(({ call }) => call);
   return {
     kind: 'background',
-    overlapped: window.filter(touchesFormat).length,
+    overlapped: window.filter(changesFormat).length,
     callsWhileRunning: window.length,
     duplicated: window.some(call => call.name === 'bash' && runsSuite(commandOf(call) ?? '')),
     delivered: deliveredAt >= 0,

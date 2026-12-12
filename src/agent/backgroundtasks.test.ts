@@ -91,11 +91,15 @@ describe('formatBackgroundResults', () => {
     expect(text).toContain('auto-generated — not user input');
     expect(text).toContain('Task 1 finished after 1m 12s. Ran: npm test (exit 1');
     expect(text).toContain('1 failed');
-    expect(text).not.toContain('rounds ago');
+    expect(text).not.toContain('ago');
   });
 
-  it('says when the run predates later rounds', async () => {
-    expect(await formatBackgroundResults([finished('x', 3)])).toContain('started 3 rounds ago');
+  it('says which files the run saw when it predates later rounds, without claiming edits', async () => {
+    const text = await formatBackgroundResults([finished('x', 3)]);
+    expect(text).toContain(
+      'It started 3 rounds ago, so it ran against the files as they were then.',
+    );
+    expect(text).not.toMatch(/edits/);
   });
 
   it('keeps the end of a long output, cut at a line', async () => {

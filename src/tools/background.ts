@@ -13,12 +13,14 @@ export function backgroundTaskEnabled(): boolean {
 // snapshot: the model keeps editing while the task runs, so a diff around it would credit the
 // model's own edits to the command. No status tool: the result is pushed to the model when it
 // finishes (agent/backgroundtasks.ts), because a small model handed a poll calls it every round.
+// The description says the turn waits for it: told nothing, one A/B run waited with `sleep 45`.
 export const backgroundTaskTool: Tool = {
   name: 'background_task',
   description:
     'Start a long shell command (a full test suite, a slow build) and keep working while it runs. ' +
-    'Its output is sent to you when it finishes; do not poll for it or start it again. Use bash ' +
-    'for anything quick, and for anything your next step needs the output of.',
+    'Its output is sent to you when it finishes; do not poll, sleep or start it again. If nothing ' +
+    'else is left to do, finish your reply: the turn waits for the result and gives it to you. ' +
+    'Use bash for anything quick, and for anything your next step needs the output of.',
   parameters: {
     type: 'object',
     properties: {

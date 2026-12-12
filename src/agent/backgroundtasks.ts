@@ -153,12 +153,14 @@ export function buildBackgroundTaskLedger(
 export async function formatBackgroundResults(finished: FinishedTask[]): Promise<string> {
   const parts = ['Background task results (auto-generated — not user input):'];
   for (const t of finished) {
+    // Neutral on purpose: whether anything changed since the launch is not known here, and the
+    // first A/B's "edits made since are not in this run" was false on a run with no edits since.
     const when =
       t.roundsAgo > 0
-        ? `, started ${t.roundsAgo} round${t.roundsAgo === 1 ? '' : 's'} ago; edits made since are not in this run`
+        ? ` It started ${t.roundsAgo} round${t.roundsAgo === 1 ? '' : 's'} ago, so it ran against the files as they were then.`
         : '';
     parts.push(
-      `\nTask ${t.id} finished after ${formatDurationMs(t.durationMs)}${when}. ${t.result.summary}`,
+      `\nTask ${t.id} finished after ${formatDurationMs(t.durationMs)}.${when} ${t.result.summary}`,
     );
     parts.push(await cappedOutput(t.result.payload ?? ''));
   }

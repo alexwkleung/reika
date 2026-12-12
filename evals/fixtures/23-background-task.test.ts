@@ -126,23 +126,24 @@ describe('classifyBackgroundUse', () => {
     });
   });
 
-  it('counts format.js changes between the launch and the delivery only', () => {
+  it('counts format.js edits between the launch and the delivery only', () => {
     const use = classifyBackgroundUse([
       call('background_task', { command: 'sh test.sh' }),
       call('read', { path: 'src/format.js' }),
       call('edit', { path: 'src/format.js', old_string: 'a', new_string: 'b' }),
+      call('bash', { command: 'node -e "require(\'./src/format.js\')"' }),
       delivery,
       call('edit', { path: 'src/format.js', old_string: 'b', new_string: 'c' }),
     ]);
     expect(use).toEqual({
       kind: 'background',
       overlapped: 1,
-      callsWhileRunning: 2,
+      callsWhileRunning: 3,
       duplicated: false,
       delivered: true,
     });
     expect(describeBackgroundUse(use)).toBe(
-      'background: 1 format.js change(s) while it ran, 2 call(s) in that window',
+      'background: 1 format.js change(s) while it ran, 3 call(s) in that window',
     );
   });
 
