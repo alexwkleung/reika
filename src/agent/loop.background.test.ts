@@ -5,6 +5,7 @@ import type { ModelResponse } from '../provider/client.js';
 import { PayloadStore } from '../store/payloads.js';
 import type { Config, ContextBundle, Message, Tool } from '../types.js';
 import { backgroundTaskTool } from '../tools/background.js';
+import { bashTool } from '../tools/bash.js';
 
 // Background tasks (#1174) through the real runTurn: the result is appended at a round boundary
 // (never written into an earlier message), a turn that finishes early is held for it, and whatever
@@ -77,7 +78,7 @@ async function run(maxTurns?: number): Promise<{ history: Message[]; emitted: Me
     history,
     bundle: makeBundle(),
     config: makeConfig(maxTurns),
-    tools: [backgroundTaskTool, pauseTool],
+    tools: [backgroundTaskTool, pauseTool, bashTool],
     payloads: new PayloadStore(),
     onMessage: m => emitted.push(m),
     promptMode: 'agent',
@@ -160,5 +161,35 @@ describe('background_task in a turn', () => {
     expect(warns).toContain(
       'Background task 1 stopped: the turn ended before it finished (sleep 30).',
     );
+  });
+
+  it('refuses the same command while it runs, by either route, and still delivers the one copy', async () => {
+    const command = 'sleep 0.4; echo only-once';
+    h.scripted = [
+      launch(command),
+      {
+        content: '',
+        toolCalls: [
+          { id: 'again', name: 'background_task', args: { command } },
+          { id: 'sh', name: 'bash', args: { command: `  ${command} ` } },
+        ],
+        finishReason: 'tool_calls',
+      },
+      { content: 'waiting on the tests', finishReason: 'stop' },
+      { content: 'done', finishReason: 'stop' },
+    ];
+    const { history, emitted } = await run();
+    const refused = history.flatMap(m =>
+      m.role === 'tool' && m.summary.startsWith('Not run: task 1 is already running')
+        ? [m.callId]
+        : [],
+    );
+    expect(refused).toEqual(['again', 'sh']);
+    const finished = info(emitted).filter(l => l.startsWith('Background task'));
+    expect(finished).toHaveLength(1);
+    expect(finished[0]).toMatch(/^Background task 1 finished/);
+    const delivered = history.find(m => m.role === 'user' && m.harness);
+    expect(contentOf(delivered)).toContain('only-once');
+    expectAppendOnly(h.sent);
   });
 });

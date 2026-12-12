@@ -111,4 +111,25 @@ describe('bash moved to the background (REIKA_BACKGROUND_AUTO)', () => {
     const history = await run('plan');
     expect(history.find(m => m.role === 'tool')?.summary).toMatch(/^Ran: /);
   });
+
+  it('refuses a rerun of a moved command while it is still running', async () => {
+    h.scripted = [
+      slow,
+      {
+        content: '',
+        toolCalls: [{ id: 'b2', name: 'bash', args: { command: slow.toolCalls[0].args.command } }],
+        finishReason: 'tool_calls',
+      },
+      { content: 'waiting', finishReason: 'stop' },
+      { content: 'done' },
+    ];
+    const history = await run('agent');
+    const rerun = history.find(m => m.role === 'tool' && m.callId === 'b2');
+    expect(rerun?.role === 'tool' ? rerun.summary : '').toMatch(
+      /^Not run: task 1 is already running/,
+    );
+    const delivered = history.filter(m => m.role === 'user' && m.harness);
+    expect(delivered).toHaveLength(1);
+    expect(textOf(delivered[0])).toContain('auto-done');
+  });
 });
