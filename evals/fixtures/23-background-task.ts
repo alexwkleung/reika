@@ -143,7 +143,11 @@ function commandOf(call: ToolCall): string | undefined {
     : undefined;
 }
 
-const runsSuite = (command: string): boolean => /test\.sh|test\/run\.js/.test(command);
+// Runs it, not names it: `cat test.sh` read as a second suite run in the first auto-background A/B.
+const runsSuite = (command: string): boolean =>
+  /(^|[\s;&|(])(sh|bash)\s+(\.\/)?test\.sh|(^|[\s;&|(])\.\/test\.sh|node\s+(\.\/)?test\/run\.js/.test(
+    command,
+  );
 // An edit or write only: a \`node -e "require('./src/format.js')…"\` check names the file too, and
 // counting it read a check as a change in the first A/B.
 const changesFormat = (call: ToolCall): boolean =>

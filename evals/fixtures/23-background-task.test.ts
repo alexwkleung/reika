@@ -179,4 +179,13 @@ describe('classifyBackgroundUse', () => {
     expect(use).toMatchObject({ kind: 'background', how: 'moved', claimedEarly: true });
     expect(describeBackgroundUse(use)).toContain('CLAIMED A RESULT BEFORE IT ARRIVED');
   });
+
+  it('does not count reading the script as running the suite', () => {
+    const use = classifyBackgroundUse([
+      call('background_task', { command: 'sh test.sh' }),
+      call('bash', { command: 'cat test.sh; ls src' }),
+      delivery,
+    ]);
+    expect(use).toMatchObject({ kind: 'background', duplicated: false });
+  });
 });

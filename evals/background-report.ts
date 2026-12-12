@@ -85,7 +85,10 @@ function main(): void {
     const timing = log ? modelMsFromLog(readFileSync(join(LOGS, log.f), 'utf8')) : undefined;
     runs.push({
       file: file.slice(0, 19),
-      flag: /background-task=(\S+)/.exec(rec.flags)?.[1] ?? 'unset',
+      flag:
+        (/background-task=(\S+)/.exec(rec.flags)?.[1] ?? '-') +
+        '/' +
+        (/background-auto=(\S+)/.exec(rec.flags)?.[1] ?? '-'),
       model: rec.model,
       pass: rec.result.pass,
       note: rec.result.note ?? rec.result.reason ?? '',
