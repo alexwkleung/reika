@@ -127,14 +127,62 @@ describe('buildBackgroundTaskLedger', () => {
 });
 
 describe('backgroundReceipt', () => {
+  const base = { id: 1, command: 'npm test', durationMs: 5000, roundsAgo: 0 };
+  // A changed file as `bash` reports it: only the path reaches the receipt.
+  const file = (path: string) => ({
+    path,
+    kind: 'modified' as const,
+    hunks: [],
+    added: 1,
+    removed: 1,
+  });
+
   it('states how the run ended', () => {
-    const base = { id: 1, command: 'npm test', durationMs: 5000, roundsAgo: 0 };
     expect(backgroundReceipt({ ...base, result: { summary: '', exitCode: 1 } })).toBe(
       'Background task 1 finished: npm test (exit 1, 5s)',
     );
     expect(backgroundReceipt({ ...base, result: { summary: '' } })).toBe(
       'Background task 1 finished: npm test (5s)',
     );
+  });
+
+  it('names one changed file, and says nothing about files when none changed', () => {
+    expect(
+      backgroundReceipt({
+        ...base,
+        result: { summary: '', exitCode: 1, changes: { files: [file('src/foo.js')], more: 0 } },
+      }),
+    ).toBe('Background task 1 finished: npm test (exit 1, 5s; changed src/foo.js)');
+    // A change the UI never drew still gets its own segment, not a bare `; changed `.
+    expect(
+      backgroundReceipt({
+        ...base,
+        result: { summary: '', exitCode: 1, changes: { files: [], more: 0 } },
+      }),
+    ).toBe('Background task 1 finished: npm test (exit 1, 5s)');
+  });
+
+  it('lists three files and counts the rest as "and N more"', () => {
+    const receipt = (files: ReturnType<typeof file>[], more: number) =>
+      backgroundReceipt({
+        ...base,
+        result: { summary: '', exitCode: 1, changes: { files, more } },
+      });
+    const head = 'Background task 1 finished: npm test (exit 1, 5s; changed ';
+    const three = [file('src/a.js'), file('src/b.js'), file('src/c.js')];
+
+    // Five listed, none past the cap: the fourth and fifth are the count, not the names.
+    expect(receipt([...three, file('src/d.js'), file('src/e.js')], 0)).toBe(
+      `${head}src/a.js, src/b.js, src/c.js and 2 more)`,
+    );
+    // Three listed and two past the cap. This is the case that exercises the `more` term being
+    // added on top of what the list shows, which the five-listed case would not on its own.
+    expect(receipt(three, 2)).toBe(`${head}src/a.js, src/b.js, src/c.js and 2 more)`);
+    // Exactly three, the whole of what is drawn, so there is nothing to count.
+    expect(receipt(three, 0)).toBe(`${head}src/a.js, src/b.js, src/c.js)`);
+    expect(receipt(three, 0)).not.toMatch(/more/);
+    // Fewer than three listed: the unlisted count is `more` alone, never reduced by the gap.
+    expect(receipt([file('src/a.js')], 5)).toBe(`${head}src/a.js and 5 more)`);
   });
 });
 
