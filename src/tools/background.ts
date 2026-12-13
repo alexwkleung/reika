@@ -39,7 +39,7 @@ export const backgroundTaskTool: Tool = {
     if (!tasks) {
       return { summary: `Background task not started: ${command} (not available here; use bash)` };
     }
-    const refusal = tasks.alreadyRunning(command) ?? tasks.refusal();
+    const refusal = tasks.alreadyRunning(command) ?? tasks.sleepRefusal(command) ?? tasks.refusal();
     if (refusal) return { summary: refusal };
     const cleared = await clearBashCommand(command, ctx);
     if ('declined' in cleared) return cleared.declined;

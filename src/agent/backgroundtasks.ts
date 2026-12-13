@@ -169,6 +169,21 @@ export class BackgroundTasks {
     );
   }
 
+  // A command that only sleeps, while a task runs. The result is pushed, so there is nothing to wait
+  // for: with both flags on, inkling ended 3 of 3 runs with `sleep` (twice `sleep 45`, which auto
+  // then moved here as a task of its own that held the turn). Only a whole command of sleeps, so a
+  // sleep that paces real work (`sleep 5 && gh pr view …`) still runs.
+  sleepRefusal(command: string): string | undefined {
+    if (this.running.size === 0 || !BARE_SLEEP_RE.test(command)) return undefined;
+    const ids = [...this.running.keys()];
+    const which = ids.length === 1 ? `Task ${ids[0]} is` : `Tasks ${ids.join(', ')} are`;
+    return (
+      `Not run: nothing to wait for. ${which} running in the background, and the result is sent ` +
+      'to you when it finishes. Keep working on what does not depend on it; if nothing is left, ' +
+      'finish your reply and the turn waits for it.'
+    );
+  }
+
   // Whether a run may be moved here at all: the same cap a launch is held to.
   canAdopt(): boolean {
     return !this.turnSignal?.aborted && this.running.size < this.maxRunning;
@@ -315,6 +330,8 @@ export function movedToBackgroundResult(
     ].join('\n'),
   };
 }
+
+const BARE_SLEEP_RE = /^\s*sleep\s+[\d.]+[smhd]?(\s*(;|&&)\s*sleep\s+[\d.]+[smhd]?)*\s*;?\s*$/;
 
 function normalizeCommand(command: string): string {
   return command.trim().replace(/\s+/g, ' ');

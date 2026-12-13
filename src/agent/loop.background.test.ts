@@ -262,3 +262,32 @@ describe('background results and the plan checklist', () => {
     await rm(dir, { recursive: true, force: true });
   });
 });
+
+describe('a bare sleep while a task runs', () => {
+  beforeEach(() => {
+    h.scripted = [];
+    h.sent = [];
+    waits = [];
+  });
+
+  it('is refused without running, and the task is still delivered once', async () => {
+    h.scripted = [
+      launch('sleep 0.4; echo suite-done'),
+      {
+        content: 'Waiting for the test run to finish.',
+        toolCalls: [{ id: 'nap', name: 'bash', args: { command: 'sleep 45' } }],
+        finishReason: 'tool_calls',
+      },
+      { content: 'waiting on the task', finishReason: 'stop' },
+      { content: 'done', finishReason: 'stop' },
+    ];
+    const started = Date.now();
+    const { history } = await run();
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const nap = history.find(m => m.role === 'tool' && m.callId === 'nap');
+    expect(nap?.role === 'tool' && nap.summary).toMatch(/^Not run: nothing to wait for/);
+    const deliveries = history.filter(m => m.role === 'user' && m.harness);
+    expect(deliveries).toHaveLength(1);
+    expect(contentOf(deliveries[0])).toContain('suite-done');
+  });
+});

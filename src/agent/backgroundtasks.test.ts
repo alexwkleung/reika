@@ -168,6 +168,30 @@ describe('BackgroundTasks.runOrMove', () => {
   });
 });
 
+describe('BackgroundTasks.sleepRefusal', () => {
+  it('refuses a command that only sleeps while a task runs, and nothing else', async () => {
+    const tasks = new BackgroundTasks();
+    expect(tasks.sleepRefusal('sleep 45')).toBeUndefined();
+    let finish!: () => void;
+    tasks.start('sh test.sh', () => new Promise(r => (finish = () => r({ summary: 'ok' }))));
+    for (const c of [
+      'sleep 45',
+      ' sleep 20 ',
+      'sleep 1.5s',
+      'sleep 10; sleep 10',
+      'sleep 5 &&sleep 5',
+    ]) {
+      expect(tasks.sleepRefusal(c)).toMatch(/^Not run: nothing to wait for\. Task 1 is running/);
+    }
+    for (const c of ['sleep 5 && gh pr view 1', 'sleep $N', 'sleep 5 | cat', 'echo sleep 5']) {
+      expect(tasks.sleepRefusal(c)).toBeUndefined();
+    }
+    finish();
+    await tasks.waitAll();
+    expect(tasks.sleepRefusal('sleep 45')).toBeUndefined();
+  });
+});
+
 describe('BackgroundTasks.alreadyRunning', () => {
   it('names a running task with the same command, ignoring whitespace only', async () => {
     const tasks = new BackgroundTasks();
