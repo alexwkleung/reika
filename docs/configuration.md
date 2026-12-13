@@ -388,7 +388,8 @@ window.
 - **`REIKA_BACKGROUND_TASK`** — For a long test or build run the model need not sit idle through
   (#1174). Shell commands only, at most two at once, under the same approval, sandbox and time
   limits as `bash`. A `bash` run that took over 30s gets a line pointing at the tool for the
-  next run. Off by default until runs show a model keeps working while one runs
+  next run. While a task runs, the same command again, or a command that only sleeps, is refused
+  rather than run. Off by default until runs show a model keeps working while one runs
 - **`REIKA_BACKGROUND_AUTO`** — For a model that does everything through `bash` and never picks
   `background_task` (#1174). Same limits, wait and stop as `background_task`; at its two-task limit a
   command runs in the foreground as before. Off by default until runs show a model keeps working
