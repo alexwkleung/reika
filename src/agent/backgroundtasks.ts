@@ -289,7 +289,7 @@ export function backgroundReceipt(t: FinishedTask): string {
           ? 'killed, '
           : `exit ${exit}, `;
   const files = t.result.changes?.files.map(f => f.path) ?? [];
-  const more = files.length - 3 + (t.result.changes?.more ?? 0);
+  const more = Math.max(0, files.length - 3) + (t.result.changes?.more ?? 0);
   const changed = files.length
     ? `; changed ${files.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
     : '';
