@@ -91,6 +91,28 @@ export function stubCallArgs(name: string, args: Record<string, unknown>): Recor
   }
   return out;
 }
+// REIKA_AGE_RAN_SUMMARY (#1177): the `Ran:` summary of a call whose arguments are stubbed, with
+// its command stubbed the same way and a pointer to where the full text still is. The placeholder
+// keeps the argument stub's tail, so agedArgEcho refuses a call that copies it. Anything that does
+// not parse as a completed run is sent unchanged.
+const RAN_SUMMARY_TAIL_RE = / \((?:exit -?\d+, |killed by \w+, )?\d+ bytes output\)$/;
+
+export function agedRanSummary(msg: Extract<Message, { role: 'tool' }>): string {
+  const source = msg.commandSource;
+  const cmd = msg.command?.text;
+  const tail = RAN_SUMMARY_TAIL_RE.exec(msg.summary)?.[0];
+  if (!msg.commandAged || !source || !cmd || !tail || msg.summary !== `Ran: ${cmd}${tail}`)
+    return msg.summary;
+  const pointer =
+    source.kind === 'file'
+      ? `wrote ${source.path}; read that file for its current contents`
+      : `the full command is saved at ${source.path}`;
+  return (
+    `Ran: ${cmd.split('\n')[0].slice(0, AGED_BASH_HEAD_CHARS)} …[${cmd.length} chars, sent earlier]` +
+    ` — ${pointer}${tail}`
+  );
+}
+
 // Replaces a stubbed FRESH payload (an identical full result still simultaneously in context — a
 // parallel or in-band re-read of one file within a single round). The summary is kept, so the model
 // still sees what the result was; only the duplicated body is dropped.
@@ -1279,6 +1301,8 @@ function agedToolContent(
   // request the walk believed had shrunk go out over the window.
   keepWhole?: boolean,
 ): AgedContent {
+  const summary = agedRanSummary(msg);
+  if (summary !== msg.summary) msg = { ...msg, summary };
   if (!msg.payload) return { content: msg.summary, kind: 'summary' };
   if (keepWhole ?? msg.payload.length <= SMALL_AGED_PAYLOAD_FLOOR_CHARS) {
     return { content: `${msg.summary}\n\n${msg.payload}`, kind: 'whole' };

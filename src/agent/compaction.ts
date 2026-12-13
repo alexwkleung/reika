@@ -15,6 +15,7 @@ import {
 import { latestPlanMarker, recordPlanSettled, seedPlanProgress } from './plantrack.js';
 import { parseSavedPage } from '../tools/fetch.js';
 import { parseSearchQuery } from '../tools/search.js';
+import { AGE_RAN_SUMMARY } from '../tools/_commandsource.js';
 
 // Post-compaction budgets as a fraction of the *available* window (total minus the
 // generation reserve): recent turns kept verbatim, and the recap of everything older.
@@ -469,7 +470,31 @@ function shedOrder(
       const m = history[i];
       if (m.role !== 'assistant' || m.argsAged || !m.toolCalls) continue;
       if (!m.toolCalls.some(tc => JSON.stringify(tc.args).length >= AGED_ARGS_MIN_CHARS)) continue;
-      marks.push({ kind: 'args', apply: () => (m.argsAged = true), undo: () => delete m.argsAged });
+      // The call's bash results whose summary repeats the command it just stubbed (#1177).
+      const ids = new Set(m.toolCalls.map(tc => tc.id));
+      const ran: Extract<Message, { role: 'tool' }>[] = [];
+      for (let k = i + 1; k < history.length && history[k].role === 'tool'; k++) {
+        const t = history[k];
+        if (
+          AGE_RAN_SUMMARY &&
+          t.role === 'tool' &&
+          ids.has(t.callId) &&
+          t.commandSource &&
+          !t.commandAged
+        )
+          ran.push(t);
+      }
+      marks.push({
+        kind: 'args',
+        apply: () => {
+          m.argsAged = true;
+          for (const t of ran) t.commandAged = true;
+        },
+        undo: () => {
+          delete m.argsAged;
+          for (const t of ran) delete t.commandAged;
+        },
+      });
     }
   }
   return marks;

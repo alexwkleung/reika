@@ -67,6 +67,8 @@ const tool: Role<'tool'> = {
   rendered: LEAK,
   diff: { text: `+ ${LEAK}\n- ${LEAK}`, path: LEAK, added: 1, removed: 1, startLine: 1 },
   command: { text: LEAK, outputTail: LEAK, outputTruncated: false },
+  commandSource: { kind: 'spill', path: LEAK },
+  commandAged: false,
   changes: {
     files: [
       {

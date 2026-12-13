@@ -19,6 +19,7 @@ import {
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
 import { changesSince, snapshotTree } from './_treediff.js';
+import { commandSource } from './_commandsource.js';
 
 // Two bounds, because "long-running" and "stuck" are different shapes (#408). A build or a test
 // suite keeps writing for as long as it runs; a command the model should never have started — a
@@ -87,7 +88,7 @@ export const bashTool: Tool = {
     // heredoc, a formatter) gets the same visual diff the edit tool gives (#278). Both halves run
     // in the dispatch gap, off the model's clock, and fail open.
     const snapshot = await snapshotTree(ctx.cwd, command);
-    const result = await execStream(command, ctx, sandbox);
+    const result = await withCommandSource(await execStream(command, ctx, sandbox), ctx.cwd);
     if (!snapshot) return result;
     const changes = await changesSince(snapshot);
     // Without a repo the detector is the command text, which sees far less. Said once per cwd, on
@@ -110,6 +111,13 @@ export const bashTool: Tool = {
     return { ...rest, ...(changes ? { changes } : {}), ...(notice ? { notice } : {}) };
   },
 };
+
+// Only a run that completed: a timeout or abort summary is never stubbed (#1177).
+async function withCommandSource(result: ToolResult, cwd: string): Promise<ToolResult> {
+  if (!result.command || !result.summary.startsWith('Ran: ')) return result;
+  const source = await commandSource(result.command.text, cwd);
+  return source ? { ...result, commandSource: source } : result;
+}
 
 /**
  * Which commands run sandboxed, and with what (#163). One sentence: a flagged command a human just

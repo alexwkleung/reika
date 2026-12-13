@@ -5,6 +5,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ## [Unreleased]
 
+### Added
+
+- `REIKA_AGE_RAN_SUMMARY=1` (experimental, off by default): once old shell-command arguments are
+  stubbed, the command's `Ran:` summary is stubbed too, pointing at the file it wrote or a saved
+  copy of the command. In a replay of saved sessions it made folds 9% rarer at a 24k window and 16%
+  rarer at 32k (#PR).
+
 ### Fixed
 
 - When a model launches Electron or Chromium inside the sandbox and the launch dies on

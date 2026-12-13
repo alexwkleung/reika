@@ -4159,6 +4159,7 @@ export async function runTurn(opts: {
       let payload: string | undefined;
       let diff: ToolResult['diff'];
       let command: ToolResult['command'];
+      let commandSource: ToolResult['commandSource'];
       let changes: ToolResult['changes'];
       let exitCode: ToolResult['exitCode'];
       // How long `tool.run` took (#585), for the committed row's ` · 2m 05s`. Stamped here rather
@@ -4313,6 +4314,7 @@ export async function runTurn(opts: {
           if (declineFeedback) roundDeclineFeedback.push(declineFeedback);
           diff = result.diff;
           command = result.command;
+          commandSource = result.commandSource;
           changes = result.changes;
           exitCode = result.exitCode;
           contentHash = result.contentHash;
@@ -4582,6 +4584,7 @@ export async function runTurn(opts: {
         payloadId,
         ...(diff ? { diff } : {}),
         ...(command ? { command } : {}),
+        ...(commandSource ? { commandSource } : {}),
         ...(changes ? { changes } : {}),
         ...(exitCode !== undefined ? { exitCode } : {}),
         ...(callDurationMs !== undefined ? { durationMs: callDurationMs } : {}),

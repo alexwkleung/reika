@@ -113,6 +113,11 @@ export type Message =
       rendered?: string;
       diff?: { text: string; path: string; added: number; removed: number; startLine?: number };
       command?: { text: string; outputTail: string; outputTruncated: boolean };
+      // See ToolResult.commandSource. Model-facing only, so it never reaches the web page.
+      commandSource?: CommandSource;
+      // REIKA_AGE_RAN_SUMMARY (#1177): this bash result's summary is sent with its command stubbed,
+      // pointing at `commandSource`. Set with the call's `argsAged`, sticky like it.
+      commandAged?: boolean;
       // See ToolResult.changes.
       changes?: TreeChanges;
       // See ToolResult.exitCode. Rides the message so plan progress can be re-derived from history
@@ -203,6 +208,9 @@ export type FileChange = {
 
 // Same `+ `/`- `/`  ` line format as an edit's diff, with both files' starting line numbers so a
 // gutter can number removed lines by the old file and the rest by the new one.
+// See tools/_commandsource.ts.
+export type CommandSource = { kind: 'file' | 'spill'; path: string };
+
 export type DiffHunk = { text: string; startLine: number; oldStartLine: number };
 
 // The changed files that got a diff, and how many more changed past the cap.
@@ -214,6 +222,9 @@ export type ToolResult = {
   display?: string;
   diff?: { text: string; path: string; added: number; removed: number };
   command?: { text: string; outputTail: string; outputTruncated: boolean };
+  // Where a long command's full text can be read again once its summary is stubbed (#1177,
+  // tools/_commandsource.ts). Set by `bash` only, and only with REIKA_AGE_RAN_SUMMARY=1.
+  commandSource?: CommandSource;
   // What a `bash` command did to the working tree, for the UI to draw as diffs the way `diff`
   // draws an edit (#278). Set only when git saw a file change under the command. Display-only,
   // like `diff`: never serialized into a request. See tools/_treediff.ts.

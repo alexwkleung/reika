@@ -70,6 +70,8 @@ const fullTool: Full<'tool'> = {
   rendered: 'frozen bytes',
   diff: { text: '+ a', path: 'a.ts', added: 1, removed: 0, startLine: 4 },
   command: { text: 'ls', outputTail: 'a.ts', outputTruncated: false },
+  commandSource: { kind: 'file', path: 'a.ts' },
+  commandAged: true,
   changes: { files: [], more: 0 },
   exitCode: 0,
   durationMs: 40,
@@ -98,7 +100,7 @@ const everyRole: Message[] = [
 ];
 
 describe('wireMessage', () => {
-  it('drops exactly the seven fields no renderer draws, across every role', () => {
+  it('drops exactly the nine fields no renderer draws, across every role', () => {
     const dropped = new Set<string>();
     for (const msg of everyRole) {
       const out = Object.keys(wireMessage(msg));
@@ -109,6 +111,8 @@ describe('wireMessage', () => {
       [
         'aged',
         'argsAged',
+        'commandAged',
+        'commandSource',
         'continuationTail',
         'payload',
         'payloadId',
@@ -120,8 +124,8 @@ describe('wireMessage', () => {
   });
 
   it('leaves a tool message with everything a renderer draws and nothing of the payload', () => {
-    const { payload, payloadId, aged, rendered, ...kept } = fullTool;
-    void [payload, payloadId, aged, rendered];
+    const { payload, payloadId, aged, rendered, commandSource, commandAged, ...kept } = fullTool;
+    void [payload, payloadId, aged, rendered, commandSource, commandAged];
     expect(wireMessage(fullTool)).toEqual(kept);
     expect(Object.keys(wireMessage(fullTool)).sort()).toEqual(Object.keys(kept).sort());
   });

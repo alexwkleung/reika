@@ -70,6 +70,8 @@ export const DROPPED_MESSAGE_KEYS = [
   'aged',
   'reasoningAged',
   'argsAged',
+  'commandSource',
+  'commandAged',
   'continuationTail',
 ] as const satisfies readonly KeysOfUnion<Message>[];
 
