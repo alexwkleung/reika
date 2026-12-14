@@ -441,6 +441,35 @@ describe('seedPlanProgress', () => {
     expect(steps?.map(s => s.done)).toEqual([true, true, false, false]);
   });
 
+  it('replays a run delivered from the background by its files and its command (#1174)', () => {
+    const change = { kind: 'modified' as const, hunks: [], added: 1, removed: 0 };
+    const steps = seedPlanProgress([
+      plan('1. Regenerate `src/gen/schema.ts`\n2. Run `npm test`\n3. Run `npm run lint`'),
+      {
+        role: 'user',
+        content: 'Background task results',
+        harness: true,
+        background: [
+          {
+            id: 1,
+            command: 'npm run gen',
+            summary: 'Ran: npm run gen (10 bytes output)',
+            exitCode: 0,
+            changes: { files: [{ ...change, path: 'src/gen/schema.ts' }], more: 0 },
+          },
+          { id: 2, command: 'npm test', summary: 'Ran: npm test (9 bytes output)', exitCode: 0 },
+          {
+            id: 3,
+            command: 'npm run lint',
+            summary: 'Ran: npm run lint (exit 1, 9 bytes output)',
+            exitCode: 1,
+          },
+        ],
+      },
+    ]);
+    expect(steps?.map(s => s.done)).toEqual([true, true, false]);
+  });
+
   it('anchors on the most recent plan and ignores edits before it', () => {
     const steps = seedPlanProgress([
       plan('1. Edit `old.ts`'),

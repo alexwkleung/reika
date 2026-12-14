@@ -894,6 +894,41 @@ describe('sandboxFooter', () => {
     ).toContain('cannot be run under the local sandbox');
   });
 
+  // #1172: Chromium cannot apply its own Seatbelt profile inside ours. The two outputs are real: a
+  // piped launch (exit 0, which is why the line is not gated on the status) and Electron 41's first
+  // line under the profile. The second carries "Operation not permitted" without being a write.
+  it('names the nested Chromium sandbox and its flags, even on a piped exit 0', () => {
+    const piped =
+      'Failed to initialize sandbox.Failed to initialize sandbox.[71209:1210/215426.703673:ERROR:content/browser/gpu/gpu_process_host.cc:996] GPU process exited unexpectedly: exit_code=6\n' +
+      "[71209:1210/215426.703986:FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc:417] GPU process isn't usable. Goodbye.\n";
+    const direct =
+      'Failed to initialize sandbox.sandbox initialization failed: Operation not permitted\n';
+    for (const [code, out] of [
+      [0, piped],
+      [1, direct],
+    ] as const) {
+      const footer = sandboxFooter(
+        'node_modules/.bin/electron tmp 2>&1 | tail -3',
+        code,
+        out,
+        denied,
+      );
+      expect(footer).toContain('cannot start its own sandbox');
+      expect(footer).toContain('--no-sandbox');
+      expect(footer).toContain('--user-data-dir');
+      expect(footer).not.toContain('refused a write');
+    }
+    // Quoted, not printed: a grep hit or a test title is not a launch.
+    expect(
+      sandboxFooter(
+        'grep -rn sandbox src/',
+        0,
+        'src/a.ts:3: // Failed to initialize sandbox.\n',
+        denied,
+      ),
+    ).toBe('');
+  });
+
   // #723: `ps aux | grep node; mkdir ~/x` is a ps refusal AND a refused write, and testing the whole
   // output for the ps signature dropped the write line — the half the model can act on. Only the
   // ps/top lines are taken out of the write check now.

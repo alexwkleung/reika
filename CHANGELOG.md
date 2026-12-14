@@ -7,9 +7,22 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- A `background_task` tool, on by default (`REIKA_BACKGROUND_TASK=0` turns it off): in agent mode
+  the model can start a long shell command, such as a test suite or a build, and keep working
+  while it runs. The output is sent to the model when it finishes, a turn that ends first waits
+  for it, and anything still running when the turn ends is stopped. A `bash` command
+  still running after 30s is moved to the background the same way (`REIKA_BACKGROUND_AUTO=0` turns
+  that off) (#1175).
 - Experimental: with `REIKA_SUBAGENT_EXTEND=1`, a subagent that is still changing files or reading
   new code at its round budget gets 3 more rounds at a time, up to twice the budget, instead of being
   cut off to report. Off by default (#1168).
+
+### Fixed
+
+- When a model launches Electron or Chromium inside the sandbox and the launch dies on
+  `Failed to initialize sandbox`, the output now says why: the app can't start its own sandbox
+  inside Reika's, and `--no-sandbox` fixes it with the GPU still on. A model told nothing
+  reached for `--disable-gpu` instead, which drops to software rendering (#1173).
 
 ## [0.17.0] - 2026-12-11
 

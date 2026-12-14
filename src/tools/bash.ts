@@ -18,7 +18,15 @@ import {
 } from './_sandbox.js';
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
-import { changesSince, snapshotTree } from './_treediff.js';
+import { type TreeSnapshot, changesSince, snapshotTree } from './_treediff.js';
+import {
+  AUTO_BACKGROUND_AFTER_MS,
+  MOVED_OUTPUT_CHARS,
+  SLOW_BASH_HINT_MS,
+  backgroundAutoEnabled,
+  movedToBackgroundResult,
+  slowBashFooter,
+} from '../agent/backgroundtasks.js';
 
 // Two bounds, because "long-running" and "stuck" are different shapes (#408). A build or a test
 // suite keeps writing for as long as it runs; a command the model should never have started — a
@@ -56,40 +64,24 @@ export const bashTool: Tool = {
     const command = String(args.command ?? '').trim();
     if (!command) return { summary: 'Bash failed: empty command' };
 
-    // The danger scan runs whether or not there is a modal to raise, because it decides two things
-    // now, not one: whether to *ask*, and whether the command runs sandboxed (#163). Hoisted out of
-    // the conditional it used to sit in — under `bypass` `requestApproval` is undefined, so the scan
-    // never ran, and a sandbox keyed on it would have covered nothing in exactly the autonomous
-    // configuration this exists for. The signal was always computed one line before the prompt; this
-    // is the same signal feeding both decisions, not a second classifier.
-    const warnings = detectDangerousPatterns(command, ctx.cwd);
-    // A git/gh command keeps the network unprompted (`networkAllowedFor`), so a remote the model
-    // was never handed is the fetch guard's leak shape by another road (#550). Joining the warnings
-    // is the whole mechanism: it prompts under `safe`, and under `bypass` a flagged command never
-    // gets the network allow. `hf` is in the allow list too, but it names a repo id rather than a
-    // URL, so the extraction below (`_exfil.ts`'s NETWORK_SEGMENT_RE) has nothing to read there.
-    const remote = networkAllowedFor(command)
-      ? remoteUrlRisk(command, ctx.sourcedUrls?.())
-      : undefined;
-    if (remote) warnings.push(remote);
-    if (ctx.requestApproval) {
-      const ok = await ctx.requestApproval({
-        tool: 'bash',
-        subject: ctx.cwd,
-        preview: command,
-        warnings: warnings.length > 0 ? warnings : undefined,
-      });
-      if (!ok) return { summary: declineSummary('Bash', `: ${command}`, ctx) };
-    }
-    const sandbox = decideSandbox(command, warnings, ctx);
+    // The same command already running in the background (#1174) is refused before approval, as
+    // background_task refuses it: a second copy only competes with the first for the machine.
+    const duplicate =
+      ctx.background?.alreadyRunning(command) ?? ctx.background?.sleepRefusal(command);
+    if (duplicate) return { summary: duplicate };
+    const cleared = await clearBashCommand(command, ctx);
+    if ('declined' in cleared) return cleared.declined;
+    const { sandbox } = cleared;
 
     // Bracket the run with a working-tree snapshot so an edit made through the shell (`sed -i`, a
     // heredoc, a formatter) gets the same visual diff the edit tool gives (#278). Both halves run
     // in the dispatch gap, off the model's clock, and fail open.
     const snapshot = await snapshotTree(ctx.cwd, command);
-    const result = await execStream(command, ctx, sandbox);
+    const started = Date.now();
+    const outcome = await runMaybeMoved(command, ctx, sandbox, snapshot);
+    if ('moved' in outcome) return outcome.moved;
+    const result = withSlowRunFooter(outcome.result, Date.now() - started, ctx);
     if (!snapshot) return result;
-    const changes = await changesSince(snapshot);
     // Without a repo the detector is the command text, which sees far less. Said once per cwd, on
     // the first shell command there, so the narrower coverage is stated before it's discovered —
     // and never in the model's context, where it could act on none of it.
@@ -107,9 +99,102 @@ export const bashTool: Tool = {
         }
       : result.notice;
     const { notice: _drop, ...rest } = result;
-    return { ...rest, ...(changes ? { changes } : {}), ...(notice ? { notice } : {}) };
+    return { ...rest, ...(notice ? { notice } : {}) };
   },
 };
+
+// REIKA_BACKGROUND_AUTO (#1174): a command still running past the threshold is moved to the turn's
+// background tasks and the call returns at once, so a shell-first model that never picks
+// background_task is not held by its first slow run either. At the task cap, or with no task
+// registry, it runs as it always has. Output streams to the live region only while it is the call's.
+async function runMaybeMoved(
+  command: string,
+  ctx: ToolContext,
+  sandbox: SandboxRequest | undefined,
+  snapshot: TreeSnapshot | null,
+): Promise<{ result: ToolResult } | { moved: ToolResult }> {
+  const tasks = ctx.background;
+  if (!backgroundAutoEnabled() || !tasks?.canAdopt()) {
+    return { result: await withTreeChanges(execStream(command, ctx, sandbox), snapshot) };
+  }
+  let output = '';
+  let foreground = true;
+  const onProgress = (chunk: string): void => {
+    output += chunk;
+    if (output.length > MOVED_OUTPUT_CHARS * 4) output = output.slice(-MOVED_OUTPUT_CHARS * 2);
+    if (foreground) ctx.onProgress?.(chunk);
+  };
+  const outcome = await tasks.runOrMove(
+    command,
+    signal =>
+      withTreeChanges(execStream(command, { ...ctx, onProgress, signal }, sandbox), snapshot),
+    AUTO_BACKGROUND_AFTER_MS,
+  );
+  if ('result' in outcome) return outcome;
+  foreground = false;
+  return {
+    moved: movedToBackgroundResult(command, outcome.movedId, AUTO_BACKGROUND_AFTER_MS, output),
+  };
+}
+
+// The tree diff is taken when the command ends, not when the call returns: a run moved to the
+// background (or started there) may write files long after its call came back (#1174).
+export async function withTreeChanges(
+  run: Promise<ToolResult>,
+  snapshot: TreeSnapshot | null,
+): Promise<ToolResult> {
+  const result = await run;
+  if (!snapshot) return result;
+  const changes = await changesSince(snapshot);
+  return changes ? { ...result, changes } : result;
+}
+
+// Only where background_task is offered (`ctx.background`, #1174), and only for a run that finished:
+// a killed command is not one to start again, in the background or otherwise.
+export function withSlowRunFooter(
+  result: ToolResult,
+  durationMs: number,
+  ctx: ToolContext,
+): ToolResult {
+  if (!ctx.background || !ctx.toolNames?.has('background_task')) return result;
+  if (durationMs < SLOW_BASH_HINT_MS) return result;
+  if (!result.summary.startsWith('Ran: ') || result.payload === undefined) return result;
+  return { ...result, payload: result.payload + slowBashFooter(durationMs) };
+}
+
+// What every shell command passes before it runs, whether `bash` waits for it or `background_task`
+// does not (#1174): one gate, so the two cannot disagree about what prompts or what is sandboxed.
+export async function clearBashCommand(
+  command: string,
+  ctx: ToolContext,
+): Promise<{ declined: ToolResult } | { sandbox: SandboxRequest | undefined }> {
+  // The danger scan runs whether or not there is a modal to raise, because it decides two things
+  // now, not one: whether to *ask*, and whether the command runs sandboxed (#163). Hoisted out of
+  // the conditional it used to sit in — under `bypass` `requestApproval` is undefined, so the scan
+  // never ran, and a sandbox keyed on it would have covered nothing in exactly the autonomous
+  // configuration this exists for. The signal was always computed one line before the prompt; this
+  // is the same signal feeding both decisions, not a second classifier.
+  const warnings = detectDangerousPatterns(command, ctx.cwd);
+  // A git/gh command keeps the network unprompted (`networkAllowedFor`), so a remote the model
+  // was never handed is the fetch guard's leak shape by another road (#550). Joining the warnings
+  // is the whole mechanism: it prompts under `safe`, and under `bypass` a flagged command never
+  // gets the network allow. `hf` is in the allow list too, but it names a repo id rather than a
+  // URL, so the extraction below (`_exfil.ts`'s NETWORK_SEGMENT_RE) has nothing to read there.
+  const remote = networkAllowedFor(command)
+    ? remoteUrlRisk(command, ctx.sourcedUrls?.())
+    : undefined;
+  if (remote) warnings.push(remote);
+  if (ctx.requestApproval) {
+    const ok = await ctx.requestApproval({
+      tool: 'bash',
+      subject: ctx.cwd,
+      preview: command,
+      warnings: warnings.length > 0 ? warnings : undefined,
+    });
+    if (!ok) return { declined: { summary: declineSummary('Bash', `: ${command}`, ctx) } };
+  }
+  return { sandbox: decideSandbox(command, warnings, ctx) };
+}
 
 /**
  * Which commands run sandboxed, and with what (#163). One sentence: a flagged command a human just

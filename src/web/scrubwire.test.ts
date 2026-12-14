@@ -35,6 +35,7 @@ const user: Role<'user'> = {
   nested: false,
   meta: false,
   harness: false,
+  background: [{ id: 1, command: LEAK, summary: LEAK, exitCode: 0 }],
   mode: 'agent',
   skill: LEAK,
 };
