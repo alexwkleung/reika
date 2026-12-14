@@ -7,6 +7,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- A `/copy` command puts the last reply on the clipboard as the markdown the model wrote, without
+  the borders, markers and line breaks a terminal selection picks up. `/copy 2` copies the reply
+  before it, and `/copy code` the last code block (#1183).
 - A `background_task` tool, on by default (`REIKA_BACKGROUND_TASK=0` turns it off): in agent mode
   the model can start a long shell command, such as a test suite or a build, and keep working
   while it runs. The output is sent to the model when it finishes, a turn that ends first waits
