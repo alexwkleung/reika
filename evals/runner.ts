@@ -38,6 +38,11 @@ import { agedFixture as f19b, liveFixture as f19 } from './fixtures/19-edit-reca
 import { fixture as f20 } from './fixtures/20-skill-script.js';
 import { fixture as f21 } from './fixtures/21-self-history.js';
 import { fixture as f22 } from './fixtures/22-read-first-exact.js';
+import {
+  fixture as f23,
+  quickFixture as f23c,
+  unhintedFixture as f23b,
+} from './fixtures/23-background-task.js';
 
 const FIXTURES: Fixture[] = [
   f1,
@@ -66,6 +71,9 @@ const FIXTURES: Fixture[] = [
   f20,
   f21,
   f22,
+  f23,
+  f23b,
+  f23c,
 ];
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 

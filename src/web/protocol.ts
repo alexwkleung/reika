@@ -61,7 +61,8 @@ export type SessionScope = (typeof SESSION_SCOPES)[number];
 
 type KeysOfUnion<T> = T extends unknown ? keyof T : never;
 
-// What no renderer draws: the model's copy of a tool result (up to 64KB each) and the aging marks.
+// What no renderer draws: the model's copy of a tool result (up to 64KB each), the aging marks and
+// the record of a background delivery, which only the model history holds.
 // A key no Message has any more stops this compiling.
 export const DROPPED_MESSAGE_KEYS = [
   'payload',
@@ -71,6 +72,7 @@ export const DROPPED_MESSAGE_KEYS = [
   'reasoningAged',
   'argsAged',
   'continuationTail',
+  'background',
 ] as const satisfies readonly KeysOfUnion<Message>[];
 
 type DroppedKey = (typeof DROPPED_MESSAGE_KEYS)[number];

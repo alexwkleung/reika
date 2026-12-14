@@ -68,6 +68,7 @@ describe('committed rows are memoised', () => {
         note: false,
         typechecking: false,
         recovering: false,
+        backgroundWait: 0,
         promptProgress: null,
         looping: false,
       },

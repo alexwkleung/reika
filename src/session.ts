@@ -70,6 +70,7 @@ export type SessionEvents = Partial<
     | 'onCompactionNote'
     | 'onTypecheck'
     | 'onRecovering'
+    | 'onBackgroundWait'
     | 'onReasoningStatus'
     | 'onReasoningReset'
     | 'onUsage'
