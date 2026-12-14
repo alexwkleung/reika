@@ -60,6 +60,8 @@ describe('assistant rows', () => {
     expect(html).toContain(
       '<span class="call-name">Read</span><span class="call-args"><code class="tool-literal">src/a.ts</code></span>',
     );
+    // Every call's glyph is the tool grey but a background call's (format.ts callGlyphSlot).
+    expect(html).toContain('<span class="call-marker" data-tone="tool" aria-hidden="true">');
     // An edit's strings are shown by its diff, so the call row hides them.
     expect(t).toContain('⏺Editb.ts');
     expect(t).not.toContain('old_string');

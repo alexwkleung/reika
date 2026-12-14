@@ -151,6 +151,13 @@ export function toolLabel(name: string): string {
   return name.length > 0 ? name[0].toUpperCase() + name.slice(1) : name;
 }
 
+// The palette slot a call's glyph is drawn in. Every call is `tool` grey but `background_task`,
+// whose result does not land under its row: it arrives later as an `info` receipt, so the glyph
+// takes that receipt's color and the two read as a pair. The label stays grey, as on every call.
+export function callGlyphSlot(name: string): 'tool' | 'info' {
+  return name === 'background_task' ? 'info' : 'tool';
+}
+
 // `fs__read_file` → `fs:read_file`. The first `__` after the prefix is the one the namespace
 // inserted; a later one belongs to the server's own tool name and is left alone.
 function mcpNameTail(name: string): string {

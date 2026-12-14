@@ -22,6 +22,7 @@ import {
   toolLabel,
   toolTimer,
   toolVerb,
+  callGlyphSlot,
   turnEndLabel,
 } from '../display/format.js';
 import { contentWidth, hangingWrap, wrapLines } from './layout.js';
@@ -952,7 +953,10 @@ function renderMessage(
               // when the line wraps (long edit args), Ink drops the boundary char
               // between adjacent siblings, rendering "⏺︎ Edit(…)" as "⏺︎ Edi(…)".
               <Text key={tc.id}>
-                <Text color={theme.tool}>{`${CALL_MARKER}${toolLabel(tc.name)}`}</Text>
+                <Text color={theme.tool}>
+                  <Text color={theme[callGlyphSlot(tc.name)]}>{CALL_MARKER}</Text>
+                  {toolLabel(tc.name)}
+                </Text>
                 <Text color={theme.secondary}>
                   {hangingWrap(
                     `(${formatArgs(tc.name, tc.args, scrubDisplay)})`,

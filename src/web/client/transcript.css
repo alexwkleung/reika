@@ -249,6 +249,9 @@
   width: 1.4em;
   text-indent: 0;
 }
+.call-marker[data-tone='info'] {
+  color: var(--reika-info);
+}
 .call-name {
   color: var(--reika-tool);
   font-weight: 500;

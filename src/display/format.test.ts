@@ -9,6 +9,7 @@ import {
   prefillLabel,
   TIMER_AFTER_S,
   toolLabel,
+  callGlyphSlot,
   toolTimer,
   toolVerb,
 } from './format.js';
@@ -74,6 +75,14 @@ describe('formatTokensPerSecond', () => {
     expect(formatTokensPerSecond(undefined)).toBe('');
     expect(formatTokensPerSecond(0)).toBe('');
     expect(formatTokensPerSecond(Number.NaN)).toBe('');
+  });
+});
+
+describe('callGlyphSlot', () => {
+  it('marks only a background call with the info slot', () => {
+    expect(callGlyphSlot('background_task')).toBe('info');
+    expect(callGlyphSlot('bash')).toBe('tool');
+    expect(callGlyphSlot('subagent')).toBe('tool');
   });
 });
 
