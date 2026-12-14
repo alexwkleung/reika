@@ -69,6 +69,30 @@ describe('Input history recall', () => {
     expect(frame).not.toContain('first');
   });
 
+  it('walks the rows of a wrapped message before recalling history', async () => {
+    const { stdin, lastFrame } = render(<Harness seed={['older entry']} />);
+    await tick();
+    // One typed line, wrapped onto three rows of the 100-column test terminal.
+    stdin.write(Array.from({ length: 30 }, (_, i) => `draft${i}`).join(' '));
+    await tick();
+    expect(
+      plain(lastFrame())
+        .split('\n')
+        .filter(l => l.includes('draft')),
+    ).toHaveLength(3);
+
+    for (let row = 0; row < 2; row++) {
+      stdin.write(UP);
+      await tick();
+      expect(plain(lastFrame())).toContain('draft29');
+      expect(plain(lastFrame())).not.toContain('older entry');
+    }
+
+    stdin.write(UP);
+    await tick();
+    expect(plain(lastFrame())).toContain('older entry');
+  });
+
   it('preserves an in-progress draft when recalling and returning', async () => {
     const { stdin, lastFrame } = render(<Harness seed={['old']} />);
     await tick(); // let the raw-mode listener attach before writing

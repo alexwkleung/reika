@@ -4,7 +4,7 @@ import { Box } from 'ink';
 import { render } from 'ink-testing-library';
 import stringWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
-import { Input, wrapBuffer } from './Input.js';
+import { Input, moveByRow, wrapBuffer } from './Input.js';
 
 const COLS = 100;
 // The columns the buffer's <Text> is laid out in: the box spans the frame — it pulls out over App's
@@ -89,5 +89,36 @@ describe('the input box at the wrap edge', () => {
     expect(cursorColumn(raw[1]!)).toBe(rows[0]!.indexOf('w'));
     expect(rows[1]!.replaceAll('\u00a0', ' ')).toBe(`│${' '.repeat(COLS - 2)}│`);
     expect(rows[1]!.indexOf('\u00a0')).toBe(rows[0]!.indexOf('w'));
+  });
+});
+
+describe('moveByRow', () => {
+  // Three rows at width 10: "aaaa bbbb" / "cccc dddd" / "ee".
+  const text = 'aaaa bbbb cccc dddd ee';
+
+  it('moves to the row above or below at the same column, inside one typed line', () => {
+    expect(moveByRow(text, 12, 10, -1, null)).toEqual({ cursor: 2, col: 2 });
+    expect(moveByRow(text, 2, 10, 1, null)).toEqual({ cursor: 12, col: 2 });
+  });
+
+  it('clamps to a short row and keeps the goal column for the next move', () => {
+    const down = moveByRow(text, 17, 10, 1, null);
+    expect(down).toEqual({ cursor: 22, col: 7 });
+    expect(moveByRow(text, 22, 10, -1, down!.col)).toEqual({ cursor: 17, col: 7 });
+  });
+
+  it('returns null at the top and bottom rows, where history recall takes over', () => {
+    expect(moveByRow(text, 3, 10, -1, null)).toBeNull();
+    expect(moveByRow(text, 21, 10, 1, null)).toBeNull();
+  });
+
+  it('crosses typed line breaks like any other row', () => {
+    expect(moveByRow('ab\ncdef', 5, 10, -1, null)).toEqual({ cursor: 2, col: 2 });
+  });
+
+  it('lands on the next row of a word broken mid-way, not the end of the row above', () => {
+    // "aaaaaaaaaa" / "aaaaa" at width 10: position 10 draws at the end of the first row.
+    const moved = moveByRow('a'.repeat(15), 3, 10, 1, 0);
+    expect(moved?.cursor).toBe(11);
   });
 });

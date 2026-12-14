@@ -4,6 +4,7 @@ import wrapAnsi from 'wrap-ansi';
 import { glyphs } from './glyphs.js';
 import { theme } from './theme.js';
 import { isLargePaste } from '../display/pastes.js';
+import { unwrapBoxPaste } from './boxpaste.js';
 import { isFocusKeypress, useTerminalFocus } from './focus.js';
 import type { Mode } from '../types.js';
 
@@ -106,6 +107,9 @@ export function Input({
   const cursorRef = useRef(cursor);
   cursorRef.current = cursor;
 
+  const idlePrompt = mode === 'shell' ? '$ ' : mode === 'chat' ? '? ' : '> ';
+  const promptText = disabled ? '…  ' : idlePrompt;
+
   // Remembered column for vertical (Up/Down) motion, so walking through a short
   // line and back doesn't snap the cursor to that line's length. Null means
   // "recompute from the current column"; any non-vertical action clears it.
@@ -170,7 +174,8 @@ export function Input({
     const { text } = pasteRef.current;
     pasteRef.current = { text: '', timer: null };
     if (!text) return;
-    const piece = onPasteText && isLargePaste(text) ? onPasteText(text) : text;
+    const unframed = unwrapBoxPaste(text);
+    const piece = onPasteText && isLargePaste(unframed) ? onPasteText(unframed) : unframed;
     const v = valueRef.current;
     const c = cursorRef.current;
     update(v.slice(0, c) + piece + v.slice(c), c + piece.length);
@@ -301,31 +306,27 @@ export function Input({
         return;
       }
 
-      // Up/Down walk between lines of a multi-line buffer, holding the column.
+      // Up/Down walk between the rows the buffer is drawn on (wrapped rows included), holding the
+      // on-screen column.
       // While a completion/approval overlay is open it owns the arrows (App
       // navigates the list), so we stay out of the way. Ctrl/Meta+Up/Down aren't
-      // ours either. At the buffer edge — Up on the first line, Down on the last
-      // — there's no line to move to, so we recall message history instead.
+      // ours either. At the buffer edge — Up on the top row, Down on the bottom
+      // one — there's no row to move to, so we recall message history instead.
       if ((key.upArrow || key.downArrow) && !suggesting && !key.ctrl && !key.meta) {
-        const ls = lineStart(value, cursor);
-        const le = lineEnd(value, cursor);
-        if (key.upArrow && ls === 0) {
-          recallPrev();
+        const moved = moveByRow(
+          value,
+          cursor,
+          bufferWidth(stdout.columns, promptText),
+          key.upArrow ? -1 : 1,
+          goalColRef.current,
+        );
+        if (!moved) {
+          if (key.upArrow) recallPrev();
+          else recallNext();
           return;
         }
-        if (key.downArrow && le === value.length) {
-          recallNext();
-          return;
-        }
-        const col = goalColRef.current ?? cursor - ls;
-        goalColRef.current = col;
-        if (key.upArrow) {
-          const prevStart = lineStart(value, ls - 1);
-          setCursor(prevStart + Math.min(col, ls - 1 - prevStart));
-        } else {
-          const nextStart = le + 1;
-          setCursor(nextStart + Math.min(col, lineEnd(value, nextStart) - nextStart));
-        }
+        goalColRef.current = moved.col;
+        setCursor(moved.cursor);
         return;
       }
 
@@ -372,8 +373,6 @@ export function Input({
     { isActive: !disabled },
   );
 
-  const idlePrompt = mode === 'shell' ? '$ ' : mode === 'chat' ? '? ' : '> ';
-  const promptText = disabled ? '…  ' : idlePrompt;
   const showPlaceholder = !value && !!placeholder && !disabled;
   const view = clampToViewport(value, cursor, (process.stdout.rows || 24) - reservedRows);
   const wrapped = wrapBuffer(view.text, view.cursor, bufferWidth(stdout.columns, promptText));
@@ -481,10 +480,28 @@ export function wrapBuffer(
   cursor: number,
   width: number,
 ): { text: string; cursor: number } {
+  const rows = wrapRows(text, width);
+  const joined = rows.map(r => r.body).join('\n');
+  const row = rows[rowOfCursor(rows, cursor)];
+  const mapped = row.out + Math.max(0, cursor - row.src);
+  return { text: joined, cursor: Math.min(mapped, joined.length) };
+}
+
+// One drawn row of the buffer: its text, where it starts in the wrapped text (`out`), and where
+// that text starts in the buffer (`src`, past any break whitespace the row dropped).
+interface WrappedRow {
+  body: string;
+  out: number;
+  src: number;
+  // Where the row's slice of the buffer starts, dropped whitespace included: a cursor on that
+  // whitespace still belongs to this row.
+  from: number;
+}
+
+function wrapRows(text: string, width: number): WrappedRow[] {
   const w = Math.max(1, width);
-  const rows: string[] = [];
+  const rows: WrappedRow[] = [];
   let out = 0; // index in the wrapped text where the next row starts (rows joined with \n)
-  let mapped = -1; // the cursor's index in the wrapped text, -1 until its row is found
   let src = 0; // index into `text` of the current logical line's first character
   for (const line of text.split('\n')) {
     // trim:false keeps each row a slice of its line (the rows still join back to it), which is what
@@ -496,19 +513,46 @@ export function wrapBuffer(
       // indented code, a tree listing — and dropping it would move the user's own text.
       const body = i === 0 ? row : row.replace(/^((?:\x1b\[[0-9;]*m)*) +/, '$1');
       const drop = row.length - body.length; // the whitespace, not any color codes ahead of it
-      if (mapped < 0 && cursor >= src + start && cursor <= src + start + row.length) {
-        // A cursor resting on the dropped whitespace (the break character itself) belongs at the
-        // head of this row: that is where the character it sits before went.
-        mapped = out + Math.max(0, cursor - src - start - drop);
-      }
-      rows.push(body);
+      rows.push({ body, out, src: src + start + drop, from: src + start });
       out += body.length + 1;
       start += row.length;
     });
     src += line.length + 1;
   }
-  const joined = rows.join('\n');
-  return { text: joined, cursor: Math.min(mapped < 0 ? cursor : mapped, joined.length) };
+  return rows;
+}
+
+// The row a cursor is drawn on. A position on a row boundary goes to the earlier row (the end of
+// the row it finishes), and one on dropped break whitespace to the head of the row after it.
+function rowOfCursor(rows: WrappedRow[], cursor: number): number {
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (cursor >= r.from && cursor <= r.src + r.body.length) return i;
+  }
+  return rows.length - 1;
+}
+
+// Up/Down by drawn row, not by typed line: a long message wrapped onto three rows is three stops,
+// and the column held is the one on screen. Null at the top or bottom row, where the caller recalls
+// history instead.
+export function moveByRow(
+  text: string,
+  cursor: number,
+  width: number,
+  dir: -1 | 1,
+  goalCol: number | null,
+): { cursor: number; col: number } | null {
+  const rows = wrapRows(text, width);
+  const at = rowOfCursor(rows, cursor);
+  const target = at + dir;
+  if (target < 0 || target >= rows.length) return null;
+  const col = goalCol ?? Math.max(0, cursor - rows[at].src);
+  const t = rows[target];
+  let next = t.src + Math.min(col, t.body.length);
+  // A word broken mid-way leaves the head of the next row on the same position as the end of the
+  // row before it, which draws on the earlier row; step one in so the cursor actually moves down.
+  if (rowOfCursor(rows, next) !== target && next < t.src + t.body.length) next += 1;
+  return { cursor: next, col };
 }
 
 // Wraps like a letter, not a space, so the cursor cell stays on the row of the word it ends.
