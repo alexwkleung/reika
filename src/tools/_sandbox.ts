@@ -50,6 +50,15 @@ import {
 export const SANDBOX_PROFILE_ERROR_CODE = 65;
 export const SANDBOX_EXEC_ERROR_PREFIX = 'sandbox-exec:';
 
+// Set on a sandboxed child only, so a test suite can tell it cannot create a git repo here (#1176).
+// Not REIKA_SANDBOX: that is the config, and every child inherits it whether sandboxed or not.
+export const SANDBOXED_ENV = 'REIKA_SANDBOXED';
+
+/** Whether this process runs under reika's sandbox, read off the variable reika sets on the child. */
+export function runningSandboxed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[SANDBOXED_ENV] === '1';
+}
+
 /** Seatbelt profile for one cwd. Pure string in, string out — the unit under test. */
 // Loopback ports a sandboxed command may not connect to: `reika web`'s own server. A command can
 // read the page's token off the browser profile on disk (reads are open), and with it could answer
@@ -1061,6 +1070,15 @@ function quoteDenial(line: string): string {
     : safe;
 }
 
+// A refused `.git` is a repo being created, most often by a test suite building one in temp (#1176):
+// every such test fails here whatever the change did, and a model left to find that out itself
+// stashed the user's work to re-run the suite on a clean tree.
+const GIT_METADATA_PATH_RE = /(?:^|[\s/'"`])\.git(?:[\s/'"`:]|$)/;
+const GIT_REPO_REFUSAL_NOTE =
+  ' The path is git metadata, which a sandboxed command cannot write even in temp, so a test or ' +
+  'script that creates a git repo fails here whatever your change does. If every failure ' +
+  'is that, say so and ask the user to run it outside reika; do not stash or revert work to check.';
+
 /**
  * What the model is told when a sandboxed command exits non-zero.
  *
@@ -1150,7 +1168,9 @@ export function sandboxFooter(
       'The sandbox refused a write to a path it does not allow — not a permissions problem, so do ' +
         'not reach for sudo or chmod.' +
         quoted +
-        ' If the command must write there, say so and ask the user to run it.',
+        (GIT_METADATA_PATH_RE.test(refused)
+          ? GIT_REPO_REFUSAL_NOTE
+          : ' If the command must write there, say so and ask the user to run it.'),
     );
   }
   if (lines.length === 0) return '';
