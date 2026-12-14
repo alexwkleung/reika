@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { detectDangerousPatterns } from './_danger.js';
+import { runningSandboxed } from './_sandbox.js';
 
 describe('detectDangerousPatterns — destructive commands', () => {
   it('flags rm -rf', () => {
@@ -1260,7 +1261,8 @@ describe('detectDangerousPatterns — branch and worktree force verbs', () => {
   });
 });
 
-describe('detectDangerousPatterns — working-tree checks', () => {
+// Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+describe.skipIf(runningSandboxed())('detectDangerousPatterns — working-tree checks', () => {
   let root: string;
   beforeAll(() => {
     root = mkdtempSync(join(tmpdir(), 'danger-'));

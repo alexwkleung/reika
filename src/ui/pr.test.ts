@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { isFresh, parsePrView, currentBranch, resolvePr, resetPrCache } from './pr.js';
+import { runningSandboxed } from '../tools/_sandbox.js';
 
 describe('parsePrView', () => {
   it('takes the number of an open PR', () => {
@@ -77,7 +78,8 @@ function makeRepo(branch: string): string {
 }
 
 describe('currentBranch', () => {
-  it('reads the checked-out branch of a real repo', async () => {
+  // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+  it.skipIf(runningSandboxed())('reads the checked-out branch of a real repo', async () => {
     const dir = makeRepo('feature/x');
     try {
       expect(await currentBranch(dir)).toBe('feature/x');
@@ -86,7 +88,8 @@ describe('currentBranch', () => {
     }
   });
 
-  it('returns null at a detached HEAD', async () => {
+  // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+  it.skipIf(runningSandboxed())('returns null at a detached HEAD', async () => {
     const dir = makeRepo('main');
     try {
       const git = (...args: string[]) => execFileSync('git', args, { cwd: dir });

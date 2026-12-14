@@ -9,6 +9,7 @@ import {
   gitMetadataWarning,
   resolveUserPath,
 } from './_paths.js';
+import { runningSandboxed } from './_sandbox.js';
 
 describe('resolveUserPath', () => {
   it('expands a bare ~ to the home directory', () => {
@@ -193,22 +194,26 @@ describe('gitMetadataWarning — the GITDIR group for a git dir with no .git nam
     expect(gitMetadataWarning(sibling, join(sibling, 'config'))).toBeUndefined();
   });
 
-  it('flags a --separate-git-dir target from a cwd reached through a symlink', async () => {
-    // git prints a separate git dir already resolved; tmpdir() on macOS is a symlink hop away from
-    // it, so comparing against the path as written never matched.
-    const base = await mkdtemp(join(tmpdir(), 'reika-sep-'));
-    try {
-      const proj = join(base, 'proj');
-      execFileSync('git', ['init', '-q', '--separate-git-dir', join(proj, 'gd'), proj]);
-      expect(gitMetadataWarning(proj, join(proj, 'gd/config'))).toBe(GIT_METADATA_WARNING);
-      expect(gitMetadataWarning(proj, join(proj, 'gd/hooks/pre-commit'))).toBe(
-        GIT_METADATA_WARNING,
-      );
-      expect(gitMetadataWarning(proj, join(proj, 'gd/HEAD'))).toBeUndefined();
-    } finally {
-      await rm(base, { recursive: true, force: true });
-    }
-  });
+  // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+  it.skipIf(runningSandboxed())(
+    'flags a --separate-git-dir target from a cwd reached through a symlink',
+    async () => {
+      // git prints a separate git dir already resolved; tmpdir() on macOS is a symlink hop away from
+      // it, so comparing against the path as written never matched.
+      const base = await mkdtemp(join(tmpdir(), 'reika-sep-'));
+      try {
+        const proj = join(base, 'proj');
+        execFileSync('git', ['init', '-q', '--separate-git-dir', join(proj, 'gd'), proj]);
+        expect(gitMetadataWarning(proj, join(proj, 'gd/config'))).toBe(GIT_METADATA_WARNING);
+        expect(gitMetadataWarning(proj, join(proj, 'gd/hooks/pre-commit'))).toBe(
+          GIT_METADATA_WARNING,
+        );
+        expect(gitMetadataWarning(proj, join(proj, 'gd/HEAD'))).toBeUndefined();
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('finds a repo created after an earlier probe of the same cwd', async () => {
     // A null answer is not cached: a `--separate-git-dir`/bare repo the user creates mid-session
@@ -226,7 +231,8 @@ describe('gitMetadataWarning — the GITDIR group for a git dir with no .git nam
 
 // The sandbox resolves symlinks in the kernel; the file tools have to do it themselves, or a link
 // the model planted with an ordinary in-project `ln -s` walks a write into git's metadata.
-describe('gitMetadataWarning — a symlink into git metadata', () => {
+// Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+describe.skipIf(runningSandboxed())('gitMetadataWarning — a symlink into git metadata', () => {
   let cwd: string;
 
   beforeEach(async () => {

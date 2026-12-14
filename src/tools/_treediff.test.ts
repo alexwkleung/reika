@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MAX_EDIT_LENGTH } from './_diff.js';
+import { runningSandboxed } from './_sandbox.js';
 import { changesSince, snapshotTree } from './_treediff.js';
 
 // Real git, real files: the module's whole job is reading git's view of the tree, and a mocked
@@ -34,7 +35,8 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe('snapshotTree', () => {
+// Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+describe.skipIf(runningSandboxed())('snapshotTree', () => {
   it('falls back to the files the command names when there is no repo', async () => {
     const plain = await mkdtemp(join(tmpdir(), 'treediff-plain-'));
     try {
@@ -61,7 +63,8 @@ describe('snapshotTree', () => {
   });
 });
 
-describe('changesSince', () => {
+// Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+describe.skipIf(runningSandboxed())('changesSince', () => {
   it('reports nothing when the command touched no file', async () => {
     const snap = (await snapshotTree(dir, 'echo'))!;
     expect(await changesSince(snap)).toBeNull();

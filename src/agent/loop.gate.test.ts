@@ -10,6 +10,7 @@ import type { Config, ContextBundle, Message, Tool } from '../types.js';
 import { editTool } from '../tools/edit.js';
 import { writeTool } from '../tools/write.js';
 import { bashTool } from '../tools/bash.js';
+import { runningSandboxed } from '../tools/_sandbox.js';
 
 // Drive the real runTurn loop with a scripted model and a fake `tsc` so the post-edit typecheck
 // gate's control flow (capture baseline → check at done → send back → re-check → finish / commit
@@ -380,26 +381,30 @@ describe('post-edit typecheck gate (integration)', () => {
       );
     });
 
-    it('says nothing at a stop when the turn ran commands but never edited', async () => {
-      await installTsc();
-      // A redirect outside the project names a write target, so it captures the baseline, but the
-      // tree is unchanged (the shape of `npx vitest run > /tmp/test.log`).
-      const outside = join(tmpdir(), `reika-gate-out-${process.pid}.log`);
-      // A repo, as the bench worktree was: outside it, the redirect target is no change to the tree.
-      execFileSync('git', ['init', '-q'], { cwd });
-      h.scripted.push(bashResponse(`echo hi > ${outside}`), bashResponse(`echo hi > ${outside}`));
+    // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+    it.skipIf(runningSandboxed())(
+      'says nothing at a stop when the turn ran commands but never edited',
+      async () => {
+        await installTsc();
+        // A redirect outside the project names a write target, so it captures the baseline, but the
+        // tree is unchanged (the shape of `npx vitest run > /tmp/test.log`).
+        const outside = join(tmpdir(), `reika-gate-out-${process.pid}.log`);
+        // A repo, as the bench worktree was: outside it, the redirect target is no change to the tree.
+        execFileSync('git', ['init', '-q'], { cwd });
+        h.scripted.push(bashResponse(`echo hi > ${outside}`), bashResponse(`echo hi > ${outside}`));
 
-      const { history, messages } = await run(cwd, [bashTool], makeConfig({ maxTurns: 2 }));
+        const { history, messages } = await run(cwd, [bashTool], makeConfig({ maxTurns: 2 }));
 
-      const last = history.at(-1) as Message & { content: string };
-      expect(last.content).toBe(
-        '(reached max turns of 2; ask me to continue or raise the turn limit)',
-      );
-      expect(messages.some(m => m.role === 'system' && m.content.includes('Typecheck'))).toBe(
-        false,
-      );
-      await rm(outside, { force: true });
-    });
+        const last = history.at(-1) as Message & { content: string };
+        expect(last.content).toBe(
+          '(reached max turns of 2; ask me to continue or raise the turn limit)',
+        );
+        expect(messages.some(m => m.role === 'system' && m.content.includes('Typecheck'))).toBe(
+          false,
+        );
+        await rm(outside, { force: true });
+      },
+    );
 
     it('names the errors in the agent loop stop', async () => {
       await installTsc();
