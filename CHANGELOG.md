@@ -20,7 +20,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   the tests that create a git repo, which the sandbox refuses. A model running the suite gets a
   green check and a note saying what was skipped, instead of 44 failures it had to prove were not
   its own. When another project's suite hits the same refusal, the sandbox note now says it is a
-  git repo being created and that the work should not be stashed to check (#1176).
+  git repo being created and that the work should not be stashed to check (#1179).
 - When a model launches Electron or Chromium inside the sandbox and the launch dies on
   `Failed to initialize sandbox`, the output now says why: the app can't start its own sandbox
   inside Reika's, and `--no-sandbox` fixes it with the GPU still on. A model told nothing
