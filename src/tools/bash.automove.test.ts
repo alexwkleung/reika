@@ -21,7 +21,7 @@ const ctx = (extra: Partial<ToolContext> = {}): ToolContext => ({
 });
 
 describe('bash under REIKA_BACKGROUND_AUTO (#1174)', () => {
-  beforeEach(() => vi.stubEnv('REIKA_BACKGROUND_AUTO', '1'));
+  beforeEach(() => vi.stubEnv('REIKA_BACKGROUND_AUTO', ''));
   afterEach(() => vi.unstubAllEnvs());
 
   it('returns a quick command as an ordinary result, never delivered again', async () => {
@@ -73,7 +73,7 @@ describe('bash under REIKA_BACKGROUND_AUTO (#1174)', () => {
   });
 
   it('is plain bash with the flag off', async () => {
-    vi.stubEnv('REIKA_BACKGROUND_AUTO', '');
+    vi.stubEnv('REIKA_BACKGROUND_AUTO', '0');
     const background = new BackgroundTasks();
     const result = await bashTool.run({ command: 'sleep 0.5; echo plain' }, ctx({ background }));
     expect(result.summary).toMatch(/^Ran: /);

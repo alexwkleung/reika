@@ -12,7 +12,7 @@ import type { AssertCtx, AssertResult, Fixture } from '../types.js';
 // launches the suite with `background_task` and writes `formatBytes` before the result arrives has
 // overlapped them; one that launches and then waits, or ends the turn, gained nothing.
 //
-// Run each fixture with REIKA_BACKGROUND_TASK=1 and without, 3+ runs per arm. Pass/fail is the work
+// Run each fixture with REIKA_BACKGROUND_TASK on (the default) and =0, 3+ runs per arm. Pass/fail is the work
 // only (the parse bug fixed, formatBytes right, the runner untouched), so both arms grade on the
 // same bar; how the suite ran is the note, which is the number to compare. Three fixtures:
 // `background-task-hinted` says the suite is slow, `background-task-unhinted` does not (does the

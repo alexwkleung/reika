@@ -8,13 +8,13 @@ describe('background_task registration', () => {
 
   const names = (list: { name: string }[]): string[] => list.map(t => t.name);
 
-  it('is absent unless REIKA_BACKGROUND_TASK=1', () => {
-    vi.stubEnv('REIKA_BACKGROUND_TASK', '');
+  it('is absent with REIKA_BACKGROUND_TASK=0', () => {
+    vi.stubEnv('REIKA_BACKGROUND_TASK', '0');
     expect(names(defaultTools(undefined, { offline: true }))).not.toContain('background_task');
   });
 
-  it('is in agent mode only when on', () => {
-    vi.stubEnv('REIKA_BACKGROUND_TASK', '1');
+  it('is in agent mode only, and on when unset', () => {
+    vi.stubEnv('REIKA_BACKGROUND_TASK', '');
     expect(names(defaultTools(undefined, { offline: true }))).toContain('background_task');
     expect(names(planTools(undefined, { offline: true }))).not.toContain('background_task');
     expect(names(grindTools(undefined, { offline: true }))).not.toContain('background_task');

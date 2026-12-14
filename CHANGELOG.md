@@ -7,11 +7,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
-- Experimental `background_task` tool, off by default (`REIKA_BACKGROUND_TASK=1`): in agent mode
+- A `background_task` tool, on by default (`REIKA_BACKGROUND_TASK=0` turns it off): in agent mode
   the model can start a long shell command, such as a test suite or a build, and keep working
   while it runs. The output is sent to the model when it finishes, a turn that ends first waits
-  for it, and anything still running when the turn ends is stopped. `REIKA_BACKGROUND_AUTO=1` moves
-  a `bash` command still running after 30s to the background the same way (#1175).
+  for it, and anything still running when the turn ends is stopped. A `bash` command
+  still running after 30s is moved to the background the same way (`REIKA_BACKGROUND_AUTO=0` turns
+  that off) (#1175).
 
 ### Fixed
 

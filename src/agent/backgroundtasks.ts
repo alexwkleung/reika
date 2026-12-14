@@ -2,7 +2,7 @@ import type { ToolResult } from '../types.js';
 import { formatDurationMs } from '../display/format.js';
 import { spillResult } from '../tools/_spill.js';
 
-// EXPERIMENT (#1174, REIKA_BACKGROUND_TASK=1, default off): shell commands the model started with
+// #1174 (REIKA_BACKGROUND_TASK, default on; `0` is the baseline arm): shell commands the model started with
 // `background_task`, for the turn that started them. Per-turn on purpose: a result lands in the
 // turn that asked for it, about the same task, with the files still in context — a result that
 // arrives a turn later needs a model that can tell a stale failure from the new request. So nothing
@@ -29,7 +29,7 @@ export const AUTO_BACKGROUND_AFTER_MS = SLOW_BASH_HINT_MS;
 export const MOVED_OUTPUT_CHARS = 2000;
 
 export function backgroundAutoEnabled(): boolean {
-  return process.env.REIKA_BACKGROUND_AUTO === '1';
+  return process.env.REIKA_BACKGROUND_AUTO !== '0';
 }
 
 export type FinishedTask = {

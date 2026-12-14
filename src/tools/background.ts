@@ -2,11 +2,11 @@ import type { Tool } from '../types.js';
 import { clearBashCommand, execStream, withTreeChanges } from './bash.js';
 import { snapshotTree } from './_treediff.js';
 
-// EXPERIMENT (#1174): REIKA_BACKGROUND_TASK=1 puts this tool in agent mode's list, default off.
+// #1174: on by default, REIKA_BACKGROUND_TASK=0 takes this tool out of agent mode's list.
 // Read per call like REIKA_ASK, and only ever at session start by the tool list, which is part of
 // the round-0 prefix (#69/#81): with the flag off the list is byte-identical.
 export function backgroundTaskEnabled(): boolean {
-  return process.env.REIKA_BACKGROUND_TASK === '1';
+  return process.env.REIKA_BACKGROUND_TASK !== '0';
 }
 
 // The same gate as `bash` (clearBashCommand: danger scan, exfil check, approval, sandbox) and the
