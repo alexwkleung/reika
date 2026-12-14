@@ -60,15 +60,28 @@ describe('wrapBuffer', () => {
 
   it('breaks an over-long token without inventing whitespace to drop', () => {
     expect(wrapBuffer('abcdefghij', 10, 4).text).toBe('abcd\nefgh\nij');
-    expect(wrapBuffer('abcdefghij', 4, 4).cursor).toBe(4);
+    // Position 4 is the "e" heading the second row: a full row has no column left for the cell.
+    expect(wrapBuffer('abcdefghij', 4, 4).cursor).toBe(5);
+    expect(wrapBuffer('abcdefghij', 3, 4).cursor).toBe(3);
   });
 
   it('puts a cursor resting on the break character at the head of the row it lands in', () => {
     // Cursor just after the space: the row it belongs to is the one the space was dropped from.
     const value = `${'w'.repeat(33)} abc`;
     expect(wrapBuffer(value, 34, 33).cursor).toBe(34);
-    // Cursor on the space itself.
+    // Cursor on the space itself: the row above is full, so the cell goes to the head of the next
+    // row rather than past the edge, where Ink wrapped it onto a blank row of its own.
+    expect(wrapBuffer(value, 33, 33).cursor).toBe(34);
+  });
+
+  it('keeps the cursor at the end of a full row that ends a typed line', () => {
+    const value = `${'w'.repeat(33)}\nabc`;
     expect(wrapBuffer(value, 33, 33).cursor).toBe(33);
+  });
+
+  it('keeps the cursor at the end of a row that still has a column for it', () => {
+    // "aaaa bbb " is 9 wide at width 10; position 9 ("c") draws after it, on the same row.
+    expect(wrapBuffer('aaaa bbb cccccc', 9, 10)).toEqual({ text: 'aaaa bbb \ncccccc', cursor: 9 });
   });
 });
 
@@ -89,6 +102,36 @@ describe('the input box at the wrap edge', () => {
     expect(cursorColumn(raw[1]!)).toBe(rows[0]!.indexOf('w'));
     expect(rows[1]!.replaceAll('\u00a0', ' ')).toBe(`│${' '.repeat(COLS - 2)}│`);
     expect(rows[1]!.indexOf('\u00a0')).toBe(rows[0]!.indexOf('w'));
+  });
+});
+
+describe('the cursor on a full row edge', () => {
+  it('does not open a blank row when arrowed back onto the break', async () => {
+    const value = `${'w'.repeat(TEXT_WIDTH)} abc`;
+    const app = render(
+      <Box flexDirection="column" paddingX={1}>
+        <Input
+          value={value}
+          onChange={() => {}}
+          onSubmit={() => {}}
+          disabled={false}
+          mode="agent"
+          suggesting={false}
+          history={[]}
+        />
+      </Box>,
+    );
+    await new Promise(r => setTimeout(r, 0));
+    // Back over "abc" onto the space the wrap dropped, right of the full first row.
+    for (let i = 0; i < 4; i++) {
+      app.stdin.write('\x1b[D');
+      await new Promise(r => setTimeout(r, 0));
+    }
+    const raw = (app.lastFrame() ?? '').split('\n').filter(l => l.startsWith('│'));
+    const rows = raw.map(stripAnsi);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toContain('abc');
+    expect(cursorColumn(raw[1]!)).toBe(rows[0]!.indexOf('w'));
   });
 });
 
@@ -117,8 +160,8 @@ describe('moveByRow', () => {
   });
 
   it('lands on the next row of a word broken mid-way, not the end of the row above', () => {
-    // "aaaaaaaaaa" / "aaaaa" at width 10: position 10 draws at the end of the first row.
+    // "aaaaaaaaaa" / "aaaaa" at width 10: position 10 heads the second row.
     const moved = moveByRow('a'.repeat(15), 3, 10, 1, 0);
-    expect(moved?.cursor).toBe(11);
+    expect(moved?.cursor).toBe(10);
   });
 });

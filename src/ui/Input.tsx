@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Text, useInput, useStdin, useStdout } from 'ink';
+import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
 import { glyphs } from './glyphs.js';
 import { theme } from './theme.js';
@@ -482,7 +483,7 @@ export function wrapBuffer(
 ): { text: string; cursor: number } {
   const rows = wrapRows(text, width);
   const joined = rows.map(r => r.body).join('\n');
-  const row = rows[rowOfCursor(rows, cursor)];
+  const row = rows[rowOfCursor(rows, cursor, width)];
   const mapped = row.out + Math.max(0, cursor - row.src);
   return { text: joined, cursor: Math.min(mapped, joined.length) };
 }
@@ -523,11 +524,17 @@ function wrapRows(text: string, width: number): WrappedRow[] {
 }
 
 // The row a cursor is drawn on. A position on a row boundary goes to the earlier row (the end of
-// the row it finishes), and one on dropped break whitespace to the head of the row after it.
-function rowOfCursor(rows: WrappedRow[], cursor: number): number {
+// the row it finishes) when that row has a column left for the cursor cell; a full row has none,
+// and the cell drawn past its edge wrapped onto a row of its own, opening a blank row in the box.
+// So there, as on dropped break whitespace, the cursor goes to the head of the row after it.
+function rowOfCursor(rows: WrappedRow[], cursor: number, width: number): number {
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    if (cursor >= r.from && cursor <= r.src + r.body.length) return i;
+    if (cursor < r.from || cursor > r.src + r.body.length) continue;
+    const next = rows[i + 1];
+    const wrapsOn = next !== undefined && next.from === r.src + r.body.length;
+    if (wrapsOn && cursor === next.from && stringWidth(r.body) >= width) continue;
+    return i;
   }
   return rows.length - 1;
 }
@@ -543,7 +550,7 @@ export function moveByRow(
   goalCol: number | null,
 ): { cursor: number; col: number } | null {
   const rows = wrapRows(text, width);
-  const at = rowOfCursor(rows, cursor);
+  const at = rowOfCursor(rows, cursor, width);
   const target = at + dir;
   if (target < 0 || target >= rows.length) return null;
   const col = goalCol ?? Math.max(0, cursor - rows[at].src);
@@ -551,7 +558,7 @@ export function moveByRow(
   let next = t.src + Math.min(col, t.body.length);
   // A word broken mid-way leaves the head of the next row on the same position as the end of the
   // row before it, which draws on the earlier row; step one in so the cursor actually moves down.
-  if (rowOfCursor(rows, next) !== target && next < t.src + t.body.length) next += 1;
+  if (rowOfCursor(rows, next, width) !== target && next < t.src + t.body.length) next += 1;
   return { cursor: next, col };
 }
 

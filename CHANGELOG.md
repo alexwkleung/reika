@@ -27,6 +27,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - In the input box, Up and Down now move through the rows of a wrapped message instead of jumping
   to the previous prompt, and text copied out of the box (borders, prompt and wrapped rows
   included) is cleaned up when pasted back in (#1182).
+- In the input box, moving the cursor onto the point where a full row wraps no longer opens a blank
+  row under it: the cursor is drawn at the start of the next row instead (#PR).
 - A sandboxed command now runs with `REIKA_SANDBOXED=1`, and Reika's own test suite uses it to skip
   the tests that create a git repo, which the sandbox refuses. A model running the suite gets a
   green check and a note saying what was skipped, instead of 44 failures it had to prove were not
