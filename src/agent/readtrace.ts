@@ -273,6 +273,15 @@ export class ReadTrace {
     for (const f of this.files.values()) f.depthSinceProgress = 0;
   }
 
+  // A landed change rewrote `path`: earlier fetches show bytes that no longer exist, so they are
+  // neither a repeat nor depth. The next read would reset them on the new hash; resetting here keeps
+  // the repeats that led to the edit from withdrawing inspection right after it.
+  noteFileChanged(path: string): void {
+    for (const [key, e] of this.seen) if (e.path === path) this.seen.delete(key);
+    this.files.delete(path);
+    this.lastKey.delete(path);
+  }
+
   // Links the latest fetch of `path` to the tool message that carried it, once that message exists.
   attachMessage(path: string, msg: Message): void {
     const last = this.files.get(path)?.ranges.at(-1);
