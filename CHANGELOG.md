@@ -20,7 +20,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 ### Changed
 
 - A reply's `⏺` is drawn in a faint warm grey, so it no longer looks the same as the tool calls
-  beside it on themes where the two greys blurred together (#PR).
+  beside it on themes where the two greys blurred together (#1185).
 
 ### Fixed
 
