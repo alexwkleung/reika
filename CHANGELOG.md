@@ -7,6 +7,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- The busy line's rotating verbs grew by eight more — _Orchiding_, _Misting_, _Mistifying_,
+  _Composing_, _Layering_, _Clarifying_, _Orchidizing_ and _Hybridizing_ join _Blooming_ and
+  _Distilling_ on the spinner line (#1188).
 - A `/copy` command puts the last reply on the clipboard as the markdown the model wrote, without
   the borders, markers and line breaks a terminal selection picks up. `/copy 2` copies the reply
   before it, and `/copy code` the last code block (#1183).
