@@ -28,7 +28,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A plan step that quotes a command (`pnpm run check`, `npm test`) is no longer checked off by a
   run that pipes it (`pnpm run check 2>&1 | tail -40`). A pipeline exits with its last command's
   status, so a failing check read as green and the done-gate let the turn finish. A run that sets
-  `pipefail` still counts (#PR).
+  `pipefail` still counts (#1181).
 
 ## [0.17.0] - 2026-12-11
 
