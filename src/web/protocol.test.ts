@@ -38,6 +38,7 @@ const fullUser: Full<'user'> = {
   nested: true,
   meta: true,
   harness: true,
+  background: [{ id: 1, command: 'npm test', summary: 'Ran: npm test', exitCode: 0 }],
   mode: 'plan',
   skill: 'issue',
 };
@@ -100,7 +101,7 @@ const everyRole: Message[] = [
 ];
 
 describe('wireMessage', () => {
-  it('drops exactly the nine fields no renderer draws, across every role', () => {
+  it('drops exactly the ten fields no renderer draws, across every role', () => {
     const dropped = new Set<string>();
     for (const msg of everyRole) {
       const out = Object.keys(wireMessage(msg));
@@ -113,6 +114,7 @@ describe('wireMessage', () => {
         'argsAged',
         'commandAged',
         'commandSource',
+        'background',
         'continuationTail',
         'payload',
         'payloadId',
@@ -138,7 +140,10 @@ describe('wireMessage', () => {
   });
 
   it('keeps every field of the roles with nothing to drop', () => {
-    for (const msg of [fullUser, fullError, fullSystem, fullCompaction, fullShell]) {
+    const { background, ...userKept } = fullUser;
+    void background;
+    expect(wireMessage(fullUser)).toEqual(userKept);
+    for (const msg of [fullError, fullSystem, fullCompaction, fullShell]) {
       expect(wireMessage(msg)).toEqual(msg);
       expect(Object.keys(wireMessage(msg))).toEqual(Object.keys(msg));
     }

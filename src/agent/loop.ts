@@ -2,6 +2,7 @@ import { isAbsolute, relative } from 'node:path';
 import type {
   ApprovalAnswer,
   ApprovalRequest,
+  BackgroundOutcome,
   Config,
   ContextBundle,
   EditFailure,
@@ -164,6 +165,13 @@ import {
   type PlanPressure,
 } from './planpressure.js';
 import { debugEnabled, debugLog } from '../debug.js';
+import {
+  BackgroundTasks,
+  backgroundAutoEnabled,
+  backgroundReceipt,
+  buildBackgroundTaskLedger,
+  formatBackgroundResults,
+} from './backgroundtasks.js';
 import type { PayloadStore } from '../store/payloads.js';
 import {
   type Diagnostic,
@@ -1458,7 +1466,89 @@ export function formatShedNotice(shed: number, outputs: number): string {
   );
 }
 
-export async function runTurn(opts: {
+// The turn's background tasks (#1174) live exactly as long as the turn: whichever way it ends — a
+// final answer, a harness stop, the round cap, an abort, a throw — what is still running is stopped
+// here, and the user is told, since a killed test run otherwise vanishes without a line.
+export async function runTurn(
+  opts: Omit<Parameters<typeof runTurnRounds>[0], 'background'>,
+): Promise<void> {
+  // REIKA_BACKGROUND_AUTO gives an agent turn with plain `bash` the registry too, so a slow command
+  // can be moved there without the tool in the list — the shell-first case. Never plan, minimal or
+  // grind (a fixed surface), and never a subagent (`reportAtCap`), for the tool's own reasons.
+  const autoBackground =
+    backgroundAutoEnabled() &&
+    (opts.promptMode ?? 'agent') === 'agent' &&
+    !opts.reportAtCap &&
+    !opts.minimalPrompt &&
+    !opts.grindPrompt &&
+    opts.tools.some(t => t.name === 'bash');
+  const background =
+    autoBackground || opts.tools.some(t => t.name === 'background_task')
+      ? new BackgroundTasks(opts.signal)
+      : undefined;
+  try {
+    await runTurnRounds({ ...opts, background });
+  } finally {
+    for (const t of background?.killAll() ?? []) {
+      opts.onMessage({
+        role: 'system',
+        tone: 'warn',
+        content: `Background task ${t.id} stopped: the turn ended before it finished (${t.command}).`,
+      });
+    }
+  }
+}
+
+// Hands finished background tasks to the model as one harness user message (#768's transport): an
+// append, so the cache holds, and never a rewrite of the launching call's result. Joined to a
+// harness message this round already queued (a gate's send-back, a decline reason), because two
+// user messages in a row is a shape some chat templates refuse.
+//
+// A task's tree diff spans its whole run, so it also holds what the model changed meanwhile. A file
+// the model's own calls touched since the launch round is dropped from it: counted twice, it could
+// check off a second plan step for one edit. The cost is missing a file both of them changed.
+async function deliverBackgroundResults(
+  background: BackgroundTasks | undefined,
+  history: Message[],
+  onMessage: (msg: Message) => void,
+  round: number,
+  touched: Map<string, number>,
+): Promise<BackgroundOutcome[] | null> {
+  if (!background?.hasFinished()) return null;
+  const finished = background.takeFinished();
+  for (const t of finished) {
+    const changes = t.result.changes;
+    if (!changes) continue;
+    const since = round - t.roundsAgo;
+    const files = changes.files.filter(f => (touched.get(f.path) ?? -1) < since);
+    t.result.changes = files.length ? { files, more: changes.more } : undefined;
+  }
+  const outcomes: BackgroundOutcome[] = finished.map(t => ({
+    id: t.id,
+    command: t.command,
+    summary: t.result.summary,
+    ...(t.result.exitCode !== undefined ? { exitCode: t.result.exitCode } : {}),
+    ...(t.result.changes ? { changes: t.result.changes } : {}),
+  }));
+  const content = await formatBackgroundResults(finished);
+  const last = history.at(-1);
+  if (last?.role === 'user' && last.harness) {
+    last.content = `${last.content ?? ''}\n\n${content}`;
+    last.background = [...(last.background ?? []), ...outcomes];
+  } else history.push({ role: 'user', content, harness: true, background: outcomes });
+  // `lead` tints "Background task N finished:" like "Plan ready": an info line is otherwise muted
+  // past its marker, and this one reports work that ran on the user's behalf.
+  for (const t of finished) {
+    onMessage({ role: 'system', tone: 'info', emphasis: 'lead', content: backgroundReceipt(t) });
+  }
+  debugLog(
+    `[reika:debug] round=${round} background-deliver tasks=${finished.map(t => t.id).join(',')} ` +
+      `chars=${content.length}\n`,
+  );
+  return outcomes;
+}
+
+async function runTurnRounds(opts: {
   userInput: string;
   userDisplay?: string;
   // Skill this turn was opened with, stamped onto the user message. See Message.skill (#275).
@@ -1497,6 +1587,10 @@ export async function runTurn(opts: {
   // true while that one round runs, false when it settles. Drives the busy indicator's label so the
   // in-progress intervention is visible; the durable record is the persistent system receipt, not this.
   onRecovering?: (active: boolean) => void;
+  // Ephemeral, human-only: how many background tasks the turn is held for (#1174), 0 when the hold
+  // ends. In-progress status, so a busy label and not a scrollback line; the "finished" receipt that
+  // follows is the durable record.
+  onBackgroundWait?: (tasks: number) => void;
   // Ephemeral, human-only hint that the current reasoning block looks like it may be spinning (long
   // AND locally repetitive). Drives a busy-indicator relabel so the user can decide to abort or wait
   // — a soft signal, never an automated cutoff (mid-stream we can't know if a semantic spiral will
@@ -1603,6 +1697,8 @@ export async function runTurn(opts: {
   // Awaited after the user message is emitted and before the first request: what must settle before
   // the turn sends anything (the note-slot probe, #827), without leaving the screen blank meanwhile.
   beforeFirstRequest?: () => Promise<void>;
+  // The turn's background tasks (#1174), made by `runTurn` and stopped by it, never by a caller.
+  background?: BackgroundTasks;
 }): Promise<void> {
   if (!opts.manualCompact) {
     const userMsg: Message = {
@@ -1621,6 +1717,7 @@ export async function runTurn(opts: {
     opts.onMessage(userMsg);
   }
   await opts.beforeFirstRequest?.();
+  const background = opts.background;
 
   // The gates and minimal must match what buildRoundZeroPrefix passes, or the warm prefix
   // diverges from round 0. A subagent is never warmed, so its report frame can't cause that drift.
@@ -2047,7 +2144,48 @@ export async function runTurn(opts: {
   const refinePlan: PlanMarker | null =
     opts.promptMode === 'plan' && opts.allowRefine !== false ? refineTarget(opts.history) : null;
 
+  // Files the model's own calls changed, by the round they changed in: a background task's diff
+  // leaves these out (deliverBackgroundResults).
+  const touchedByCalls = new Map<string, number>();
+  // A delivered background run counts as a foreground one would: files it changed are editing (the
+  // done-gates key off it), and it checks plan steps off by those files and by its command.
+  const deliverBackground = async (round: number): Promise<boolean> => {
+    const outcomes = await deliverBackgroundResults(
+      background,
+      opts.history,
+      opts.onMessage,
+      round,
+      touchedByCalls,
+    );
+    if (!outcomes) return false;
+    for (const o of outcomes) {
+      if (didMutate('bash', o.changes)) editingStarted = true;
+      if (!planSteps) continue;
+      const checked: number[] = [];
+      const byFile = o.changes ? applyPlanTreeChanges(planSteps, o.changes) : null;
+      if (byFile) checked.push(planSteps[byFile.index].n);
+      const byCommand = ranSuccessfully(o) ? applyPlanCommand(planSteps, o.command) : -1;
+      if (byCommand >= 0) checked.push(planSteps[byCommand].n);
+      if (!checked.length) continue;
+      opts.onPlanProgress?.(planSteps);
+      const done = planSteps.filter(s => s.done).length;
+      opts.onMessage({
+        role: 'system',
+        tone: 'info',
+        content:
+          done === planSteps.length
+            ? `Plan: all ${planSteps.length} steps have observed evidence (checklist complete).`
+            : `Plan step ${checked.join(', ')}: background task ${o.id} gave evidence (${done}/${planSteps.length} with evidence).`,
+      });
+    }
+    return true;
+  };
+
   for (let i = 0; i < opts.config.maxTurns; i++) {
+    if (background) {
+      background.round = i;
+      await deliverBackground(i);
+    }
     if (opts.signal?.aborted) {
       commitAborted(opts, '', undefined, turnStart, fetchedUrls);
       return;
@@ -2524,6 +2662,10 @@ export async function runTurn(opts: {
       if (droppedLedger) suffixParts.push(droppedLedger);
       const answered = buildQuestionLedger(questionAnswers);
       if (answered) suffixParts.push(answered);
+      // Only while a task runs, which is never round 0 (tasks are per-turn), so the warm prefix and
+      // buildSteadySystem need no mirror of it.
+      const backgroundLedger = background && buildBackgroundTaskLedger(background.runningList());
+      if (backgroundLedger) suffixParts.push(backgroundLedger);
       if (PLAN_ALIGN && planSteps && planSteps.some(s => !s.done)) {
         suffixParts.push(buildPlanProgressLedger(planSteps));
       }
@@ -3956,6 +4098,31 @@ export async function runTurn(opts: {
       // A subagent's report round has no next round: a send-back there fell out to the round-cap
       // stop, and that message replaced the report the parent receives. Carry the errors on the
       // report instead, as the stop message would have.
+      // Background tasks (#1174): a turn cannot end while one runs. Wait for it here (each is bounded
+      // by bash's own ceiling and idle limit, and ctrl-c reaches it), hand the results over, and give
+      // the model a round to act on them — before the typecheck gate, since that round may edit.
+      // Bounded without a counter of its own: another hold needs another launch, which needs a round.
+      if (
+        background &&
+        (background.runningCount() > 0 || background.hasFinished()) &&
+        !subagentForceReport &&
+        !opts.signal?.aborted
+      ) {
+        const running = background.runningList();
+        if (running.length > 0) {
+          debugLog(`[reika:debug] round=${i} background-hold tasks=${running.length}\n`);
+          opts.onPhase?.('tool');
+          opts.onBackgroundWait?.(running.length);
+          try {
+            await background.waitAll();
+          } finally {
+            opts.onBackgroundWait?.(0);
+          }
+        }
+        if (!opts.signal?.aborted && (await deliverBackground(i))) {
+          continue;
+        }
+      }
       if (subagentForceReport) {
         const addendum = (await reportTypecheckAtStop()).trim();
         if (addendum) assistantMsg.content = `${assistantMsg.content ?? ''}\n\n${addendum}`.trim();
@@ -4301,6 +4468,7 @@ export async function runTurn(opts: {
             requestQuestion,
             onProgress: opts.onToolProgress && (chunk => opts.onToolProgress!(chunk, tool.name)),
             spawnSubagent: makeSpawnSubagent(opts, subagentCalls, decodeThroughput, genReserve),
+            background,
             bashTimeoutMs: opts.config.bashTimeoutMs,
             bashIdleMs: opts.config.bashIdleMs,
             sandbox: opts.config.sandbox,
@@ -4575,6 +4743,8 @@ export async function runTurn(opts: {
               : `Plan step ${planSteps[idx].n}: a command it quotes ran (${done}/${planSteps.length} with evidence).`;
         }
       }
+      if (diff?.path) touchedByCalls.set(diff.path, i);
+      for (const f of changes?.files ?? []) touchedByCalls.set(f.path, i);
       const payloadId = payload ? opts.payloads.put(payload) : undefined;
       const toolMsg: Message = {
         role: 'tool',
@@ -4842,10 +5012,14 @@ function makeSpawnSubagent(
           ? undefined
           : parent.config.maxOutputTokens,
     };
+    // No `background_task` either (#1174): a subagent's run is short and its report is all the parent
+    // gets, so a task outliving the report would have nowhere to land.
     // No `subagent` (no recursion) and no `ask_user`: a subagent runs underneath a tool call the
     // parent is already blocked on, so a question from down here would stack a second prompt on the
     // user with no context for where it came from. It degrades to "decide it yourself" instead.
-    const subTools = parent.tools.filter(t => t.name !== 'subagent' && t.name !== 'ask_user');
+    const subTools = parent.tools.filter(
+      t => t.name !== 'subagent' && t.name !== 'ask_user' && t.name !== 'background_task',
+    );
     const subHistory: Message[] = [];
     // The tok/s chip sits beside the token counts, and onUsage already reports the subagent's, so
     // the rate has to follow it. On the same engine the two learners are one measurement, so the

@@ -51,7 +51,7 @@ import { clipboardImageSupported, readClipboardImage } from './clipboard.js';
 import { isWarmEdge } from './warmtrigger.js';
 import { Suggestions, suggestionRows } from './Suggestions.js';
 import { ModelSelect } from './ModelSelect.js';
-import { mcpStartupLine, prefillLabel } from '../display/format.js';
+import { backgroundWaitLabel, mcpStartupLine, prefillLabel } from '../display/format.js';
 import { useContentWidth } from './layout.js';
 import { ResumeSelect } from './ResumeSelect.js';
 import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
@@ -154,6 +154,7 @@ export function App() {
     note: noteLive,
     typechecking,
     recovering,
+    backgroundWait,
     looping: reasoningSpin,
     promptProgress,
   } = liveView.view;
@@ -1197,15 +1198,17 @@ export function App() {
                 typechecking
                   ? 'Typechecking'
                   : (prefilling ??
-                    (recovering
-                      ? 'Recovering from a loop'
-                      : reasoningSpin
-                        ? 'Thinking — may be looping (ctrl-c to abort)'
-                        : noteLive
-                          ? 'Writing compaction note'
-                          : subagentLive
-                            ? 'Subagent working'
-                            : undefined))
+                    (backgroundWait > 0
+                      ? backgroundWaitLabel(backgroundWait)
+                      : recovering
+                        ? 'Recovering from a loop'
+                        : reasoningSpin
+                          ? 'Thinking — may be looping (ctrl-c to abort)'
+                          : noteLive
+                            ? 'Writing compaction note'
+                            : subagentLive
+                              ? 'Subagent working'
+                              : undefined))
               }
               words={config?.workingWords ? WORKING_WORDS : undefined}
               elapsed={elapsed}
@@ -1214,7 +1217,7 @@ export function App() {
                   ? theme.info
                   : prefilling
                     ? theme.prefill
-                    : recovering || noteLive
+                    : recovering || noteLive || backgroundWait > 0
                       ? theme.info
                       : reasoningSpin
                         ? theme.warning

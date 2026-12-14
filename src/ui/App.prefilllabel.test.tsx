@@ -77,6 +77,7 @@ type Turn = {
   userInput: string;
   onTypecheck?: (checking: boolean) => void;
   onRecovering?: (active: boolean) => void;
+  onBackgroundWait?: (tasks: number) => void;
   onPromptProgress?: (p: PromptProgress | undefined) => void;
 };
 let turn: Turn | undefined;
@@ -211,6 +212,24 @@ describe('prefill label during a recovery round (#916)', { timeout: 30_000 }, ()
     expect(plain(app.lastFrame())).not.toContain('Processing context');
     expect(workingAccent).toBe(theme.info);
     turn!.onRecovering!(false);
+    app.unmount();
+  });
+});
+
+describe('background task hold (#1174)', { timeout: 30_000 }, () => {
+  beforeEach(() => {
+    turn = undefined;
+    runTurn.mockClear();
+  });
+  afterEach(() => finishTurn());
+
+  it('labels the spinner while the turn waits, and drops the label after', async () => {
+    const app = await busyApp();
+    turn!.onBackgroundWait!(1);
+    await waitFor(app, 'Waiting for a background task');
+    turn!.onBackgroundWait!(0);
+    await wait(100);
+    expect(plain(app.lastFrame())).not.toContain('Waiting for a background task');
     app.unmount();
   });
 });

@@ -17,6 +17,7 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   note: false,
   typechecking: false,
   recovering: false,
+  backgroundWait: 0,
   promptProgress: null,
   looping: false,
   ...over,
@@ -109,6 +110,9 @@ describe('LiveTurn', () => {
 describe('busyLabel', () => {
   it('ranks harness actions over the soft hint', () => {
     expect(busyLabel(live({ typechecking: true, looping: true })).text).toBe('Typechecking');
+    expect(busyLabel(live({ backgroundWait: 2, looping: true })).text).toBe(
+      'Waiting for 2 background tasks',
+    );
     expect(
       busyLabel(
         live({

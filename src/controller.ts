@@ -278,6 +278,8 @@ export type LiveTurn = {
   note: EventArg<'onCompactionNote'>;
   typechecking: EventArg<'onTypecheck'>;
   recovering: EventArg<'onRecovering'>;
+  // Background tasks the turn is held for (#1174); 0 when it is not.
+  backgroundWait: EventArg<'onBackgroundWait'>;
   promptProgress: NonNullable<EventArg<'onPromptProgress'>> | null;
   // The reasoning block may be looping (the live hint, not a verdict).
   looping: EventArg<'onReasoningStatus'>;
@@ -305,6 +307,7 @@ export function emptyLive(): LiveTurn {
     note: false,
     typechecking: false,
     recovering: false,
+    backgroundWait: 0,
     promptProgress: null,
     looping: false,
   };
@@ -977,6 +980,10 @@ export function createController(opts: {
         onRecovering: recovering => {
           setLive({ recovering });
           front.events?.onRecovering?.(recovering);
+        },
+        onBackgroundWait: backgroundWait => {
+          setLive({ backgroundWait });
+          front.events?.onBackgroundWait?.(backgroundWait);
         },
         onPlanProgress: steps => {
           // Copied: the loop mutates its tracker array in place.
