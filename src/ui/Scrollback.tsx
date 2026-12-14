@@ -720,7 +720,7 @@ const NOTICE_MARKER_WIDTH = 2; // '❯ ' / '⟳ '
 const ERROR_LABEL = 'Error: ';
 
 // Assistant prose wears the tool-call glyph so a turn reads as one sequence of steps (#497), in
-// theme.secondary against a call's theme.tool: one shape told apart by brightness, the way `▎` is
+// theme.reply against a call's theme.tool: one shape told apart by a faint tint, the way `▎` is
 // by hue. Rendered markdown is budgeted CALL_MARKER_MEASURED narrower and every row hangs under
 // the marker's drawn width. A string, not nested <Text>: the live tail slices it by rows.
 export function markProse(rendered: string, withMarker = true): string {
@@ -728,7 +728,7 @@ export function markProse(rendered: string, withMarker = true): string {
   return rendered
     .split('\n')
     .map((line, i) => {
-      if (i === 0 && withMarker) return themeChalk(theme.secondary)(CALL_MARKER) + line;
+      if (i === 0 && withMarker) return themeChalk(theme.reply)(CALL_MARKER) + line;
       return line ? pad + line : line;
     })
     .join('\n');

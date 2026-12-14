@@ -477,8 +477,8 @@ describe('Scrollback nested (subagent) messages', () => {
     }
   });
 
-  // Prose and tool calls share the glyph and are told apart by brightness (#497).
-  it('draws the prose marker in secondary, not the tool-call color', () => {
+  // Prose and tool calls share the glyph and are told apart by a faint tint (#497).
+  it('draws the prose marker in the reply color, not the tool-call color', () => {
     const prevLevel = chalk.level;
     chalk.level = 3;
     try {
@@ -492,7 +492,7 @@ describe('Scrollback nested (subagent) messages', () => {
       const open = (hex: string) => chalk.hex(hex)('⏺︎').split('⏺︎')[0];
       const proseRow = frame.split('\n').find(l => l.includes('Checking'))!;
       const callRow = frame.split('\n').find(l => l.includes('src/a.ts'))!;
-      expect(proseRow).toContain(open(theme.secondary) + '⏺︎');
+      expect(proseRow).toContain(open(theme.reply) + '⏺︎');
       expect(callRow).toContain(open(theme.tool) + '⏺︎');
     } finally {
       chalk.level = prevLevel;

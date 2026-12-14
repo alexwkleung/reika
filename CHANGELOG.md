@@ -17,6 +17,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   still running after 30s is moved to the background the same way (`REIKA_BACKGROUND_AUTO=0` turns
   that off) (#1175).
 
+### Changed
+
+- A reply's `⏺` is drawn in a faint warm grey, so it no longer looks the same as the tool calls
+  beside it on themes where the two greys blurred together (#PR).
+
 ### Fixed
 
 - In the input box, Up and Down now move through the rows of a wrapped message instead of jumping
