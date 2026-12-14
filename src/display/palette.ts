@@ -12,6 +12,10 @@ export const palette = {
   // brightened by some terminals) made it outweigh the prose it sits in.
   inlineCode: '#d5afee',
   tool: '#c8c8c8',
+  // The `⏺` on a reply: a grey with a hint of orchid. Brightness alone (secondary against a call's
+  // tool grey) left the two marks indistinguishable on some themes; a tint this faint claims no
+  // meaning, so the cyan background call stays the one coloured exception.
+  reply: '#b8a8b8',
   // Named terminal colours in the TUI (theme.ts), so the user's terminal theme picks them; the
   // page takes these, chosen to sit with the pastels.
   info: '#7fd3dc',
