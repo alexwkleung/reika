@@ -29,6 +29,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Reading is no longer paused as a loop on the round after an edit lands: re-reads of a region
+  stop counting once the model edits that file, since the bytes they showed are gone (#1189).
 - In the input box, Up and Down now move through the rows of a wrapped message instead of jumping
   to the previous prompt, and text copied out of the box (borders, prompt and wrapped rows
   included) is cleaned up when pasted back in (#1182).
