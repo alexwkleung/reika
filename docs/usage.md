@@ -79,7 +79,9 @@ three signals:
 - a step-quoted code snippet appearing in the lines an edit changed, so a plan that names the wrong
   file still checks off when the model edits the right one (the receipt says so);
 - a successful (exit-0) `bash` run containing the step's quoted command, so "run typecheck/tests" steps
-  complete. `npm run lint` does not match `npm run lint:fix`.
+  complete. `npm run lint` does not match `npm run lint:fix`, and a run that pipes the command
+  (`pnpm run check | tail -40`) does not count unless it sets `pipefail`, since the pipe's exit
+  status is the last command's.
 
 An edit that only removes lines, or a deleted file, counts only for a step that asks for something
 to go away (remove, delete, move, rename, inline…).

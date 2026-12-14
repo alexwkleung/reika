@@ -25,6 +25,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `Failed to initialize sandbox`, the output now says why: the app can't start its own sandbox
   inside Reika's, and `--no-sandbox` fixes it with the GPU still on. A model told nothing
   reached for `--disable-gpu` instead, which drops to software rendering (#1173).
+- A plan step that quotes a command (`pnpm run check`, `npm test`) is no longer checked off by a
+  run that pipes it (`pnpm run check 2>&1 | tail -40`). A pipeline exits with its last command's
+  status, so a failing check read as green and the done-gate let the turn finish. A run that sets
+  `pipefail` still counts (#1181).
 
 ## [0.17.0] - 2026-12-11
 
