@@ -21,6 +21,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - A reply's `⏺` is drawn in a faint warm grey, so it no longer looks the same as the tool calls
   beside it on themes where the two greys blurred together (#1185).
+- A blockquote in the terminal is drawn in the same greys as on the web page instead of the
+  terminal's dim style, which some themes faded almost into the background (#1187).
 
 ### Fixed
 

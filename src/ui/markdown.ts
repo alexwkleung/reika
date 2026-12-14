@@ -122,13 +122,16 @@ function renderList(list: Tokens.List, ctx: Ctx): string {
 // A left border rather than an indent, which read as a layout accident (#353). `│`, not the `▎`
 // the chat bubbles use: that glyph is a legend (its color says who is speaking), and a quote
 // inside the model's prose makes no such claim. Nested quotes stack (`│ │ text`), and blank lines
-// between quoted paragraphs carry a bare bar so the border is continuous.
+// between quoted paragraphs carry a bare bar so the border is continuous. Palette greys, not
+// `dim`: how far dim fades is the terminal's choice, and some take it close to the background.
+// The same two slots the page draws a quote with, so the two front ends match.
 function renderBlockquote(quote: Tokens.Blockquote, ctx: Ctx): string {
   const body = renderBlocks(quote.tokens, { ...ctx, width: ctx.width - 2 });
-  const bar = chalk.dim('│');
+  const bar = themeChalk(theme.muted)('│');
+  const text = themeChalk(theme.secondary);
   return body
     .split('\n')
-    .map(line => (line.length > 0 ? `${bar} ${chalk.dim(line)}` : bar))
+    .map(line => (line.length > 0 ? `${bar} ${text(line)}` : bar))
     .join('\n');
 }
 
