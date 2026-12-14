@@ -282,6 +282,21 @@ describe('renderMarkdown blockquotes', () => {
     expect(second).toBe('│   • two');
   });
 
+  it('draws the quote in palette greys, never dim, with code keeping its own color', () => {
+    const level = chalk.level;
+    chalk.level = 3;
+    try {
+      const out = renderMarkdown('> see `a:b` here');
+      expect(out).not.toContain('\u001b[2m');
+      expect(out).toContain(chalk.hex(theme.muted)('│'));
+      expect(out).toContain(chalk.hex(theme.inlineCode)('a:b'));
+      // The quote's grey resumes after the code span rather than falling back to the default.
+      expect(out).toContain(chalk.hex(theme.secondary)(' here'));
+    } finally {
+      chalk.level = level;
+    }
+  });
+
   it('still runs inline renderers inside the quote', () => {
     const out = renderMarkdown('> see `a:b` and **bold**');
     expect(out).toContain('a:b');
