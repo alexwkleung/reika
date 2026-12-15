@@ -3,6 +3,15 @@
 User-facing changes in each release: fixes, changed behavior or defaults, new or renamed config
 keys, commands and tools. Reika is 0.x, so a minor version may change behavior and config.
 
+## [Unreleased]
+
+### Added
+
+- `REIKA_AGE_RAN_SUMMARY=1` (experimental, off by default): once old shell-command arguments are
+  stubbed, the command's `Ran:` summary is stubbed too, pointing at the file it wrote or a saved
+  copy of the command. In a replay of saved sessions it made folds 9% rarer at a 24k window and 16%
+  rarer at 32k (#1178).
+
 ## [0.18.0] - 2026-12-15
 
 ### Added
@@ -19,10 +28,6 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   for it, and anything still running when the turn ends is stopped. A `bash` command
   still running after 30s is moved to the background the same way (`REIKA_BACKGROUND_AUTO=0` turns
   that off) (#1175).
-- `REIKA_AGE_RAN_SUMMARY=1` (experimental, off by default): once old shell-command arguments are
-  stubbed, the command's `Ran:` summary is stubbed too, pointing at the file it wrote or a saved
-  copy of the command. In a replay of saved sessions it made folds 9% rarer at a 24k window and 16%
-  rarer at 32k (#1178).
 
 ### Changed
 
