@@ -24,6 +24,8 @@ import { createPrefixWarmer } from './agent/warm.js';
 import { imageReadLabel, readImageAttachment, type ImageRead } from './agent/imageattach.js';
 import { isWarmableInput } from './ui/warmtrigger.js';
 import { resolveReplyCommand, unknownCommandText } from './agent/replycommands.js';
+import { copyReceipt, pickCopyText } from './agent/copycommand.js';
+import { writeClipboardText } from './ui/clipboard.js';
 import {
   buildShellRunsBlock,
   captureShellRun,
@@ -1189,6 +1191,18 @@ export function createController(opts: {
     });
     if (turnCommand) {
       await runTurnCommand(turnCommand, raw, echo, front.turn);
+      return;
+    }
+    // /copy reads the scrollback, never the model history: a reply the model can no longer see
+    // (folded, or on the other side's stash) is still the user's to copy while it is on screen.
+    if (name === 'copy') {
+      const pick = pickCopyText(snapshot.messages, args);
+      if ('error' in pick) {
+        append(echo, { role: 'system', content: pick.error });
+        return;
+      }
+      const wrote = await writeClipboardText(pick.text);
+      append(echo, copyReceipt(pick.label, wrote));
       return;
     }
     if (name === 'cd') {

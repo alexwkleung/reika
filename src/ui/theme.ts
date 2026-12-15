@@ -18,6 +18,7 @@ const ansi16: Partial<Theme> = {
   accent: 'magentaBright',
   inlineCode: 'magenta',
   tool: 'white',
+  reply: 'gray',
   secondary: 'gray',
   muted: 'gray',
   reasoning: 'blueBright',

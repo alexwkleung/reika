@@ -137,6 +137,16 @@ describe('ReadTrace narrowing (a shrinking window is a new request, not a re-rea
     expect(t.loopingReads(2, 2, 3, 2)).toEqual([{ path: 'a.ts', offset: 44, repeats: 2 }]);
   });
 
+  it('drops the repeats on a file once a change to it lands, and only on that file', () => {
+    const t = new ReadTrace();
+    t.record('a.ts', 255, H1, 0, 50);
+    t.record('a.ts', 255, H1, 1, 50);
+    t.record('b.ts', 1, H1, 0, 50);
+    t.record('b.ts', 1, H1, 1, 50);
+    t.noteFileChanged('a.ts');
+    expect(t.loopingReads(2, 2, 3, 2)).toEqual([{ path: 'b.ts', offset: 1, repeats: 2 }]);
+  });
+
   it('stops granting the exemption after MAX_NARROWINGS steps at one region', () => {
     const t = new ReadTrace();
     t.record('a.ts', 1, H1, 0, 300);

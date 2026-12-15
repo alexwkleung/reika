@@ -217,7 +217,7 @@
 /* The call marker's box exactly (.call-marker): its font, size and column, so the two glyphs share
    an x and the prose starts where a call's name does. */
 .prose-marker {
-  color: var(--reika-secondary);
+  color: var(--reika-reply);
   flex: none;
   font-family: var(--reika-mono);
   font-size: 0.88em;
@@ -248,6 +248,9 @@
   font-size: calc(0.88em / 0.93);
   width: 1.4em;
   text-indent: 0;
+}
+.call-marker[data-tone='info'] {
+  color: var(--reika-info);
 }
 .call-name {
   color: var(--reika-tool);

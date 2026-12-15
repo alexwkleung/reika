@@ -59,6 +59,10 @@ export const COMMANDS: CommandSpec[] = [
     name: 'search',
     desc: 'search the web for a query (needs a search provider; the model runs it and answers from the results)',
   },
+  {
+    name: 'copy',
+    desc: 'copy the last reply to the clipboard as markdown (/copy <n> for an earlier one, /copy code for the last code block)',
+  },
   { name: 'stats', desc: 'show full session summary' },
   {
     name: 'save',

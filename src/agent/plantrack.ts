@@ -1,3 +1,4 @@
+import { maskShellData } from '../tools/_readonly.js';
 import type { Message, TreeChanges } from '../types.js';
 
 // Plan progress tracking (#68/#71). The written plan (the `planFinal` message) is parsed into
@@ -377,22 +378,52 @@ export function applyTreeChanges(steps: PlanStep[], changes: TreeChanges): StepM
 // Whether a run contains the step's command as a whole command: the next character must end it.
 // Without that `npm run lint` matched `npm run lint:fix` and `npm test` matched `npm test:e2e`,
 // different scripts. The start is left loose on purpose, so `pnpm test` still answers `npm test`.
-function containsCommand(ran: string, command: string): boolean {
+// A match a pipe follows does not count (#1180): `pnpm run check | tail -40` exits with `tail`'s
+// status, 0 whether or not the check passed, unless the run set `pipefail`.
+function containsCommand(ran: string, masked: string, command: string): boolean {
   for (let at = ran.indexOf(command); at >= 0; at = ran.indexOf(command, at + 1)) {
-    const next = ran[at + command.length];
-    if (next === undefined || /[\s;&|)]/.test(next)) return true;
+    const end = at + command.length;
+    const next = ran[end];
+    if (next !== undefined && !/[\s;&|)]/.test(next)) continue;
+    // Inside quotes (`bash -c '…'`) the mask has blanked the command and its pipe with it, so read
+    // the raw text there: a quoted `|` then refuses, the direction that leaves a step manual.
+    const view = masked[at] === ' ' && ran[at] !== ' ' ? ran : masked;
+    if (!pipesOutput(view, end) || PIPEFAIL.test(view.slice(0, at))) return true;
   }
   return false;
+}
+
+// `set -o pipefail`, `set -euo pipefail`, `bash -o pipefail -c …`.
+const PIPEFAIL = /(?:^|\s)-[a-zA-Z]*o pipefail\b/;
+
+// Whether the command ending at `from` feeds a pipe before its pipeline ends. `2>&1` and `&>f` are
+// redirects, not the `&` that ends a command.
+function pipesOutput(text: string, from: number): boolean {
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (c === ';' || c === '\n' || c === ')') return false;
+    if (c === '|') return text[i + 1] !== '|';
+    if (c === '&' && text[i - 1] !== '>' && text[i - 1] !== '<' && text[i + 1] !== '>')
+      return false;
+  }
+  return false;
+}
+
+// Whitespace collapsed to one space, except that a run holding a newline stays a newline: a newline
+// ends a command, and `pnpm test` on one line must not read as piped into a `| tail` on the next.
+function collapseRunText(s: string): string {
+  return s.replace(/\s+/g, w => (w.includes('\n') ? '\n' : ' ')).trim();
 }
 
 // Check off the EARLIEST pending step whose quoted command is contained in a successful bash run
 // (whitespace-collapsed on both sides, so wrapping/`cd x && …` prefixes still match). This is what
 // lets "run typecheck/tests" steps complete instead of sitting unchecked after a green run.
 export function applyCommand(steps: PlanStep[], commandText: string): number {
-  const ran = collapseWhitespace(commandText);
+  const ran = collapseRunText(commandText);
+  const masked = maskShellData(ran);
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
-    if (!s.done && !s.waived && s.commands.some(c => containsCommand(ran, c))) {
+    if (!s.done && !s.waived && s.commands.some(c => containsCommand(ran, masked, c))) {
       s.done = true;
       return i;
     }
