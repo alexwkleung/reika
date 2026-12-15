@@ -129,3 +129,50 @@ describe('agedArgEcho', () => {
     expect(agedArgEcho({ new_string: 'we sent it earlier, 412 chars' })).toBe(false);
   });
 });
+
+describe('a command source (REIKA_AGE_RAN_SUMMARY, #1177)', () => {
+  it("rides the bash result's message, where batch aging finds it", async () => {
+    const pushed: Message[] = [];
+    const bash: Tool = {
+      name: 'bash',
+      description: 'run',
+      parameters: { type: 'object', properties: { command: { type: 'string' } } },
+      run: async () => ({
+        summary: 'Ran: python3 - (0 bytes output)',
+        command: { text: 'python3 -', outputTail: '', outputTruncated: false },
+        commandSource: { kind: 'spill', path: '/tmp/reika-abc123/cmd-1.txt' },
+      }),
+    };
+    h.scripted.length = 0;
+    h.scripted.push(
+      { content: '', toolCalls: [{ id: 'b1', name: 'bash', args: { command: 'python3 -' } }] },
+      { content: 'done', toolCalls: undefined },
+    );
+    const history: Message[] = [];
+    await runTurn({
+      userInput: 'go',
+      history,
+      bundle: {
+        projectSummary: '',
+        repoMap: '',
+        instructions: '',
+        cwd,
+        hash: 'test',
+        fileIndex: [],
+        ignore: ignore(),
+        skills: [],
+      },
+      config,
+      tools: [bash],
+      payloads: new PayloadStore(),
+      promptMode: 'agent',
+      onMessage: m => pushed.push(m),
+    });
+    const msg = history.find(m => m.role === 'tool');
+    expect(msg?.role === 'tool' && msg.commandSource).toEqual({
+      kind: 'spill',
+      path: '/tmp/reika-abc123/cmd-1.txt',
+    });
+    expect(pushed.some(m => m.role === 'tool')).toBe(true);
+  });
+});

@@ -28,6 +28,7 @@ import {
   movedToBackgroundResult,
   slowBashFooter,
 } from '../agent/backgroundtasks.js';
+import { commandSource } from './_commandsource.js';
 
 // Two bounds, because "long-running" and "stuck" are different shapes (#408). A build or a test
 // suite keeps writing for as long as it runs; a command the model should never have started — a
@@ -81,7 +82,12 @@ export const bashTool: Tool = {
     const started = Date.now();
     const outcome = await runMaybeMoved(command, ctx, sandbox, snapshot);
     if ('moved' in outcome) return outcome.moved;
-    const result = withSlowRunFooter(outcome.result, Date.now() - started, ctx);
+    const elapsed = Date.now() - started;
+    const result = withSlowRunFooter(
+      await withCommandSource(outcome.result, ctx.cwd),
+      elapsed,
+      ctx,
+    );
     if (!snapshot) return result;
     // Without a repo the detector is the command text, which sees far less. Said once per cwd, on
     // the first shell command there, so the narrower coverage is stated before it's discovered —
@@ -103,6 +109,13 @@ export const bashTool: Tool = {
     return { ...rest, ...(notice ? { notice } : {}) };
   },
 };
+
+// Only a run that completed: a timeout or abort summary is never stubbed (#1177).
+async function withCommandSource(result: ToolResult, cwd: string): Promise<ToolResult> {
+  if (!result.command || !result.summary.startsWith('Ran: ')) return result;
+  const source = await commandSource(result.command.text, cwd);
+  return source ? { ...result, commandSource: source } : result;
+}
 
 // REIKA_BACKGROUND_AUTO (#1174): a command still running past the threshold is moved to the turn's
 // background tasks and the call returns at once, so a shell-first model that never picks

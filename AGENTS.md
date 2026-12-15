@@ -883,6 +883,11 @@ single digits. A new call carrying a stub (`agedArgEcho`, matched on its tail so
 counts) is not run once a stub has been served: a stub copied into `new_string`, a write or a
 heredoc would put the placeholder into the file. The identical call sent again runs, so a file that
 really contains the text can still be written. `age-args-echo refused`/`resent` log both.
+`REIKA_AGE_RAN_SUMMARY=1` (#1177, default off) extends the args mark to the call's bash result: its
+`Ran:` summary repeats the command, so it goes out stubbed too (`agedRanSummary`), with the stub's
+tail so the echo guard covers it. Only with a pointer to the full text (`commandSource`: the one
+project file a heredoc wrote, or a spill copy), because a model rewriting a file by heredoc copies
+its last one: 108 replay cases with no other copy. The source is model-facing and off the wire.
 When
 aging fires but can't reach the watermark (it stops at the protected tail, and on a small window
 the system prompt + the active round's reads are most of it), compaction is pulled into the same

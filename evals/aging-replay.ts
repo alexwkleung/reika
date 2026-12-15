@@ -6,11 +6,16 @@
 // `protect-N`, which keeps the reads of the last N rounds before the active one out of a shed.
 // `no-args`, `oracle:F` and `recent:F` are described at `Arm`; the oracle is the ceiling for any
 // rule that keeps shed regions, and at best broke even against the folds it added.
+// `ran-summary` (#1177) gives each long bash result the `commandSource` tools/bash.ts would have
+// set and lets the real batch aging stub its `Ran:` summary; it needs REIKA_AGE_RAN_SUMMARY=1, read
+// at import. A later call that copies a stubbed command's body is charged the read of the file or
+// spill copy the stub pointed at, sized to the body. Every run prints what a fold holds, by part.
 // Each request marks the payloads it carried as sent, as the real call path does: unmarked, the
 // estimate prices a payload at the cap's room and sheds too late. REIKA_AGE_LOW_FRACTION sweeps the
 // shed depth (one process per value), and REPLAY_CALIBRATION the char/token factor (default 1.15).
 //
 //   pnpm exec tsx evals/aging-replay.ts [--window=24000,32000] [--arms=today,no-args,protect-2,oracle:0.05] [dir-or-file ...]
+//   REIKA_AGE_RAN_SUMMARY=1 pnpm exec tsx evals/aging-replay.ts --arms=today,ran-summary
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -22,10 +27,19 @@ import {
   shouldCompact,
 } from '../src/agent/compaction.js';
 import { parseBashFileRead } from '../src/agent/bashread.js';
-import { AGE_CALL_ARGS, findFreshToolBlockStart, taskSpecIndex } from '../src/provider/toolcall.js';
+import {
+  AGE_CALL_ARGS,
+  findFreshToolBlockStart,
+  stubCallArgs,
+  taskSpecIndex,
+} from '../src/provider/toolcall.js';
+import { AGE_RAN_SUMMARY, RAN_SUMMARY_STUB_MIN_CHARS } from '../src/tools/_commandsource.js';
+import { scanHeredocs } from '../src/tools/_heredoc.js';
+import { writeTargets } from '../src/tools/_writetargets.js';
 import { estimateRequestTokens } from '../src/provider/tokens.js';
+import { agedRanSummary } from '../src/provider/toolcall.js';
 import { loadSession, modelHistoryFromScrollback } from '../src/store/sessions.js';
-import type { Message } from '../src/types.js';
+import type { CommandSource, Message } from '../src/types.js';
 
 const MIN_GEN = 2048;
 // Stand-in for the system prompt + tool definitions, which the transcript does not carry.
@@ -55,7 +69,112 @@ type Stats = {
   forced: number;
   served: number;
   viewChars: number;
+  // ran-summary: reuses of a stubbed command's body, and the chars of the reads they were charged.
+  reuses: number;
+  reuseChars: number;
 };
+const statKeys = (): Stats => ({
+  requests: 0,
+  events: 0,
+  folds: 0,
+  shedChars: 0,
+  shedReasoningChars: 0,
+  supersededAvail: 0,
+  supersededShed: 0,
+  shedThenReread: 0,
+  shedThenRereadChars: 0,
+  forced: 0,
+  served: 0,
+  viewChars: 0,
+  reuses: 0,
+  reuseChars: 0,
+});
+
+// What a request holds at each fold, by part, summed over every fold at that window.
+const foldParts = new Map<string, Map<string, number>>();
+function recordFoldParts(live: Message[], key: string): void {
+  const parts = foldParts.get(key) ?? new Map<string, number>();
+  foldParts.set(key, parts);
+  const add = (k: string, n: number) => parts.set(k, (parts.get(k) ?? 0) + n);
+  add('system', SYSTEM.length);
+  for (const m of live) {
+    if (m.role === 'tool') {
+      // As sent: an aged `Ran:` summary may go out stubbed.
+      const summary = m.aged || !m.payload ? agedRanSummary(m) : m.summary;
+      add(m.summary.startsWith('Ran: ') ? 'ran-summaries' : 'other-summaries', summary.length);
+      if (!m.aged && m.payload) add('live-payloads', m.payload.length);
+    } else if (m.role === 'assistant') {
+      add('assistant-content', m.content?.length ?? 0);
+      if (!m.reasoningAged) add('reasoning', m.reasoning?.length ?? 0);
+      for (const c of m.toolCalls ?? [])
+        add('call-args', JSON.stringify(m.argsAged ? stubCallArgs(c.name, c.args) : c.args).length);
+    } else if (m.role === 'user' || m.role === 'compaction') add(m.role, m.content.length);
+  }
+}
+
+// ran-summary: the source tools/bash.ts records for a long command, without writing a spill file.
+function replaySource(command: string): CommandSource | undefined {
+  if (command.length < RAN_SUMMARY_STUB_MIN_CHARS) return undefined;
+  if (scanHeredocs(command).heredocs.length > 0) {
+    const t = writeTargets(command, '/repo');
+    if (t.length === 1 && t[0].startsWith('/repo/'))
+      return { kind: 'file', path: t[0].slice('/repo/'.length) };
+  }
+  return { kind: 'spill', path: '/tmp/reika-replay/cmd.txt' };
+}
+
+const bodyLines = (t: string): Set<string> =>
+  new Set(
+    t
+      .split('\n')
+      .slice(1)
+      .map(l => l.trim())
+      .filter(l => l.length >= 8),
+  );
+const callText = (c: { args: Record<string, unknown> }): string =>
+  String(c.args.command ?? c.args.content ?? c.args.new_string ?? '');
+
+// A call of 200+ chars that repeats at least 5 lines and 30% of a stubbed command's body, with no
+// other live copy of them, is a model rebuilding from the stub's old text: charged one read of it.
+function chargeReuse(live: Message[], msg: Message, st: Stats): Message[] {
+  if (msg.role !== 'assistant') return [];
+  for (const c of msg.toolCalls ?? []) {
+    const text = callText(c);
+    if (text.length < 200) continue;
+    const mine = new Set(text.split('\n').map(l => l.trim()));
+    for (const m of live) {
+      if (m.role !== 'tool' || !m.commandAged || !m.command) continue;
+      const body = bodyLines(m.command.text);
+      const shared = [...body].filter(l => mine.has(l));
+      if (shared.length < 5 || shared.length / body.size < 0.3) continue;
+      const elsewhere = live.some(x => {
+        const t =
+          x.role === 'tool' && !x.aged
+            ? (x.payload ?? '')
+            : x.role === 'assistant' && !x.argsAged
+              ? (x.toolCalls ?? []).map(callText).join('\n')
+              : '';
+        return t !== '' && shared.filter(l => t.includes(l)).length >= shared.length * 0.8;
+      });
+      if (elsewhere) continue;
+      const bytes = m.command.text.split('\n').slice(1).join('\n');
+      const id = `charged-${++st.reuses}`;
+      st.reuseChars += bytes.length;
+      const path = m.commandSource?.path ?? '?';
+      const lines = bytes.split('\n').length;
+      return [
+        { role: 'assistant', content: '', toolCalls: [{ id, name: 'read', args: { path } }] },
+        {
+          role: 'tool',
+          callId: id,
+          summary: `Read ${path} lines 1-${lines} of ${lines}`,
+          payload: bytes,
+        },
+      ];
+    }
+  }
+  return [];
+}
 
 const readInfo = new WeakMap<Message, ReadInfo>();
 
@@ -194,6 +313,14 @@ function replay(source: Message[], window: number, arm: Arm): Stats {
           call?.name === 'bash' && c.summary.startsWith('Ran: ')
             ? parseBashFileRead(String(call.args.command ?? ''))
             : undefined;
+        if (arm === 'ran-summary' && call?.name === 'bash' && c.summary.startsWith('Ran: ')) {
+          const text = String(call.args.command ?? '').trim();
+          const source = replaySource(text);
+          if (source) {
+            c.command = { text, outputTail: '', outputTruncated: false, ...c.command };
+            c.commandSource = source;
+          }
+        }
         if (b && 'from' in b.range) {
           const to = b.range.count === undefined ? Infinity : b.range.from + b.range.count - 1;
           readInfo.set(c, {
@@ -207,20 +334,7 @@ function replay(source: Message[], window: number, arm: Arm): Stats {
     }
     return c;
   });
-  const st: Stats = {
-    requests: 0,
-    events: 0,
-    folds: 0,
-    shedChars: 0,
-    shedReasoningChars: 0,
-    supersededAvail: 0,
-    supersededShed: 0,
-    shedThenReread: 0,
-    shedThenRereadChars: 0,
-    forced: 0,
-    served: 0,
-    viewChars: 0,
-  };
+  const st = statKeys();
   const live: Message[] = [];
   const [viewKind, viewFrac] = arm.includes(':')
     ? [arm.split(':')[0], Number(arm.split(':')[1])]
@@ -239,6 +353,11 @@ function replay(source: Message[], window: number, arm: Arm): Stats {
   const threshold = compactThreshold(window, MIN_GEN);
   const target = threshold * AGE_LOW_FRACTION;
   for (let i = 0; i < all.length; i++) {
+    if (arm === 'ran-summary')
+      for (const x of chargeReuse(live, all[i], st)) {
+        st.requests++;
+        live.push(x);
+      }
     if (all[i].role === 'assistant' && live.length > 0) {
       st.requests++;
       if (estimate() > threshold) {
@@ -287,8 +406,10 @@ function replay(source: Message[], window: number, arm: Arm): Stats {
         if (marked > 0) st.events++;
         if (shouldCompact(estimate(), window, MIN_GEN) || agedAbove) {
           // The view is in the estimate, so the fold is sized with its tokens off the window.
+          const before = live.slice();
           if (compactHistory(live, window - Math.ceil(viewText.length / 4), 1, MIN_GEN) > 0) {
             st.folds++;
+            recordFoldParts(before, `window=${window} arm=${arm}`);
             if (marked === 0) st.events++;
           }
         }
@@ -337,6 +458,8 @@ async function main() {
   const windows = (winArg ? winArg.slice(9) : '24000,32000').split(',').map(Number);
   const armArg = argv.find(a => a.startsWith('--arms='));
   const arms = (armArg ? armArg.slice(7) : 'today,superseded-first').split(',') as Arm[];
+  if (arms.includes('ran-summary') && !AGE_RAN_SUMMARY)
+    throw new Error('the ran-summary arm needs REIKA_AGE_RAN_SUMMARY=1 in the environment');
   const files = sessionFiles(argv.filter(a => !a.startsWith('--')));
   const sessions: Message[][] = [];
   for (const f of files) {
@@ -351,20 +474,7 @@ async function main() {
   console.log(`${sessions.length} sessions with reads (of ${files.length} files)`);
   for (const w of windows) {
     for (const arm of arms) {
-      const tot: Stats = {
-        requests: 0,
-        events: 0,
-        folds: 0,
-        shedChars: 0,
-        shedReasoningChars: 0,
-        supersededAvail: 0,
-        supersededShed: 0,
-        shedThenReread: 0,
-        shedThenRereadChars: 0,
-        forced: 0,
-        served: 0,
-        viewChars: 0,
-      };
+      const tot = statKeys();
       let withSup = 0;
       let withEvents = 0;
       for (const s of sessions) {
@@ -380,10 +490,19 @@ async function main() {
           ` shed=${tot.shedChars}c superseded-avail=${tot.supersededAvail}c` +
           ` superseded-shed=${tot.supersededShed}c (${pct(tot.supersededShed, tot.shedChars)} of shed)` +
           ` shed-reasoning=${tot.shedReasoningChars}c shed-then-reread=${tot.shedThenReread} (${tot.shedThenRereadChars}c)` +
+          (arm === 'ran-summary' ? ` reuses-charged=${tot.reuses} (${tot.reuseChars}c)` : '') +
           ` forced-reread=${tot.forced} served=${tot.served} view-per-event=${tot.events ? Math.round(tot.viewChars / tot.events) : 0}c`,
       );
     }
   }
 }
 
-void main();
+void main().then(() => {
+  for (const [w, parts] of foldParts) {
+    const total = [...parts.values()].reduce((a, n) => a + n, 0);
+    const shares = [...parts]
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, n]) => `${k}=${((100 * n) / total).toFixed(1)}%`);
+    console.log(`${w} at-fold: ${shares.join(' ')}`);
+  }
+});
