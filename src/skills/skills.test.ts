@@ -14,6 +14,7 @@ import {
   rewriteSkillPaths,
   skillDirAnchor,
 } from './skills.js';
+import { runningSandboxed } from '../tools/_sandbox.js';
 
 describe('parseFrontmatter', () => {
   it('returns empty meta + full body when there is no frontmatter', () => {
@@ -470,38 +471,46 @@ describe('bundled skills and requirements', () => {
     ]);
   });
 
-  it('shows a gh skill only with gh on PATH and a github.com remote', async () => {
-    await writeFile(join(root, 'bundled/issue.md'), needsGitHub);
-    const load = async () =>
-      (await loadSkills(join(root, 'repo'), join(root, 'bundled'))).map(s => s.name);
-    process.env.PATH = join(root, 'nothing-here');
-    await remote('git@github.com:octocat/hello.git');
-    expect(await load()).toEqual([]);
-    await fakeGh();
-    expect(await load()).toEqual(['issue']);
-    await remote('https://gitlab.com/octocat/hello.git');
-    expect(await load()).toEqual([]);
-  });
+  // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+  it.skipIf(runningSandboxed())(
+    'shows a gh skill only with gh on PATH and a github.com remote',
+    async () => {
+      await writeFile(join(root, 'bundled/issue.md'), needsGitHub);
+      const load = async () =>
+        (await loadSkills(join(root, 'repo'), join(root, 'bundled'))).map(s => s.name);
+      process.env.PATH = join(root, 'nothing-here');
+      await remote('git@github.com:octocat/hello.git');
+      expect(await load()).toEqual([]);
+      await fakeGh();
+      expect(await load()).toEqual(['issue']);
+      await remote('https://gitlab.com/octocat/hello.git');
+      expect(await load()).toEqual([]);
+    },
+  );
 
   it('hides a skill whose requirement this version does not know', async () => {
     await writeFile(join(root, 'bundled/x.md'), '---\nrequires: jira\n---\nbody');
     expect(await loadSkills(join(root, 'repo'), join(root, 'bundled'))).toEqual([]);
   });
 
-  it('finds the remote from a subdirectory, and through a worktree .git file', async () => {
-    await remote('https://github.com/octocat/hello');
-    await mkdir(join(root, 'repo/packages/web'), { recursive: true });
-    expect(await hasGitHubRemote(join(root, 'repo/packages/web'))).toBe(true);
+  // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+  it.skipIf(runningSandboxed())(
+    'finds the remote from a subdirectory, and through a worktree .git file',
+    async () => {
+      await remote('https://github.com/octocat/hello');
+      await mkdir(join(root, 'repo/packages/web'), { recursive: true });
+      expect(await hasGitHubRemote(join(root, 'repo/packages/web'))).toBe(true);
 
-    // A worktree: .git is a file naming the per-worktree dir, whose commondir holds the config.
-    await mkdir(join(root, 'repo/.git/worktrees/wt'), { recursive: true });
-    await writeFile(join(root, 'repo/.git/worktrees/wt/commondir'), '../..\n');
-    await mkdir(join(root, 'wt'), { recursive: true });
-    await writeFile(join(root, 'wt/.git'), `gitdir: ${join(root, 'repo/.git/worktrees/wt')}\n`);
-    expect(await hasGitHubRemote(join(root, 'wt'))).toBe(true);
+      // A worktree: .git is a file naming the per-worktree dir, whose commondir holds the config.
+      await mkdir(join(root, 'repo/.git/worktrees/wt'), { recursive: true });
+      await writeFile(join(root, 'repo/.git/worktrees/wt/commondir'), '../..\n');
+      await mkdir(join(root, 'wt'), { recursive: true });
+      await writeFile(join(root, 'wt/.git'), `gitdir: ${join(root, 'repo/.git/worktrees/wt')}\n`);
+      expect(await hasGitHubRemote(join(root, 'wt'))).toBe(true);
 
-    expect(await hasGitHubRemote(root)).toBe(false);
-  });
+      expect(await hasGitHubRemote(root)).toBe(false);
+    },
+  );
 
   it('looks gh up on PATH without running it', async () => {
     expect(await onPath('gh', join(root, 'nothing-here'))).toBe(false);

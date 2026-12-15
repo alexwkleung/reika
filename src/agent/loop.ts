@@ -4620,8 +4620,12 @@ async function runTurnRounds(opts: {
       if (!bouncedBlindEdit && !refusedArgEcho && didMutate(call.name, changes)) {
         editingStarted = true;
         // Only a landed change is progress for the re-read backstop; a failed edit is an attempt.
-        if (!MUTATING_TOOLS.has(call.name) || /^(Edited|Wrote) /.test(summary))
+        if (!MUTATING_TOOLS.has(call.name) || /^(Edited|Wrote) /.test(summary)) {
           readTrace.noteProgress();
+          if (MUTATING_TOOLS.has(call.name))
+            readTrace.noteFileChanged(traceReadPath(opts.bundle.cwd, String(call.args.path ?? '')));
+          for (const f of changes?.files ?? []) readTrace.noteFileChanged(f.path);
+        }
       }
       if (!bouncedBlindEdit && !refusedArgEcho && liftsWithdrawal(call.name, changes))
         mutatedSinceWithdrawal = true;

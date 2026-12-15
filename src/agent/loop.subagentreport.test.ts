@@ -18,6 +18,7 @@ import {
   SUBAGENT_REPORT_DIRECTIVE,
   SUBAGENT_REPORT_FRAME,
 } from './subagentreport.js';
+import { runningSandboxed } from '../tools/_sandbox.js';
 
 // Subagent bounded return (#340), driven through the real runTurn with a scripted model: the last
 // budgeted round of a subagent carries no tools and the report directive, its in-band tool calls
@@ -616,28 +617,40 @@ describe('changed-file hand-back (#1137)', () => {
     return history.find(m => m.role === 'tool') as Message & { role: 'tool' };
   }
 
-  it('names the files from the tree diff, with counts, and leaves out the parent’s own edits', async () => {
-    const git = (...args: string[]) =>
-      execFileSync('git', args, {
-        cwd,
-        stdio: 'ignore',
-        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
-      });
-    git('init', '-q');
-    git('-c', 'user.email=octocat@example.com', '-c', 'user.name=octocat', 'add', '.');
-    git('-c', 'user.email=octocat@example.com', '-c', 'user.name=octocat', 'commit', '-qm', 'init');
-    // Dirty before the subagent runs: the parent's work, not the subagent's.
-    await writeFile(join(cwd, 'a.ts'), 'export const a = 2;\n', 'utf8');
-    const msg = await delegate([
-      writeCall('c.ts', 'export const c = 3;\nexport const d = 4;\n'),
-      final('Report: wrote c.ts'),
-    ]);
-    expect(msg.summary).toMatch(/^Subagent completed \(\d+ chars\); changed 1 file: c\.ts$/);
-    expect(msg.payload).toContain('Report: wrote c.ts');
-    expect(msg.payload).toContain('the subagent changed 1 file: c.ts (new, +2)');
-    expect(msg.payload).toContain('read a file before you edit it');
-    expect(msg.payload).not.toContain('a.ts');
-  });
+  // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+  it.skipIf(runningSandboxed())(
+    'names the files from the tree diff, with counts, and leaves out the parent’s own edits',
+    async () => {
+      const git = (...args: string[]) =>
+        execFileSync('git', args, {
+          cwd,
+          stdio: 'ignore',
+          env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
+        });
+      git('init', '-q');
+      git('-c', 'user.email=octocat@example.com', '-c', 'user.name=octocat', 'add', '.');
+      git(
+        '-c',
+        'user.email=octocat@example.com',
+        '-c',
+        'user.name=octocat',
+        'commit',
+        '-qm',
+        'init',
+      );
+      // Dirty before the subagent runs: the parent's work, not the subagent's.
+      await writeFile(join(cwd, 'a.ts'), 'export const a = 2;\n', 'utf8');
+      const msg = await delegate([
+        writeCall('c.ts', 'export const c = 3;\nexport const d = 4;\n'),
+        final('Report: wrote c.ts'),
+      ]);
+      expect(msg.summary).toMatch(/^Subagent completed \(\d+ chars\); changed 1 file: c\.ts$/);
+      expect(msg.payload).toContain('Report: wrote c.ts');
+      expect(msg.payload).toContain('the subagent changed 1 file: c.ts (new, +2)');
+      expect(msg.payload).toContain('read a file before you edit it');
+      expect(msg.payload).not.toContain('a.ts');
+    },
+  );
 
   it('falls back to the subagent’s own results outside a repo', async () => {
     const msg = await delegate([writeCall('c.ts', 'export const c = 3;\n'), final('Report')]);

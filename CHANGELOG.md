@@ -3,10 +3,16 @@
 User-facing changes in each release: fixes, changed behavior or defaults, new or renamed config
 keys, commands and tools. Reika is 0.x, so a minor version may change behavior and config.
 
-## [Unreleased]
+## [0.18.0] - 2026-12-15
 
 ### Added
 
+- The busy line's rotating verbs grew by eight more — _Orchiding_, _Misting_, _Mistifying_,
+  _Composing_, _Layering_, _Clarifying_, _Orchidizing_ and _Hybridizing_ join _Blooming_ and
+  _Distilling_ on the spinner line (#1188).
+- A `/copy` command puts the last reply on the clipboard as the markdown the model wrote, without
+  the borders, markers and line breaks a terminal selection picks up. `/copy 2` copies the reply
+  before it, and `/copy code` the last code block (#1183).
 - A `background_task` tool, on by default (`REIKA_BACKGROUND_TASK=0` turns it off): in agent mode
   the model can start a long shell command, such as a test suite or a build, and keep working
   while it runs. The output is sent to the model when it finishes, a turn that ends first waits
@@ -18,12 +24,35 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   copy of the command. In a replay of saved sessions it made folds 9% rarer at a 24k window and 16%
   rarer at 32k (#1178).
 
+### Changed
+
+- A reply's `⏺` is drawn in a faint warm grey, so it no longer looks the same as the tool calls
+  beside it on themes where the two greys blurred together (#1185).
+- A blockquote in the terminal is drawn in the same greys as on the web page instead of the
+  terminal's dim style, which some themes faded almost into the background (#1187).
+
 ### Fixed
 
+- Reading is no longer paused as a loop on the round after an edit lands: re-reads of a region
+  stop counting once the model edits that file, since the bytes they showed are gone (#1189).
+- In the input box, Up and Down now move through the rows of a wrapped message instead of jumping
+  to the previous prompt, and text copied out of the box (borders, prompt and wrapped rows
+  included) is cleaned up when pasted back in (#1182).
+- In the input box, moving the cursor onto the point where a full row wraps no longer opens a blank
+  row under it: the cursor is drawn at the start of the next row instead (#1186).
+- A sandboxed command now runs with `REIKA_SANDBOXED=1`, and Reika's own test suite uses it to skip
+  the tests that create a git repo, which the sandbox refuses. A model running the suite gets a
+  green check and a note saying what was skipped, instead of 44 failures it had to prove were not
+  its own. When another project's suite hits the same refusal, the sandbox note now says it is a
+  git repo being created and that the work should not be stashed to check (#1179).
 - When a model launches Electron or Chromium inside the sandbox and the launch dies on
   `Failed to initialize sandbox`, the output now says why: the app can't start its own sandbox
   inside Reika's, and `--no-sandbox` fixes it with the GPU still on. A model told nothing
   reached for `--disable-gpu` instead, which drops to software rendering (#1173).
+- A plan step that quotes a command (`pnpm run check`, `npm test`) is no longer checked off by a
+  run that pipes it (`pnpm run check 2>&1 | tail -40`). A pipeline exits with its last command's
+  status, so a failing check read as green and the done-gate let the turn finish. A run that sets
+  `pipefail` still counts (#1181).
 
 ## [0.17.0] - 2026-12-11
 

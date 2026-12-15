@@ -10,6 +10,7 @@ import {
   broadWorkdirNotice,
   isBroadWorkdir,
   networkAllowedFor,
+  SANDBOXED_ENV,
   sandboxArgv,
   sandboxFooter,
   sandboxNotice,
@@ -444,6 +445,7 @@ export function execStream(
           cwd: ctx.cwd,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, [SANDBOXED_ENV]: '1' },
         })
       : spawn('/bin/sh', ['-c', command], {
           cwd: ctx.cwd,

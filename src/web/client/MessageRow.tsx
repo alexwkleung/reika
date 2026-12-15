@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import {
+  callGlyphSlot,
   changeLabel,
   diffStatRuns,
   displayProse,
@@ -63,7 +64,7 @@ function ToolCalls({ calls }: { calls: NonNullable<Of<'assistant'>['toolCalls']>
     <div className="calls">
       {calls.map(tc => (
         <div key={tc.id} className="call">
-          <span className="call-marker" aria-hidden="true">
+          <span className="call-marker" data-tone={callGlyphSlot(tc.name)} aria-hidden="true">
             {GLYPH.call}
           </span>
           <span className="call-name">{toolLabel(tc.name)}</span>

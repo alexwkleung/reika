@@ -1150,6 +1150,39 @@ describe('sandboxFooter', () => {
 
 // dirname('x') === 'x' is what identifies a filesystem root, and it is the one check that decides
 // "do not start at all" rather than "start and say so".
+// #1176: a suite that builds git repos in temp fails on every such test, which a model read as its
+// own fault and stashed the user's work to re-run on a clean tree. The footer says which writes those
+// are; any other refused path keeps the plain line.
+describe('sandboxFooter — a refused git metadata write', () => {
+  const denied = { network: false };
+  const note = 'creates a git repo';
+
+  it.each([
+    ['git init', '/private/var/folders/x/T/tmp.abc/r/.git: Operation not permitted\n'],
+    [
+      'a hook copy',
+      "fatal: cannot copy '/opt/git/templates/hooks/commit-msg.sample' to '/repo/.git/hooks/commit-msg.sample': Operation not permitted\n",
+    ],
+    ['rm of the pointer', 'rm: .git: Operation not permitted\n'],
+  ])('names it for %s', (_, out) => {
+    const footer = sandboxFooter('pnpm test', 1, out, denied);
+    expect(footer).toContain(note);
+    expect(footer).not.toContain('If the command must write there');
+  });
+
+  it('leaves another refused path, and a name merely containing .git, on the plain line', () => {
+    for (const out of [
+      'mkdir: /Users/someone/x: Operation not permitted\n',
+      'mkdir: /Users/someone/.github: Operation not permitted\n',
+      'touch: /Users/someone/a.git.bak: Operation not permitted\n',
+    ]) {
+      const footer = sandboxFooter('pnpm test', 1, out, denied);
+      expect(footer, out).toContain('If the command must write there');
+      expect(footer, out).not.toContain(note);
+    }
+  });
+});
+
 describe('filesystem root detection', () => {
   it('is the dirname-is-itself test', () => {
     expect(dirname('/')).toBe('/');

@@ -73,6 +73,14 @@ export const WORKING_WORDS = [
   'Bouqueting',
   'Flourishing',
   'Posying',
+  'Orchiding',
+  'Misting',
+  'Mistifying',
+  'Composing',
+  'Layering',
+  'Clarifying',
+  'Orchidizing',
+  'Hybridizing',
 ] as const;
 // A word holds for this many full shimmer sweeps, so it swaps in the pause after a sweep
 // rather than mid-glow, and a longer word stays up as long as it takes to sweep it.

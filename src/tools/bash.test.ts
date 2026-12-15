@@ -22,6 +22,7 @@ import {
   sandboxExecAvailable,
   sandboxPlan,
   sandboxProfile,
+  runningSandboxed,
 } from './_sandbox.js';
 import { READ_ONLY_COMMAND_LIST } from './_readonly.js';
 import { planTools } from './index.js';
@@ -618,6 +619,22 @@ describe('bashTool — sandbox composition', { timeout: 20_000 }, () => {
     },
   );
 
+  // #1176: the variable is how a suite tells it cannot create a git repo, so only a sandboxed child
+  // may carry it. Compared with our own env on the unsandboxed side, since this suite may itself run
+  // under the sandbox.
+  it.skipIf(!sandboxWorks)('sets REIKA_SANDBOXED on a sandboxed child only', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'bash-sandboxed-env-'));
+    try {
+      const command = 'echo "v=${REIKA_SANDBOXED-unset}"';
+      const boxed = await bashTool.run({ command }, { cwd: dir });
+      expect(boxed.payload).toContain('v=1');
+      const open = await bashTool.run({ command }, { cwd: dir, sandbox: false });
+      expect(open.payload).toContain(`v=${process.env.REIKA_SANDBOXED ?? 'unset'}`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   // The scratchpad workflow — `mktemp -d`, write, `rm -rf` — is the commonest thing a model does
   // outside cwd, and denying temp made python's mkdtemp fall through to cwd and write scratch into
   // the project. Real paths matter here: `/tmp` → `/private/tmp`, `$TMPDIR` → `/private/var/…`.
@@ -1039,24 +1056,29 @@ describe('bashTool — tree changes', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('attaches the diff of what the command changed in a git repo', async () => {
-    execFileSync('git', ['init', '-q'], { cwd: dir });
-    await writeFile(join(dir, 'x.txt'), 'a\n');
-    execFileSync('git', ['add', '-A'], { cwd: dir });
-    execFileSync(
-      'git',
-      ['-c', 'user.email=dev@example.com', '-c', 'user.name=dev', 'commit', '-qm', 'i'],
-      {
-        cwd: dir,
-      },
-    );
-    const result = await bashTool.run({ command: 'echo b >> x.txt' }, { cwd: dir });
-    expect(result.summary).toMatch(/^Ran: /);
-    expect(result.changes?.files.map(f => f.path)).toEqual(['x.txt']);
-    expect(result.changes?.files[0].hunks[0].text).toBe('  a\n+ b');
-  });
+  // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+  it.skipIf(runningSandboxed())(
+    'attaches the diff of what the command changed in a git repo',
+    async () => {
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      await writeFile(join(dir, 'x.txt'), 'a\n');
+      execFileSync('git', ['add', '-A'], { cwd: dir });
+      execFileSync(
+        'git',
+        ['-c', 'user.email=dev@example.com', '-c', 'user.name=dev', 'commit', '-qm', 'i'],
+        {
+          cwd: dir,
+        },
+      );
+      const result = await bashTool.run({ command: 'echo b >> x.txt' }, { cwd: dir });
+      expect(result.summary).toMatch(/^Ran: /);
+      expect(result.changes?.files.map(f => f.path)).toEqual(['x.txt']);
+      expect(result.changes?.files[0].hunks[0].text).toBe('  a\n+ b');
+    },
+  );
 
-  it('carries no changes field when nothing changed', async () => {
+  // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
+  it.skipIf(runningSandboxed())('carries no changes field when nothing changed', async () => {
     execFileSync('git', ['init', '-q'], { cwd: dir });
     const result = await bashTool.run({ command: 'echo hi' }, { cwd: dir });
     expect(result.summary).toMatch(/^Ran: /);

@@ -12,7 +12,7 @@ import { contentWidth } from './layout.js';
 import { clearIdentity, setIdentity } from './identity.js';
 import { TIMER_AFTER_S } from '../display/format.js';
 import { renderMarkdown } from './markdown.js';
-import { theme } from './theme.js';
+import { theme, themeChalk } from './theme.js';
 import type { Message } from '../types.js';
 
 // Regression: a tool-call label rendered as two adjacent <Text> siblings in a row
@@ -477,8 +477,8 @@ describe('Scrollback nested (subagent) messages', () => {
     }
   });
 
-  // Prose and tool calls share the glyph and are told apart by brightness (#497).
-  it('draws the prose marker in secondary, not the tool-call color', () => {
+  // Prose and tool calls share the glyph and are told apart by a faint tint (#497).
+  it('draws the prose marker in the reply color, not the tool-call color', () => {
     const prevLevel = chalk.level;
     chalk.level = 3;
     try {
@@ -492,8 +492,36 @@ describe('Scrollback nested (subagent) messages', () => {
       const open = (hex: string) => chalk.hex(hex)('⏺︎').split('⏺︎')[0];
       const proseRow = frame.split('\n').find(l => l.includes('Checking'))!;
       const callRow = frame.split('\n').find(l => l.includes('src/a.ts'))!;
-      expect(proseRow).toContain(open(theme.secondary) + '⏺︎');
+      expect(proseRow).toContain(open(theme.reply) + '⏺︎');
       expect(callRow).toContain(open(theme.tool) + '⏺︎');
+    } finally {
+      chalk.level = prevLevel;
+    }
+  });
+
+  // A background call's result arrives later as an info receipt, so its glyph takes that color;
+  // the label stays the tool grey every call has.
+  it('draws a background call glyph in info and its label in the tool color', () => {
+    const prevLevel = chalk.level;
+    chalk.level = 3;
+    try {
+      const frame = framePlusApp([
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            { id: 'c1', name: 'background_task', args: { command: 'pnpm test' } },
+            { id: 'c2', name: 'read', args: { path: 'src/a.ts' } },
+          ],
+        },
+      ]);
+      const open = (slot: string) => themeChalk(slot)('x').split('x')[0];
+      const rows = frame.split('\n');
+      const bgRow = rows.find(l => l.includes('pnpm test'))!;
+      const readRow = rows.find(l => l.includes('src/a.ts'))!;
+      expect(bgRow).toContain(open(theme.info) + '⏺︎');
+      expect(bgRow).toContain(open(theme.tool) + 'Background');
+      expect(readRow).toContain(open(theme.tool) + '⏺︎');
     } finally {
       chalk.level = prevLevel;
     }

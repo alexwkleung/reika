@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseAppleScriptData } from './clipboard.js';
+import { clipboardWriters, osc52Sequence, parseAppleScriptData } from './clipboard.js';
 
 describe('parseAppleScriptData', () => {
   it('decodes the «data PNGf…» literal osascript prints', () => {
@@ -22,5 +22,34 @@ describe('parseAppleScriptData', () => {
 
   it('returns null for an empty payload rather than a zero-length image', () => {
     expect(parseAppleScriptData('«data PNGf»')).toBeNull();
+  });
+});
+
+describe('clipboardWriters', () => {
+  const cmds = (w: ReturnType<typeof clipboardWriters>) =>
+    w.map(x => (x === 'osc52' ? 'osc52' : x.cmd));
+
+  it('uses the platform tool first and the terminal as the fallback', () => {
+    expect(cmds(clipboardWriters('darwin', {}))).toEqual(['pbcopy', 'osc52']);
+    expect(cmds(clipboardWriters('win32', {}))).toEqual(['powershell.exe', 'osc52']);
+    expect(cmds(clipboardWriters('linux', { WAYLAND_DISPLAY: 'w', DISPLAY: ':0' }))).toEqual([
+      'wl-copy',
+      'xclip',
+      'xsel',
+      'osc52',
+    ]);
+    expect(cmds(clipboardWriters('linux', {}))).toEqual(['osc52']);
+  });
+
+  it('asks the terminal over SSH, where a local tool would set the remote clipboard', () => {
+    expect(cmds(clipboardWriters('darwin', { SSH_TTY: '/dev/ttys001' }))).toEqual(['osc52']);
+  });
+});
+
+describe('osc52Sequence', () => {
+  it('base64-encodes the text, and wraps it for tmux passthrough inside tmux', () => {
+    const b64 = Buffer.from('héllo').toString('base64');
+    expect(osc52Sequence('héllo', {})).toBe(`\x1b]52;c;${b64}\x07`);
+    expect(osc52Sequence('héllo', { TMUX: '1' })).toBe(`\x1bPtmux;\x1b\x1b]52;c;${b64}\x07\x1b\\`);
   });
 });

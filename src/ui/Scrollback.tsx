@@ -22,6 +22,7 @@ import {
   toolLabel,
   toolTimer,
   toolVerb,
+  callGlyphSlot,
   turnEndLabel,
 } from '../display/format.js';
 import { contentWidth, hangingWrap, wrapLines } from './layout.js';
@@ -719,7 +720,7 @@ const NOTICE_MARKER_WIDTH = 2; // '❯ ' / '⟳ '
 const ERROR_LABEL = 'Error: ';
 
 // Assistant prose wears the tool-call glyph so a turn reads as one sequence of steps (#497), in
-// theme.secondary against a call's theme.tool: one shape told apart by brightness, the way `▎` is
+// theme.reply against a call's theme.tool: one shape told apart by a faint tint, the way `▎` is
 // by hue. Rendered markdown is budgeted CALL_MARKER_MEASURED narrower and every row hangs under
 // the marker's drawn width. A string, not nested <Text>: the live tail slices it by rows.
 export function markProse(rendered: string, withMarker = true): string {
@@ -727,7 +728,7 @@ export function markProse(rendered: string, withMarker = true): string {
   return rendered
     .split('\n')
     .map((line, i) => {
-      if (i === 0 && withMarker) return themeChalk(theme.secondary)(CALL_MARKER) + line;
+      if (i === 0 && withMarker) return themeChalk(theme.reply)(CALL_MARKER) + line;
       return line ? pad + line : line;
     })
     .join('\n');
@@ -952,7 +953,10 @@ function renderMessage(
               // when the line wraps (long edit args), Ink drops the boundary char
               // between adjacent siblings, rendering "⏺︎ Edit(…)" as "⏺︎ Edi(…)".
               <Text key={tc.id}>
-                <Text color={theme.tool}>{`${CALL_MARKER}${toolLabel(tc.name)}`}</Text>
+                <Text color={theme.tool}>
+                  <Text color={theme[callGlyphSlot(tc.name)]}>{CALL_MARKER}</Text>
+                  {toolLabel(tc.name)}
+                </Text>
                 <Text color={theme.secondary}>
                   {hangingWrap(
                     `(${formatArgs(tc.name, tc.args, scrubDisplay)})`,

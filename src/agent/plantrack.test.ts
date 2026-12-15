@@ -396,6 +396,36 @@ describe('applyCommand', () => {
     expect(applyCommand(steps, '(npm test -w x)')).toBe(1);
   });
 
+  // #1180: a pipeline exits with its last command's status, so `check | tail` reads green on a red check.
+  it('does not count a run whose command feeds a pipe', () => {
+    const steps = parsePlanSteps('1. Run `pnpm run check`');
+    expect(applyCommand(steps, 'pnpm run check 2>&1 | tail -40')).toBe(-1);
+    expect(applyCommand(steps, 'cd pkg && pnpm run check | grep -E "fail|error"')).toBe(-1);
+    expect(applyCommand(steps, 'pnpm run check |& tail')).toBe(-1);
+    expect(applyCommand(steps, "bash -c 'pnpm run check | tail'")).toBe(-1);
+    expect(steps[0].done).toBe(false);
+  });
+
+  it('still counts a pipe that is not the command’s own output', () => {
+    const fresh = () => parsePlanSteps('1. Run `pnpm run check`');
+    expect(applyCommand(fresh(), 'pnpm run check 2>&1; echo done | tail -1')).toBe(0);
+    expect(applyCommand(fresh(), 'pnpm run check && git diff | head')).toBe(0);
+    expect(applyCommand(fresh(), 'pnpm run check || echo failed | tee log')).toBe(0);
+    expect(applyCommand(fresh(), 'pnpm run check > out.txt 2>&1')).toBe(0);
+    expect(applyCommand(fresh(), 'pnpm run check &> out.txt')).toBe(0);
+    expect(applyCommand(fresh(), 'pnpm run check\ngit status | head')).toBe(0);
+    expect(applyCommand(fresh(), 'cat list | pnpm run check')).toBe(0);
+    expect(applyCommand(fresh(), 'pnpm run check -- --grep "a|b"')).toBe(0);
+  });
+
+  it('counts a piped run that set pipefail', () => {
+    const fresh = () => parsePlanSteps('1. Run `pnpm run check`');
+    expect(applyCommand(fresh(), 'set -o pipefail; pnpm run check | tail -40')).toBe(0);
+    expect(applyCommand(fresh(), 'set -euo pipefail\npnpm run check 2>&1 | tail')).toBe(0);
+    expect(applyCommand(fresh(), "bash -o pipefail -c 'pnpm run check | tail'")).toBe(0);
+    expect(applyCommand(fresh(), 'pnpm run check | tail; set -o pipefail')).toBe(-1);
+  });
+
   it('does not treat prose or paths as commands', () => {
     const steps = parsePlanSteps('1. Edit `src/config.ts` and mention `npm` somewhere');
     expect(steps[0].commands).toEqual([]);
@@ -468,6 +498,26 @@ describe('seedPlanProgress', () => {
       },
     ]);
     expect(steps?.map(s => s.done)).toEqual([true, true, false]);
+  });
+
+  it('does not check a step off a piped background run, whose status is the pipe’s (#1180)', () => {
+    const steps = seedPlanProgress([
+      plan('1. Run `npm test`'),
+      {
+        role: 'user',
+        content: 'Background task results',
+        harness: true,
+        background: [
+          {
+            id: 1,
+            command: 'npm test 2>&1 | tail -20',
+            summary: 'Ran: npm test 2>&1 | tail -20 (9 bytes output)',
+            exitCode: 0,
+          },
+        ],
+      },
+    ]);
+    expect(steps?.map(s => s.done)).toEqual([false]);
   });
 
   it('anchors on the most recent plan and ignores edits before it', () => {
