@@ -134,6 +134,13 @@ import {
   changedFilesSummary,
   changesFromHistory,
 } from './subagentreport.js';
+import {
+  decideExtension,
+  EXTEND_GROWTH_TOKENS,
+  linesReadIn,
+  subagentExtendEnabled,
+  SubagentProgress,
+} from './subagentextend.js';
 import { changesSince, snapshotTree } from '../tools/_treediff.js';
 import { changeLabel } from '../display/format.js';
 import {
@@ -2181,7 +2188,12 @@ async function runTurnRounds(opts: {
     return true;
   };
 
-  for (let i = 0; i < opts.config.maxTurns; i++) {
+  // The round cap, which only a subagent still making progress can move (#1137).
+  let roundCap = opts.config.maxTurns;
+  const extendProgress =
+    opts.reportAtCap && subagentExtendEnabled() ? new SubagentProgress() : undefined;
+
+  for (let i = 0; i < roundCap; i++) {
     if (background) {
       background.round = i;
       await deliverBackground(i);
@@ -2254,13 +2266,50 @@ async function runTurnRounds(opts: {
           `basis=${window && !byCeiling ? 'fill' : 'rounds'} ceiling=${ceiling}\n`,
       );
     }
+    if (extendProgress && i === roundCap - 1) {
+      const extendTokens = window
+        ? rawEstimate() * Math.max(calibration, COMPACTION_CALIBRATION_FLOOR)
+        : undefined;
+      const extendThreshold = window ? compactThreshold(window, minGen()) : 1;
+      const decision = decideExtension({
+        baseCap: opts.config.maxTurns,
+        cap: roundCap,
+        looping:
+          reasoningLoopActive ||
+          readTrace.loopingReads(i, LOOP_RECENT_ROUNDS, LOOP_AGED_REPEATS, LOOP_LIVE_REPEATS)
+            .length > 0,
+        // A change since the pause lifts it, but only further down this round.
+        readsPaused: withdrawnSince !== undefined && !mutatedSinceWithdrawal,
+        trimmedRecently: extendProgress.trimmedBefore(i),
+        trimmedEarlier: shrink.sheds + shrink.folds > shrinksAtTurnStart,
+        fill: extendTokens !== undefined ? extendTokens / extendThreshold : undefined,
+        projectedFill:
+          extendTokens !== undefined
+            ? (extendTokens + EXTEND_GROWTH_TOKENS) / extendThreshold
+            : undefined,
+        progressing: extendProgress.progressingBefore(i),
+        progressingByOutput: extendProgress.progressingBefore(i, true),
+      });
+      debugLog(
+        `[reika:debug] round=${i} subagent-extend ${decision.cap > roundCap ? 'granted' : 'refused'} ` +
+          `reason=${decision.reason} cap=${roundCap}->${decision.cap}\n`,
+      );
+      if (decision.cap > roundCap) {
+        roundCap = decision.cap;
+        opts.onMessage({
+          role: 'system',
+          tone: 'info',
+          content: `Subagent still making progress — extended to ${roundCap} rounds`,
+        });
+      }
+    }
     // Subagent bounded return: the last budgeted round is the report round. Same mechanics as the
     // plan force-write (no tools offered, in-band calls dropped) without the transform — the model
     // reports from its own history, aged payloads and all, because partial and grounded is the
     // point. Never in the parent turn (reportAtCap is only set by makeSpawnSubagent).
-    const subagentForceReport = !!opts.reportAtCap && i === opts.config.maxTurns - 1;
+    const subagentForceReport = !!opts.reportAtCap && i === roundCap - 1;
     if (subagentForceReport) {
-      debugLog(`[reika:debug] round=${i} subagent-force-report cap=${opts.config.maxTurns}\n`);
+      debugLog(`[reika:debug] round=${i} subagent-force-report cap=${roundCap}\n`);
     }
     // Was the force-write triggered by a LOOP (reasoning-loop or verbatim abort) rather than normal
     // convergence (novelty stall / ceiling)? If so the accumulated analysis IS the spiral, so the
@@ -2556,7 +2605,7 @@ async function runTurnRounds(opts: {
       ) {
         const reason = triggeredPlanReason({
           round: i,
-          lastRound: i === opts.config.maxTurns - 1,
+          lastRound: i === roundCap - 1,
           editingStarted,
           hasPlan: planSteps !== null,
           filesRead: filesReadBeforeEdit.size,
@@ -3109,6 +3158,7 @@ async function runTurnRounds(opts: {
             `bulk=${aged.bulk} crumbs=${aged.crumbs} args=${aged.args} kept=${aged.kept} short=${aged.short}\n`,
         );
         shrink.sheds++;
+        extendProgress?.noteTrim(i);
         opts.onShrink?.({ kind: 'age', round: i, ...aged }, { ...shrink });
       }
     }
@@ -3157,6 +3207,7 @@ async function runTurnRounds(opts: {
       }
       if (removed > 0) {
         shrink.folds++;
+        extendProgress?.noteTrim(i);
         const recapChars = recap?.content.length ?? 0;
         opts.onShrink?.({ kind: 'fold', round: i, removed, recapChars }, { ...shrink });
         // The recap size is in the notice because stacked recaps are a known failure (#275: 4.1k
@@ -3308,7 +3359,7 @@ async function runTurnRounds(opts: {
     // (a subagent's report round would hand the parent nothing), a plan force-write, and the agent
     // terminal's steer and logit rounds (the next step is the loop stop).
     const contentSpinExempt =
-      i >= opts.config.maxTurns - 1 || planForceWrite || convergeSteerNow || !!logitBias;
+      i >= roundCap - 1 || planForceWrite || convergeSteerNow || !!logitBias;
     const contentSpinBudgetLeft = contentSpinRecoveries < MAX_CONTENT_SPIN_RECOVERIES;
     const canCutContentSpin = CONTENT_SPIN && contentSpinBudgetLeft && !contentSpinExempt;
     const onContentDelta =
@@ -4548,6 +4599,9 @@ async function runTurnRounds(opts: {
         !refused && call.name === 'bash' && exitCode === 0
           ? await traceBashRead(String(call.args.command ?? ''), opts.bundle.cwd)
           : undefined;
+      // Before flagRepeatedCall, whose note would make a repeated output look new.
+      if (!refused && call.name === 'bash' && exitCode === 0 && !shellRead)
+        extendProgress?.noteOutput(i, payload ?? '');
       if (!refused && call.name === 'read' && contentHash) {
         // Read-first (#72): the model now holds this file's bytes (or knows its true length, for an
         // offset-past-end read). Grounding is applied after the tool message is pushed, since it
@@ -4566,6 +4620,8 @@ async function runTurnRounds(opts: {
           // explicit narrower one is seen as narrowing rather than as a repeat (#184).
           Math.max(1, Number(call.args.limit ?? READ_DEFAULT_LIMIT)),
         );
+        const got = extendProgress && linesReadIn(summary);
+        if (got) extendProgress.noteRead(i, tracePath, got.lo, got.hi);
         debugLog(
           `[reika:debug] read-trace round=${i} class=${cls} repeats=${repeats}` +
             `${prevAgedField(cls, traceKey)} ${summary}\n`,
@@ -4584,6 +4640,12 @@ async function runTurnRounds(opts: {
           i,
           shellRead.limit,
           'bash',
+        );
+        extendProgress?.noteRead(
+          i,
+          shellRead.path,
+          shellRead.offset,
+          shellRead.limit === undefined ? Infinity : shellRead.offset + shellRead.limit - 1,
         );
         debugLog(
           `[reika:debug] read-trace round=${i} class=${cls} repeats=${repeats}` +
@@ -4620,6 +4682,7 @@ async function runTurnRounds(opts: {
         // Only a landed change is progress for the re-read backstop; a failed edit is an attempt.
         if (!MUTATING_TOOLS.has(call.name) || /^(Edited|Wrote) /.test(summary)) {
           readTrace.noteProgress();
+          extendProgress?.noteEdit(i);
           if (MUTATING_TOOLS.has(call.name))
             readTrace.noteFileChanged(traceReadPath(opts.bundle.cwd, String(call.args.path ?? '')));
           for (const f of changes?.files ?? []) readTrace.noteFileChanged(f.path);
@@ -4808,7 +4871,7 @@ async function runTurnRounds(opts: {
   const exhausted: Message = {
     role: 'assistant',
     content:
-      `(reached max turns of ${opts.config.maxTurns}; ask me to continue or raise the turn limit)` +
+      `(reached max turns of ${roundCap}; ask me to continue or raise the turn limit)` +
       (await reportTypecheckAtStop()),
     harnessStop: 'max-turns',
     durationMs: Date.now() - turnStart,
