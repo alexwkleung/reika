@@ -9,7 +9,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - A web search DuckDuckGo had no results for no longer raises the search browser's window as a
   bot check. Its "No results found" page is now read as an empty answer, and the next engine is
-  asked as usual (#1194).
+  asked as usual. If that engine is behind a real bot check, the search returns without waiting:
+  a notice says which engine is asking, and its tab is left open in the search browser to
+  complete whenever (#1194).
 
 ## [0.18.0] - 2026-12-15
 
