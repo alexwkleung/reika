@@ -231,16 +231,16 @@ describe('plan write length carry', () => {
 
   it('stops carrying after the ladder budget and falls through to the steered retry', async () => {
     exploreToCeiling();
-    // Three carries (REIKA_CONTINUE_MAX default), a fourth cut refused on count, then the steered
+    // Five carries (REIKA_CONTINUE_MAX default), a sixth cut refused on count, then the steered
     // retry — which never carries, since it is the last attempt.
-    for (let k = 0; k < 5; k++) h.stream.push(distinct(200, k + 1));
-    for (let k = 0; k < 5; k++) h.scripted.push({ content: '', toolCalls: undefined });
+    for (let k = 0; k < 7; k++) h.stream.push(distinct(200, k + 1));
+    for (let k = 0; k < 7; k++) h.scripted.push({ content: '', toolCalls: undefined });
     const messages = await runPlan(cwd);
 
     const carried = notices(messages).filter(n =>
       n.startsWith('Plan write hit the length ceiling'),
     );
-    expect(carried).toHaveLength(3);
+    expect(carried).toHaveLength(5);
     expect(notices(messages).some(n => n.includes('tighter steer'))).toBe(true);
     expect(h.calls.at(-1)!.history).toHaveLength(1);
   });
