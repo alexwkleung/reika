@@ -14,7 +14,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - A shell command that writes under a `REIKA_SANDBOX_WRITE_PATHS` path now shows the diff of the
   files it names there, beside the project's diff. A formatter or script that writes there without
-  naming the files still shows nothing, as in a directory with no git repo (#PR).
+  naming the files still shows nothing, as in a directory with no git repo (#1202).
 
 ### Changed
 
