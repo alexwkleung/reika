@@ -20,6 +20,9 @@ export type SearchEngine = {
   challengeText: RegExp;
   // Fewer links than this with no results reads as an interstitial, not an empty search.
   minAnchors: number;
+  // The engine's own "nothing matched" line. Its empty page is as thin as a bot check, so only
+  // this tells them apart; anchored to a line start, where a query echoed in a check cannot sit.
+  emptyText?: RegExp;
 };
 
 export const DUCKDUCKGO: SearchEngine = {
@@ -34,6 +37,7 @@ export const DUCKDUCKGO: SearchEngine = {
       : undefined,
   challengeText: /bots use duckduckgo|confirm this search was made by a human|select all squares/i,
   minAnchors: 10,
+  emptyText: /^No results found for /m,
 };
 
 export const BRAVE: SearchEngine = {
@@ -42,6 +46,9 @@ export const BRAVE: SearchEngine = {
   ownHosts: /(^|\.)(brave\.com|brave\.app)$/,
   challengeText: /verifying you|traditional captcha/i,
   minAnchors: 10,
+  // Not needed today (its empty page keeps 31 links); here so a slimmer footer cannot bring the
+  // DuckDuckGo misreading to Brave.
+  emptyText: /^Not many great matches came back for your search/m,
 };
 
 export const ENGINE_ORDER: readonly SearchEngine[] = [DUCKDUCKGO, BRAVE];

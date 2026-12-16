@@ -205,6 +205,9 @@ function challengeText(engine: SearchEngine, page: PageRecord): boolean {
 // there, and wait out the whole bound on it.
 function interstitial(engine: SearchEngine, page: PageRecord, picked: number): boolean {
   if (picked > 0) return false;
+  // The engine said nothing matched. Ahead of the wording check: this page prints the query back,
+  // and a query may itself contain a check's phrasing.
+  if (engine.emptyText?.test(page.bodyText)) return false;
   return challengeText(engine, page) || page.anchors < engine.minAnchors;
 }
 

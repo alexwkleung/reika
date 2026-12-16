@@ -69,8 +69,8 @@ const link = (r: Result): LinkRecord => ({
   chrome: false,
   snippet: r.snippet ?? '',
 });
-// `anchors` defaults high: a real results page has dozens of links even when it matches nothing,
-// and the provider reads a near-empty page as an interstitial rather than an answered search.
+// `anchors` defaults high: a results page has dozens of links, and the provider reads a near-empty
+// page as an interstitial unless it carries the engine's own "nothing matched" line.
 const page = (results: Result[], opts: { challenge?: boolean; anchors?: number } = {}) =>
   JSON.stringify({
     links: results.map(link),
@@ -237,6 +237,37 @@ describe('CdpSearchProvider', () => {
   it('raises on a near-empty page even when no known challenge phrase appears', async () => {
     const provider = unsolved(hostReturning(page([], { anchors: 3 })));
     await expect(provider.search('q')).rejects.toThrow(/no result list \(3 links/);
+  });
+
+  // The page DuckDuckGo served for a real long query: 2 links, the query echoed in its one line.
+  const ddgEmpty = (query: string) =>
+    JSON.stringify({
+      links: [],
+      anchors: 2,
+      bodyText: `Past Year\nNo results found for ${query}\n\nSuggestions:\n\nCheck spelling\n\nFeedback`,
+    });
+
+  it('reads DuckDuckGo\'s own "No results found" page as empty, not as a bot check', async () => {
+    const s = spy();
+    const provider = unsolved(hostReturning(ddgEmpty('"micro HDMI" which edge'), s));
+    expect(await provider.search('q')).toEqual([]);
+    expect(s.shown).toBe(0);
+  });
+
+  it("still reads it as empty when the query itself carries a check's wording", async () => {
+    const provider = unsolved(hostReturning(ddgEmpty('"are you a robot" captcha page text')));
+    expect(await provider.search('q')).toEqual([]);
+  });
+
+  it("reads Brave's own empty page as empty even if it were as thin as a check", async () => {
+    const s = spy();
+    const body = JSON.stringify({
+      links: [],
+      anchors: 3,
+      bodyText: 'Too few matches were found\nNot many great matches came back for your search: "q"',
+    });
+    expect(await unsolved(hostReturning(body, s), [BRAVE]).search('q')).toEqual([]);
+    expect(s.shown).toBe(0);
   });
 
   it('matches the wording each engine actually serves', async () => {
