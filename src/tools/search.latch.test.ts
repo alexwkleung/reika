@@ -132,7 +132,9 @@ describe('search tool — bot check left open without a wait', () => {
     const out = await createSearchTool(provider).run({ query: 'pending check' }, ctxWith());
     expect(out.summary).toMatch(/^No results/);
     expect(out.notice?.tone).toBe('info');
-    expect(out.notice?.content).toMatch(/brave is asking for a bot check.*Nothing is waiting/);
+    expect(out.notice?.content).toMatch(
+      /brave is asking for a bot check.*did not wait.*window that just opened/,
+    );
   });
 });
 

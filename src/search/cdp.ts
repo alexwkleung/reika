@@ -47,7 +47,7 @@ export class CdpSearchProvider implements SearchProvider {
   // is profile-wide: the first to hit it raises its own tab and waits, the rest wait on the same
   // promise and then simply reload — a second raised window would compete for the user's one solve.
   private challenge?: Promise<void>;
-  // A fallback engine's check left open for the user without a wait (see `park`). One at a time,
+  // A fallback engine's check raised for the user without a wait (see `park`). One at a time,
   // and announced once: the tab is the reminder after that.
   private parked?: { tab: TabHandle; engine: SearchEngine };
   private parkAnnounced = false;
@@ -81,7 +81,7 @@ export class CdpSearchProvider implements SearchProvider {
       if (results.length >= enough) return results;
     }
     // An engine answered that nothing matches, so the check on another is not worth a raised
-    // window and a two-minute wait: the user is told, the tab is left for them, the search returns.
+    // two-minute wait: the window is raised for the user and the search returns.
     if (challenged && empty) {
       await this.park(challenged, query, max, opts);
       return results;
@@ -164,7 +164,7 @@ export class CdpSearchProvider implements SearchProvider {
     }
   }
 
-  // Leave the engine's check open in a tab of its own, minimized, and say so once. Never fails the
+  // Raise the engine's check in a tab of its own and say so, once, without waiting. Never fails the
   // search: the tab is a convenience, and the check is raised properly when the engine is needed.
   private async park(
     engine: SearchEngine,
@@ -187,7 +187,10 @@ export class CdpSearchProvider implements SearchProvider {
         throw e;
       }
       this.parked = { tab, engine };
-      debugLog(`[cdp] ${engine.name} bot check: left open, not waited on`);
+      // Raised, or the tab is a minimized window in a second Chrome that nobody finds; not waited
+      // on, since the search has its answer.
+      await tab.show();
+      debugLog(`[cdp] ${engine.name} bot check: window raised, not waited on`);
       if (!this.parkAnnounced) opts.onChallenge?.('pending', engine.name);
       this.parkAnnounced = true;
     } catch {

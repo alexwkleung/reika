@@ -196,20 +196,20 @@ describe('CdpSearchProvider', () => {
   describe('a check on one engine when another said nothing matched', () => {
     const emptyDdg = JSON.stringify({ links: [], anchors: 2, bodyText: 'No results found for q' });
 
-    it('returns empty, leaves the check open in a tab and reports it, without raising or waiting', async () => {
+    it('returns empty at once, raising the check in a tab of its own and reporting it', async () => {
       const s = spy();
       const states: string[] = [];
       const host = hostByEngine({ duckduckgo: emptyDdg, brave: challengePage }, s);
       const provider = unsolved(host, [DUCKDUCKGO, BRAVE]);
       const out = await provider.search('q', { onChallenge: (st, e) => states.push(`${st}:${e}`) });
       expect(out).toEqual([]);
-      expect(s.shown).toBe(0);
+      expect(s.shown).toBe(1);
       expect(states).toEqual(['pending:brave']);
       // Two search tabs closed; the third, on the check, stays.
       expect(s.closed).toBe(2);
     });
 
-    it('announces it once and holds one tab, however many searches hit it', async () => {
+    it('raises and announces it once, however many searches hit it', async () => {
       const s = spy();
       const states: string[] = [];
       const host = hostByEngine({ duckduckgo: emptyDdg, brave: challengePage }, s);
@@ -218,6 +218,7 @@ describe('CdpSearchProvider', () => {
       await provider.search('q', { onChallenge });
       await provider.search('q', { onChallenge });
       expect(states).toEqual(['pending']);
+      expect(s.shown).toBe(1);
       expect(s.closed).toBe(4);
     });
 
