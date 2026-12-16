@@ -16,6 +16,8 @@ import {
   sandboxNotice,
   sandboxPlan,
   refusedWriteLine,
+  isGitMetadataRefusal,
+  type SandboxOptions,
 } from './_sandbox.js';
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
@@ -221,15 +223,18 @@ export async function clearBashCommand(
 export function decideSandbox(
   command: string,
   warnings: string[],
-  ctx: Pick<ToolContext, 'requestApproval' | 'sandbox'>,
+  ctx: Pick<ToolContext, 'requestApproval' | 'sandbox' | 'sandboxWritePaths'>,
 ): SandboxRequest | undefined {
   if (ctx.sandbox === false) return undefined;
   const flagged = warnings.length > 0;
   if (flagged && ctx.requestApproval !== undefined) return undefined;
-  return { network: !flagged && networkAllowedFor(command) };
+  const network = !flagged && networkAllowedFor(command);
+  return ctx.sandboxWritePaths?.length
+    ? { network, writePaths: ctx.sandboxWritePaths }
+    : { network };
 }
 
-export type SandboxRequest = { network: boolean };
+export type SandboxRequest = SandboxOptions;
 
 // Minimal mode's bash (#391). The same tool with the same behavior — only the description differs,
 // because the default one opens by telling the model to "prefer the dedicated tools (read, grep,
@@ -377,9 +382,22 @@ export const sandboxNoticed = new Set<string>();
 // fight it"; this line is where the user learns the flag exists — once, since a Go or Gradle build
 // that needs a home-dir path will refuse on every command until they act on it.
 const sandboxDenialNoticed = new Set<string>();
-const SANDBOX_DENIAL_NOTICE =
-  'The sandbox refused a write to a path it does not allow (see the command output). If this ' +
-  'project needs it, REIKA_SANDBOX=0 turns the sandbox off.';
+
+/** The user's line for a refused write. Git metadata stays refused inside an allowed path (#706),
+ *  so naming REIKA_SANDBOX_WRITE_PATHS there would send the user to a setting that cannot help. */
+export function sandboxDenialNotice(refusedLine: string): string {
+  if (isGitMetadataRefusal(refusedLine)) {
+    return (
+      'The sandbox refused a write to git metadata (see the command output): a repo’s config or ' +
+      'hooks, or creating a repo, stays refused even under REIKA_SANDBOX_WRITE_PATHS. Run that ' +
+      'command yourself, or REIKA_SANDBOX=0 turns the sandbox off.'
+    );
+  }
+  return (
+    'The sandbox refused a write to a path it does not allow (see the command output). If this ' +
+    'project needs a path, add it to REIKA_SANDBOX_WRITE_PATHS; REIKA_SANDBOX=0 turns the sandbox off.'
+  );
+}
 
 export function execStream(
   command: string,
@@ -410,7 +428,9 @@ export function execStream(
     notice = argv
       ? {
           tone: 'info',
-          content: isBroadWorkdir(ctx.cwd) ? broadWorkdirNotice(ctx.cwd) : sandboxNotice(ctx.cwd),
+          content: isBroadWorkdir(ctx.cwd)
+            ? broadWorkdirNotice(ctx.cwd)
+            : sandboxNotice(ctx.cwd, sandbox?.writePaths),
         }
       : process.platform === 'darwin'
         ? { tone: 'warn', content: `Not sandboxed: ${(plan as { reason: string }).reason}` }
@@ -559,11 +579,16 @@ export function execStream(
       if (notice && plan) sandboxNoticed.add(noticeKey);
       // On the output's shape, not the exit status: `mkdir ~/x; echo ok` exits 0 with the denial in
       // its output, and the user would otherwise never learn the flag exists.
-      if (refusedWrite !== null && !sandboxDenialNoticed.has(ctx.cwd)) {
-        sandboxDenialNoticed.add(ctx.cwd);
+      // Keyed by kind as well: a git refusal first must not use up the line that names the setting.
+      const denialKey =
+        refusedWrite !== null
+          ? `${ctx.cwd}\0${isGitMetadataRefusal(refusedWrite) ? 'git' : 'path'}`
+          : '';
+      if (refusedWrite !== null && !sandboxDenialNoticed.has(denialKey)) {
+        sandboxDenialNoticed.add(denialKey);
         notice = {
           tone: 'warn',
-          content: [notice?.content, SANDBOX_DENIAL_NOTICE].filter(Boolean).join('\n'),
+          content: [notice?.content, sandboxDenialNotice(refusedWrite)].filter(Boolean).join('\n'),
         };
       }
       // The real size, unconditionally. `totalBytes` stops counting at the payload cap, so with

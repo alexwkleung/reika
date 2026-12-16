@@ -78,7 +78,8 @@ it runs without asking. To be asked before every command, set `REIKA_AUTO_APPROV
   - Reika flags some commands as risky: installs, pushes, `curl`, `rm -rf`. A flagged command asks
     you first, and runs unsandboxed once you approve it. Every other command runs sandboxed,
     approved or not.
-  - A sandboxed command can write only inside the project, temp and cache directories. Its only
+  - A sandboxed command can write only inside the project, temp and cache directories, plus any
+    paths you list in `REIKA_SANDBOX_WRITE_PATHS`. Its only
     network is loopback, local sockets such as Docker's, and unflagged `git`/`gh`/`glab`/`hf`
     commands. Those keep the network so `git fetch` and `gh pr view` work, which means the model can
     reach GitHub, GitLab or Hugging Face with your credentials without asking.

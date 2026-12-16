@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
+import { homedir } from 'node:os';
 import { buildSystemPrompt, reikaSelfLine } from './prompt.js';
 import { buildPlanWritePrompt, promptGates } from './loop.js';
 import { defaultTools, planTools } from '../tools/index.js';
@@ -407,5 +408,47 @@ describe('plan prompt asks for a specific plan, not a short one', () => {
     expect(prompt).not.toContain('Do not write any code');
     expect(prompt).toContain('A short snippet quoting the code being changed is fine');
     expect(buildPlanWritePrompt()).toContain('a short code snippet is fine');
+  });
+});
+
+// #1135: told writes are confined to the project, a model asked to write to an allowed path
+// refuses or hands the step back, so the sentence names them — and only while it is said at all.
+describe('sandbox sentence — REIKA_SANDBOX_WRITE_PATHS (#1135)', () => {
+  const home = homedir();
+  const sandboxWritePaths = [
+    { path: `${home}/Library/Application Support/MyApp`, prefix: false },
+    { path: '/Volumes/MyApp ', prefix: true },
+  ];
+
+  it('names each path, home as ~ and the prefix with its *', () => {
+    for (const mode of ['agent', 'grind'] as const) {
+      const p = buildSystemPrompt({
+        bundle,
+        mode: 'agent',
+        grind: mode === 'grind',
+        sandbox: true,
+        sandboxWritePaths,
+      });
+      expect(p, mode).toContain(
+        'writes are confined to the working directory, temp and cache dirs, ~/Library/Application Support/MyApp, /Volumes/MyApp * (a trailing * matches any name starting that way), and network access',
+      );
+    }
+  });
+
+  it('leaves the sentence as it was with none', () => {
+    const none = buildSystemPrompt({ bundle, mode: 'agent', sandbox: true });
+    expect(buildSystemPrompt({ bundle, mode: 'agent', sandbox: true, sandboxWritePaths: [] })).toBe(
+      none,
+    );
+    expect(none).toContain('temp and cache dirs, and network access is denied');
+  });
+
+  it('is carried by the gate only when bash runs sandboxed', () => {
+    const tools = defaultTools();
+    expect(promptGates(tools, false, false, sandboxWritePaths).sandboxWritePaths).toBeUndefined();
+    const noBash = tools.filter(t => t.name !== 'bash');
+    expect(promptGates(noBash, true, false, sandboxWritePaths).sandboxWritePaths).toBeUndefined();
+    const on = promptGates(tools, true, false, sandboxWritePaths);
+    expect(on.sandboxWritePaths).toBe(on.sandbox ? sandboxWritePaths : undefined);
   });
 });

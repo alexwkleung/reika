@@ -19,6 +19,7 @@ import {
 } from '../store/sessions.js';
 import { createSession, type SessionEvents } from '../session.js';
 import { buildSubmitInput, skillToConfirm, urlsToConfirm } from '../agent/submitinput.js';
+import { sandboxWritePathLines } from '../agent/launchnotices.js';
 import { resolveSkillCommand } from '../agent/turncommands.js';
 import { matchSkill, shouldAutoInject } from '../skills/skillmatch.js';
 import { autoApproves } from '../approval.js';
@@ -300,6 +301,7 @@ async function runHeadlessTurn(
     // The same startup line the TUI shows for a REIKA_MODE_MODELS entry it could not use (#616).
     for (const problem of config.modeModelErrors ?? []) io.stderr(`reika: ${problem}\n`);
     if (config.projectEnvNotice) io.stderr(`reika: ${config.projectEnvNotice}\n`);
+    for (const line of sandboxWritePathLines(config)) io.stderr(`reika: ${line.content}\n`);
 
     // An MCP tool typed as a slash command (#265): the same direct call the TUI makes, answered with
     // the tool's own output instead of a model turn. There is no question for the model to answer —

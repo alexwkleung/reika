@@ -5,6 +5,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ## [Unreleased]
 
+### Added
+
+- `REIKA_SANDBOX_WRITE_PATHS` lets sandboxed shell commands write to paths outside the project
+  that you name, such as an app's state dir under `~/Library/Application Support`. A trailing `*`
+  matches a name prefix, for a DMG mount like `/Volumes/MyApp 1.2.0-arm64`. The paths are listed
+  when the session opens, and a project's `.env` cannot set them (#1197).
+
 ### Changed
 
 - A reasoning block cut off mid-thought is now carried forward up to 5 times in a row without a

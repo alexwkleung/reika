@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -10,6 +10,7 @@ import {
   execStream,
   heredocSubstitutionHint,
   readOnlyBashTool,
+  sandboxDenialNotice,
   sandboxNoticed,
   TailWindow,
 } from './bash.js';
@@ -560,6 +561,97 @@ describe('bashTool — sandbox composition', { timeout: 20_000 }, () => {
   it('is a no-op under REIKA_SANDBOX=0', () => {
     expect(decideSandbox('echo clean', [], { sandbox: false })).toBeUndefined();
   });
+
+  it('carries REIKA_SANDBOX_WRITE_PATHS into the request (#1135)', () => {
+    const sandboxWritePaths = [
+      { path: '/Users/x/Library/Application Support/MyApp', prefix: false },
+    ];
+    expect(decideSandbox('echo clean', [], { sandboxWritePaths })).toEqual({
+      network: false,
+      writePaths: sandboxWritePaths,
+    });
+    expect(decideSandbox('echo clean', [], { sandboxWritePaths: [] })).toEqual({ network: false });
+  });
+
+  it('names the setting for a refused path, never for refused git metadata', () => {
+    const path = sandboxDenialNotice('/bin/sh: /Users/x/Library/App/f: Operation not permitted');
+    expect(path).toContain('add it to REIKA_SANDBOX_WRITE_PATHS');
+    for (const line of [
+      '/bin/sh: /repo/.git/config: Operation not permitted',
+      "fatal: cannot copy '/x/templates/hooks/a.sample' to '/repo/.git/hooks/a.sample': Operation not permitted",
+      'rm: .git: Operation not permitted',
+    ]) {
+      const git = sandboxDenialNotice(line);
+      expect(git, line).toContain('git metadata');
+      expect(git, line).not.toContain('add it to REIKA_SANDBOX_WRITE_PATHS');
+      expect(git, line).toContain('REIKA_SANDBOX=0');
+    }
+  });
+
+  // Through a real refusal: the git line first must not use up the one naming the setting.
+  it.skipIf(!sandboxWorks)('tells the user which refusal the setting can fix', async () => {
+    const repo = realpathSync(await mkdtemp(join(tmpdir(), 'bash-denialnotice-')));
+    const outside = join(realHome(), 'reika-bash-denial-test-should-not-exist.txt');
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo });
+      const git = await bashTool.run({ command: 'echo x >> .git/config' }, { cwd: repo });
+      expect(git.notice?.content).toContain('git metadata');
+      expect(git.notice?.content).not.toContain('add it to REIKA_SANDBOX_WRITE_PATHS');
+      const path = await bashTool.run({ command: `echo x > '${outside}'` }, { cwd: repo });
+      expect(path.notice?.content).toContain('add it to REIKA_SANDBOX_WRITE_PATHS');
+      await expect(readFile(outside, 'utf8')).rejects.toThrow();
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  // The kernel half: an allowed dir outside cwd takes a write, a prefix takes a name it starts, and
+  // a repo inside an allowed dir keeps its config unwritable. Under home, since temp is writable
+  // anyway and would prove nothing.
+  it.skipIf(!sandboxWorks)(
+    'lets a command write to an allowed path, and only there (#1135)',
+    async () => {
+      const cwd = await mkdtemp(join(tmpdir(), 'bash-writepaths-'));
+      const allowed = realpathSync(mkdtempSync(join(realHome(), '.reika-writepaths-test-')));
+      try {
+        execFileSync('git', ['init', '-q', 'repo'], { cwd: allowed });
+        await mkdir(join(allowed, 'pre'));
+        const sandboxWritePaths = [
+          { path: join(allowed, 'state'), prefix: false },
+          { path: `${join(allowed, 'pre')}/My App `, prefix: true },
+          { path: join(allowed, 'repo'), prefix: false },
+        ];
+        await mkdir(join(allowed, 'state'));
+        const ctx = { cwd, sandboxWritePaths };
+        const ok = await bashTool.run(
+          {
+            command: `echo a > '${allowed}/state/f' && mkdir -p '${allowed}/pre/My App 1.2' && echo b > '${allowed}/pre/My App 1.2/f'`,
+          },
+          ctx,
+        );
+        expect(ok.exitCode, ok.payload).toBe(0);
+        expect(await readFile(join(allowed, 'state', 'f'), 'utf8')).toBe('a\n');
+        expect(await readFile(join(allowed, 'pre', 'My App 1.2', 'f'), 'utf8')).toBe('b\n');
+        for (const target of [join(allowed, 'other'), join(allowed, 'pre', 'Other')]) {
+          const r = await bashTool.run({ command: `echo x > '${target}'` }, ctx);
+          expect(r.payload, target).toContain('Operation not permitted');
+        }
+        const config = join(allowed, 'repo', '.git', 'config');
+        const before = await readFile(config, 'utf8');
+        const cfg = await bashTool.run({ command: `echo x >> '${config}'` }, ctx);
+        expect(cfg.payload).toContain('Operation not permitted');
+        expect(await readFile(config, 'utf8')).toBe(before);
+        const tracked = await bashTool.run(
+          { command: `echo x > '${join(allowed, 'repo', 'README')}'` },
+          ctx,
+        );
+        expect(tracked.exitCode).toBe(0);
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+        rmSync(allowed, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('does not run a flagged command at all when the user declines', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'bash-sandbox-'));

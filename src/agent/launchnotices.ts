@@ -1,4 +1,5 @@
 import type { Config, Message, Mode } from '../types.js';
+import { sandboxWritePathsNotice } from '../tools/_sandboxpaths.js';
 
 // What the session found at boot that the user has to see, in the session's own words.
 export type LaunchFacts = {
@@ -15,11 +16,31 @@ export type LaunchFacts = {
 const OFFLINE_NOTICE =
   'No network — search and fetch_url tools are off for this session. Restart Reika once you are back online to get them back.';
 
+type LaunchConfig = Pick<Config, 'modeModelErrors' | 'projectEnvNotice'> &
+  Partial<Pick<Config, 'sandbox' | 'sandboxWritePaths' | 'sandboxWritePathErrors'>>;
+
+// The extra sandbox-writable paths (#1135), said at launch because they widen what an unprompted
+// command may change. Nothing when the sandbox is off or not on this platform: the paths then
+// widen nothing, and a line about them would claim a sandbox that is not there.
+export function sandboxWritePathLines(
+  config: LaunchConfig,
+  platform: NodeJS.Platform = process.platform,
+): { content: string; tone: 'info' | 'warn' }[] {
+  if (config.sandbox === false || platform !== 'darwin') return [];
+  const lines: { content: string; tone: 'info' | 'warn' }[] = [];
+  if (config.sandboxWritePaths?.length) {
+    lines.push({ content: sandboxWritePathsNotice(config.sandboxWritePaths), tone: 'info' });
+  }
+  for (const error of config.sandboxWritePathErrors ?? [])
+    lines.push({ content: error, tone: 'warn' });
+  return lines;
+}
+
 // The lines a front end prints under the splash, in order. Every one is `skipAutosave`: they
 // describe this launch, and a resume would replay and stack them.
 export function buildLaunchNotices(input: {
   facts: LaunchFacts;
-  config: Pick<Config, 'modeModelErrors' | 'projectEnvNotice'>;
+  config: LaunchConfig;
   mode: Mode;
   defaultMode: Mode;
   profile: string;
@@ -48,6 +69,7 @@ export function buildLaunchNotices(input: {
   // session's model, which reads as the feature not working unless the typo is named.
   for (const problem of config.modeModelErrors ?? []) say(problem, 'warn');
   if (config.projectEnvNotice) say(config.projectEnvNotice, 'warn');
+  for (const line of sandboxWritePathLines(config)) say(line.content, line.tone);
   // The healthy MCP summary is the only good news (#265). Keying on the failure wording instead
   // would miss `REIKA_MCP_SERVERS: …`, the case where no server started at all.
   for (const notice of facts.mcpNotices) say(notice, notice.startsWith('MCP: ') ? 'info' : 'warn');

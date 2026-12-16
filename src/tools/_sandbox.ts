@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { expandingHeredocBodies, stripHeredocs } from './_heredoc.js';
+import type { SandboxWritePath } from './_sandboxpaths.js';
 import {
   WORD_RE,
   dropCarriers,
@@ -73,7 +74,23 @@ export function protectLoopbackPort(port: number): () => void {
   };
 }
 
-export function sandboxProfile(opts: { network: boolean }): string {
+export type SandboxOptions = { network: boolean; writePaths?: SandboxWritePath[] };
+
+/** The `-D` param naming the i-th REIKA_SANDBOX_WRITE_PATHS entry (#1135). */
+const writePathParam = (i: number): string => `WRITEPATH_${i}`;
+
+export function sandboxProfile(opts: SandboxOptions): string {
+  const writePaths = opts.writePaths ?? [];
+  // The user's own additions (#1135), each a param, never interpolated. They sit with the other
+  // allows, ahead of the git-metadata denies, so a repo inside one keeps its config and hooks
+  // unwritable: last match wins.
+  const userAllows = writePaths.map(
+    (p, i) =>
+      `(allow file-write* (${p.prefix ? 'prefix' : 'subpath'} (param "${writePathParam(i)}")))`,
+  );
+  const userUnlinkScopes = writePaths
+    .map((p, i) => ` (${p.prefix ? 'prefix' : 'subpath'} (param "${writePathParam(i)}"))`)
+    .join('');
   const lines = [
     '(version 1)',
     '(allow default)',
@@ -109,6 +126,7 @@ export function sandboxProfile(opts: { network: boolean }): string {
     // needs them fails loudly with the path named rather than being guessed at here.
     '(allow file-write* (subpath (param "USERCACHE")))',
     '(allow file-write* (subpath (param "XDGCACHE")))',
+    ...userAllows,
     '(allow file-write* (subpath "/dev"))',
     // Git config and hooks name programs something else runs, so they stay unwritable (#706).
     // Matched by name, not under an anchored dir: renaming `.git`, writing `commondir`, or
@@ -122,7 +140,7 @@ export function sandboxProfile(opts: { network: boolean }): string {
     // metadata. Removing one plants nothing, and the file can't be created again. The project's
     // own `.git` and GITDIR are excluded here, because renaming one away counts as an unlink, and a
     // later deny does not win over this unlink allow (measured).
-    '(allow file-write-unlink (require-all (regex #"/\\.git(/|$)") (require-any (subpath (param "WORKDIR")) (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath (param "TMPDIR")) (subpath (param "USERCACHE")) (subpath (param "XDGCACHE"))) (require-not (subpath (string-append (param "WORKDIR") "/.git"))) (require-not (subpath (param "GITDIR")))))',
+    `(allow file-write-unlink (require-all (regex #"/\\.git(/|$)") (require-any (subpath (param "WORKDIR")) (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath (param "TMPDIR")) (subpath (param "USERCACHE")) (subpath (param "XDGCACHE"))${userUnlinkScopes}) (require-not (subpath (string-append (param "WORKDIR") "/.git"))) (require-not (subpath (param "GITDIR")))))`,
     // A common dir not named `.git` has no name to match, so its places are spelled out from the
     // param.
     '(deny file-write* (literal (param "GITDIR")))',
@@ -662,7 +680,7 @@ export function resetSandboxCache(): void {
  * would be worse than not starting. A *broad* cwd (`$HOME`) keeps the network half plus everything
  * outside it; the two halves degrade independently, so it is sandboxed and the receipt says so.
  */
-export function sandboxPlan(cwd: string, opts: { network: boolean }): SandboxPlan {
+export function sandboxPlan(cwd: string, opts: SandboxOptions): SandboxPlan {
   if (!sandboxExecAvailable()) {
     return { reason: process.platform === 'darwin' ? 'sandbox-exec unavailable' : 'macOS only' };
   }
@@ -693,7 +711,7 @@ export function sandboxPlan(cwd: string, opts: { network: boolean }): SandboxPla
   // Same realpath rule for every other allowed dir: `os.tmpdir()` is `/var/folders/…/T`, a symlink
   // hop away from the `/private/var/…` the kernel matches. Each falls back to a path the profile
   // already covers, so an unresolvable dir costs nothing rather than an unbound param (exit 65).
-  const params = sandboxParams(cwd, resolved);
+  const params = sandboxParams(cwd, resolved, opts.writePaths);
   const args = ['-p', sandboxProfile(opts)];
   for (const [k, v] of Object.entries(params)) args.push('-D', `${k}=${v}`);
   const failure = profileLoadFailure(args);
@@ -739,9 +757,15 @@ export function profileLoadFailure(args: string[]): string | null {
 
 /** The `-D` bindings for the profile's params. Exported so tests can prove every param is bound
  *  even where `sandboxPlan` refuses (nested seatbelt exits 71, but still parses the profile). */
-export function sandboxParams(cwd: string, resolved: string): Record<string, string> {
+export function sandboxParams(
+  cwd: string,
+  resolved: string,
+  writePaths: SandboxWritePath[] = [],
+): Record<string, string> {
   const home = homedir();
+  const extra = Object.fromEntries(writePaths.map((p, i) => [writePathParam(i), p.path]));
   return {
+    ...extra,
     WORKDIR: resolved,
     GITDIR: gitDirToBind(cwd, resolved) ?? NO_GITDIR,
     TMPDIR: realOr(tmpdir(), '/private/tmp'),
@@ -816,10 +840,18 @@ export function broadWorkdirNotice(cwd: string, home = homedir()): string {
 /** The user-facing receipt that this cwd's auto-approved commands run sandboxed. Once per cwd, not
  *  per command: the confinement is a property of the session, and a line under every chip
  *  repeating the command the chip already shows doubled the scrollback. Not sent to the model. */
-export function sandboxNotice(cwd: string, home = homedir()): string {
+export function sandboxNotice(
+  cwd: string,
+  writePaths: SandboxWritePath[] = [],
+  home = homedir(),
+): string {
+  const dirs =
+    writePaths.length > 0
+      ? 'temp and cache dirs and REIKA_SANDBOX_WRITE_PATHS'
+      : 'temp and cache dirs';
   return (
-    `Shell commands run sandboxed: writes confined to ${cwd.replace(home, '~')}, temp and cache ` +
-    'dirs; network denied except loopback and git/gh/hf. A command you approve at a prompt runs unsandboxed.'
+    `Shell commands run sandboxed: writes confined to ${cwd.replace(home, '~')}, ${dirs}; ` +
+    'network denied except loopback and git/gh/hf. A command you approve at a prompt runs unsandboxed.'
   );
 }
 
@@ -1074,6 +1106,11 @@ function quoteDenial(line: string): string {
 // every such test fails here whatever the change did, and a model left to find that out itself
 // stashed the user's work to re-run the suite on a clean tree.
 const GIT_METADATA_PATH_RE = /(?:^|[\s/'"`])\.git(?:[\s/'"`:]|$)/;
+
+/** Whether a refused-write line names git metadata, which no allowed path makes writable (#706). */
+export function isGitMetadataRefusal(line: string): boolean {
+  return GIT_METADATA_PATH_RE.test(line);
+}
 const GIT_REPO_REFUSAL_NOTE =
   ' The path is git metadata, which a sandboxed command cannot write even in temp, so a test or ' +
   'script that creates a git repo fails here whatever your change does. If every failure ' +
@@ -1168,7 +1205,7 @@ export function sandboxFooter(
       'The sandbox refused a write to a path it does not allow — not a permissions problem, so do ' +
         'not reach for sudo or chmod.' +
         quoted +
-        (GIT_METADATA_PATH_RE.test(refused)
+        (isGitMetadataRefusal(refused)
           ? GIT_REPO_REFUSAL_NOTE
           : ' If the command must write there, say so and ask the user to run it.'),
     );

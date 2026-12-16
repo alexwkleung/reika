@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLaunchNotices, type LaunchFacts } from './launchnotices.js';
+import { buildLaunchNotices, sandboxWritePathLines, type LaunchFacts } from './launchnotices.js';
 import type { Config, Mode } from '../types.js';
 
 const quiet: LaunchFacts = { model: 'local', offline: false, mcpNotices: [] };
@@ -129,5 +129,30 @@ describe('buildLaunchNotices', () => {
     it('is absent where the env alone would have put the session', () => {
       expect(notices({}, { mode: 'plan', defaultMode: 'plan', profile: 'default' })).toEqual([]);
     });
+  });
+});
+
+describe('sandboxWritePathLines (#1135)', () => {
+  const config = {
+    sandboxWritePaths: [{ path: '/Volumes/MyApp ', prefix: true }],
+    sandboxWritePathErrors: ['REIKA_SANDBOX_WRITE_PATHS: "x" is not an absolute path; skipped.'],
+  };
+
+  it('names the paths, then each entry it skipped', () => {
+    expect(sandboxWritePathLines(config, 'darwin')).toEqual([
+      {
+        content:
+          'Sandbox: shell commands may also write to /Volumes/MyApp * (REIKA_SANDBOX_WRITE_PATHS).',
+        tone: 'info',
+      },
+      { content: config.sandboxWritePathErrors[0], tone: 'warn' },
+    ]);
+  });
+
+  // The paths widen nothing without a sandbox, and a line about them would claim one.
+  it('says nothing with the sandbox off or off macOS', () => {
+    expect(sandboxWritePathLines({ ...config, sandbox: false }, 'darwin')).toEqual([]);
+    expect(sandboxWritePathLines(config, 'linux')).toEqual([]);
+    expect(sandboxWritePathLines({}, 'darwin')).toEqual([]);
   });
 });
