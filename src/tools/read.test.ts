@@ -70,3 +70,35 @@ describe('readTool', () => {
     await rm(outside, { recursive: true, force: true });
   });
 });
+
+describe('readTool on a binary file', () => {
+  it('refuses a PDF by its magic and names an extractor', async () => {
+    await writeFile(join(cwd, 'doc.pdf'), '%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n');
+    const result = await readTool.run({ path: 'doc.pdf' }, ctx());
+    expect(result.summary).toMatch(/^Read doc\.pdf: not text \(a PDF, \d+ bytes\)$/);
+    expect(result.payload).toContain('not a text file');
+    expect(result.payload).toMatch(/pdftotext|PDFKit/);
+    expect(result.contentHash).toBeUndefined();
+  });
+
+  it('refuses a file with a NUL byte and names a PNG by its magic', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+    await writeFile(join(cwd, 'logo.png'), png);
+    const result = await readTool.run({ path: 'logo.png' }, ctx());
+    expect(result.summary).toContain('a PNG image');
+    expect(result.payload).toContain('`file logo.png`');
+  });
+
+  it('quotes a path the shell would split', async () => {
+    await writeFile(join(cwd, "it's here.bin"), Buffer.from([1, 0, 2]));
+    const result = await readTool.run({ path: "it's here.bin" }, ctx());
+    expect(result.summary).toContain('binary data');
+    expect(result.payload).toContain(`\`file 'it'\\''s here.bin'\``);
+  });
+
+  it('still reads a text file that merely mentions %PDF- later on', async () => {
+    await writeFile(join(cwd, 'notes.txt'), 'magic is %PDF-\n', 'utf8');
+    const result = await readTool.run({ path: 'notes.txt' }, ctx());
+    expect(result.summary).toMatch(/lines 1-1 of 1/);
+  });
+});

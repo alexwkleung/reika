@@ -29,6 +29,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `read` on a PDF, image, archive or other binary file now says what the file is and how to get
+  its text (`pdftotext`, or PDFKit and `textutil` on macOS), instead of returning the bytes as
+  lines of garbage the model could not tell from a real read (#1201).
+
 - `fetch_url` reads raw text files. JSON, CSV, plain text, markdown and source files (including
   a library served as JavaScript from a CDN) used to come back empty or as an error, because
   every response went through the HTML extractor; they are now returned as they are (#1200).
