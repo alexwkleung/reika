@@ -9,7 +9,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - A reasoning block cut off mid-thought is now carried forward up to 5 times in a row without a
   tool call or an answer, up from 3 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
-  previous one is still stopped at once.
+  previous one is still stopped at once (#1196).
 
 ### Fixed
 
