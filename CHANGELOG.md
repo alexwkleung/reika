@@ -5,6 +5,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ## [Unreleased]
 
+### Changed
+
+- A reasoning block cut off mid-thought is now carried forward up to 5 times in a row without a
+  tool call or an answer, up from 3 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
+  previous one is still stopped at once.
+
 ### Fixed
 
 - A web search DuckDuckGo had no results for no longer raises the search browser's window as a
