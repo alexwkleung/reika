@@ -121,6 +121,23 @@ describe('search tool — query-level failures stay query-level', () => {
 
 // #238: a bot check the provider raised for the user. The provider reports the two moments; the
 // tool decides what the user sees — a live line while the window is up, a persistent receipt after.
+describe('search tool — bot check left open without a wait', () => {
+  it('tells the user which engine is asking, as a persistent notice', async () => {
+    const provider: SearchProvider = {
+      async search(_q, opts): Promise<SearchResult[]> {
+        opts?.onChallenge?.('pending', 'brave');
+        return [];
+      },
+    };
+    const out = await createSearchTool(provider).run({ query: 'pending check' }, ctxWith());
+    expect(out.summary).toMatch(/^No results/);
+    expect(out.notice?.tone).toBe('info');
+    expect(out.notice?.content).toMatch(
+      /brave is asking for a bot check.*did not wait.*window that just opened/,
+    );
+  });
+});
+
 describe('search tool — bot check raised for the user', () => {
   const challenged = (results: SearchResult[]): SearchProvider => ({
     async search(_q, opts): Promise<SearchResult[]> {

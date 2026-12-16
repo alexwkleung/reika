@@ -3,6 +3,16 @@
 User-facing changes in each release: fixes, changed behavior or defaults, new or renamed config
 keys, commands and tools. Reika is 0.x, so a minor version may change behavior and config.
 
+## [Unreleased]
+
+### Fixed
+
+- A web search DuckDuckGo had no results for no longer raises the search browser's window as a
+  bot check. Its "No results found" page is now read as an empty answer, and the next engine is
+  asked as usual. If that engine is behind a real bot check, the search returns without waiting:
+  the check's window is raised once per session with a notice saying which engine is asking, to
+  complete whenever (#1194).
+
 ## [0.18.0] - 2026-12-15
 
 ### Added

@@ -36,7 +36,8 @@ export type CdpProviderOptions = {
   engines?: readonly SearchEngine[];
 };
 
-type EngineAnswer = SearchResult[] | 'challenged';
+// `empty`: the engine itself said nothing matched, as against a page that yielded no links.
+type EngineAnswer = SearchResult[] | 'challenged' | 'empty';
 
 export class CdpSearchProvider implements SearchProvider {
   private readonly waitMs: number;
@@ -46,6 +47,10 @@ export class CdpSearchProvider implements SearchProvider {
   // is profile-wide: the first to hit it raises its own tab and waits, the rest wait on the same
   // promise and then simply reload — a second raised window would compete for the user's one solve.
   private challenge?: Promise<void>;
+  // A fallback engine's check raised for the user without a wait (see `park`). One at a time,
+  // and announced once: the tab is the reminder after that.
+  private parked?: { tab: TabHandle; engine: SearchEngine };
+  private parkAnnounced = false;
 
   constructor(
     private host: BrowserHost = new ChromeHost(),
@@ -61,22 +66,31 @@ export class CdpSearchProvider implements SearchProvider {
     const enough = Math.min(max, MIN_USABLE_RESULTS);
     let results: SearchResult[] = [];
     let challenged: SearchEngine | undefined;
+    let empty = false;
     let failure: unknown;
+    await this.sweepParked(max);
     for (const engine of this.engines) {
       try {
         const answer = await this.searchEngine(engine, query, max, opts, false);
         if (answer === 'challenged') challenged ??= engine;
+        else if (answer === 'empty') empty = true;
         else results = mergeResults(results, answer, max);
       } catch (e) {
         failure ??= e;
       }
       if (results.length >= enough) return results;
     }
+    // An engine answered that nothing matches, so the check on another is not worth a raised
+    // two-minute wait: the window is raised for the user and the search returns.
+    if (challenged && empty) {
+      await this.park(challenged, query, max, opts);
+      return results;
+    }
     if (challenged) {
       try {
         const answer = await this.searchEngine(challenged, query, max, opts, true);
         // The challenged engine was asked first for a reason, so its results lead once it answers.
-        if (answer !== 'challenged') results = mergeResults(answer, results, max);
+        if (typeof answer !== 'string') results = mergeResults(answer, results, max);
       } catch (e) {
         // A refused search must not read as an empty one (#236), but a partial answer from another
         // engine is neither: it is what the turn has, and the challenge stays open for later.
@@ -135,6 +149,10 @@ export class CdpSearchProvider implements SearchProvider {
         if (interstitial(engine, page, picked.length)) throw unavailable(engine, page);
       }
 
+      if (picked.length === 0 && engine.emptyText?.test(page.bodyText)) {
+        debugLog(`[cdp] ${engine.name} "${query}" -> the engine reports no results`);
+        return 'empty';
+      }
       debugLog(
         `[cdp] ${engine.name} "${query}" -> ${picked.length} result(s), ${page.anchors} links on page`,
       );
@@ -144,6 +162,55 @@ export class CdpSearchProvider implements SearchProvider {
       // browser's memory for the rest of the session.
       if (!holdOpen) await tab.close();
     }
+  }
+
+  // Raise the engine's check in a tab of its own and say so, once, without waiting. Never fails the
+  // search: the tab is a convenience, and the check is raised properly when the engine is needed.
+  private async park(
+    engine: SearchEngine,
+    query: string,
+    max: number,
+    opts: SearchOptions,
+  ): Promise<void> {
+    if (this.parked) return;
+    try {
+      const tab = await this.host.newTab();
+      try {
+        await tab.navigate(engine.searchUrl(query));
+        const page = parsePage(await tab.evaluate(collectScript()));
+        if (!interstitial(engine, page, pickResults(page, engine, max).length)) {
+          await tab.close();
+          return;
+        }
+      } catch (e) {
+        await tab.close();
+        throw e;
+      }
+      this.parked = { tab, engine };
+      // Raised, or the tab is a minimized window in a second Chrome that nobody finds; not waited
+      // on, since the search has its answer.
+      await tab.show().catch(() => undefined);
+      debugLog(`[cdp] ${engine.name} bot check: window raised, not waited on`);
+      if (!this.parkAnnounced) opts.onChallenge?.('pending', engine.name);
+      this.parkAnnounced = true;
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  // A parked tab the user solved (or closed) is done: left alone it would keep the browser from
+  // its idle shutdown for good.
+  private async sweepParked(max: number): Promise<void> {
+    const parked = this.parked;
+    if (!parked) return;
+    try {
+      const page = parsePage(await parked.tab.evaluate(collectScript()));
+      if (interstitial(parked.engine, page, pickResults(page, parked.engine, max).length)) return;
+    } catch {
+      /* closed by the user, or mid-navigation after a solve */
+    }
+    this.parked = undefined;
+    await parked.tab.close().catch(() => undefined);
   }
 
   // Raise the tab and poll it until the page stops looking like an interstitial. A failed probe
@@ -205,6 +272,9 @@ function challengeText(engine: SearchEngine, page: PageRecord): boolean {
 // there, and wait out the whole bound on it.
 function interstitial(engine: SearchEngine, page: PageRecord, picked: number): boolean {
   if (picked > 0) return false;
+  // The engine said nothing matched. Ahead of the wording check: this page prints the query back,
+  // and a query may itself contain a check's phrasing.
+  if (engine.emptyText?.test(page.bodyText)) return false;
   return challengeText(engine, page) || page.anchors < engine.minAnchors;
 }
 

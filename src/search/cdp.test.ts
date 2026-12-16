@@ -69,8 +69,8 @@ const link = (r: Result): LinkRecord => ({
   chrome: false,
   snippet: r.snippet ?? '',
 });
-// `anchors` defaults high: a real results page has dozens of links even when it matches nothing,
-// and the provider reads a near-empty page as an interstitial rather than an answered search.
+// `anchors` defaults high: a results page has dozens of links, and the provider reads a near-empty
+// page as an interstitial unless it carries the engine's own "nothing matched" line.
 const page = (results: Result[], opts: { challenge?: boolean; anchors?: number } = {}) =>
   JSON.stringify({
     links: results.map(link),
@@ -193,6 +193,60 @@ describe('CdpSearchProvider', () => {
     });
   });
 
+  describe('a check on one engine when another said nothing matched', () => {
+    const emptyDdg = JSON.stringify({ links: [], anchors: 2, bodyText: 'No results found for q' });
+
+    it('returns empty at once, raising the check in a tab of its own and reporting it', async () => {
+      const s = spy();
+      const states: string[] = [];
+      const host = hostByEngine({ duckduckgo: emptyDdg, brave: challengePage }, s);
+      const provider = unsolved(host, [DUCKDUCKGO, BRAVE]);
+      const out = await provider.search('q', { onChallenge: (st, e) => states.push(`${st}:${e}`) });
+      expect(out).toEqual([]);
+      expect(s.shown).toBe(1);
+      expect(states).toEqual(['pending:brave']);
+      // Two search tabs closed; the third, on the check, stays.
+      expect(s.closed).toBe(2);
+    });
+
+    it('raises and announces it once, however many searches hit it', async () => {
+      const s = spy();
+      const states: string[] = [];
+      const host = hostByEngine({ duckduckgo: emptyDdg, brave: challengePage }, s);
+      const provider = unsolved(host, [DUCKDUCKGO, BRAVE]);
+      const onChallenge = (st: string) => states.push(st);
+      await provider.search('q', { onChallenge });
+      await provider.search('q', { onChallenge });
+      expect(states).toEqual(['pending']);
+      expect(s.shown).toBe(1);
+      expect(s.closed).toBe(4);
+    });
+
+    it('closes the held tab once the check on it has been solved', async () => {
+      const s = spy();
+      const host = hostByEngine(
+        {
+          duckduckgo: [emptyDdg, page(results(4))],
+          // The first pass, the held tab's own load, then what the next search finds on it.
+          brave: [challengePage, challengePage, page(solved)],
+        },
+        s,
+      );
+      const provider = unsolved(host, [DUCKDUCKGO, BRAVE]);
+      await provider.search('q');
+      expect(s.closed).toBe(2);
+      expect(await provider.search('q')).toHaveLength(4);
+      expect(s.closed).toBe(4);
+    });
+
+    it('still raises the check when the first engine only came back short', async () => {
+      const s = spy();
+      const host = hostByEngine({ duckduckgo: page(results(1)), brave: challengePage }, s);
+      await unsolved(host, [DUCKDUCKGO, BRAVE]).search('q');
+      expect(s.shown).toBe(1);
+    });
+  });
+
   // #236's principle applied to this provider: a refused search must not read as an empty one, or
   // the model concludes its query was bad and rewords against a wall that refuses every variant.
   it('raises on an uncleared bot check rather than reporting an empty result set', async () => {
@@ -237,6 +291,37 @@ describe('CdpSearchProvider', () => {
   it('raises on a near-empty page even when no known challenge phrase appears', async () => {
     const provider = unsolved(hostReturning(page([], { anchors: 3 })));
     await expect(provider.search('q')).rejects.toThrow(/no result list \(3 links/);
+  });
+
+  // The page DuckDuckGo served for a real long query: 2 links, the query echoed in its one line.
+  const ddgEmpty = (query: string) =>
+    JSON.stringify({
+      links: [],
+      anchors: 2,
+      bodyText: `Past Year\nNo results found for ${query}\n\nSuggestions:\n\nCheck spelling\n\nFeedback`,
+    });
+
+  it('reads DuckDuckGo\'s own "No results found" page as empty, not as a bot check', async () => {
+    const s = spy();
+    const provider = unsolved(hostReturning(ddgEmpty('"micro HDMI" which edge'), s));
+    expect(await provider.search('q')).toEqual([]);
+    expect(s.shown).toBe(0);
+  });
+
+  it("still reads it as empty when the query itself carries a check's wording", async () => {
+    const provider = unsolved(hostReturning(ddgEmpty('"are you a robot" captcha page text')));
+    expect(await provider.search('q')).toEqual([]);
+  });
+
+  it("reads Brave's own empty page as empty even if it were as thin as a check", async () => {
+    const s = spy();
+    const body = JSON.stringify({
+      links: [],
+      anchors: 3,
+      bodyText: 'Too few matches were found\nNot many great matches came back for your search: "q"',
+    });
+    expect(await unsolved(hostReturning(body, s), [BRAVE]).search('q')).toEqual([]);
+    expect(s.shown).toBe(0);
   });
 
   it('matches the wording each engine actually serves', async () => {

@@ -86,8 +86,11 @@ export function createSearchTool(provider: SearchProvider): Tool {
       // human stepped in — the results alone would not show it, and a transient spinner state is
       // gone by the time the user looks back.
       let cleared = false;
-      const onChallenge = (state: 'raised' | 'cleared') => {
-        if (state === 'raised') {
+      // A check nobody is waiting on still gets a line: the user is the only one who can clear it.
+      let pending: string | undefined;
+      const onChallenge = (state: 'raised' | 'cleared' | 'pending', engine?: string) => {
+        if (state === 'pending') pending = engine ?? 'a search engine';
+        else if (state === 'raised') {
           ctx.onProgress?.(
             'The search engine served a bot check. Complete it in the browser window that just opened — the search resumes on its own.\n',
           );
@@ -102,7 +105,14 @@ export function createSearchTool(provider: SearchProvider): Tool {
                   'Bot check completed in the search browser; the solve persists for its profile.',
               },
             }
-          : {};
+          : pending
+            ? {
+                notice: {
+                  tone: 'info' as const,
+                  content: `The search engine ${pending} is asking for a bot check. This search did not wait for it. Complete it in the browser window that just opened and later searches can use ${pending} again.`,
+                },
+              }
+            : {};
       try {
         const raw = await provider.search(query, { maxResults: 8, onChallenge });
         // Filter out results missing a URL — those are unusable for the model
