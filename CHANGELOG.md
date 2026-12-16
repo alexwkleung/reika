@@ -17,7 +17,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - The agent prompt no longer tells the model the sandbox denies all network but git, gh and hf.
   It now says localhost and `glab` are reachable too, and, unless approvals are bypassed or the
   session started unattended, that a command you approve (an install, `curl`, `git push`) runs
-  outside the sandbox. Models had been skipping installs and downloads that would have worked (#1198).
+  outside the sandbox. Models had been skipping installs and downloads that would have worked (#1199).
 
 - A reasoning block cut off mid-thought is now carried forward up to 5 times in a row without a
   tool call or an answer, up from 3 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
