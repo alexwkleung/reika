@@ -85,6 +85,7 @@ import { groundUrlsForPlan } from '../tools/_urls.js';
 import { referencesSpill } from '../tools/_spill.js';
 import { isInspectionEscape } from '../tools/_readonly.js';
 import { sandboxExecAvailable } from '../tools/_sandbox.js';
+import type { SandboxWritePath } from '../tools/_sandboxpaths.js';
 import { writeTargets } from '../tools/_writetargets.js';
 import { READ_DEFAULT_LIMIT } from '../tools/read.js';
 import { recordFollowed, spillStatsEnabled } from '../tools/_spillstats.js';
@@ -935,22 +936,26 @@ export function promptGates(
   tools: Tool[],
   sandbox: boolean,
   unattended?: boolean,
+  sandboxWritePaths?: SandboxWritePath[],
 ): Pick<
   Parameters<typeof buildSystemPrompt>[0],
   | 'canAsk'
   | 'decideAlone'
   | 'canSubagent'
   | 'sandbox'
+  | 'sandboxWritePaths'
   | 'canFetch'
   | 'canSearch'
   | 'canEditByPosition'
 > {
   const has = (name: string): boolean => tools.some(t => t.name === name);
+  const sandboxed = sandbox && has('bash') && sandboxExecAvailable();
   return {
     canAsk: has('ask_user'),
     decideAlone: unattended === true && !has('ask_user'),
     canSubagent: has('subagent'),
-    sandbox: sandbox && has('bash') && sandboxExecAvailable(),
+    sandbox: sandboxed,
+    sandboxWritePaths: sandboxed ? sandboxWritePaths : undefined,
     canFetch: has('fetch_url'),
     canSearch: has('search'),
     canEditByPosition: tools.some(
@@ -967,6 +972,9 @@ export function buildRoundZeroPrefix(opts: {
   sandbox: boolean;
   // `config.unattended`, for the decide-alone line (#526) — same gate as runTurn's.
   unattended?: boolean;
+  // `config.sandboxWritePaths` (#1135), named in the sandbox sentence. Required, even when
+  // undefined, so a caller cannot leave it out and warm a prefix one line off round 0's.
+  sandboxWritePaths: SandboxWritePath[] | undefined;
   // Minimal mode (#391). Rides alongside promptMode rather than replacing it — a minimal turn IS
   // an agent turn everywhere below the prompt — so the warm has to carry it too or it warms the
   // full-context prefix for a turn that will send the bare one.
@@ -992,7 +1000,7 @@ export function buildRoundZeroPrefix(opts: {
     mode: opts.promptMode,
     minimal: opts.minimalPrompt,
     grind: opts.grindPrompt,
-    ...promptGates(opts.tools, opts.sandbox, opts.unattended),
+    ...promptGates(opts.tools, opts.sandbox, opts.unattended, opts.sandboxWritePaths),
   });
   if (prefixStableActive(opts.contextWindow)) return baseSystem;
   const planSteps = opts.promptMode === 'agent' ? seedPlanProgress(opts.history) : null;
@@ -1726,7 +1734,12 @@ async function runTurnRounds(opts: {
     mode: opts.promptMode,
     minimal: opts.minimalPrompt,
     grind: opts.grindPrompt,
-    ...promptGates(opts.tools, opts.config.sandbox, opts.config.unattended),
+    ...promptGates(
+      opts.tools,
+      opts.config.sandbox,
+      opts.config.unattended,
+      opts.config.sandboxWritePaths,
+    ),
   });
   const baseSystem = opts.reportAtCap
     ? `${promptForMode}\n\n${SUBAGENT_REPORT_FRAME}`
@@ -4471,6 +4484,7 @@ async function runTurnRounds(opts: {
             bashTimeoutMs: opts.config.bashTimeoutMs,
             bashIdleMs: opts.config.bashIdleMs,
             sandbox: opts.config.sandbox,
+            sandboxWritePaths: opts.config.sandboxWritePaths,
             unattended: opts.isUnattended?.() ?? opts.config.unattended,
             signal: opts.signal,
           });

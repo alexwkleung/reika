@@ -214,6 +214,73 @@ describe('sandboxProfile', () => {
   );
 });
 
+describe('sandboxProfile — REIKA_SANDBOX_WRITE_PATHS (#1135)', () => {
+  const writePaths = [
+    { path: '/Users/x/Library/Application Support/My "App")', prefix: false },
+    { path: '/Volumes/MyApp ', prefix: true },
+  ];
+  const profile = sandboxProfile({ network: false, writePaths });
+  const lines = profile.split('\n');
+
+  it('allows each path through a param, never its text', () => {
+    expect(lines).toContain('(allow file-write* (subpath (param "WRITEPATH_0")))');
+    expect(lines).toContain('(allow file-write* (prefix (param "WRITEPATH_1")))');
+    expect(profile).not.toContain('Application Support');
+    expect(profile).not.toContain('MyApp');
+    expect(sandboxParams('/repo', '/repo', writePaths)).toMatchObject({
+      WRITEPATH_0: writePaths[0]!.path,
+      WRITEPATH_1: writePaths[1]!.path,
+    });
+  });
+
+  // Last match wins: an allowed path holding a repo must still keep its config and hooks blocked.
+  it('puts the allows ahead of every git-metadata deny', () => {
+    const lastAllow = Math.max(
+      lines.indexOf('(allow file-write* (subpath (param "WRITEPATH_0")))'),
+      lines.indexOf('(allow file-write* (prefix (param "WRITEPATH_1")))'),
+    );
+    const firstDeny = lines.findIndex((l, i) => i > 2 && l.startsWith('(deny file-write*'));
+    expect(lastAllow).toBeGreaterThan(0);
+    expect(lastAllow).toBeLessThan(firstDeny);
+  });
+
+  it('lets a nested repo inside one be removed, like one inside cwd', () => {
+    const unlink = lines.find(l => l.startsWith('(allow file-write-unlink'))!;
+    expect(unlink).toContain('(subpath (param "WRITEPATH_0"))');
+    expect(unlink).toContain('(prefix (param "WRITEPATH_1"))');
+  });
+
+  it('is the profile as before with none', () => {
+    expect(sandboxProfile({ network: false, writePaths: [] })).toBe(
+      sandboxProfile({ network: false }),
+    );
+    expect(sandboxProfile({ network: false })).not.toContain('WRITEPATH');
+  });
+
+  it.skipIf(process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec'))(
+    'is a profile sandbox-exec parses, with the write-path params bound',
+    () => {
+      const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'sandbox-profile-')));
+      try {
+        const paths = [
+          { path: dir, prefix: false },
+          { path: `${dir}/My `, prefix: true },
+        ];
+        const args = ['-p', sandboxProfile({ network: false, writePaths: paths })];
+        for (const [k, v] of Object.entries(sandboxParams(dir, dir, paths)))
+          args.push('-D', `${k}=${v}`);
+        const r = spawnSync('/usr/bin/sandbox-exec', [...args, '/bin/sh', '-c', ':'], {
+          encoding: 'utf8',
+        });
+        expect(r.error).toBeUndefined();
+        expect(r.status, r.stderr).not.toBe(SANDBOX_PROFILE_ERROR_CODE);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
 // The network half is per command: `gh`/`git`/`hf` reads keep it (the shipped skills open with the
 // first two and the third downloads models the user names, and their mutating forms are flagged →
 // prompted → unsandboxed anyway), everything else is denied past loopback. An allowlist — a wrong

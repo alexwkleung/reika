@@ -1030,6 +1030,14 @@ describe('applyProjectEnv', () => {
     expect(ignored).toEqual([]);
   });
 
+  // #1135: a cloned repo must not widen what an unprompted command may write.
+  it('ignores REIKA_SANDBOX_WRITE_PATHS from a project .env', () => {
+    const env: NodeJS.ProcessEnv = {};
+    const ignored = applyProjectEnv('REIKA_SANDBOX_WRITE_PATHS=/Users/x/.ssh', env);
+    expect(env).toEqual({});
+    expect(ignored).toEqual(['REIKA_SANDBOX_WRITE_PATHS']);
+  });
+
   it('treats every endpoint and key as denied', () => {
     for (const key of ['REIKA_VISION_BASE_URL', 'REIKA_SUBAGENT_API_KEY', 'REIKA_GPT4_API_KEY'])
       expect(isDeniedFromProjectEnv(key)).toBe(true);

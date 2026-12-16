@@ -10,7 +10,7 @@ Config sources, in precedence order (higher wins):
 
 The project `.env` belongs to whatever repo you open, so it is read narrowly: only `REIKA_*` keys,
 and never the ones that change the sandbox, approvals, endpoints, keys or MCP servers
-(`REIKA_SANDBOX`, `REIKA_AUTO_APPROVE`, `REIKA_MCP`, `REIKA_MCP_SERVERS`, `REIKA_PASTE_FETCH`,
+(`REIKA_SANDBOX`, `REIKA_SANDBOX_WRITE_PATHS`, `REIKA_AUTO_APPROVE`, `REIKA_MCP`, `REIKA_MCP_SERVERS`, `REIKA_PASTE_FETCH`,
 `REIKA_SKILL_AUTO`, `REIKA_URL_GROUNDING`, `REIKA_CDP_SEARCH`, `REIKA_CDP_PORT`,
 `REIKA_DEBUG_FILE`, `REIKA_CHROME_PATH`, `REIKA_MODE_MODELS`, `REIKA_SPILL_STATS_FILE`, and every
 key ending in `_URL` or `_API_KEY`). Set those in your shell or the
@@ -71,15 +71,16 @@ window.
 
 ## Approvals, sandbox and command bounds
 
-| Key                        | Default                 | What                                                                                                                                                                                                                                                                                                                                                                                                          |
-| -------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REIKA_AUTO_APPROVE`       | `safe`                  | Approval mode. `safe` (the default; also `true`/`1`) auto-approves edit/write/bash but still prompts for dangerous commands and for any write that lands outside the project directory; `bypass` (or `yolo`) skips all prompts, and refuses out-of-project writes outright since there is no prompt to fall back on; `off` (or `false`/`0`, and what any unrecognized value resolves to) confirms everything. |
-| `REIKA_UNATTENDED`         | unset                   | `1` for a TUI session nobody is watching (a long turn left to grind while you're away, or overnight): anything the approval mode would prompt for is declined instead of opening a dialog, and `ask_user` is not offered, the same rule headless follows.                                                                                                                                                     |
-| `REIKA_SANDBOX`            | `1` on macOS            | Run model-chosen shell commands under a kernel-enforced local sandbox (Seatbelt, via the system `sandbox-exec` — no bundled dependency).                                                                                                                                                                                                                                                                      |
-| `REIKA_BASH_TIMEOUT_MS`    | `1800000`               | Wall-clock ceiling on a single bash command, ms (30 min — a slow build or a full test suite).                                                                                                                                                                                                                                                                                                                 |
-| `REIKA_BASH_IDLE_MS`       | `300000`                | Kill a bash command that has written nothing for this long, ms (5 min).                                                                                                                                                                                                                                                                                                                                       |
-| `REIKA_TYPECHECK`          | `1`                     | The post-edit typecheck: after a turn's edits Reika runs the project's own `tsc --noEmit` and sends the model back to fix errors the edits introduced. `0` turns the whole check off.                                                                                                                                                                                                                         |
-| `REIKA_REQUEST_TIMEOUT_MS` | `0` (wait indefinitely) | How long the model server may send **nothing at all** before the request is aborted, ms.                                                                                                                                                                                                                                                                                                                      |
+| Key                         | Default                 | What                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_AUTO_APPROVE`        | `safe`                  | Approval mode. `safe` (the default; also `true`/`1`) auto-approves edit/write/bash but still prompts for dangerous commands and for any write that lands outside the project directory; `bypass` (or `yolo`) skips all prompts, and refuses out-of-project writes outright since there is no prompt to fall back on; `off` (or `false`/`0`, and what any unrecognized value resolves to) confirms everything. |
+| `REIKA_UNATTENDED`          | unset                   | `1` for a TUI session nobody is watching (a long turn left to grind while you're away, or overnight): anything the approval mode would prompt for is declined instead of opening a dialog, and `ask_user` is not offered, the same rule headless follows.                                                                                                                                                     |
+| `REIKA_SANDBOX`             | `1` on macOS            | Run model-chosen shell commands under a kernel-enforced local sandbox (Seatbelt, via the system `sandbox-exec` — no bundled dependency).                                                                                                                                                                                                                                                                      |
+| `REIKA_SANDBOX_WRITE_PATHS` | unset                   | Extra paths a sandboxed shell command may write, comma-separated. See below.                                                                                                                                                                                                                                                                                                                                  |
+| `REIKA_BASH_TIMEOUT_MS`     | `1800000`               | Wall-clock ceiling on a single bash command, ms (30 min — a slow build or a full test suite).                                                                                                                                                                                                                                                                                                                 |
+| `REIKA_BASH_IDLE_MS`        | `300000`                | Kill a bash command that has written nothing for this long, ms (5 min).                                                                                                                                                                                                                                                                                                                                       |
+| `REIKA_TYPECHECK`           | `1`                     | The post-edit typecheck: after a turn's edits Reika runs the project's own `tsc --noEmit` and sends the model back to fix errors the edits introduced. `0` turns the whole check off.                                                                                                                                                                                                                         |
+| `REIKA_REQUEST_TIMEOUT_MS`  | `0` (wait indefinitely) | How long the model server may send **nothing at all** before the request is aborted, ms.                                                                                                                                                                                                                                                                                                                      |
 
 - **`REIKA_AUTO_APPROVE`** — Leave it unset to keep `/approvals off` available as a session toggle;
   an explicit `safe` or `bypass` overrides the toggle
@@ -107,10 +108,23 @@ window.
   `REIKA_SANDBOXED=1` set, so a suite can skip those tests itself, as Reika's own does. Electron and Chromium can't start their own
   sandbox inside this one, so a model launching one passes `--no-sandbox` (the GPU still works) and a
   temp `--user-data-dir`; Reika tells it so when a launch fails. Building a DMG writes into the
-  mounted image under `/Volumes`, which stays refused, so packaging is a command you run yourself.
+  mounted image under `/Volumes`, which stays refused unless `REIKA_SANDBOX_WRITE_PATHS` allows it.
   macOS only: on Linux it reports unavailable
   and behaves as before, since bubblewrap's `--unshare-net` gives the child its own loopback and would block the host's model server. `0`
   disables
+- **`REIKA_SANDBOX_WRITE_PATHS`** — Paths outside the project that sandboxed commands may also
+  write, for a workflow that needs one: an app's own state dir
+  (`~/Library/Application Support/MyApp`), or a DMG build. Separate entries with commas (a path
+  containing a comma can't be listed); `~/` is your home. Each entry is a directory that must exist,
+  and everything under it is writable. An entry ending in `*` is a name prefix instead, for a path
+  whose name changes: `/Volumes/MyApp *` allows `/Volumes/MyApp 1.2.0-arm64` and every other mount
+  whose name starts that way, and nothing else in `/Volumes`. Symlinks are resolved once at startup,
+  and Reika lists the paths it allowed (and any entry it skipped) when the session opens. The model
+  is told the paths too, so they are sent to the model provider as part of the prompt. Git's
+  `config` and `hooks` stay unwritable inside them, as everywhere. Every path you add is one an
+  unprompted command can change or delete, so keep them narrow: a throwaway Electron launch needs a
+  temp `--user-data-dir`, not its real profile. Read only from your shell or `~/.config/reika/.env`,
+  never a project's `.env`
 - **`REIKA_BASH_TIMEOUT_MS`** — `0` disables
 - **`REIKA_BASH_IDLE_MS`** — A hung command (a server, a watcher, a prompt waiting on input) goes
   silent, so this bound catches it without shortening the ceiling for real work. `0` disables

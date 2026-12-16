@@ -1,4 +1,5 @@
 import type { ContextBundle } from '../types.js';
+import { describeSandboxWritePath, type SandboxWritePath } from '../tools/_sandboxpaths.js';
 import { DOCS_DIR, VERSION } from '../version.js';
 
 export type PromptMode = 'agent' | 'chat' | 'plan';
@@ -31,6 +32,9 @@ export function buildSystemPrompt(opts: {
   // bash in the list. On Linux or under REIKA_SANDBOX=0 the sentence would tell the model a genuine
   // DNS failure "may be the sandbox" — the misattribution the footer is gated on output to avoid.
   sandbox?: boolean;
+  // REIKA_SANDBOX_WRITE_PATHS (#1135), named in the sandbox sentence: told writes are confined to
+  // the project, a model asked to write to one of these refuses or hands the step to the user.
+  sandboxWritePaths?: SandboxWritePath[];
   // Which web tools the sandbox sentence may route to. Minimal mode and an offline session have
   // neither, and naming one there is the #377 phantom pointer.
   canFetch?: boolean;
@@ -126,6 +130,7 @@ function buildGrindPrompt(opts: {
   canAsk?: boolean;
   decideAlone?: boolean;
   sandbox?: boolean;
+  sandboxWritePaths?: SandboxWritePath[];
   canFetch?: boolean;
   canSearch?: boolean;
   canEditByPosition?: boolean;
@@ -167,7 +172,9 @@ function buildGrindPrompt(opts: {
             `For what the repo cannot answer — a library's docs, an API's shape, a page the request links to — use ${webTools} rather than guessing or curl. Prefer the repo: it is what you are changing.`,
           ]
         : []),
-      ...(opts.sandbox ? [sandboxSentence(!!opts.canFetch, !!opts.canSearch)] : []),
+      ...(opts.sandbox
+        ? [sandboxSentence(!!opts.canFetch, !!opts.canSearch, opts.sandboxWritePaths)]
+        : []),
       'Work through these steps, in order:',
       ...steps.map((s, i) => `${i + 1}. ${s}`),
       'Rules:',
@@ -278,14 +285,23 @@ function buildPlanPrompt(
   return parts.join('\n\n');
 }
 
-function sandboxSentence(canFetch: boolean, canSearch: boolean): string {
+function sandboxSentence(
+  canFetch: boolean,
+  canSearch: boolean,
+  writePaths: SandboxWritePath[] = [],
+): string {
+  const extra =
+    writePaths.length > 0
+      ? `, ${writePaths.map(p => describeSandboxWritePath(p)).join(', ')}` +
+        (writePaths.some(p => p.prefix) ? ' (a trailing * matches any name starting that way)' : '')
+      : '';
   const route = [
     canFetch ? 'use fetch_url for a web page' : '',
     canSearch ? 'search for a query' : '',
   ].filter(Boolean);
   return (
     'Some shell commands run in a local sandbox: writes are confined to the working directory, temp ' +
-    'and cache dirs, and network access is denied except for git, gh and hf. If a command fails with a ' +
+    `and cache dirs${extra}, and network access is denied except for git, gh and hf. If a command fails with a ` +
     'connection or permission error it may be the sandbox rather than your command — ' +
     (route.length > 0 ? `${route.join(' and ')}, and ` : '') +
     'tell the user when a command genuinely needs the network.'
@@ -304,6 +320,7 @@ function buildAgentPrompt(opts: {
   decideAlone?: boolean;
   canSubagent?: boolean;
   sandbox?: boolean;
+  sandboxWritePaths?: SandboxWritePath[];
   canFetch?: boolean;
   canSearch?: boolean;
   canEditByPosition?: boolean;
@@ -376,7 +393,9 @@ function buildAgentPrompt(opts: {
       // sentence here is what turns those into "this is the sandbox" — the footer in bash.ts is the
       // same fact arriving at the moment of failure. Says what it CANNOT do, not that it is watched:
       // the point is routing to fetch_url/search, not deterrence. Absent when nothing is sandboxed.
-      ...(opts.sandbox ? [sandboxSentence(opts.canFetch ?? true, opts.canSearch ?? true)] : []),
+      ...(opts.sandbox
+        ? [sandboxSentence(opts.canFetch ?? true, opts.canSearch ?? true, opts.sandboxWritePaths)]
+        : []),
       'Rules:',
       // Numbered at join time so an optional rule shifts the ones after it — no gaps, no duplicates.
       ...rules.map((r, i) => `${i + 1}. ${r}`),

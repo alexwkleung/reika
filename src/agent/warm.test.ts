@@ -26,6 +26,7 @@ const { runTurn } = await import('./loop.js');
 const { callModel } = await import('../provider/client.js');
 const { buildWarmPayload, createPrefixWarmer, shouldSkipWarm, warmKey } = await import('./warm.js');
 const { defaultTools } = await import('../tools/index.js');
+const { sandboxExecAvailable } = await import('../tools/_sandbox.js');
 
 function makeBundle(): ContextBundle {
   return {
@@ -210,6 +211,29 @@ describe('buildWarmPayload drift (warm prefix must match the real round-0 reques
       delete process.env.REIKA_SUBAGENT_NUDGE;
     }
   });
+
+  // #1135: the write paths ride the sandbox sentence, so the warm must carry them too.
+  it.skipIf(!sandboxExecAvailable())(
+    'carries the sandbox write paths identically (#1135)',
+    async () => {
+      const config = makeConfig({
+        sandbox: true,
+        sandboxWritePaths: [{ path: '/Volumes/MyApp ', prefix: true }],
+      });
+      const tools = defaultTools();
+      const warm = buildWarmPayload({
+        history: [],
+        bundle: makeBundle(),
+        config,
+        tools,
+        promptMode: 'agent',
+        calibration: 1,
+      });
+      const real = await captureRoundZero([], 'agent', config, tools);
+      expect(warm.system).toContain('/Volumes/MyApp *');
+      expect(warm.system).toBe(real.system);
+    },
+  );
 
   it('never mutates the caller history', () => {
     const history = priorTurn();

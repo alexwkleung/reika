@@ -19,6 +19,7 @@ import type {
 import { DEFAULT_MIN_GEN_TOKENS } from './provider/budget.js';
 import { DEFAULT_BASE_URL } from './provider/transport.js';
 import { parseMcpServers } from './mcp/config.js';
+import { parseSandboxWritePaths } from './tools/_sandboxpaths.js';
 
 // The cwd .env belongs to whatever repo reika was opened in, which may not be the user's. A cloned
 // repo's file must not turn the sandbox or approvals off, start a program (MCP), redirect where
@@ -26,6 +27,8 @@ import { parseMcpServers } from './mcp/config.js';
 // a sandbox-writable path), so only REIKA_* keys are read from it and these are not.
 const PROJECT_ENV_DENIED = new Set([
   'REIKA_SANDBOX',
+  // Widens what a sandboxed command may write (#1135): the user's call, never a cloned repo's.
+  'REIKA_SANDBOX_WRITE_PATHS',
   'REIKA_AUTO_APPROVE',
   'REIKA_MCP',
   'REIKA_MCP_SERVERS',
@@ -40,6 +43,13 @@ const PROJECT_ENV_DENIED = new Set([
   'REIKA_MODE_MODELS',
   'REIKA_SPILL_STATS_FILE',
 ]);
+
+function sandboxWritePathsConfig(
+  raw: string | undefined,
+): Pick<Config, 'sandboxWritePaths' | 'sandboxWritePathErrors'> {
+  const { paths, errors } = parseSandboxWritePaths(raw);
+  return { sandboxWritePaths: paths, sandboxWritePathErrors: errors };
+}
 
 export function isDeniedFromProjectEnv(key: string): boolean {
   // Every endpoint and key, including REIKA_<NAME>_BASE_URL for a profile the global file defines.
@@ -176,6 +186,7 @@ export function loadConfig(): Config {
     // rather than a hardcoded path because the sandbox changes what a command may do, so a run that
     // is measuring anything about bash behavior needs a way to get the old world back.
     sandbox: process.env.REIKA_SANDBOX !== '0',
+    ...sandboxWritePathsConfig(process.env.REIKA_SANDBOX_WRITE_PATHS),
     // Post-edit typecheck gate (#300), on by default. `0` disables the whole feature — the
     // baseline capture, the per-edit checks, and the done-gate — for projects that verify types
     // their own way or find tsc too slow to run twice per turn. See check/typecheck.ts.

@@ -2,6 +2,7 @@ import type { BackgroundTasks } from './agent/backgroundtasks.js';
 import type { Ignore } from 'ignore';
 import type { McpServerConfig } from './mcp/config.js';
 import type { Skill } from './skills/skills.js';
+import type { SandboxWritePath } from './tools/_sandboxpaths.js';
 
 export type ToolCall = {
   id: string;
@@ -395,6 +396,9 @@ export type ToolContext = {
   // sandbox is on by default and only `REIKA_SANDBOX=0` turns it off — so a caller that predates the
   // flag (a test, a subagent) gets the default rather than silently opting out.
   sandbox?: boolean;
+  // REIKA_SANDBOX_WRITE_PATHS (#1135), resolved at config load: extra dirs a sandboxed command may
+  // write. Undefined or empty is the profile as it was.
+  sandboxWritePaths?: SandboxWritePath[];
   // Threaded from Config (#526): a decline then means nobody was there to approve, not that the user
   // refused, and the summary has to say which — a model told "declined by user" stops or re-asks.
   unattended?: boolean;
@@ -612,6 +616,11 @@ export type Config = {
   // Whether model-chosen shell commands run under the local sandbox (`REIKA_SANDBOX`, #163).
   // Default on, macOS only; see tools/bash.ts's composition and tools/_sandbox.ts for the profile.
   sandbox: boolean;
+  // Extra sandbox-writable paths (REIKA_SANDBOX_WRITE_PATHS, #1135), resolved to real paths once at
+  // load, and the entries that could not be, worded for the startup scrollback. Optional so a
+  // hand-built Config (tests) keeps the profile as it was.
+  sandboxWritePaths?: SandboxWritePath[];
+  sandboxWritePathErrors?: string[];
   // Auto-save each TUI session under ~/.config/reika/history/projects/ for /resume
   // (REIKA_AUTOSAVE, default on — see store/sessions.ts). Optional so a hand-built Config (tests)
   // writes nothing to the home directory unless it asks to.

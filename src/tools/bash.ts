@@ -16,6 +16,7 @@ import {
   sandboxNotice,
   sandboxPlan,
   refusedWriteLine,
+  type SandboxOptions,
 } from './_sandbox.js';
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
@@ -221,15 +222,18 @@ export async function clearBashCommand(
 export function decideSandbox(
   command: string,
   warnings: string[],
-  ctx: Pick<ToolContext, 'requestApproval' | 'sandbox'>,
+  ctx: Pick<ToolContext, 'requestApproval' | 'sandbox' | 'sandboxWritePaths'>,
 ): SandboxRequest | undefined {
   if (ctx.sandbox === false) return undefined;
   const flagged = warnings.length > 0;
   if (flagged && ctx.requestApproval !== undefined) return undefined;
-  return { network: !flagged && networkAllowedFor(command) };
+  const network = !flagged && networkAllowedFor(command);
+  return ctx.sandboxWritePaths?.length
+    ? { network, writePaths: ctx.sandboxWritePaths }
+    : { network };
 }
 
-export type SandboxRequest = { network: boolean };
+export type SandboxRequest = SandboxOptions;
 
 // Minimal mode's bash (#391). The same tool with the same behavior — only the description differs,
 // because the default one opens by telling the model to "prefer the dedicated tools (read, grep,
@@ -379,7 +383,7 @@ export const sandboxNoticed = new Set<string>();
 const sandboxDenialNoticed = new Set<string>();
 const SANDBOX_DENIAL_NOTICE =
   'The sandbox refused a write to a path it does not allow (see the command output). If this ' +
-  'project needs it, REIKA_SANDBOX=0 turns the sandbox off.';
+  'project needs a path, add it to REIKA_SANDBOX_WRITE_PATHS; REIKA_SANDBOX=0 turns the sandbox off.';
 
 export function execStream(
   command: string,
@@ -410,7 +414,9 @@ export function execStream(
     notice = argv
       ? {
           tone: 'info',
-          content: isBroadWorkdir(ctx.cwd) ? broadWorkdirNotice(ctx.cwd) : sandboxNotice(ctx.cwd),
+          content: isBroadWorkdir(ctx.cwd)
+            ? broadWorkdirNotice(ctx.cwd)
+            : sandboxNotice(ctx.cwd, sandbox?.writePaths),
         }
       : process.platform === 'darwin'
         ? { tone: 'warn', content: `Not sandboxed: ${(plan as { reason: string }).reason}` }
