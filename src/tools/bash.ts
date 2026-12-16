@@ -16,6 +16,7 @@ import {
   sandboxNotice,
   sandboxPlan,
   refusedWriteLine,
+  isGitMetadataRefusal,
   type SandboxOptions,
 } from './_sandbox.js';
 import { recordCapped } from './_spillstats.js';
@@ -381,9 +382,22 @@ export const sandboxNoticed = new Set<string>();
 // fight it"; this line is where the user learns the flag exists — once, since a Go or Gradle build
 // that needs a home-dir path will refuse on every command until they act on it.
 const sandboxDenialNoticed = new Set<string>();
-const SANDBOX_DENIAL_NOTICE =
-  'The sandbox refused a write to a path it does not allow (see the command output). If this ' +
-  'project needs a path, add it to REIKA_SANDBOX_WRITE_PATHS; REIKA_SANDBOX=0 turns the sandbox off.';
+
+/** The user's line for a refused write. Git metadata stays refused inside an allowed path (#706),
+ *  so naming REIKA_SANDBOX_WRITE_PATHS there would send the user to a setting that cannot help. */
+export function sandboxDenialNotice(refusedLine: string): string {
+  if (isGitMetadataRefusal(refusedLine)) {
+    return (
+      'The sandbox refused a write to git metadata (see the command output): a repo’s config or ' +
+      'hooks, or creating a repo, stays refused even under REIKA_SANDBOX_WRITE_PATHS. Run that ' +
+      'command yourself, or REIKA_SANDBOX=0 turns the sandbox off.'
+    );
+  }
+  return (
+    'The sandbox refused a write to a path it does not allow (see the command output). If this ' +
+    'project needs a path, add it to REIKA_SANDBOX_WRITE_PATHS; REIKA_SANDBOX=0 turns the sandbox off.'
+  );
+}
 
 export function execStream(
   command: string,
@@ -565,11 +579,16 @@ export function execStream(
       if (notice && plan) sandboxNoticed.add(noticeKey);
       // On the output's shape, not the exit status: `mkdir ~/x; echo ok` exits 0 with the denial in
       // its output, and the user would otherwise never learn the flag exists.
-      if (refusedWrite !== null && !sandboxDenialNoticed.has(ctx.cwd)) {
-        sandboxDenialNoticed.add(ctx.cwd);
+      // Keyed by kind as well: a git refusal first must not use up the line that names the setting.
+      const denialKey =
+        refusedWrite !== null
+          ? `${ctx.cwd}\0${isGitMetadataRefusal(refusedWrite) ? 'git' : 'path'}`
+          : '';
+      if (refusedWrite !== null && !sandboxDenialNoticed.has(denialKey)) {
+        sandboxDenialNoticed.add(denialKey);
         notice = {
           tone: 'warn',
-          content: [notice?.content, SANDBOX_DENIAL_NOTICE].filter(Boolean).join('\n'),
+          content: [notice?.content, sandboxDenialNotice(refusedWrite)].filter(Boolean).join('\n'),
         };
       }
       // The real size, unconditionally. `totalBytes` stops counting at the payload cap, so with

@@ -10,6 +10,7 @@ import {
   execStream,
   heredocSubstitutionHint,
   readOnlyBashTool,
+  sandboxDenialNotice,
   sandboxNoticed,
   TailWindow,
 } from './bash.js';
@@ -570,6 +571,38 @@ describe('bashTool — sandbox composition', { timeout: 20_000 }, () => {
       writePaths: sandboxWritePaths,
     });
     expect(decideSandbox('echo clean', [], { sandboxWritePaths: [] })).toEqual({ network: false });
+  });
+
+  it('names the setting for a refused path, never for refused git metadata', () => {
+    const path = sandboxDenialNotice('/bin/sh: /Users/x/Library/App/f: Operation not permitted');
+    expect(path).toContain('add it to REIKA_SANDBOX_WRITE_PATHS');
+    for (const line of [
+      '/bin/sh: /repo/.git/config: Operation not permitted',
+      "fatal: cannot copy '/x/templates/hooks/a.sample' to '/repo/.git/hooks/a.sample': Operation not permitted",
+      'rm: .git: Operation not permitted',
+    ]) {
+      const git = sandboxDenialNotice(line);
+      expect(git, line).toContain('git metadata');
+      expect(git, line).not.toContain('add it to REIKA_SANDBOX_WRITE_PATHS');
+      expect(git, line).toContain('REIKA_SANDBOX=0');
+    }
+  });
+
+  // Through a real refusal: the git line first must not use up the one naming the setting.
+  it.skipIf(!sandboxWorks)('tells the user which refusal the setting can fix', async () => {
+    const repo = realpathSync(await mkdtemp(join(tmpdir(), 'bash-denialnotice-')));
+    const outside = join(realHome(), 'reika-bash-denial-test-should-not-exist.txt');
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo });
+      const git = await bashTool.run({ command: 'echo x >> .git/config' }, { cwd: repo });
+      expect(git.notice?.content).toContain('git metadata');
+      expect(git.notice?.content).not.toContain('add it to REIKA_SANDBOX_WRITE_PATHS');
+      const path = await bashTool.run({ command: `echo x > '${outside}'` }, { cwd: repo });
+      expect(path.notice?.content).toContain('add it to REIKA_SANDBOX_WRITE_PATHS');
+      await expect(readFile(outside, 'utf8')).rejects.toThrow();
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
   });
 
   // The kernel half: an allowed dir outside cwd takes a write, a prefix takes a name it starts, and

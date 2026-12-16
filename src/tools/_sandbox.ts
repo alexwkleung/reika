@@ -1106,6 +1106,11 @@ function quoteDenial(line: string): string {
 // every such test fails here whatever the change did, and a model left to find that out itself
 // stashed the user's work to re-run the suite on a clean tree.
 const GIT_METADATA_PATH_RE = /(?:^|[\s/'"`])\.git(?:[\s/'"`:]|$)/;
+
+/** Whether a refused-write line names git metadata, which no allowed path makes writable (#706). */
+export function isGitMetadataRefusal(line: string): boolean {
+  return GIT_METADATA_PATH_RE.test(line);
+}
 const GIT_REPO_REFUSAL_NOTE =
   ' The path is git metadata, which a sandboxed command cannot write even in temp, so a test or ' +
   'script that creates a git repo fails here whatever your change does. If every failure ' +
@@ -1200,7 +1205,7 @@ export function sandboxFooter(
       'The sandbox refused a write to a path it does not allow — not a permissions problem, so do ' +
         'not reach for sudo or chmod.' +
         quoted +
-        (GIT_METADATA_PATH_RE.test(refused)
+        (isGitMetadataRefusal(refused)
           ? GIT_REPO_REFUSAL_NOTE
           : ' If the command must write there, say so and ask the user to run it.'),
     );
