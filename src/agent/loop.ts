@@ -2,6 +2,7 @@ import { isAbsolute, relative } from 'node:path';
 import type {
   ApprovalAnswer,
   ApprovalRequest,
+  AutoApproveMode,
   BackgroundOutcome,
   Config,
   ContextBundle,
@@ -937,6 +938,7 @@ export function promptGates(
   sandbox: boolean,
   unattended?: boolean,
   sandboxWritePaths?: SandboxWritePath[],
+  autoApprove?: AutoApproveMode,
 ): Pick<
   Parameters<typeof buildSystemPrompt>[0],
   | 'canAsk'
@@ -944,6 +946,7 @@ export function promptGates(
   | 'canSubagent'
   | 'sandbox'
   | 'sandboxWritePaths'
+  | 'sandboxApproval'
   | 'canFetch'
   | 'canSearch'
   | 'canEditByPosition'
@@ -956,6 +959,9 @@ export function promptGates(
     canSubagent: has('subagent'),
     sandbox: sandboxed,
     sandboxWritePaths: sandboxed ? sandboxWritePaths : undefined,
+    // The launch state, like decideAlone: the prompt is the round-0 prefix, so a mid-session
+    // /unattended toggle does not rewrite it.
+    sandboxApproval: sandboxed && autoApprove !== 'bypass' && unattended !== true,
     canFetch: has('fetch_url'),
     canSearch: has('search'),
     canEditByPosition: tools.some(
@@ -975,6 +981,8 @@ export function buildRoundZeroPrefix(opts: {
   // `config.sandboxWritePaths` (#1135), named in the sandbox sentence. Required, even when
   // undefined, so a caller cannot leave it out and warm a prefix one line off round 0's.
   sandboxWritePaths: SandboxWritePath[] | undefined;
+  // `config.autoApprove`, for the sandbox sentence's approval clause. Required for the same reason.
+  autoApprove: AutoApproveMode;
   // Minimal mode (#391). Rides alongside promptMode rather than replacing it — a minimal turn IS
   // an agent turn everywhere below the prompt — so the warm has to carry it too or it warms the
   // full-context prefix for a turn that will send the bare one.
@@ -1000,7 +1008,13 @@ export function buildRoundZeroPrefix(opts: {
     mode: opts.promptMode,
     minimal: opts.minimalPrompt,
     grind: opts.grindPrompt,
-    ...promptGates(opts.tools, opts.sandbox, opts.unattended, opts.sandboxWritePaths),
+    ...promptGates(
+      opts.tools,
+      opts.sandbox,
+      opts.unattended,
+      opts.sandboxWritePaths,
+      opts.autoApprove,
+    ),
   });
   if (prefixStableActive(opts.contextWindow)) return baseSystem;
   const planSteps = opts.promptMode === 'agent' ? seedPlanProgress(opts.history) : null;
@@ -1739,6 +1753,7 @@ async function runTurnRounds(opts: {
       opts.config.sandbox,
       opts.config.unattended,
       opts.config.sandboxWritePaths,
+      opts.config.autoApprove,
     ),
   });
   const baseSystem = opts.reportAtCap

@@ -307,6 +307,45 @@ describe('agent prompt sandbox sentence (#163)', () => {
   });
 });
 
+// Said as "denied except git, gh and hf", the sentence was false wherever a flagged command can be
+// approved: models skipped installs and curl that would have prompted and run, and fetched a file
+// through `gh api` to stay inside the list. The approval clause rides only where it is true.
+describe('sandbox sentence — approved commands', () => {
+  const agent = (o: { sandboxApproval?: boolean; canFetch?: boolean }): string =>
+    buildSystemPrompt({ bundle, mode: 'agent', sandbox: true, canSearch: true, ...o });
+
+  it('names localhost and all four network verbs', () => {
+    expect(agent({})).toContain('network access is limited to localhost and git, gh, glab and hf.');
+    expect(agent({})).not.toContain('denied except');
+  });
+
+  it('says an approved command runs outside the sandbox only when one can be approved', () => {
+    expect(agent({ sandboxApproval: true })).toContain('run outside the sandbox once approved');
+    expect(agent({ sandboxApproval: false })).not.toContain('once approved');
+  });
+
+  it('keeps fetch_url the way to read a page, and names it only when offered', () => {
+    expect(agent({ sandboxApproval: true, canFetch: true })).toContain(
+      'read a web page with fetch_url, which needs no approval',
+    );
+    const noFetch = agent({ sandboxApproval: true, canFetch: false });
+    expect(noFetch).toContain('once approved.');
+    expect(noFetch).not.toContain('fetch_url');
+  });
+
+  it('is gated off under bypass and an unattended launch', () => {
+    const tools = defaultTools();
+    const gate = (unattended: boolean, mode?: 'off' | 'safe' | 'bypass'): boolean =>
+      promptGates(tools, true, unattended, undefined, mode).sandboxApproval ?? false;
+    const sandboxed = promptGates(tools, true).sandbox;
+    expect(gate(false, 'safe')).toBe(!!sandboxed);
+    expect(gate(false, 'off')).toBe(!!sandboxed);
+    expect(gate(false, 'bypass')).toBe(false);
+    expect(gate(true, 'safe')).toBe(false);
+    expect(promptGates(tools, false, false, undefined, 'safe').sandboxApproval).toBe(false);
+  });
+});
+
 // Unattended (#526): ask_user is gone, and its slot says to decide and name the choice — the one
 // part of an unattended run only the model can report.
 describe('decide-alone rule (#526)', () => {
@@ -440,7 +479,7 @@ describe('sandbox sentence — REIKA_SANDBOX_WRITE_PATHS (#1135)', () => {
     expect(buildSystemPrompt({ bundle, mode: 'agent', sandbox: true, sandboxWritePaths: [] })).toBe(
       none,
     );
-    expect(none).toContain('temp and cache dirs, and network access is denied');
+    expect(none).toContain('temp and cache dirs, and network access is limited to localhost');
   });
 
   it('is carried by the gate only when bash runs sandboxed', () => {

@@ -35,6 +35,11 @@ export function buildSystemPrompt(opts: {
   // REIKA_SANDBOX_WRITE_PATHS (#1135), named in the sandbox sentence: told writes are confined to
   // the project, a model asked to write to one of these refuses or hands the step to the user.
   sandboxWritePaths?: SandboxWritePath[];
+  // Whether a flagged command can be approved this session: not under REIKA_AUTO_APPROVE=bypass
+  // (a flagged command stays sandboxed) and not unattended at launch (it is declined). Only then
+  // does an approved install, curl or push run outside the sandbox, and only then may the sentence
+  // say so — told "denied except git, gh and hf", models skipped installs that would have run.
+  sandboxApproval?: boolean;
   // Which web tools the sandbox sentence may route to. Minimal mode and an offline session have
   // neither, and naming one there is the #377 phantom pointer.
   canFetch?: boolean;
@@ -131,6 +136,7 @@ function buildGrindPrompt(opts: {
   decideAlone?: boolean;
   sandbox?: boolean;
   sandboxWritePaths?: SandboxWritePath[];
+  sandboxApproval?: boolean;
   canFetch?: boolean;
   canSearch?: boolean;
   canEditByPosition?: boolean;
@@ -173,7 +179,14 @@ function buildGrindPrompt(opts: {
           ]
         : []),
       ...(opts.sandbox
-        ? [sandboxSentence(!!opts.canFetch, !!opts.canSearch, opts.sandboxWritePaths)]
+        ? [
+            sandboxSentence(
+              !!opts.canFetch,
+              !!opts.canSearch,
+              opts.sandboxWritePaths,
+              !!opts.sandboxApproval,
+            ),
+          ]
         : []),
       'Work through these steps, in order:',
       ...steps.map((s, i) => `${i + 1}. ${s}`),
@@ -289,20 +302,30 @@ function sandboxSentence(
   canFetch: boolean,
   canSearch: boolean,
   writePaths: SandboxWritePath[] = [],
+  approval = false,
 ): string {
   const extra =
     writePaths.length > 0
       ? `, ${writePaths.map(p => describeSandboxWritePath(p)).join(', ')}` +
         (writePaths.some(p => p.prefix) ? ' (a trailing * matches any name starting that way)' : '')
       : '';
+  // fetch_url is named as the way to read a page because it never prompts: said bare, "approved
+  // commands keep the network" would turn every web read into a curl and a modal.
+  const approved = approval
+    ? ' Commands that ask the user for approval first (package installs, curl, git push) run ' +
+      'outside the sandbox once approved' +
+      (canFetch ? ', but read a web page with fetch_url, which needs no approval.' : '.')
+    : '';
   const route = [
     canFetch ? 'use fetch_url for a web page' : '',
     canSearch ? 'search for a query' : '',
   ].filter(Boolean);
   return (
-    'Some shell commands run in a local sandbox: writes are confined to the working directory, temp ' +
-    `and cache dirs${extra}, and network access is denied except for git, gh and hf. If a command fails with a ` +
-    'connection or permission error it may be the sandbox rather than your command — ' +
+    'Shell commands run in a local sandbox: writes are confined to the working directory, temp ' +
+    `and cache dirs${extra}, and network access is limited to localhost and git, gh, glab and hf.` +
+    approved +
+    ' If a command fails with a connection or permission error it may be the sandbox rather than ' +
+    'your command — ' +
     (route.length > 0 ? `${route.join(' and ')}, and ` : '') +
     'tell the user when a command genuinely needs the network.'
   );
@@ -321,6 +344,7 @@ function buildAgentPrompt(opts: {
   canSubagent?: boolean;
   sandbox?: boolean;
   sandboxWritePaths?: SandboxWritePath[];
+  sandboxApproval?: boolean;
   canFetch?: boolean;
   canSearch?: boolean;
   canEditByPosition?: boolean;
@@ -394,7 +418,14 @@ function buildAgentPrompt(opts: {
       // same fact arriving at the moment of failure. Says what it CANNOT do, not that it is watched:
       // the point is routing to fetch_url/search, not deterrence. Absent when nothing is sandboxed.
       ...(opts.sandbox
-        ? [sandboxSentence(opts.canFetch ?? true, opts.canSearch ?? true, opts.sandboxWritePaths)]
+        ? [
+            sandboxSentence(
+              opts.canFetch ?? true,
+              opts.canSearch ?? true,
+              opts.sandboxWritePaths,
+              !!opts.sandboxApproval,
+            ),
+          ]
         : []),
       'Rules:',
       // Numbered at join time so an optional rule shifts the ones after it — no gaps, no duplicates.
