@@ -22,7 +22,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - `fetch_url` reads raw text files. JSON, CSV, plain text, markdown and source files (including
   a library served as JavaScript from a CDN) used to come back empty or as an error, because
-  every response went through the HTML extractor; they are now returned as they are.
+  every response went through the HTML extractor; they are now returned as they are (#1200).
 
 - A web search DuckDuckGo had no results for no longer raises the search browser's window as a
   bot check. Its "No results found" page is now read as an empty answer, and the next engine is
