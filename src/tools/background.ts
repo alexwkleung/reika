@@ -44,7 +44,7 @@ export const backgroundTaskTool: Tool = {
     const cleared = await clearBashCommand(command, ctx);
     if ('declined' in cleared) return cleared.declined;
     // No onProgress: the live region belongs to whatever the model does next.
-    const snapshot = await snapshotTree(ctx.cwd, command);
+    const snapshot = await snapshotTree(ctx.cwd, command, ctx.sandboxWritePaths);
     const id = tasks.start(command, signal =>
       withTreeChanges(
         execStream(command, { ...ctx, onProgress: undefined, signal }, cleared.sandbox),

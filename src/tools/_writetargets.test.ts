@@ -5,6 +5,17 @@ const cwd = '/proj';
 const t = (cmd: string): string[] => writeTargets(cmd, cwd);
 
 describe('writeTargets', () => {
+  it('reads an unquoted leading ~ as home, the way a write outside the project is spelled (#1198)', () => {
+    const home = '/home/octocat';
+    expect(writeTargets('echo x > ~/git/notes.md', cwd, home)).toEqual([
+      '/home/octocat/git/notes.md',
+    ]);
+    expect(writeTargets('cd ~/git && sed -i s/a/b/ x.md', cwd, home)).toEqual([
+      '/home/octocat/git/x.md',
+    ]);
+    expect(writeTargets("touch '~/x' ~", cwd, home)).toEqual(['/proj/~/x', '/home/octocat']);
+  });
+
   it('reads redirect targets in every spelling, but never descriptor dups or /dev', () => {
     expect(t('echo hi > a.txt')).toEqual(['/proj/a.txt']);
     expect(t('printf x >>b.txt')).toEqual(['/proj/b.txt']);

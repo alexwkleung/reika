@@ -1195,6 +1195,32 @@ describe('bashTool — tree changes', () => {
   });
 });
 
+// #1198: a sandboxed write under REIKA_SANDBOX_WRITE_PATHS is outside the repo git diffs, so the
+// command's named targets there are diffed beside it. Under home, as the #1135 test above is: temp
+// would pass whether or not the allowed path reached the profile. Creates a repo (#1176).
+it.skipIf(!sandboxWorks || runningSandboxed())(
+  'bashTool — diffs a sandboxed write under an allowed path outside the repo (#1198)',
+  async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'bash-writepaths-diff-'));
+    const allowed = realpathSync(mkdtempSync(join(realHome(), '.reika-writepaths-diff-')));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo });
+      await writeFile(join(allowed, 'notes.md'), 'a\n');
+      const ctx = { cwd: repo, sandboxWritePaths: [{ path: allowed, prefix: false }] };
+      const r = await bashTool.run({ command: `echo b >> '${allowed}/notes.md'` }, ctx);
+      expect(r.exitCode, r.payload).toBe(0);
+      // Home reads as `~`; the suite may run under a stand-in HOME, where the path stays absolute.
+      const file = join(allowed, 'notes.md');
+      const shown = file.startsWith(`${homedir()}/`) ? `~${file.slice(homedir().length)}` : file;
+      expect(r.changes?.files.map(f => f.path)).toEqual([shown]);
+      expect(r.changes?.files[0].hunks[0].text).toBe('  a\n+ b');
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+      await rm(allowed, { recursive: true, force: true });
+    }
+  },
+);
+
 describe('planTools — REIKA_PLAN_BASH gate', () => {
   afterEach(() => {
     delete process.env.REIKA_PLAN_BASH;

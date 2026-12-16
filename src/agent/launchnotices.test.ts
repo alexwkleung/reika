@@ -142,7 +142,8 @@ describe('sandboxWritePathLines (#1135)', () => {
     expect(sandboxWritePathLines(config, 'darwin')).toEqual([
       {
         content:
-          'Sandbox: shell commands may also write to /Volumes/MyApp * (REIKA_SANDBOX_WRITE_PATHS).',
+          'Sandbox: shell commands may also write to /Volumes/MyApp * (REIKA_SANDBOX_WRITE_PATHS). ' +
+          'A shell edit there shows a diff only for files the command names directly; a formatter or script writing there shows nothing.',
         tone: 'info',
       },
       { content: config.sandboxWritePathErrors[0], tone: 'warn' },

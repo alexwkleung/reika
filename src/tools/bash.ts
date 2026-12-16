@@ -79,7 +79,7 @@ export const bashTool: Tool = {
     // Bracket the run with a working-tree snapshot so an edit made through the shell (`sed -i`, a
     // heredoc, a formatter) gets the same visual diff the edit tool gives (#278). Both halves run
     // in the dispatch gap, off the model's clock, and fail open.
-    const snapshot = await snapshotTree(ctx.cwd, command);
+    const snapshot = await snapshotTree(ctx.cwd, command, ctx.sandboxWritePaths);
     const started = Date.now();
     const outcome = await runMaybeMoved(command, ctx, sandbox, snapshot);
     if ('moved' in outcome) return outcome.moved;

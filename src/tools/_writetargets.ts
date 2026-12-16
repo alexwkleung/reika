@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { stripHeredocs } from './_heredoc.js';
 import { WORD_RE, dequote, maskQuoted, splitSegments } from './_readonly.js';
@@ -8,11 +9,13 @@ import { WORD_RE, dequote, maskQuoted, splitSegments } from './_readonly.js';
 // `rm`) and cannot see a formatter or a script that writes wherever it likes. Inside a repo git is
 // the detector and this is never consulted; see _treediff.ts.
 //
-// Pure: absolute paths out, resolved against `cwd` with any leading `cd` hops applied.
+// Pure: absolute paths out, resolved against `cwd` with any leading `cd` hops applied, and an
+// unquoted leading `~` read as the shell reads it — how a write outside the project is spelled
+// (`> ~/git/notes.md`, #1198).
 
 const MAX_TARGETS = 20;
 
-export function writeTargets(command: string, cwd: string): string[] {
+export function writeTargets(command: string, cwd: string, home = homedir()): string[] {
   const stripped = stripHeredocs(command);
   const out = new Set<string>();
   let dir = cwd;
@@ -26,11 +29,11 @@ export function writeTargets(command: string, cwd: string): string[] {
       // not. `>&1`-style descriptor dups name no file.
       const m = REDIRECT_WORD_RE.exec(rawWords[i]);
       if (m) {
-        const target = dequote(m[1] || rawWords[++i] || '');
+        const target = dequote(expandTilde(m[1] || rawWords[++i] || '', home));
         if (target && !target.startsWith('&')) targets.push(target);
         continue;
       }
-      const w = dequote(rawWords[i]);
+      const w = dequote(expandTilde(rawWords[i], home));
       if (w !== '') bare.push(w);
     }
     const [name, ...args] = bare;
@@ -46,6 +49,12 @@ export function writeTargets(command: string, cwd: string): string[] {
     }
   }
   return [...out];
+}
+
+// Only the shell's own case: `~` or `~/…` at the start of an unquoted word. `'~/x'` is a literal.
+function expandTilde(word: string, home: string): string {
+  if (word === '~') return home;
+  return word.startsWith('~/') ? home + word.slice(1) : word;
 }
 
 // `&` is a segment separator, so `&>f` arrives as a segment starting with `>f`.
