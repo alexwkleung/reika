@@ -16,7 +16,7 @@ The agent has these tools. Optional ones register only when their config is pres
 | `background_task`       | Run a shell command in the background; its output arrives when it finishes      | yes (same gate as `bash`)    | agent mode (`REIKA_BACKGROUND_TASK=0` drops it)                       |
 | `subagent`              | Spawn an isolated subagent for focused exploration                              | no (its own tools may)       | —                                                                     |
 | `search`                | Web search (returns title + URL + snippet, up to 8)                             | no                           | Chrome on macOS (auto), or `REIKA_CDP_SEARCH=1` / `REIKA_SEARXNG_URL` |
-| `fetch_url`             | Fetch a URL, extract main content as markdown (defuddle)                        | only a new URL carrying data | always registered while online                                        |
+| `fetch_url`             | Fetch a URL: a page's main content as markdown, a raw text file as is           | only a new URL carrying data | always registered while online                                        |
 | `mcp__<server>__<tool>` | A tool offered by a configured MCP server (one row per tool; see below)         | yes                          | `REIKA_MCP_SERVERS`                                                   |
 | `ask_user`              | Ask you ONE multiple-choice question mid-turn and wait for the answer           | no (it _is_ the prompt)      | `REIKA_ASK=0` removes it                                              |
 
