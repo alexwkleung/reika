@@ -631,6 +631,63 @@ describe('extractUrl — response hardening (#544)', () => {
     }
   });
 
+  // Raw files went through linkedom and Defuddle as if they were HTML: JSON and CSV threw, plain
+  // text and markdown came back empty, and a CDN's `application/javascript` was refused. A model
+  // after a raw.githubusercontent file, an API's JSON or a config.json had only curl left.
+  it('returns a raw text file as it is', async () => {
+    const files: Array<[string, string]> = [
+      ['application/json', '{\n  "layers": 24,\n  "arch": ["LingV2"]\n}'],
+      ['text/csv', 'a,b\n1,2\n'],
+      ['text/plain; charset=utf-8', 'export const x = a < b && c > d; // <b>not html</b>\n'],
+      ['text/markdown', '# Title\n\n```js\nif (a < b) x();\n```\n'],
+      ['application/javascript', 'var THREE={REVISION:"128"};'],
+      ['application/xml', '<?xml version="1.0"?><rss><item>one</item></rss>'],
+    ];
+    for (const [type, body] of files) {
+      (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        ...mockOk(body),
+        headers: { get: (h: string) => (h === 'content-type' ? type : null) },
+      } as unknown as Response);
+      expect(await extractUrl('https://example.com/f'), type).toMatchObject({
+        ok: true,
+        content: body,
+      });
+    }
+  });
+
+  it('still extracts an HTML page, typed or sniffed', async () => {
+    const page =
+      '<html><body><nav>menu</nav><article><p>the article text</p></article></body></html>';
+    for (const type of ['text/html', null]) {
+      (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        ...mockOk(page),
+        headers: { get: (h: string) => (h === 'content-type' ? type : null) },
+      } as unknown as Response);
+      const result = await extractUrl('https://example.com/');
+      expect(result.ok, String(type)).toBe(true);
+      const content = result.ok ? result.content : '';
+      expect(content).toContain('the article text');
+      expect(content).not.toContain('<article>');
+    }
+  });
+
+  it('returns an untyped body that is not markup as it is', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(mockOk('{"a": 1}'));
+    expect(await extractUrl('https://example.com/x')).toMatchObject({
+      ok: true,
+      content: '{"a": 1}',
+    });
+  });
+
+  it('still refuses an untyped binary stream', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ...mockOk('\x00\x01'),
+      headers: { get: (h: string) => (h === 'content-type' ? 'application/octet-stream' : null) },
+      body: { cancel: async () => {} },
+    } as unknown as Response);
+    expect(await extractUrl('https://example.com/blob')).toMatchObject({ ok: false });
+  });
+
   it('stops reading a body past the byte cap and says the page was cut', async () => {
     const chunk = new TextEncoder().encode(`<p>${'x'.repeat(1024 * 1024)}</p>`);
     let sent = 0;

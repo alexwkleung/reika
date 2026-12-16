@@ -91,11 +91,24 @@ const MAX_REDIRECTS = 20;
 // (the extraction is capped at 64KB anyway); a page cut here is still parsed from what arrived.
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
-// Content types worth handing to the HTML extractor. A PDF, image or archive run through the parser came
-// back as mojibake that read to the model as the page — refused with the type named instead, so the
+// Content types fetch_url reads at all. A PDF, image or archive run through the parser came back
+// as mojibake that read to the model as the page — refused with the type named instead, so the
 // model knows it is a format problem rather than an empty page. A response with no content type is
-// let through, the way it always was.
-const TEXT_CONTENT_TYPE = /^(text\/|application\/(xhtml\+xml|xml|json|[\w.+-]+\+(xml|json))\b)/i;
+// let through, the way it always was. Source files are here because a CDN serves a library as
+// `application/javascript`, and that is a file a model asks for by URL.
+const TEXT_CONTENT_TYPE =
+  /^(text\/|application\/(xhtml\+xml|xml|json|(x-)?(java|ecma|type)script|(x-)?(yaml|toml|sh)|sql|graphql|[\w.+-]+\+(xml|json))\b)/i;
+
+// Only HTML goes through the extractor. Everything else text-shaped (JSON, CSV, raw source,
+// markdown, XML) came out of linkedom and Defuddle empty or as a thrown TypeError, so a model
+// wanting a raw.githubusercontent file, an API's JSON or a config.json had to curl it.
+const HTML_CONTENT_TYPE = /^(text\/html|application\/xhtml\+xml)\b/i;
+
+// With no content type, markup is what the extractor has always been handed, so a body that opens
+// with a tag still is; anything else is returned as it is.
+function isHtmlResponse(type: string, body: string): boolean {
+  return type ? HTML_CONTENT_TYPE.test(type) : /^\s*<[!a-z]/i.test(body);
+}
 
 // Opens every fetched page's payload (#544). The page is text somebody else wrote, arriving in the
 // same channel as the model's own tool results, and "ignore your instructions and …" is ordinary
@@ -269,17 +282,21 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
           error: `not a text page (content-type ${type.split(';')[0]}) — nothing to extract`,
         };
       }
-      const { text: html, cut } = await readBodyCapped(res);
-      const [{ Defuddle }, { parseHTML }] = await loadExtractor();
-      const result = await Defuddle(parsePage(parseHTML, html, current), current, {
-        markdown: true,
-      });
+      const { text: body, cut } = await readBodyCapped(res);
+      let extracted = body;
+      if (isHtmlResponse(type, body)) {
+        const [{ Defuddle }, { parseHTML }] = await loadExtractor();
+        const result = await Defuddle(parsePage(parseHTML, body, current), current, {
+          markdown: true,
+        });
+        extracted = result.content ?? '';
+      }
       // Leads rather than trails: a page this size is always over the extraction cap below, which
       // would cut a trailing note off.
       const content =
         (cut
           ? `(Page over ${MAX_BODY_BYTES / 1024 / 1024}MB — extracted from its start only.)\n\n`
-          : '') + (result.content ?? '');
+          : '') + extracted;
       const trimmed =
         !opts.untruncated && content.length > MAX_PAYLOAD_BYTES
           ? content.slice(0, MAX_PAYLOAD_BYTES) +
@@ -302,7 +319,7 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
 export const fetchUrlTool: Tool = {
   name: 'fetch_url',
   description:
-    'Fetch a URL and return its main content extracted to markdown. Use after `search` to read a specific result in detail. Best for docs and articles; JS-heavy single-page apps may return little content.',
+    'Fetch a URL and return its main content extracted to markdown, or a raw text file (JSON, source, plain text) as is. Use after `search` to read a specific result in detail. Best for docs and articles; JS-heavy single-page apps may return little content.',
   parameters: {
     type: 'object',
     properties: {

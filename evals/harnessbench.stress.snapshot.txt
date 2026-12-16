@@ -1,23 +1,23 @@
-  0  round   msgs=  2  chars=  8119  reprocess=  8119  first
-  1  round   msgs=  4  chars= 11649  reprocess=  3530  append-only
-  2  round   msgs=  6  chars= 15148  reprocess=  3499  append-only
-  3  round   msgs=  8  chars= 17515  reprocess=  2367  append-only
-  4  round   msgs= 10  chars= 21045  reprocess=  3530  append-only
-  5  round   msgs= 12  chars= 24575  reprocess=  3530  append-only
-  6  round   msgs= 14  chars= 24971  reprocess=   396  append-only
-  7  round   msgs= 16  chars= 28470  reprocess=  3499  append-only
-  8  round   msgs= 19  chars= 24928  reprocess= 16809  mid-history@3
-  9  round   msgs= 21  chars= 28896  reprocess=  4809  tail-rewrite
- 10  report  msgs= 24  chars= 33373  reprocess=  5318  tail-rewrite
- 11  round   msgs= 19  chars= 27329  reprocess= 21832  system-changed
- 12  round   msgs= 21  chars= 27778  reprocess=  1290  tail-rewrite
- 13  report  msgs= 24  chars= 31989  reprocess=  5092  tail-rewrite
- 14  round   msgs= 21  chars= 25360  reprocess= 19863  system-changed
- 15  round   msgs= 22  chars= 25630  reprocess=  1151  tail-rewrite
- 16  round   msgs= 25  chars= 29187  reprocess=  4553  tail-rewrite
- 17  report  msgs= 28  chars= 35452  reprocess=  7210  tail-rewrite
- 18  round   msgs= 27  chars= 32034  reprocess= 26537  system-changed
+  0  round   msgs=  2  chars=  8172  reprocess=  8172  first
+  1  round   msgs=  4  chars= 11702  reprocess=  3530  append-only
+  2  round   msgs=  6  chars= 15201  reprocess=  3499  append-only
+  3  round   msgs=  8  chars= 17568  reprocess=  2367  append-only
+  4  round   msgs= 10  chars= 21098  reprocess=  3530  append-only
+  5  round   msgs= 12  chars= 24628  reprocess=  3530  append-only
+  6  round   msgs= 14  chars= 25024  reprocess=   396  append-only
+  7  round   msgs= 16  chars= 28523  reprocess=  3499  append-only
+  8  round   msgs= 19  chars= 24981  reprocess= 16809  mid-history@3
+  9  round   msgs= 21  chars= 28949  reprocess=  4809  tail-rewrite
+ 10  report  msgs= 24  chars= 33426  reprocess=  5318  tail-rewrite
+ 11  round   msgs= 19  chars= 27382  reprocess= 21832  system-changed
+ 12  round   msgs= 21  chars= 27831  reprocess=  1290  tail-rewrite
+ 13  report  msgs= 24  chars= 32042  reprocess=  5092  tail-rewrite
+ 14  round   msgs= 21  chars= 25413  reprocess= 19863  system-changed
+ 15  round   msgs= 22  chars= 25683  reprocess=  1151  tail-rewrite
+ 16  round   msgs= 25  chars= 29240  reprocess=  4553  tail-rewrite
+ 17  report  msgs= 28  chars= 35504  reprocess=  7209  tail-rewrite
+ 18  round   msgs= 27  chars= 32086  reprocess= 26536  system-changed
 
-requests=19 sent=473448 reprocessed=142934
+requests=19 sent=474453 reprocessed=142985
 sheds=4 folds=3
 first=1 append-only=7 mid-history=1 tail-rewrite=7 system-changed=3
