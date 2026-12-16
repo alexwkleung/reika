@@ -97,6 +97,7 @@ export function buildWarmPayload(ctx: WarmContext): { system: string; history: M
     sandbox: ctx.config.sandbox,
     unattended: ctx.config.unattended,
     sandboxWritePaths: ctx.config.sandboxWritePaths,
+    autoApprove: ctx.config.autoApprove,
     tools: ctx.tools,
     contextWindow: ctx.config.contextWindow,
     calibration: ctx.calibration,
