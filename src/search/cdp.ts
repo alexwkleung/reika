@@ -189,7 +189,7 @@ export class CdpSearchProvider implements SearchProvider {
       this.parked = { tab, engine };
       // Raised, or the tab is a minimized window in a second Chrome that nobody finds; not waited
       // on, since the search has its answer.
-      await tab.show();
+      await tab.show().catch(() => undefined);
       debugLog(`[cdp] ${engine.name} bot check: window raised, not waited on`);
       if (!this.parkAnnounced) opts.onChallenge?.('pending', engine.name);
       this.parkAnnounced = true;
