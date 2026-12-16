@@ -402,6 +402,30 @@ describe.skipIf(runningSandboxed())('changesSince', () => {
     }
   });
 
+  // #1198: git sees the repo only, so a named target under a sandbox write path is diffed beside
+  // it, by its absolute path. One the command names outside every write path is not.
+  it('diffs named targets under a sandbox write path outside the repo', async () => {
+    const allowed = await realpath(await mkdtemp(join(tmpdir(), 'treediff-allowed-')));
+    const other = await realpath(await mkdtemp(join(tmpdir(), 'treediff-other-')));
+    try {
+      await writeFile(join(allowed, 'notes.md'), 'a\n');
+      const command = `echo b >> ${allowed}/notes.md; echo c > ${other}/x; echo d >> a.ts`;
+      const writePaths = [{ path: allowed, prefix: false }];
+      const snap = (await snapshotTree(dir, command, writePaths))!;
+      expect([...snap.outside.keys()]).toEqual([join(allowed, 'notes.md')]);
+      execFileSync('/bin/sh', ['-c', command], { cwd: dir });
+      const { files, more } = (await changesSince(snap))!;
+      expect(files.map(f => f.path)).toEqual(['a.ts', join(allowed, 'notes.md')]);
+      expect(files[1].hunks[0].text).toBe('  a\n+ b');
+      expect(more).toBe(0);
+      const plain = (await snapshotTree(dir, command))!;
+      expect(plain.outside.size).toBe(0);
+    } finally {
+      await rm(allowed, { recursive: true, force: true });
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
   it('paths are relative to the session cwd, reaching up with ../ when the edit was elsewhere', async () => {
     const cwd = join(dir, 'sub');
     const snap = (await snapshotTree(cwd, 'echo'))!;

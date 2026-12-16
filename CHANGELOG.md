@@ -12,6 +12,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   matches a name prefix, for a DMG mount like `/Volumes/MyApp 1.2.0-arm64`. The paths are listed
   when the session opens, and a project's `.env` cannot set them (#1197).
 
+- A shell command that writes under a `REIKA_SANDBOX_WRITE_PATHS` path now shows the diff of the
+  files it names there, beside the project's diff. A formatter or script that writes there without
+  naming the files still shows nothing, as in a directory with no git repo (#1202).
+
 ### Changed
 
 - The agent prompt no longer tells the model the sandbox denies all network but git, gh and hf.

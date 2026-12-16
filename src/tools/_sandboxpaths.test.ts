@@ -6,6 +6,7 @@ import {
   describeSandboxWritePath,
   parseSandboxWritePaths,
   sandboxWritePathsNotice,
+  underSandboxWritePath,
 } from './_sandboxpaths.js';
 
 describe('parseSandboxWritePaths (#1135)', () => {
@@ -80,7 +81,21 @@ describe('parseSandboxWritePaths (#1135)', () => {
       '/Volumes/MyApp *',
     );
     expect(sandboxWritePathsNotice([p, { path: '/Volumes/MyApp ', prefix: true }], home)).toBe(
-      'Sandbox: shell commands may also write to ~/Library/Caches2, /Volumes/MyApp * (REIKA_SANDBOX_WRITE_PATHS).',
+      'Sandbox: shell commands may also write to ~/Library/Caches2, /Volumes/MyApp * (REIKA_SANDBOX_WRITE_PATHS). ' +
+        'A shell edit there shows a diff only for files the command names directly; a formatter or script writing there shows nothing.',
     );
+  });
+
+  it('matches a path under a dir entry or starting a prefix entry, and nothing beside them', () => {
+    const paths = [
+      { path: '/Users/x/git', prefix: false },
+      { path: '/Volumes/MyApp ', prefix: true },
+    ];
+    for (const p of ['/Users/x/git', '/Users/x/git/a/b.md', '/Volumes/MyApp 1.2/f']) {
+      expect(underSandboxWritePath(p, paths), p).toBe(true);
+    }
+    for (const p of ['/Users/x/github/a', '/Users/x', '/Volumes/MyAppX/f', '/Volumes/Other']) {
+      expect(underSandboxWritePath(p, paths), p).toBe(false);
+    }
   });
 });

@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
 import { readFile, realpath } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, relative } from 'node:path';
 import { structuredPatch } from 'diff';
 import type { FileChange, DiffHunk, TreeChanges } from '../types.js';
 import { mapLimit } from '../limit.js';
 import { MAX_EDIT_LENGTH } from './_diff.js';
 import { writeTargets } from './_writetargets.js';
+import { type SandboxWritePath, underSandboxWritePath } from './_sandboxpaths.js';
 
 // What a bash command did to the working tree, as a diff the UI can draw (#278). A model that
 // edits through `sed -i` or a heredoc gets the same visual receipt the edit tool gives, so the
@@ -21,7 +23,9 @@ import { writeTargets } from './_writetargets.js';
 // are the ones `git diff old..new` names, and their previous bytes are at the old commit. Outside a
 // repo the fallback is the command text after all (_writetargets.ts): deterministic, and a best
 // shot — it snapshots the files the command names and diffs those, and cannot see what a formatter
-// touched.
+// touched. The same fallback covers writes outside the repo under REIKA_SANDBOX_WRITE_PATHS
+// (#1198): a sandboxed command may change files there unprompted, and git at the project root
+// cannot see them.
 //
 // Display-only, like `ToolResult.diff`: nothing here reaches the model. The summary and payload the
 // model sees are byte-identical with or without it.
@@ -63,11 +67,18 @@ export type TreeSnapshot = {
   // Listed, but too large to keep. Never diffed: with no previous bytes there is nothing to
   // compare against and claiming "unchanged" would be a guess.
   skipped: Set<string>;
+  // Absolute path → bytes before the command, for each named target under a sandbox write path and
+  // outside the repo (#1198). Empty without a repo, where `before` already holds every named target.
+  outside: Map<string, Bytes>;
 };
 
 // Capture the state a diff will be taken against. `null` when git is present but can't answer
 // (slow, or too much untracked to read), which callers treat as "no diff" rather than an error.
-export async function snapshotTree(cwd: string, command: string): Promise<TreeSnapshot | null> {
+export async function snapshotTree(
+  cwd: string,
+  command: string,
+  writePaths: SandboxWritePath[] = [],
+): Promise<TreeSnapshot | null> {
   const [root, head, guard] = await Promise.all([
     git(['rev-parse', '--show-toplevel'], cwd),
     git(['rev-parse', 'HEAD'], cwd),
@@ -82,6 +93,7 @@ export async function snapshotTree(cwd: string, command: string): Promise<TreeSn
     cwd: realCwd,
     before: new Map(),
     skipped: new Set(),
+    outside: new Map(),
   };
   let paths: string[];
   if (snap.root === null) {
@@ -91,6 +103,12 @@ export async function snapshotTree(cwd: string, command: string): Promise<TreeSn
     const listed = await dirtyPaths(snap.root, guard);
     if (listed === null || listed.size > MAX_DIRTY_ENTRIES) return null;
     paths = [...listed.keys()];
+    if (writePaths.length > 0) {
+      await mapLimit(await outsideTargets(command, realCwd, snap.root, writePaths), 8, async p => {
+        const bytes = await readBounded(p);
+        if (bytes !== 'oversize') snap.outside.set(p, bytes);
+      });
+    }
   }
   await mapLimit(paths, READ_CONCURRENCY, async p => {
     const bytes = await readBounded(snap.root === null ? p : join(snap.root, p));
@@ -100,15 +118,47 @@ export async function snapshotTree(cwd: string, command: string): Promise<TreeSn
   return snap;
 }
 
+// Named targets under a sandbox write path, by the real path the sandbox matches (`/tmp` is
+// `/private/tmp`; the file itself may not exist yet, so its dir is what resolves). Inside the repo
+// git already answers for it.
+async function outsideTargets(
+  command: string,
+  cwd: string,
+  root: string,
+  writePaths: SandboxWritePath[],
+): Promise<string[]> {
+  const out = new Set<string>();
+  for (const t of writeTargets(command, cwd)) {
+    const dir = await realpath(dirname(t)).catch(() => null);
+    const real = dir === null ? t : join(dir, basename(t));
+    if (real === root || real.startsWith(`${root}/`)) continue;
+    if (underSandboxWritePath(real, writePaths)) out.add(real);
+  }
+  return [...out];
+}
+
+// Every file whose bytes differ from the snapshot: the repo's (or, without one, the named
+// targets'), then the named targets under a sandbox write path outside it.
+export async function changesSince(snap: TreeSnapshot): Promise<TreeChanges | null> {
+  if (snap.root === null)
+    return toChanges(await namedChanges(snap.before, p => relative(snap.cwd, p)));
+  const repo = await repoChanges(snap, snap.root);
+  if (snap.outside.size === 0) return repo;
+  // Beside the project's diff, after it, under the same file cap.
+  const outside = await namedChanges(snap.outside, p => homeRelative(p));
+  return toChanges({
+    files: [...(repo?.files ?? []), ...outside.files].slice(0, MAX_DIFFED_FILES),
+    changed: (repo ? repo.files.length + repo.more : 0) + outside.changed,
+  });
+}
+
 // Every file whose bytes differ from the snapshot, in path order. A file git lists now but didn't
 // before was clean, so it changed and the old head holds its previous bytes. One it listed before
 // but not now was reverted, committed, or (if untracked) deleted — the snapshot vs. the disk
 // decides which of those actually changed the bytes, so a `git commit` of an existing edit shows
 // nothing. When HEAD moved, the files that differ between the two commits are candidates too:
 // clean against both, they are in no status listing.
-export async function changesSince(snap: TreeSnapshot): Promise<TreeChanges | null> {
-  if (snap.root === null) return namedChanges(snap);
-  const root = snap.root;
+async function repoChanges(snap: TreeSnapshot, root: string): Promise<TreeChanges | null> {
   const [guard, head] = await Promise.all([
     repoFilterGuard(root),
     git(['rev-parse', 'HEAD'], root),
@@ -171,20 +221,38 @@ export async function changesSince(snap: TreeSnapshot): Promise<TreeChanges | nu
   return { files, more: changed.length - Math.min(changed.length, MAX_DIFFED_FILES) };
 }
 
-// No repo: the only files that can be compared are the ones the command named, and every one of
-// them was snapshotted, so this is a straight before/after over that set.
-async function namedChanges(snap: TreeSnapshot): Promise<TreeChanges | null> {
+// Named targets (no repo, or outside it under a sandbox write path): the only files that can be
+// compared are the ones the command named, and every one of them was snapshotted, so this is a
+// straight before/after over that set.
+async function namedChanges(
+  before: Map<string, Bytes>,
+  display: (path: string) => string,
+): Promise<{ files: FileChange[]; changed: number }> {
   const files: FileChange[] = [];
   let changed = 0;
-  for (const [p, before] of [...snap.before].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [p, was] of [...before].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const after = await readBounded(p);
-    if (after === 'oversize' || before?.text === after?.text) continue;
+    if (after === 'oversize' || was?.text === after?.text) continue;
     changed++;
-    if (files.length < MAX_DIFFED_FILES)
-      files.push(describeChange(relative(snap.cwd, p), before, after));
+    if (files.length < MAX_DIFFED_FILES) files.push(describeChange(display(p), was, after));
   }
-  if (files.length === 0) return null;
-  return { files, more: changed - files.length };
+  return { files, changed };
+}
+
+function toChanges({
+  files,
+  changed,
+}: {
+  files: FileChange[];
+  changed: number;
+}): TreeChanges | null {
+  return files.length === 0 ? null : { files, more: changed - files.length };
+}
+
+// A path outside the project reads as the launch line names its write path: home as `~`, else
+// absolute. A `../../..` chain up from the cwd says nothing about where the file is.
+function homeRelative(path: string, home = homedir()): string {
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 function describeChange(path: string, before: Bytes, after: Bytes): FileChange {

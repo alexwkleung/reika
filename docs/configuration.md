@@ -123,8 +123,10 @@ window.
   is told the paths too, so they are sent to the model provider as part of the prompt. Git's
   `config` and `hooks` stay unwritable inside them, as everywhere. Every path you add is one an
   unprompted command can change or delete, so keep them narrow: a throwaway Electron launch needs a
-  temp `--user-data-dir`, not its real profile. Read only from your shell or `~/.config/reika/.env`,
-  never a project's `.env`
+  temp `--user-data-dir`, not its real profile. A shell edit there shows a diff under the command
+  only for files the command names directly (a redirect, `sed -i`, `tee`, `cp`/`mv`, `rm`); a
+  formatter or script writing there shows nothing. Read only from your shell or
+  `~/.config/reika/.env`, never a project's `.env`
 - **`REIKA_BASH_TIMEOUT_MS`** — `0` disables
 - **`REIKA_BASH_IDLE_MS`** — A hung command (a server, a watcher, a prompt waiting on input) goes
   silent, so this bound catches it without shortening the ceiling for real work. `0` disables

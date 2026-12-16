@@ -70,6 +70,13 @@ function realOrNull(path: string): string | null {
   }
 }
 
+/** Whether an absolute real path is one a sandboxed command may write through `paths`. */
+export function underSandboxWritePath(path: string, paths: SandboxWritePath[]): boolean {
+  return paths.some(p =>
+    p.prefix ? path.startsWith(p.path) : path === p.path || path.startsWith(`${p.path}/`),
+  );
+}
+
 /** How a path reads in a notice: home as `~`, a prefix with its `*` back on. */
 export function describeSandboxWritePath(p: SandboxWritePath, home = homedir()): string {
   const shown =
@@ -77,7 +84,11 @@ export function describeSandboxWritePath(p: SandboxWritePath, home = homedir()):
   return p.prefix ? `${shown}*` : shown;
 }
 
-/** The launch line naming the extra paths, so a widened sandbox is never silent. */
+/** The launch line naming the extra paths, so a widened sandbox is never silent. Its second
+ *  sentence is the diff's coverage there (#1198): only files a command names, as without a repo. */
 export function sandboxWritePathsNotice(paths: SandboxWritePath[], home = homedir()): string {
-  return `Sandbox: shell commands may also write to ${paths.map(p => describeSandboxWritePath(p, home)).join(', ')} (REIKA_SANDBOX_WRITE_PATHS).`;
+  return (
+    `Sandbox: shell commands may also write to ${paths.map(p => describeSandboxWritePath(p, home)).join(', ')} (REIKA_SANDBOX_WRITE_PATHS). ` +
+    'A shell edit there shows a diff only for files the command names directly; a formatter or script writing there shows nothing.'
+  );
 }
