@@ -194,6 +194,9 @@ export async function ocrPdfPages(
     langs?: string[];
     signal?: AbortSignal;
     batch?: number;
+    // Progress for the live area: the pages rendered, then each page as OCR finishes it.
+    onRendered?: (first: number, last: number, total: number) => void;
+    onPage?: (page: number) => void;
   } = {},
 ): Promise<PdfOcr> {
   if (process.platform !== 'darwin') {
@@ -226,6 +229,7 @@ export async function ocrPdfPages(
   } catch {
     return { ok: false, reason: 'failed', detail: 'PDFKit: unreadable page list' };
   }
+  opts.onRendered?.(from + 1, from + rendered.files.length, Number(rendered.total));
   const ocr = opts.ocr ?? systemOcr(opts.langs);
   const pages: string[] = [];
   try {
@@ -235,6 +239,7 @@ export async function ocrPdfPages(
       if (!outcome.ok && outcome.reason === 'unavailable') {
         return { ok: false, reason: 'unavailable', detail: 'system OCR is not available' };
       }
+      opts.onPage?.(from + pages.length + 1);
       pages.push(
         outcome.ok
           ? outcome.text

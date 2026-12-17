@@ -9,7 +9,13 @@ import type { PdfOcr, PdfText } from './_pdftext.js';
 const extractPdfText = vi.hoisted(() =>
   vi.fn<(path: string, opts?: { sandbox?: boolean }) => Promise<PdfText>>(),
 );
-const ocrPdfPages = vi.hoisted(() => vi.fn<(path: string, from: number) => Promise<PdfOcr>>());
+type OcrOpts = {
+  onRendered?: (first: number, last: number, total: number) => void;
+  onPage?: (page: number) => void;
+};
+const ocrPdfPages = vi.hoisted(() =>
+  vi.fn<(path: string, from: number, opts?: OcrOpts) => Promise<PdfOcr>>(),
+);
 vi.mock('./_pdftext.js', async importOriginal => ({
   ...(await importOriginal<typeof PdfTextModule>()),
   extractPdfText,
@@ -200,11 +206,11 @@ describe('fetch_url on a PDF (#1201)', () => {
 
       const budget = { searches: { used: 0, max: 3 }, fetches: { used: 0, max: 1 } };
       const second = await fetchUrlTool.run({ url }, { cwd: '/tmp', webBudget: budget });
-      expect(ocrPdfPages).toHaveBeenLastCalledWith(pdfPath, 20, {
-        sandbox: undefined,
-        langs: undefined,
-        signal: undefined,
-      });
+      expect(ocrPdfPages).toHaveBeenLastCalledWith(
+        pdfPath,
+        20,
+        expect.objectContaining({ sandbox: undefined, langs: undefined, signal: undefined }),
+      );
       expect(second.summary).toContain('OCR pages 21–40 of 45');
       expect(second.payload).toContain('5 more pages');
       expect(second.payload).toContain('recognize the next 5');
@@ -234,6 +240,23 @@ describe('fetch_url on a PDF (#1201)', () => {
       const second = await fetchUrlTool.run({ url }, { cwd: '/tmp' });
       expect(second.summary).toBe(
         `Fetch failed: ${url} (OCR of the scanned PDF failed: PDFKit: boom)`,
+      );
+    });
+
+    it('narrates the batch in the live area, page by page', async () => {
+      ocrPdfPages.mockImplementation(async (_path, from, opts) => {
+        opts?.onRendered?.(from + 1, from + 3, 3);
+        for (let n = from + 1; n <= from + 3; n++) opts?.onPage?.(n);
+        return batch(from, 3, 3);
+      });
+      let live = '';
+      await fetchUrlTool.run(
+        { url: 'https://example.com/scan.pdf' },
+        { cwd: '/tmp', onProgress: chunk => (live += chunk) },
+      );
+      expect(live).toBe(
+        'Scanned PDF with no text layer; rendering pages for OCR…\n' +
+          'Reading pages 1–3 of 3 with OCR: 1 2 3\n',
       );
     });
   });

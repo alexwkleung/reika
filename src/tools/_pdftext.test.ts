@@ -115,7 +115,14 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())(
       const first = await ocrPdfPages(scan, 0, { ocr, batch: 2 });
       expect(first).toMatchObject({ ok: true, total: 3, from: 0, next: 2 });
       if (first.ok) expect(first.pages).toHaveLength(2);
-      const rest = await ocrPdfPages(scan, 2, { ocr, batch: 2 });
+      const events: string[] = [];
+      const rest = await ocrPdfPages(scan, 2, {
+        ocr,
+        batch: 2,
+        onRendered: (a, b, total) => events.push(`rendered ${a}-${b}/${total}`),
+        onPage: page => events.push(`page ${page}`),
+      });
+      expect(events).toEqual(['rendered 3-3/3', 'page 3']);
       expect(rest).toMatchObject({ ok: true, total: 3, from: 2, next: null, pages: ['page 3'] });
       expect(seen.every(n => n > 1000)).toBe(true);
       expect((await readdir(scanDir)).filter(f => f.endsWith('.png'))).toEqual([]);

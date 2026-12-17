@@ -655,11 +655,19 @@ async function recognizePdfBatch(
   ctx: ToolContext,
 ): Promise<ToolResult | null> {
   const first = scan.next === 0;
+  // A batch is seconds to tens of seconds; without this the live row says only "Fetching…".
+  ctx.onProgress?.('Scanned PDF with no text layer; rendering pages for OCR…\n');
   const ocr = await ocrPdfPages(scan.pdf.path, scan.next, {
     sandbox: ctx.sandbox,
     langs: ctx.ocrLangs,
     signal: ctx.signal,
+    onRendered: (a, b, total) => {
+      const pages = a === b ? `page ${a}` : `pages ${a}–${b}`;
+      ctx.onProgress?.(`Reading ${pages} of ${total} with OCR:`);
+    },
+    onPage: page => ctx.onProgress?.(` ${page}`),
   });
+  ctx.onProgress?.('\n');
   if (!ocr.ok) {
     if (first) return null;
     scannedPdfs.delete(url);
