@@ -1,8 +1,10 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { extractPdfText } from './_pdftext.js';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { extractPdfText, ocrPdfPages } from './_pdftext.js';
+import type { OcrProvider } from '../ocr/types.js';
 import { runningSandboxed } from './_sandbox.js';
 
 // A one-page PDF with a correct xref, so both extractors take it without repair. `text` empty is a
@@ -62,3 +64,93 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())('extractPdf
     if (!result.ok) expect(result.detail).toMatch(/^(pdftotext|PDFKit): /);
   });
 });
+
+// An image-only PDF of `pages` copies of a rendered text page: the shape of a scan.
+function scannedPdf(source: string, out: string, pages: number): void {
+  const script = [
+    'function run(argv) {',
+    '  ObjC.import("PDFKit");',
+    '  ObjC.import("AppKit");',
+    '  const src = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));',
+    '  const page = src.pageAtIndex(0);',
+    '  const box = page.boundsForBox(0).size;',
+    '  const image = page.thumbnailOfSizeForBox($.NSMakeSize(box.width * 2, box.height * 2), 0);',
+    '  const doc = $.PDFDocument.alloc.init;',
+    '  for (let i = 0; i < Number(argv[2]); i++) doc.insertPageAtIndex($.PDFPage.alloc.initWithImage(image), i);',
+    '  doc.writeToFile(argv[1]);',
+    '}',
+  ].join('\n');
+  execFileSync('osascript', ['-l', 'JavaScript', '-e', script, source, out, String(pages)]);
+}
+
+describe.skipIf(process.platform !== 'darwin' || runningSandboxed())(
+  'ocrPdfPages',
+  { timeout: 30_000 },
+  () => {
+    // Built once, and small: rendering is the slow part, and a CI runner renders a page several times
+    // slower than a laptop. Three pages read two at a time cover a batch, the rest, and the end.
+    let scanDir: string;
+    let scan: string;
+    beforeAll(async () => {
+      scanDir = await mkdtemp(join(tmpdir(), 'reika-pdfscan-'));
+      const source = join(scanDir, 'source.pdf');
+      await writeFile(source, onePagePdf('Pin 1 is 3V3 power'));
+      scan = join(scanDir, 'scan.pdf');
+      scannedPdf(source, scan, 3);
+    }, 30_000);
+    afterAll(async () => {
+      await rm(scanDir, { recursive: true, force: true });
+    });
+
+    it('has no text layer, so text extraction reports no-text', async () => {
+      expect(await extractPdfText(scan)).toMatchObject({ ok: false, reason: 'no-text' });
+    });
+
+    it('renders a batch, then the rest, and leaves no page images behind', async () => {
+      const seen: number[] = [];
+      const ocr: OcrProvider = async image => {
+        seen.push(image.byteLength);
+        return { ok: true, text: `page ${seen.length}` };
+      };
+      const first = await ocrPdfPages(scan, 0, { ocr, batch: 2 });
+      expect(first).toMatchObject({ ok: true, total: 3, from: 0, next: 2 });
+      if (first.ok) expect(first.pages).toHaveLength(2);
+      const events: string[] = [];
+      const rest = await ocrPdfPages(scan, 2, {
+        ocr,
+        batch: 2,
+        onRendered: (a, b, total) => events.push(`rendered ${a}-${b}/${total}`),
+        onPage: page => events.push(`page ${page}`),
+      });
+      expect(events).toEqual(['rendered 3-3/3', 'page 3']);
+      expect(rest).toMatchObject({ ok: true, total: 3, from: 2, next: null, pages: ['page 3'] });
+      expect(seen.every(n => n > 1000)).toBe(true);
+      expect((await readdir(scanDir)).filter(f => f.endsWith('.png'))).toEqual([]);
+    });
+
+    it('marks a page OCR finds nothing on, and stops when OCR is unavailable', async () => {
+      const none: OcrProvider = async () => ({ ok: false, reason: 'no-text' });
+      const marked = await ocrPdfPages(scan, 2, { ocr: none });
+      expect(marked).toMatchObject({ ok: true, pages: ['(no text recognized on this page)'] });
+      const gone: OcrProvider = async () => ({ ok: false, reason: 'unavailable' });
+      expect(await ocrPdfPages(scan, 2, { ocr: gone })).toMatchObject({ reason: 'unavailable' });
+    });
+
+    it('stops on an aborted turn without rendering', async () => {
+      const controller = new AbortController();
+      controller.abort();
+      expect(await ocrPdfPages(scan, 0, { signal: controller.signal })).toEqual({
+        ok: false,
+        reason: 'failed',
+        detail: 'PDFKit: aborted',
+      });
+    });
+
+    it('reads a rendered page with system OCR', async ctx => {
+      const result = await ocrPdfPages(scan, 2);
+      if (!result.ok && result.reason === 'unavailable') return ctx.skip();
+      expect(result).toMatchObject({ ok: true, next: null });
+      if (result.ok) expect(result.pages[0]).toContain('Pin 1 is 3V3 power');
+    });
+  },
+);

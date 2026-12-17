@@ -7,6 +7,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- A scanned PDF that `fetch_url` downloads is now read with the system's text recognizer on macOS,
+  20 pages at a time. Fetching the same URL again reads the next 20 from the saved PDF without
+  another download. OCR stays on the machine; the pages are never sent to a vision model (#1201).
+
 - `fetch_url` downloads a PDF instead of refusing it. The file is saved to the session's temp
   dir and its text is extracted beside it, with `pdftotext` when poppler is installed and with
   macOS's own PDFKit otherwise, run inside the sandbox. The model gets the text like any fetched
