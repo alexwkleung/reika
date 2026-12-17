@@ -8,6 +8,7 @@
 //   pnpm exec tsx evals/nudge-resume.ts [--runs=3] [--arms=base,think] [--ceil=8000]
 //     [--max-rounds=20] [--timeout-min=30] [--min-cuts=1] [--per-session=N] [--profile=<name>]
 //     [--quiet] <session.jsonl ...>
+//   pnpm exec tsx evals/nudge-resume.ts --resume=<output dir>   (after ctrl-c)
 //
 // Each run gets a throwaway clone of the session's repo at main as of the session's start, with the
 // session's cwd rewritten to the clone in its history, so nothing it does reaches the real checkout.
@@ -37,7 +38,15 @@ import { type CarryMoment, findCarryMoments, readSample } from './_nudgereplay.j
 process.env.REIKA_MCP = '0';
 process.env.REIKA_CDP_SEARCH = '0';
 
-const args = process.argv.slice(2);
+// `--resume=<dir>` reruns with the arguments the run in that dir started with, so the plan, the
+// names and the order come out the same and finished runs can be skipped.
+const resumeDir = process.argv
+  .slice(2)
+  .find(a => a.startsWith('--resume='))
+  ?.slice(9);
+const args: string[] = resumeDir
+  ? (JSON.parse(readFileSync(join(resumeDir, 'args.json'), 'utf8')) as string[])
+  : process.argv.slice(2);
 const opt = (name: string): string | undefined =>
   args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
@@ -121,8 +130,9 @@ async function runParent(): Promise<void> {
   }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const outDir = join(homedir(), '.config', 'reika', 'evals', `nudge-resume-${stamp}`);
+  const outDir = resumeDir ?? join(homedir(), '.config', 'reika', 'evals', `nudge-resume-${stamp}`);
   mkdirSync(outDir, { recursive: true });
+  if (!resumeDir) writeFileSync(join(outDir, 'args.json'), JSON.stringify(args));
   const rowsPath = join(outDir, 'rows.jsonl');
 
   type Plan = Omit<Spec, 'arm' | 'run' | 'outBase' | 'resultPath' | 'quiet' | 'timeoutMs'>;
@@ -168,6 +178,12 @@ async function runParent(): Promise<void> {
 
   const results: Result[] = [];
   const started = Date.now();
+  let ranHere = 0;
+  // A parent stopped by ctrl-c waits for the child to clean up its clone, then exits.
+  let interrupted = false;
+  process.on('SIGINT', () => {
+    interrupted = true;
+  });
   const minutes = (ms: number): string =>
     ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)}h` : `${Math.round(ms / 60_000)}m`;
   for (const plan of plans) {
@@ -185,6 +201,11 @@ async function runParent(): Promise<void> {
           timeoutMs,
           quiet,
         };
+        if (existsSync(spec.resultPath)) {
+          results.push(JSON.parse(readFileSync(spec.resultPath, 'utf8')) as Result);
+          console.log(`[${results.length}/${total}] ${name}: done earlier, skipped`);
+          continue;
+        }
         const specPath = join(outDir, `${name}.spec.json`);
         writeFileSync(specPath, JSON.stringify(spec));
         console.log(
@@ -207,6 +228,13 @@ async function runParent(): Promise<void> {
           );
           child.on('exit', c => res(c ?? 1));
         });
+        if (interrupted) {
+          console.log(
+            `\nstopped after ${results.length}/${total}. resume with:\n` +
+              `  pnpm exec tsx evals/nudge-resume.ts --resume=${outDir}`,
+          );
+          process.exit(130);
+        }
         let result: Result;
         try {
           result = JSON.parse(readFileSync(spec.resultPath, 'utf8')) as Result;
@@ -230,13 +258,14 @@ async function runParent(): Promise<void> {
         }
         results.push(result);
         appendFileSync(rowsPath, `${JSON.stringify(result)}\n`);
+        ranHere++;
         const elapsed = Date.now() - started;
         console.log(
           `━━ ${result.outcome}, ${result.rounds} rounds, ` +
             `${result.edited ? `edited ${result.filesChanged} files` : 'no edit'}, ` +
             `carries +${result.extraCarries}, leaks ${result.leaks}, restarts ${result.restarts}, ` +
             `${Math.round(result.elapsedS / 60)}m · ${minutes(elapsed)} in, ` +
-            `~${minutes((elapsed / results.length) * (total - results.length))} left`,
+            `~${minutes((elapsed / ranHere) * (total - results.length))} left`,
         );
       }
     }
@@ -294,6 +323,11 @@ async function runChild(spec: Spec): Promise<void> {
   const modules = join(spec.origCwd, 'node_modules');
   if (existsSync(modules)) symlinkSync(modules, join(clone, 'node_modules'));
 
+  // Interrupted, the run leaves no result, so `--resume` runs it again; only the clone is removed.
+  process.on('SIGINT', () => {
+    rmSync(clone, { recursive: true, force: true });
+    process.exit(130);
+  });
   const started = Date.now();
   const emitted: Message[] = [];
   const stop = new AbortController();
