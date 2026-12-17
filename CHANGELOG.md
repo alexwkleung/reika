@@ -9,7 +9,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - A web search now lists the addresses it found under its `Searched` row, one per line, so you
   can see what the model is choosing from. A long address keeps its host and is cut short with
-  `…`; in `reika web` the full address and title show on hover.
+  `…`; in `reika web` the full address and title show on hover (#1209).
 
 - A scanned PDF that `fetch_url` downloads is now read with the system's text recognizer on macOS,
   20 pages at a time. Fetching the same URL again reads the next 20 from the saved PDF without
