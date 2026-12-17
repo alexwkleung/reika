@@ -6,7 +6,8 @@
 // spends hours exploring first; this starts every run on one.
 //
 //   pnpm exec tsx evals/nudge-resume.ts [--runs=3] [--arms=base,think] [--ceil=8000]
-//     [--max-rounds=20] [--timeout-min=30] [--profile=<name>] [--quiet] <session.jsonl ...>
+//     [--max-rounds=20] [--timeout-min=30] [--min-cuts=1] [--per-session=N] [--profile=<name>]
+//     [--quiet] <session.jsonl ...>
 //
 // Each run gets a throwaway clone of the session's repo at main as of the session's start, with the
 // session's cwd rewritten to the clone in its history, so nothing it does reaches the real checkout.
@@ -110,6 +111,8 @@ async function runParent(): Promise<void> {
   const maxRounds = opt('max-rounds') ?? '20';
   const timeoutMs = Number(opt('timeout-min') ?? 30) * 60_000;
   const quiet = args.includes('--quiet');
+  const minCuts = Number(opt('min-cuts') ?? 1);
+  const perSession = Number(opt('per-session') ?? Infinity);
   const files = args.filter(a => !a.startsWith('--'));
   for (const a of arms) if (a !== 'base' && a !== 'think') throw new Error(`unknown arm ${a}`);
   if (files.length === 0) {
@@ -128,9 +131,12 @@ async function runParent(): Promise<void> {
     const header = JSON.parse(readFileSync(file, 'utf8').split('\n')[0]) as { cwd: string };
     const { agent } = await loadSession(file);
     const moments: CarryMoment[] = findCarryMoments(agent);
-    const eligible = moments.flatMap((m, i) => (changedBefore(agent, m.start) ? [] : [i]));
+    // Earliest first: a carry early in the turn leaves the most of it to run.
+    const eligible = moments
+      .flatMap((m, i) => (changedBefore(agent, m.start) || m.cuts.length < minCuts ? [] : [i]))
+      .slice(0, perSession);
     if (eligible.length === 0) {
-      console.log(`${basename(file)}: no carry before the first change, skipped`);
+      console.log(`${basename(file)}: no qualifying carry before the first change, skipped`);
       continue;
     }
     let commit: string;
