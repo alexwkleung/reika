@@ -7,6 +7,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- `REIKA_CONTINUE_NUDGE=think` (experimental, off by default) changes the nudge sent after a
+  cut-off thought is carried forward: it asks the model to pick the thought up in its thinking and
+  then answer, instead of continuing text that reads as its reply (#1216).
+
 - A web search now lists the addresses it found under its `Searched` row, one per line, so you
   can see what the model is choosing from. A long address keeps its host and is cut short with
   `…`; in `reika web` the full address and title show on hover (#1209).
