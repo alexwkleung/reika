@@ -88,6 +88,25 @@ about 3% to tool output. It's worth trying with a small model on a tight window,
   the model doesn't guess its API) covers JavaScript and TypeScript packages installed under
   `node_modules` only.
 
+## Beyond coding
+
+Reika is built for coding first. Research, reading and writing work, with some limits:
+
+- **[Chat mode](usage.md#chat)** suits research and reading. It can search, read pages and PDFs, and
+  take files you `@`-mention, with a short prompt and a history kept apart from your coding
+  sessions. It can't browse or change files itself; a read-only file view is tracked in
+  [#1210](https://github.com/alexwkleung/reika/issues/1210).
+- **[Agent mode](usage.md#agent)** has every tool: it can read a folder of notes, write and edit
+  drafts, run commands and use [MCP servers](tools.md#mcp-servers), all behind the same
+  [approvals](tools.md#approvals). It gives you the most to work with outside coding too. The cost
+  is a prompt written for code, which spends some of the window on rules a prose task doesn't need.
+- **Web lookups have a per-turn budget**: 3 searches and 5 page reads by default, set to stop a
+  looping model rather than for a long research pass. `REIKA_MAX_SEARCHES_PER_TURN` and
+  `REIKA_MAX_FETCHES_PER_TURN` raise it (see [Configuration](configuration.md#web-tools)).
+- **Nothing checks a claim against its source.** The checks Reika runs are about code (files,
+  symbols, types). Quotes and facts in a summary are the model's word, and a small model gets them
+  wrong more often than it gets an edit wrong, so check them against the page.
+
 ## Platform differences
 
 The sandbox, Chrome-based web search and image OCR each work differently or not at all off macOS.
