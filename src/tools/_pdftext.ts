@@ -188,7 +188,13 @@ export type PdfOcr =
 export async function ocrPdfPages(
   path: string,
   from: number,
-  opts: { sandbox?: boolean; ocr?: OcrProvider; langs?: string[]; signal?: AbortSignal } = {},
+  opts: {
+    sandbox?: boolean;
+    ocr?: OcrProvider;
+    langs?: string[];
+    signal?: AbortSignal;
+    batch?: number;
+  } = {},
 ): Promise<PdfOcr> {
   if (process.platform !== 'darwin') {
     return { ok: false, reason: 'unavailable', detail: 'page rendering needs macOS' };
@@ -196,7 +202,16 @@ export async function ocrPdfPages(
   const base = path.replace(/\.pdf$/i, '');
   const run = await runConfined(
     'osascript',
-    ['-l', 'JavaScript', '-e', RENDER_SCRIPT, path, String(from), String(OCR_PAGE_BATCH), base],
+    [
+      '-l',
+      'JavaScript',
+      '-e',
+      RENDER_SCRIPT,
+      path,
+      String(from),
+      String(opts.batch ?? OCR_PAGE_BATCH),
+      base,
+    ],
     {
       dir: dirname(path),
       sandbox: opts.sandbox,
