@@ -76,6 +76,8 @@ import {
   ContinuationGate,
   continuationGate,
   continuationTail,
+  continueNudge,
+  continueNudgeArm,
   markerEchoStream,
   reclassifyMarkerEcho,
 } from './continuation.js';
@@ -513,17 +515,9 @@ const MAX_CONTENT_SPIN_RECOVERIES = 1;
 // exactly the previous behavior. It does change what a request carries, so set `=0` for a run that
 // is measuring context/eviction (#264). Strict no-op when off. See agent/continuation.ts.
 const CONTINUE = process.env.REIKA_CONTINUE !== '0';
-// The resume nudge. Four jobs, and the string it replaced ("continue concisely ... no long
-// preamble") failed all four — it read as *start over, briefly*, and the model did exactly that.
-// Attribute the text above as the model's own; anchor the resume point (the tail ends mid-sentence,
-// so "that exact point" needs no interpretation); frame the trim as superseded working rather than a
-// gap, since an over-thinker will audit a gap; and forbid the restart explicitly, because the
-// observed failure re-ran `gh issue view` and two greps and put identical payloads in context twice.
-const CONTINUE_NUDGE =
-  '(your previous response was cut off at the token limit. the text above is your own work — it ' +
-  'ends mid-thought. continue from that exact point. any earlier part was trimmed to fit; what ' +
-  'remains is your most recent working. do not start over, and do not re-run tools you have ' +
-  'already called — their results are above.)';
+// The resume nudge's wording, and which arm of #1214's A/B it is (see agent/continuation.ts).
+const CONTINUE_NUDGE_ARM = continueNudgeArm(process.env.REIKA_CONTINUE_NUDGE);
+const CONTINUE_NUDGE = continueNudge(CONTINUE_NUDGE_ARM);
 // The plan write's resume nudge: same four jobs, minus the tool clause (the write round has none)
 // and plus the deliverable, since a draft carried forward is reasoning and the plan is still owed.
 const PLAN_WRITE_CONTINUE_NUDGE =
@@ -1886,6 +1880,7 @@ async function runTurnRounds(opts: {
     // boundary, and the task-spec pin elects the first tool payload after the newest real user
     // message. Without this, every continuation re-elects the spec to whatever result lands next.
     opts.history.push({ role: 'user', content: CONTINUE_NUDGE, harness: true });
+    debugLog(`[reika:debug] continuation-nudge arm=${CONTINUE_NUDGE_ARM}\n`);
     return tail.omitted;
   };
   // Consecutive plan-mode rounds that surfaced no new information (seenReadOnly didn't grow). Drives
