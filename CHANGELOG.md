@@ -10,7 +10,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - `fetch_url` downloads a PDF instead of refusing it. The file is saved to the session's temp
   dir and its text is extracted beside it, with `pdftotext` when poppler is installed and with
   macOS's own PDFKit otherwise, run inside the sandbox. The model gets the text like any fetched
-  page, plus the PDF's path. PDFs up to 25MB are read. With `REIKA_SPILL=0` a PDF is still
+  page, plus the PDF's path. PDFs up to 25MB are read; a larger one is refused before it
+  downloads, since a PDF's text cannot be read from part of the file. With `REIKA_SPILL=0` a PDF is still
   refused (#1201).
 
 - `REIKA_SANDBOX_WRITE_PATHS` lets sandboxed shell commands write to paths outside the project

@@ -44,7 +44,7 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())('extractPdf
     const path = join(dir, "it's a.pdf");
     await writeFile(path, onePagePdf('Pin 1 is 3V3 power'));
     const result = await extractPdfText(path, { sandbox });
-    expect(result).toMatchObject({ ok: true });
+    expect(result).toMatchObject({ ok: true, cut: false });
     if (result.ok) expect(result.text).toContain('Pin 1 is 3V3 power');
   });
 

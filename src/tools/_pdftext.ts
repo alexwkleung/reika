@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
 import { onPath } from '../skills/skills.js';
 import { sandboxPlan } from './_sandbox.js';
@@ -9,11 +9,14 @@ import { sandboxPlan } from './_sandbox.js';
 // sessions. A scan has no text layer and comes back `no-text`.
 
 export type PdfText =
-  | { ok: true; text: string; via: 'pdftotext' | 'PDFKit' }
+  // `cut` when the text ran past MAX_TEXT_BYTES and the rest was dropped.
+  | { ok: true; text: string; via: 'pdftotext' | 'PDFKit'; cut: boolean }
   | { ok: false; reason: 'no-extractor' | 'no-text' | 'failed'; detail?: string };
 
 const EXTRACT_TIMEOUT_MS = 30_000;
-const MAX_TEXT_BYTES = 16 * 1024 * 1024;
+// Text is a few times smaller than its PDF, except in a PDF built to expand: one compressed stream
+// can inflate to gigabytes. Past this the text so far is kept and the extractor stopped.
+export const MAX_TEXT_BYTES = 64 * 1024 * 1024;
 
 // Read from argv, never interpolated, so a path with a quote in it cannot become script.
 const PDFKIT_SCRIPT = [
@@ -30,7 +33,7 @@ async function chooseExtractor(
   path: string,
 ): Promise<{ via: 'pdftotext' | 'PDFKit'; cmd: string; args: string[] } | null> {
   if (await onPath('pdftotext')) {
-    return { via: 'pdftotext', cmd: 'pdftotext', args: ['-layout', path, '-'] };
+    return { via: 'pdftotext', cmd: 'pdftotext', args: ['-layout', '-nopgbrk', path, '-'] };
   }
   if (process.platform === 'darwin') {
     return {
@@ -66,29 +69,49 @@ export async function extractPdfText(
     }
   }
   return new Promise(resolve => {
-    execFile(
-      cmd,
-      args,
-      { timeout: EXTRACT_TIMEOUT_MS, maxBuffer: MAX_TEXT_BYTES, encoding: 'utf8' },
-      (err, stdout, stderr) => {
-        if (err) {
-          // The last line: PDFKit leads with CoreGraphics noise, osascript ends on the real error.
-          const line =
-            String(stderr ?? '')
-              .trim()
-              .split('\n')
-              .at(-1) || err.message;
-          resolve({ ok: false, reason: 'failed', detail: `${extractor.via}: ${line}` });
-          return;
-        }
-        // pdftotext ends each page with a form feed, which reads as junk in a gutter.
-        const text = String(stdout).replace(/\f/g, '\n');
-        resolve(
-          text.trim()
-            ? { ok: true, text, via: extractor.via }
-            : { ok: false, reason: 'no-text', detail: 'no text layer (a scan?)' },
-        );
-      },
-    );
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let cut = false;
+    let stderr = '';
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, EXTRACT_TIMEOUT_MS);
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (cut) return;
+      const room = MAX_TEXT_BYTES - bytes;
+      chunks.push(chunk.subarray(0, room));
+      bytes += Math.min(chunk.byteLength, room);
+      if (chunk.byteLength >= room) {
+        cut = true;
+        child.kill('SIGKILL');
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderr.length < 4096) stderr += chunk.toString('utf8');
+    });
+    child.on('error', err => {
+      clearTimeout(timer);
+      resolve({ ok: false, reason: 'failed', detail: `${extractor.via}: ${err.message}` });
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (!cut && (timedOut || code !== 0)) {
+        // The last line: PDFKit leads with CoreGraphics noise, osascript ends on the real error.
+        const line = timedOut
+          ? `timed out after ${EXTRACT_TIMEOUT_MS / 1000}s`
+          : stderr.trim().split('\n').at(-1) || `exit ${code}`;
+        resolve({ ok: false, reason: 'failed', detail: `${extractor.via}: ${line}` });
+        return;
+      }
+      const text = Buffer.concat(chunks).toString('utf8');
+      resolve(
+        text.trim()
+          ? { ok: true, text, via: extractor.via, cut }
+          : { ok: false, reason: 'no-text', detail: 'no text layer (a scan?)' },
+      );
+    });
   });
 }

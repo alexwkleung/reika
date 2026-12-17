@@ -3,12 +3,16 @@ import { dirname } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSpillDir } from './_spill.js';
 import { fetchUrlTool, parseSavedPage, resetSavedPages, UNTRUSTED_PAGE_HEADER } from './fetch.js';
+import type * as PdfTextModule from './_pdftext.js';
 import type { PdfText } from './_pdftext.js';
 
 const extractPdfText = vi.hoisted(() =>
   vi.fn<(path: string, opts?: { sandbox?: boolean }) => Promise<PdfText>>(),
 );
-vi.mock('./_pdftext.js', () => ({ extractPdfText }));
+vi.mock('./_pdftext.js', async importOriginal => ({
+  ...(await importOriginal<typeof PdfTextModule>()),
+  extractPdfText,
+}));
 
 const originalFetch = globalThis.fetch;
 const dirs: string[] = [];
@@ -31,9 +35,12 @@ afterEach(async () => {
 
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
 
-function respond(body: Buffer, type: string): void {
+function respond(body: Buffer, type: string, headers: Record<string, string> = {}): void {
   (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-    new Response(new Uint8Array(body), { status: 200, headers: { 'content-type': type } }),
+    new Response(new Uint8Array(body), {
+      status: 200,
+      headers: { 'content-type': type, ...headers },
+    }),
   );
 }
 
@@ -47,7 +54,12 @@ function pathAfter(summary: string, label: string): string {
 describe('fetch_url on a PDF (#1201)', () => {
   it('saves the PDF, extracts its text beside it, and reads like a saved page', async () => {
     respond(PDF, 'application/pdf');
-    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1 is 3V3 power\n', via: 'pdftotext' });
+    extractPdfText.mockResolvedValue({
+      ok: true,
+      text: 'Pin 1 is 3V3 power\n',
+      via: 'pdftotext',
+      cut: false,
+    });
     const result = await fetchUrlTool.run({ url: 'https://example.com/rpi.pdf' }, { cwd: '/tmp' });
 
     const pdfPath = pathAfter(result.summary, 'saved to');
@@ -67,7 +79,7 @@ describe('fetch_url on a PDF (#1201)', () => {
 
   it('serves a second fetch of the URL from the saved text', async () => {
     respond(PDF, 'application/pdf');
-    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'PDFKit' });
+    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'PDFKit', cut: false });
     const first = await fetchUrlTool.run({ url: 'https://example.com/a.pdf' }, { cwd: '/tmp' });
     pathAfter(first.summary, 'saved to');
     const again = await fetchUrlTool.run({ url: 'https://example.com/a.pdf' }, { cwd: '/tmp' });
@@ -78,7 +90,7 @@ describe('fetch_url on a PDF (#1201)', () => {
 
   it('takes a PDF sent as octet-stream by its magic', async () => {
     respond(PDF, 'application/octet-stream');
-    extractPdfText.mockResolvedValue({ ok: true, text: 'x\n', via: 'pdftotext' });
+    extractPdfText.mockResolvedValue({ ok: true, text: 'x\n', via: 'pdftotext', cut: false });
     const result = await fetchUrlTool.run({ url: 'https://example.com/dl' }, { cwd: '/tmp' });
     expect(pathAfter(result.summary, 'saved to')).toMatch(/\.pdf$/);
   });
@@ -116,7 +128,7 @@ describe('fetch_url on a PDF (#1201)', () => {
 
   it('does not name a path to a model that cannot read one (#377)', async () => {
     respond(PDF, 'application/pdf');
-    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'pdftotext' });
+    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'pdftotext', cut: false });
     const result = await fetchUrlTool.run(
       { url: 'https://example.com/a.pdf' },
       { cwd: '/tmp', toolNames: new Set(['fetch_url', 'search']) },
@@ -124,5 +136,30 @@ describe('fetch_url on a PDF (#1201)', () => {
     expect(result.summary).not.toContain('saved to');
     expect(result.payload).toContain('Pin 1');
     expect(result.payload).not.toContain('saved to');
+  });
+
+  it('refuses a PDF whose declared length is over the limit, before reading it', async () => {
+    respond(PDF, 'application/pdf', { 'content-length': String(40 * 1024 * 1024) });
+    const result = await fetchUrlTool.run({ url: 'https://example.com/big.pdf' }, { cwd: '/tmp' });
+    expect(result.summary).toContain('a PDF over the 25MB limit (40MB), not downloaded');
+    expect(result.summary).not.toContain('saved to');
+    expect(extractPdfText).not.toHaveBeenCalled();
+  });
+
+  it('refuses a PDF that streams past the limit with no length declared', async () => {
+    const big = Buffer.alloc(25 * 1024 * 1024 + 1, 0x20);
+    PDF.copy(big);
+    respond(big, 'application/pdf');
+    const result = await fetchUrlTool.run({ url: 'https://example.com/big.pdf' }, { cwd: '/tmp' });
+    expect(result.summary).toContain('a PDF over the 25MB limit, not downloaded');
+    expect(extractPdfText).not.toHaveBeenCalled();
+  });
+
+  it('says so when the extracted text was cut at its cap', async () => {
+    respond(PDF, 'application/pdf');
+    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'pdftotext', cut: true });
+    const result = await fetchUrlTool.run({ url: 'https://example.com/a.pdf' }, { cwd: '/tmp' });
+    pathAfter(result.summary, 'saved to');
+    expect(result.payload).toContain('The text ran past 64MB and was cut there.');
   });
 });

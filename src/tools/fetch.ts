@@ -17,7 +17,7 @@ import {
   type SpillRef,
 } from './_spill.js';
 import { recordCapped } from './_spillstats.js';
-import { extractPdfText } from './_pdftext.js';
+import { extractPdfText, MAX_TEXT_BYTES } from './_pdftext.js';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
@@ -95,8 +95,9 @@ const MAX_REDIRECTS = 20;
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 // A PDF `fetch_url` saves to disk (#1201) is read further than a text page: a datasheet fits in 5MB,
-// a manual often does not, and the bytes go to a file rather than through a DOM. Cut here, the
-// file is still saved, though its cross-reference table is at the end and most extractors refuse.
+// a manual often does not, and the bytes go to a file rather than through a DOM. A PDF over it is
+// refused, not cut: its cross-reference table is at the end, and pdftotext and PDFKit both got no
+// text at all from a PDF cut at 60% of its bytes.
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
 
 // The types a PDF arrives under. `octet-stream` is what a lot of servers send for one, so it is
@@ -186,46 +187,43 @@ async function readBodyCapped(res: Response): Promise<{ text: string; cut: boole
   }
 }
 
-// The body's bytes up to MAX_PDF_BYTES, or null when they do not open with the PDF magic. Checked on
-// the first chunk, so an `octet-stream` that is not a PDF is dropped before the rest arrives.
-async function readPdfCapped(res: Response): Promise<{ bytes: Uint8Array; cut: boolean } | null> {
+// The body's bytes, or null when they do not open with the PDF magic, or 'too-large' past
+// MAX_PDF_BYTES. A declared length over the limit is refused before a byte is read; the magic is
+// checked on the first chunk, so an `octet-stream` that is not a PDF is dropped there too.
+async function readPdfCapped(res: Response): Promise<Uint8Array | null | 'too-large'> {
+  const declared = Number(res.headers?.get?.('content-length'));
+  if (declared > MAX_PDF_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    return 'too-large';
+  }
   const reader = res.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  let cut = false;
   if (!reader) {
     const all = new Uint8Array(await res.arrayBuffer());
-    cut = all.byteLength > MAX_PDF_BYTES;
-    chunks.push(all.subarray(0, MAX_PDF_BYTES));
-  } else {
-    let checked = false;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (bytes >= MAX_PDF_BYTES) {
-        cut = true;
+    if (all.byteLength > MAX_PDF_BYTES) return 'too-large';
+    return isPdfMagic(all) ? all : null;
+  }
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  let checked = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    bytes += value.byteLength;
+    if (!checked && bytes >= 5) {
+      checked = true;
+      if (!isPdfMagic(Buffer.concat(chunks))) {
         await reader.cancel().catch(() => {});
-        break;
+        return null;
       }
-      const take = value.subarray(0, MAX_PDF_BYTES - bytes);
-      chunks.push(take);
-      bytes += take.byteLength;
-      cut = take.byteLength < value.byteLength;
-      if (!checked && bytes >= 5) {
-        checked = true;
-        if (!isPdfMagic(Buffer.concat(chunks))) {
-          await reader.cancel().catch(() => {});
-          return null;
-        }
-      }
-      if (cut) {
-        await reader.cancel().catch(() => {});
-        break;
-      }
+    }
+    if (bytes > MAX_PDF_BYTES) {
+      await reader.cancel().catch(() => {});
+      return 'too-large';
     }
   }
   const all = Buffer.concat(chunks);
-  return isPdfMagic(all) ? { bytes: all, cut } : null;
+  return isPdfMagic(all) ? all : null;
 }
 
 function isPdfMagic(bytes: Uint8Array): boolean {
@@ -234,7 +232,7 @@ function isPdfMagic(bytes: Uint8Array): boolean {
 
 export type UrlExtraction =
   // `pdf` only when the caller set `keepPdf`: the raw bytes, and `content` is empty.
-  | { ok: true; content: string; extractedChars: number; pdf?: { bytes: Uint8Array; cut: boolean } }
+  | { ok: true; content: string; extractedChars: number; pdf?: Uint8Array }
   // `reached` distinguishes "the server answered, with an error status" (reached: true — a 4xx/5xx,
   // a definitively bad URL) from "the request never got a response" (reached: false — DNS failure,
   // refused connection, timeout, or no internet at all). The two are indistinguishable in `error`
@@ -338,6 +336,17 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
       const type = res.headers?.get?.('content-type') ?? '';
       if (type && !TEXT_CONTENT_TYPE.test(type)) {
         const pdf = opts.keepPdf && PDF_CONTENT_TYPE.test(type) ? await readPdfCapped(res) : null;
+        if (pdf === 'too-large') {
+          const declared = Number(res.headers?.get?.('content-length'));
+          const size = declared > MAX_PDF_BYTES ? ` (${Math.ceil(declared / 1024 / 1024)}MB)` : '';
+          return {
+            ok: false,
+            reached: true,
+            error:
+              `a PDF over the ${MAX_PDF_BYTES / 1024 / 1024}MB limit${size}, not downloaded. ` +
+              'Its text cannot be read from part of the file',
+          };
+        }
         if (pdf) return { ok: true, content: '', extractedChars: 0, pdf };
         await res.body?.cancel().catch(() => {});
         return {
@@ -567,21 +576,16 @@ function presentSaved(
 // any saved page and never decodes the PDF itself. The text file is what the URL is cached under,
 // so a second fetch of the URL is served from it; a PDF with no text is not cached, since what
 // the model needs next is the PDF's path, which the result below carries.
-async function savePdf(
-  url: string,
-  pdf: { bytes: Uint8Array; cut: boolean },
-  ctx: ToolContext,
-): Promise<ToolResult> {
-  const size = `${Math.round(pdf.bytes.byteLength / 1024)}KB`;
-  const cut = pdf.cut ? `, cut at ${MAX_PDF_BYTES / 1024 / 1024}MB` : '';
-  const ref = await spillBytes('fetch', pdf.bytes, 'pdf');
-  if (!ref) return { summary: `Fetch failed: ${url} (a PDF${cut}, and it could not be saved)` };
+async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): Promise<ToolResult> {
+  const size = `${Math.round(pdf.byteLength / 1024)}KB`;
+  const ref = await spillBytes('fetch', pdf, 'pdf');
+  if (!ref) return { summary: `Fetch failed: ${url} (a PDF, and it could not be saved)` };
   const locate = canFollowLocator(ctx);
   const extracted = await extractPdfText(ref.path, { sandbox: ctx.sandbox });
   if (!extracted.ok) {
     const why = extracted.detail ?? extracted.reason;
     return {
-      summary: `Fetched ${url} (PDF, ${size}${cut}; no text extracted: ${why}; PDF saved to ${ref.path})`,
+      summary: `Fetched ${url} (PDF, ${size}; no text extracted: ${why}; PDF saved to ${ref.path})`,
       payload: locate
         ? `(The PDF is saved to ${ref.path}, but no text could be extracted from it (${why}). ` +
           'Do not fetch the URL again.)'
@@ -591,11 +595,14 @@ async function savePdf(
   const text = extracted.text.trimEnd() + '\n';
   const textRef = await spillSibling(ref, text);
   const total = text.length;
-  const note = `(PDF${cut}, text extracted with ${extracted.via}. Layout, figures and drawings are not in it.)\n\n`;
+  const textCut = extracted.cut
+    ? ` The text ran past ${MAX_TEXT_BYTES / 1024 / 1024}MB and was cut there.`
+    : '';
+  const note = `(PDF, text extracted with ${extracted.via}. Layout, figures and drawings are not in it.${textCut})\n\n`;
   if (!textRef) {
     const shown = text.slice(0, MAX_PAYLOAD_BYTES);
     return {
-      summary: `Fetched ${url} (PDF, ${size}${cut}; ${total} chars of text extracted; PDF saved to ${ref.path})`,
+      summary: `Fetched ${url} (PDF, ${size}; ${total} chars of text extracted; PDF saved to ${ref.path})`,
       payload: UNTRUSTED_PAGE_HEADER + note + shown,
     };
   }
@@ -604,8 +611,8 @@ async function savePdf(
   return {
     ...result,
     summary: locate
-      ? `Fetched ${url} (PDF, ${size}${cut}, saved to ${ref.path}; ${total} chars of text extracted; full page saved to ${textRef.path})`
-      : `Fetched ${url} (PDF, ${size}${cut}; ${total} chars of text extracted)`,
+      ? `Fetched ${url} (PDF, ${size}, saved to ${ref.path}; ${total} chars of text extracted; full page saved to ${textRef.path})`
+      : `Fetched ${url} (PDF, ${size}; ${total} chars of text extracted)`,
     payload:
       UNTRUSTED_PAGE_HEADER + note + (result.payload ?? '').slice(UNTRUSTED_PAGE_HEADER.length),
   };
