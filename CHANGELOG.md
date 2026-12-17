@@ -40,6 +40,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A large PDF on a slow connection now finishes downloading. `fetch_url` gave every request 15
+  seconds in total, so a 25MB PDF needed about 13 Mbit/s. A PDF now downloads for as long as data
+  keeps arriving (up to 5 minutes), shows its progress while it does, and stops on ctrl-c (#1207).
+
 - `read` on a PDF, image, archive or other binary file now says what the file is and how to get
   its text (`pdftotext`, or PDFKit and `textutil` on macOS), instead of returning the bytes as
   lines of garbage the model could not tell from a real read (#1201).
