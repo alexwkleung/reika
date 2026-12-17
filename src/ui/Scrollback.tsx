@@ -28,6 +28,7 @@ import {
 import { contentWidth, hangingWrap, wrapLines } from './layout.js';
 import { foldedAssistantFields, foldedLiveFields } from '../display/reasoningfold.js';
 import { OUTPUT_TAIL_LINES } from '../display/commandtail.js';
+import { fitResultLabel, resultLabel } from '../display/searchresults.js';
 import {
   elidedReadSummary,
   formatArgs,
@@ -1096,6 +1097,21 @@ function renderMessage(
             {msg.changes.more > 0 ? (
               <Text color={theme.muted}>{`…${msg.changes.more} more files changed`}</Text>
             ) : null}
+          </Box>
+        ) : null}
+        {msg.results?.length ? (
+          // A search's result list, one row each: fitted rather than wrapped, since the row is a
+          // glance at what came back and the path is the part worth losing.
+          <Box flexDirection="column" marginLeft={4}>
+            {msg.results.map((r, ri) => (
+              <Text key={ri} color={theme.muted}>
+                {fitResultLabel(
+                  scrubOutput(resultLabel(r.url)),
+                  contentWidth(4 + indent),
+                  stringWidth,
+                )}
+              </Text>
+            ))}
           </Box>
         ) : null}
       </Box>

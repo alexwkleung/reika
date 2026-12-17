@@ -62,6 +62,20 @@ describe('search tool — budget enforcement', () => {
   });
 });
 
+describe('search tool — result list for the UI', () => {
+  it('hands back each result as a link, fresh and served from the saved set alike', async () => {
+    const tool = createSearchTool(makeProvider());
+    const links = [
+      { title: 'A', url: 'https://a.example' },
+      { title: 'B', url: 'https://b.example' },
+    ];
+    const first = await tool.run({ query: 'q' }, { cwd: '/tmp' });
+    const again = await tool.run({ query: 'q' }, { cwd: '/tmp' });
+    expect(first.results).toEqual(links);
+    expect(again.results).toEqual(links);
+  });
+});
+
 describe('search tool — saved results (#297)', () => {
   it('serves a repeat of the same query from the session without a provider call or budget', async () => {
     const provider = makeProvider();

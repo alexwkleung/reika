@@ -4355,6 +4355,7 @@ async function runTurnRounds(opts: {
       let diff: ToolResult['diff'];
       let command: ToolResult['command'];
       let changes: ToolResult['changes'];
+      let results: ToolResult['results'];
       let exitCode: ToolResult['exitCode'];
       // How long `tool.run` took (#585), for the committed row's ` · 2m 05s`. Stamped here rather
       // than returned by the tool because this is the span every tool shares — and the same span
@@ -4512,6 +4513,7 @@ async function runTurnRounds(opts: {
           diff = result.diff;
           command = result.command;
           changes = result.changes;
+          results = result.results;
           exitCode = result.exitCode;
           contentHash = result.contentHash;
           toolNotice = result.notice;
@@ -4787,6 +4789,7 @@ async function runTurnRounds(opts: {
         ...(diff ? { diff } : {}),
         ...(command ? { command } : {}),
         ...(changes ? { changes } : {}),
+        ...(results?.length ? { results } : {}),
         ...(exitCode !== undefined ? { exitCode } : {}),
         ...(callDurationMs !== undefined ? { durationMs: callDurationMs } : {}),
       };

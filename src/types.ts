@@ -121,6 +121,8 @@ export type Message =
       command?: { text: string; outputTail: string; outputTruncated: boolean };
       // See ToolResult.changes.
       changes?: TreeChanges;
+      // See ToolResult.results.
+      results?: SearchResultLink[];
       // See ToolResult.exitCode. Rides the message so plan progress can be re-derived from history
       // (agent/plantrack.ts replays it) rather than re-parsed out of the summary text. Absent on
       // every non-bash result and on transcripts written before #200.
@@ -222,6 +224,8 @@ export type BackgroundOutcome = {
   changes?: TreeChanges;
 };
 
+export type SearchResultLink = { title: string; url: string };
+
 export type ToolResult = {
   summary: string;
   payload?: string;
@@ -232,6 +236,10 @@ export type ToolResult = {
   // draws an edit (#278). Set only when git saw a file change under the command. Display-only,
   // like `diff`: never serialized into a request. See tools/_treediff.ts.
   changes?: TreeChanges;
+  // A web search's result list, for the UI to draw under the summary: the model's payload holds the
+  // same list, and without this the user saw only a count. Display-only, like `diff`: never
+  // serialized into a request, so the summary and payload stay byte-identical.
+  results?: SearchResultLink[];
   // The process's exit status, straight from node's 'close' event: a number, or null when a signal
   // killed it. Set by `bash` only, and only once a process actually ran — undefined means "no
   // status to report" (every other tool, and a spawn that never got off the ground), which is what

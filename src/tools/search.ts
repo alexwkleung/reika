@@ -1,6 +1,6 @@
 import { SearchUnavailableError } from '../search/types.js';
 import type { SearchProvider } from '../search/types.js';
-import type { Tool } from '../types.js';
+import type { SearchResultLink, Tool } from '../types.js';
 
 // Results kept this session, by query (#297). A search payload ages out of the window like any
 // other; what stays is its summary, which quotes the query verbatim — the cheapest handle there is
@@ -12,7 +12,10 @@ import type { Tool } from '../types.js';
 // exemption: the result bytes leave the window on schedule (an exemption would shrink the pool
 // every other payload ages in), and only the one-line query survives. ~2KB per entry, bounded by
 // the turn budget times the session's turns.
-const savedSearches = new Map<string, { payload: string; count: number }>();
+const savedSearches = new Map<
+  string,
+  { payload: string; count: number; links: SearchResultLink[] }
+>();
 
 // Reset between tests.
 export function resetSavedSearches(): void {
@@ -57,7 +60,11 @@ export function createSearchTool(provider: SearchProvider): Tool {
       // the latch and the budget: neither reaches upstream, and this does not either.
       const hit = savedSearches.get(query);
       if (hit) {
-        return { summary: foundSummary(query, hit.count, true), payload: hit.payload };
+        return {
+          summary: foundSummary(query, hit.count, true),
+          payload: hit.payload,
+          results: hit.links,
+        };
       }
 
       // A provider-level failure already reported this turn: no browser, a bot check, every engine
@@ -125,10 +132,12 @@ export function createSearchTool(provider: SearchProvider): Tool {
         const payload = results
           .map((r, i) => `${i + 1}. ${r.title || '(no title)'}\n   ${r.url}\n   ${r.snippet || ''}`)
           .join('\n\n');
-        savedSearches.set(query, { payload, count: results.length });
+        const links = results.map(r => ({ title: r.title || '', url: r.url }));
+        savedSearches.set(query, { payload, count: results.length, links });
         return {
           summary: foundSummary(query, results.length, false),
           payload,
+          results: links,
           ...receipt(),
         };
       } catch (e) {

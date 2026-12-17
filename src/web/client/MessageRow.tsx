@@ -9,6 +9,7 @@ import {
 } from '../../display/format.js';
 import { foldedAssistantFields } from '../../display/reasoningfold.js';
 import { elidedReadSummary, noticeLead } from '../../display/scrollbackrules.js';
+import { resultLabel } from '../../display/searchresults.js';
 import type { WireMessage } from '../protocol.js';
 import {
   GLYPH,
@@ -22,6 +23,7 @@ import {
 import { DiffView } from './DiffView.js';
 import { OutputLines } from './OutputLines.js';
 import { callParts, summaryParts, type Part } from './toolparts.js';
+import { tip } from './Tooltip.js';
 import './transcript.css';
 
 // One committed message, by Scrollback.tsx's content rules (renderMessage): what each kind shows
@@ -210,6 +212,17 @@ function ToolRow({ m, groupedReads }: { m: Of<'tool'>; groupedReads: boolean }) 
       ) : null}
       {m.command ? <CommandChip command={m.command} /> : null}
       {m.changes ? <Changes changes={m.changes} /> : null}
+      {m.results?.length ? (
+        // The same short address the terminal draws, cut by CSS rather than by count; the whole
+        // address and the title are in the tooltip.
+        <ul className="search-results">
+          {m.results.map((r, i) => (
+            <li key={i} {...tip(r.title ? `${r.title} — ${r.url}` : r.url)}>
+              {resultLabel(r.url)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

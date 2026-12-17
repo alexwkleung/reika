@@ -61,6 +61,10 @@ keystroke rather than the question; from the list itself it drops the question.
 
 ## The web tools
 
+A search lists the addresses it returned under its row, one per line, the same list the model
+chooses from. A long address keeps its host and is cut short with `…`; in `reika web` the full
+address and title are in the tooltip.
+
 Offline, neither web tool registers: if no interface has a routable address at startup, `search` and
 `fetch_url` are left out for the session (a scrollback line says so; restart once you are back online).
 If the network drops mid-session, the first `fetch_url` that finds no route pauses both tools for the
