@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { continuationMarker } from '../src/agent/continuation.js';
+import type { Message } from '../src/types.js';
+import { findCarryMoments, momentHistory, readSample } from './_nudgereplay.js';
+
+const CEIL = 'Reasoning hit the length ceiling — continuing from where it stopped.';
+const WALL = 'Response cut off at the token limit — continuing from where it stopped.';
+const cut = (reasoning: string, content = ''): Message => ({
+  role: 'assistant',
+  content,
+  reasoning,
+});
+const notice = (content: string): Message => ({ role: 'system', tone: 'warn', content });
+
+const session: Message[] = [
+  { role: 'user', content: 'fix the bug' },
+  {
+    role: 'assistant',
+    content: '',
+    reasoning: 'look first',
+    toolCalls: [{ id: 'a', name: 'read', args: { path: 'src/a.ts' } }],
+  },
+  { role: 'tool', callId: 'a', summary: 'Read src/a.ts', payload: 'x' },
+  cut('first half of the thought'),
+  notice(CEIL),
+  cut('second half', 'and a bit in content'),
+  notice(WALL),
+  { role: 'assistant', content: 'done' },
+  cut('a later, separate thought'),
+  notice(CEIL),
+];
+
+describe('findCarryMoments', () => {
+  it('gives one moment per carry, joining consecutive carries into a run', () => {
+    const moments = findCarryMoments(session);
+    expect(moments).toEqual([
+      { start: 3, cuts: ['first half of the thought'] },
+      { start: 3, cuts: ['first half of the thought', 'second half\nand a bit in content'] },
+      { start: 8, cuts: ['a later, separate thought'] },
+    ]);
+  });
+
+  it('ignores the plan write carry and a notice with nothing cut ahead of it', () => {
+    const moments = findCarryMoments([
+      { role: 'user', content: 'plan it' },
+      cut('draft'),
+      notice('Plan write hit the length ceiling — continuing from where it stopped.'),
+      notice(CEIL),
+    ]);
+    expect(moments).toEqual([]);
+  });
+});
+
+describe('momentHistory', () => {
+  it('rebuilds the prefix, then a tail and the nudge per carry', () => {
+    const [, second] = findCarryMoments(session);
+    const h = momentHistory(session, second, 'NUDGE');
+    expect(h.map(m => m.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'assistant',
+      'user',
+      'assistant',
+      'user',
+    ]);
+    const lastTail = h[5];
+    expect(lastTail.role === 'assistant' && lastTail.content).toBe(
+      'first half of the thought\nsecond half\nand a bit in content',
+    );
+    expect(h.at(-1)).toMatchObject({ role: 'user', content: 'NUDGE', harness: true });
+  });
+
+  it('does not share message objects with the session', () => {
+    const h = momentHistory(session, findCarryMoments(session)[0], 'N');
+    expect(h[0]).not.toBe(session[0]);
+  });
+});
+
+describe('readSample', () => {
+  const history = momentHistory(session, findCarryMoments(session)[0], 'N');
+  const think = 'r'.repeat(300);
+
+  it('reads reasoning first as thinking, whatever follows', () => {
+    expect(readSample({ reasoning: think, content: '' }, history).kind).toBe('thought');
+    expect(readSample({ reasoning: think, content: 'x'.repeat(900) }, history).kind).toBe(
+      'thought',
+    );
+  });
+
+  it('reads long content with little reasoning, or a copied marker, as a leak', () => {
+    expect(readSample({ content: 'x'.repeat(500) }, history).kind).toBe('leak');
+    expect(
+      readSample({ reasoning: think, content: `${continuationMarker(9)}\n\nso` }, history).kind,
+    ).toBe('leak');
+  });
+
+  it('separates a call with no thinking from a short reply and an empty one', () => {
+    const call = { id: 'b', name: 'edit', args: { path: 'src/a.ts' } };
+    expect(readSample({ content: 'Writing it.', toolCalls: [call] }, history).kind).toBe(
+      'acted-cold',
+    );
+    expect(readSample({ content: 'ok' }, history).kind).toBe('short-reply');
+    expect(readSample({ content: '' }, history).kind).toBe('empty');
+  });
+
+  it('flags a call identical to one already made', () => {
+    const again = { id: 'c', name: 'read', args: { path: 'src/a.ts' } };
+    const other = { id: 'd', name: 'read', args: { path: 'src/b.ts' } };
+    expect(readSample({ content: '', toolCalls: [again] }, history).restart).toBe(true);
+    expect(readSample({ content: '', toolCalls: [other] }, history).restart).toBe(false);
+  });
+});

@@ -1,0 +1,127 @@
+// The pure half of nudge-replay.ts (#1214): where a saved session carried a cut-off thought
+// forward, the model history at that moment, and what the round after the nudge did with it.
+import { continuationTail, readMarkerEcho } from '../src/agent/continuation.js';
+import { modelHistoryFromScrollback } from '../src/store/sessions.js';
+import type { Message, ToolCall } from '../src/types.js';
+
+// The scrollback notice each carry leaves. The plan write's carry has its own nudge, so it is not
+// one of these moments.
+const CARRY_NOTICE =
+  /^(?:Reasoning hit the length ceiling|Response cut off at the token limit) — continuing from where it stopped/;
+
+export type CarryMoment = {
+  // Scrollback index of the run's first cut-off round: the history before it is the prefix.
+  start: number;
+  // The cut-off rounds so far, oldest first; the moment is the round after the last of them.
+  cuts: string[];
+};
+
+// A cut-off round's text, in generation order — what the loop joins into the carried block.
+function roundText(m: Message): string {
+  if (m.role !== 'assistant') return '';
+  return [m.reasoning ?? '', m.content ?? ''].filter(t => t.trim()).join('\n');
+}
+
+// Every decision point: one per carry, so a run of three consecutive carries gives three moments,
+// the third with all three rounds carried. A run continues only while each cut round sits directly
+// after the previous carry's notice.
+export function findCarryMoments(scrollback: Message[]): CarryMoment[] {
+  const moments: CarryMoment[] = [];
+  let run: CarryMoment | undefined;
+  let lastNotice = -2;
+  for (let i = 1; i < scrollback.length; i++) {
+    const m = scrollback[i];
+    const cut = scrollback[i - 1];
+    if (m.role !== 'system' || !CARRY_NOTICE.test(m.content) || cut.role !== 'assistant') continue;
+    const text = roundText(cut);
+    if (!text.trim()) continue;
+    run =
+      run && lastNotice === i - 2
+        ? { start: run.start, cuts: [...run.cuts, text] }
+        : { start: i - 1, cuts: [text] };
+    lastNotice = i;
+    moments.push(run);
+  }
+  return moments;
+}
+
+// The model history at a moment, as the loop builds it: the prefix, then for each carry the tail
+// of everything carried so far and the nudge. The prefix is rebuilt from scrollback, so a fold or
+// an earlier carry in the same turn reads as its committed messages rather than as what the model
+// saw — an approximation, identical in every arm.
+export function momentHistory(
+  scrollback: Message[],
+  moment: CarryMoment,
+  nudge: string,
+): Message[] {
+  const history = modelHistoryFromScrollback(scrollback.slice(0, moment.start)).map(m =>
+    structuredClone(m),
+  );
+  let carried = '';
+  for (const cut of moment.cuts) {
+    carried = carried ? `${carried}\n${cut}` : cut;
+    history.push({
+      role: 'assistant',
+      content: continuationTail(carried).text,
+      continuationTail: true,
+    });
+    history.push({ role: 'user', content: nudge, harness: true });
+  }
+  return history;
+}
+
+// Below this much reasoning a round did not think; at or above this much content without thinking,
+// the thinking went to the reply. A normal preamble before a call is under 200 chars.
+export const THINK_MIN_CHARS = 200;
+export const LEAK_MIN_CHARS = 400;
+
+export type SampleKind =
+  // Reasoning first, then a call or an answer (or still thinking when the sample was stopped).
+  | 'thought'
+  // The thinking went into the reply: a copied marker, or long content with little reasoning.
+  | 'leak'
+  // A call with no thinking ahead of it — the "stop drafting, just write code" shape.
+  | 'acted-cold'
+  // A short reply with no thinking and no call.
+  | 'short-reply'
+  | 'empty';
+
+export type SampleReading = {
+  kind: SampleKind;
+  reasoningChars: number;
+  contentChars: number;
+  calls: string[];
+  // A call identical (name and arguments) to one already in the history.
+  restart: boolean;
+};
+
+function callKey(c: { name: string; args: unknown }): string {
+  return `${c.name}:${JSON.stringify(c.args)}`;
+}
+
+export function readSample(
+  sample: { reasoning?: string; content: string; toolCalls?: ToolCall[] },
+  history: Message[],
+): SampleReading {
+  const reasoningChars = (sample.reasoning ?? '').trim().length;
+  const contentChars = sample.content.trim().length;
+  const calls = sample.toolCalls ?? [];
+  const echo = readMarkerEcho(sample.content);
+  const copiedMarker = echo !== 'pending' && echo.echo;
+  let kind: SampleKind;
+  if (copiedMarker || (reasoningChars < THINK_MIN_CHARS && contentChars >= LEAK_MIN_CHARS))
+    kind = 'leak';
+  else if (reasoningChars >= THINK_MIN_CHARS) kind = 'thought';
+  else if (calls.length > 0) kind = 'acted-cold';
+  else kind = contentChars > 0 ? 'short-reply' : 'empty';
+  const earlier = new Set(
+    history.flatMap(m => (m.role === 'assistant' ? (m.toolCalls ?? []).map(callKey) : [])),
+  );
+  return {
+    kind,
+    reasoningChars,
+    contentChars,
+    calls: calls.map(c => c.name),
+    restart: calls.some(c => earlier.has(callKey(c))),
+  };
+}
