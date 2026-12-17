@@ -173,6 +173,39 @@ export function resetSpillDir(): void {
 // sanitized to one short path segment. Returns null when disabled or when anything at all goes
 // wrong. Keep `name` to a few characters: it is half of what the model has to retype.
 export async function spillResult(name: string, content: string): Promise<SpillRef | null> {
+  return spillWrite(name, content, 'txt');
+}
+
+// A download kept as its own bytes (a PDF `fetch_url` saved, #1201). Same dir, rules and counter
+// as a text spill; the extension is ours, so the file's type never comes from the server.
+export async function spillBytes(
+  name: string,
+  bytes: Uint8Array,
+  ext: 'pdf',
+): Promise<SpillRef | null> {
+  return spillWrite(name, bytes, ext);
+}
+
+// Text that belongs to a file already spilled (a saved PDF's extracted text): the same name with
+// `.txt`, so the two locators differ only in their extension.
+export async function spillSibling(ref: SpillRef, content: string): Promise<SpillRef | null> {
+  if (!spillEnabled()) return null;
+  const path = ref.path.replace(/\.[^./]+$/, '.txt');
+  if (path === ref.path) return null;
+  try {
+    await writeFile(path, content, { flag: 'wx', mode: 0o600 });
+    handedOut.add(path);
+    return { path, bytes: Buffer.byteLength(content) };
+  } catch {
+    return null;
+  }
+}
+
+async function spillWrite(
+  name: string,
+  data: string | Uint8Array,
+  ext: string,
+): Promise<SpillRef | null> {
   if (!spillEnabled()) return null;
   try {
     // Dots are stripped along with separators: the name is a label, we supply the extension, and
@@ -183,12 +216,12 @@ export async function spillResult(name: string, content: string): Promise<SpillR
     // A counter, not random hex: the directory is private to this process, so nothing else can
     // be writing into it, and `1` is four characters the model cannot transpose. `wx` below still
     // guarantees we never overwrite if that reasoning is ever wrong.
-    const path = join(spillDir(), `${safe}-${++seq}.txt`);
+    const path = join(spillDir(), `${safe}-${++seq}.${ext}`);
     // 'wx' + 0600: exclusive and owner-only, so a planted symlink in a shared temp dir can't
     // redirect the write.
-    await writeFile(path, content, { flag: 'wx', mode: 0o600 });
+    await writeFile(path, data, { flag: 'wx', mode: 0o600 });
     handedOut.add(path);
-    return { path, bytes: Buffer.byteLength(content) };
+    return { path, bytes: typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength };
   } catch {
     return null;
   }

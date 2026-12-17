@@ -4,21 +4,21 @@
 
 The agent has these tools. Optional ones register only when their config is present:
 
-| Tool                    | What                                                                            | Approval?                    | Optional?                                                             |
-| ----------------------- | ------------------------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------- |
-| `read`                  | Read lines from a file (line-ranged, default 300 lines)                         | no                           | —                                                                     |
-| `list`                  | List files in a directory (depth-limited)                                       | no                           | —                                                                     |
-| `grep`                  | JS regex over file contents (cap 100 matches)                                   | no                           | —                                                                     |
-| `glob`                  | Find files by path pattern (e.g. `**/*.ts`); no content reading (cap 200 paths) | no                           | —                                                                     |
-| `edit`                  | Strict find-and-replace of one exact match; fails if none or several            | yes                          | —                                                                     |
-| `write`                 | Create a new file; refuses to overwrite                                         | yes                          | —                                                                     |
-| `bash`                  | Run a shell command (streamed output, danger-pattern warnings)                  | yes                          | —                                                                     |
-| `background_task`       | Run a shell command in the background; its output arrives when it finishes      | yes (same gate as `bash`)    | agent mode (`REIKA_BACKGROUND_TASK=0` drops it)                       |
-| `subagent`              | Spawn an isolated subagent for focused exploration                              | no (its own tools may)       | —                                                                     |
-| `search`                | Web search (returns title + URL + snippet, up to 8)                             | no                           | Chrome on macOS (auto), or `REIKA_CDP_SEARCH=1` / `REIKA_SEARXNG_URL` |
-| `fetch_url`             | Fetch a URL: a page's main content as markdown, a raw text file as is           | only a new URL carrying data | always registered while online                                        |
-| `mcp__<server>__<tool>` | A tool offered by a configured MCP server (one row per tool; see below)         | yes                          | `REIKA_MCP_SERVERS`                                                   |
-| `ask_user`              | Ask you ONE multiple-choice question mid-turn and wait for the answer           | no (it _is_ the prompt)      | `REIKA_ASK=0` removes it                                              |
+| Tool                    | What                                                                                | Approval?                    | Optional?                                                             |
+| ----------------------- | ----------------------------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------- |
+| `read`                  | Read lines from a file (line-ranged, default 300 lines)                             | no                           | —                                                                     |
+| `list`                  | List files in a directory (depth-limited)                                           | no                           | —                                                                     |
+| `grep`                  | JS regex over file contents (cap 100 matches)                                       | no                           | —                                                                     |
+| `glob`                  | Find files by path pattern (e.g. `**/*.ts`); no content reading (cap 200 paths)     | no                           | —                                                                     |
+| `edit`                  | Strict find-and-replace of one exact match; fails if none or several                | yes                          | —                                                                     |
+| `write`                 | Create a new file; refuses to overwrite                                             | yes                          | —                                                                     |
+| `bash`                  | Run a shell command (streamed output, danger-pattern warnings)                      | yes                          | —                                                                     |
+| `background_task`       | Run a shell command in the background; its output arrives when it finishes          | yes (same gate as `bash`)    | agent mode (`REIKA_BACKGROUND_TASK=0` drops it)                       |
+| `subagent`              | Spawn an isolated subagent for focused exploration                                  | no (its own tools may)       | —                                                                     |
+| `search`                | Web search (returns title + URL + snippet, up to 8)                                 | no                           | Chrome on macOS (auto), or `REIKA_CDP_SEARCH=1` / `REIKA_SEARXNG_URL` |
+| `fetch_url`             | Fetch a URL: a page's main content as markdown, a raw text file as is, a PDF's text | only a new URL carrying data | always registered while online                                        |
+| `mcp__<server>__<tool>` | A tool offered by a configured MCP server (one row per tool; see below)             | yes                          | `REIKA_MCP_SERVERS`                                                   |
+| `ask_user`              | Ask you ONE multiple-choice question mid-turn and wait for the answer               | no (it _is_ the prompt)      | `REIKA_ASK=0` removes it                                              |
 
 `edit` has an experimental positional form, off by default (`REIKA_EDIT_POSITION=1`, see
 [configuration](configuration.md)): instead of `old_string` it takes `insert_after` or

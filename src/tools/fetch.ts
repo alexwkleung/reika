@@ -11,10 +11,13 @@ import {
   buildCappedFooter,
   buildSpillFooter,
   spillEnabled,
+  spillBytes,
   spillResult,
+  spillSibling,
   type SpillRef,
 } from './_spill.js';
 import { recordCapped } from './_spillstats.js';
+import { extractPdfText, MAX_TEXT_BYTES } from './_pdftext.js';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
@@ -90,6 +93,16 @@ const MAX_REDIRECTS = 20;
 // response is gigabytes in that time, then a DOM of it. 5MB is far past any article or docs page
 // (the extraction is capped at 64KB anyway); a page cut here is still parsed from what arrived.
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
+
+// A PDF `fetch_url` saves to disk (#1201) is read further than a text page: a datasheet fits in 5MB,
+// a manual often does not, and the bytes go to a file rather than through a DOM. A PDF over it is
+// refused, not cut: its cross-reference table is at the end, and pdftotext and PDFKit both got no
+// text at all from a PDF cut at 60% of its bytes.
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
+
+// The types a PDF arrives under. `octet-stream` is what a lot of servers send for one, so it is
+// let through to the magic check, which decides.
+const PDF_CONTENT_TYPE = /^application\/((x-)?pdf|octet-stream)\b/i;
 
 // Content types fetch_url reads at all. A PDF, image or archive run through the parser came back
 // as mojibake that read to the model as the page — refused with the type named instead, so the
@@ -174,8 +187,52 @@ async function readBodyCapped(res: Response): Promise<{ text: string; cut: boole
   }
 }
 
+// The body's bytes, or null when they do not open with the PDF magic, or 'too-large' past
+// MAX_PDF_BYTES. A declared length over the limit is refused before a byte is read; the magic is
+// checked on the first chunk, so an `octet-stream` that is not a PDF is dropped there too.
+async function readPdfCapped(res: Response): Promise<Uint8Array | null | 'too-large'> {
+  const declared = Number(res.headers?.get?.('content-length'));
+  if (declared > MAX_PDF_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    return 'too-large';
+  }
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const all = new Uint8Array(await res.arrayBuffer());
+    if (all.byteLength > MAX_PDF_BYTES) return 'too-large';
+    return isPdfMagic(all) ? all : null;
+  }
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  let checked = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    bytes += value.byteLength;
+    if (!checked && bytes >= 5) {
+      checked = true;
+      if (!isPdfMagic(Buffer.concat(chunks))) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+    }
+    if (bytes > MAX_PDF_BYTES) {
+      await reader.cancel().catch(() => {});
+      return 'too-large';
+    }
+  }
+  const all = Buffer.concat(chunks);
+  return isPdfMagic(all) ? all : null;
+}
+
+function isPdfMagic(bytes: Uint8Array): boolean {
+  return Buffer.from(bytes.subarray(0, 5)).toString('latin1') === '%PDF-';
+}
+
 export type UrlExtraction =
-  | { ok: true; content: string; extractedChars: number }
+  // `pdf` only when the caller set `keepPdf`: the raw bytes, and `content` is empty.
+  | { ok: true; content: string; extractedChars: number; pdf?: Uint8Array }
   // `reached` distinguishes "the server answered, with an error status" (reached: true — a 4xx/5xx,
   // a definitively bad URL) from "the request never got a response" (reached: false — DNS failure,
   // refused connection, timeout, or no internet at all). The two are indistinguishable in `error`
@@ -200,6 +257,9 @@ export type ExtractOptions = {
   // grounding check never writes a file whose locator nobody sees. Peak memory is the same either
   // way — the full extraction is in memory before the cap is applied.
   untruncated?: boolean;
+  // Hand back a PDF's bytes instead of refusing it. Only the fetch_url tool sets it, and only while
+  // spilling is on, since a PDF is only useful as a file the model can extract from (#1201).
+  keepPdf?: boolean;
 };
 
 // 303 and 307/308 are included alongside the classic 301/302: all of them move the request to a new
@@ -275,6 +335,19 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
       }
       const type = res.headers?.get?.('content-type') ?? '';
       if (type && !TEXT_CONTENT_TYPE.test(type)) {
+        const pdf = opts.keepPdf && PDF_CONTENT_TYPE.test(type) ? await readPdfCapped(res) : null;
+        if (pdf === 'too-large') {
+          const declared = Number(res.headers?.get?.('content-length'));
+          const size = declared > MAX_PDF_BYTES ? ` (${Math.ceil(declared / 1024 / 1024)}MB)` : '';
+          return {
+            ok: false,
+            reached: true,
+            error:
+              `a PDF over the ${MAX_PDF_BYTES / 1024 / 1024}MB limit${size}, not downloaded. ` +
+              'Its text cannot be read from part of the file',
+          };
+        }
+        if (pdf) return { ok: true, content: '', extractedChars: 0, pdf };
         await res.body?.cancel().catch(() => {});
         return {
           ok: false,
@@ -319,7 +392,7 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
 export const fetchUrlTool: Tool = {
   name: 'fetch_url',
   description:
-    'Fetch a URL and return its main content extracted to markdown, or a raw text file (JSON, source, plain text) as is. Use after `search` to read a specific result in detail. Best for docs and articles; JS-heavy single-page apps may return little content.',
+    "Fetch a URL and return its main content extracted to markdown, a raw text file (JSON, source, plain text) as is, or a PDF's text. Use after `search` to read a specific result in detail. Best for docs and articles; JS-heavy single-page apps may return little content.",
   parameters: {
     type: 'object',
     properties: {
@@ -381,7 +454,7 @@ export const fetchUrlTool: Tool = {
       };
     }
     if (budget) budget.used++;
-    const result = await extractUrl(url, { untruncated: spilling });
+    const result = await extractUrl(url, { untruncated: spilling, keepPdf: spilling });
     if (!result.ok) {
       const down = offlineCode(result);
       if (down) {
@@ -403,6 +476,7 @@ export const fetchUrlTool: Tool = {
     // Record the URL only on success so the loop can stamp it as a source on
     // the final assistant message. Failed fetches don't contribute.
     ctx.fetchedUrls?.add(url);
+    if (result.pdf) return savePdf(url, result.pdf, ctx);
     const full = result.content;
     const total = result.extractedChars;
     const overCap = total > MAX_PAYLOAD_BYTES;
@@ -495,5 +569,51 @@ function presentSaved(
   return {
     summary: savedSummary(url, total, cached, ref.path),
     payload: UNTRUSTED_PAGE_HEADER + shown + footer,
+  };
+}
+
+// A PDF is kept as a file and its text extracted beside it (#1201), so the model reads a `.txt` like
+// any saved page and never decodes the PDF itself. The text file is what the URL is cached under,
+// so a second fetch of the URL is served from it; a PDF with no text is not cached, since what
+// the model needs next is the PDF's path, which the result below carries.
+async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): Promise<ToolResult> {
+  const size = `${Math.round(pdf.byteLength / 1024)}KB`;
+  const ref = await spillBytes('fetch', pdf, 'pdf');
+  if (!ref) return { summary: `Fetch failed: ${url} (a PDF, and it could not be saved)` };
+  const locate = canFollowLocator(ctx);
+  const extracted = await extractPdfText(ref.path, { sandbox: ctx.sandbox });
+  if (!extracted.ok) {
+    const why = extracted.detail ?? extracted.reason;
+    return {
+      summary: `Fetched ${url} (PDF, ${size}; no text extracted: ${why}; PDF saved to ${ref.path})`,
+      payload: locate
+        ? `(The PDF is saved to ${ref.path}, but no text could be extracted from it (${why}). ` +
+          'Do not fetch the URL again.)'
+        : `(This is a PDF, and no text could be extracted from it (${why}).)`,
+    };
+  }
+  const text = extracted.text.trimEnd() + '\n';
+  const textRef = await spillSibling(ref, text);
+  const total = text.length;
+  const textCut = extracted.cut
+    ? ` The text ran past ${MAX_TEXT_BYTES / 1024 / 1024}MB and was cut there.`
+    : '';
+  const note = `(PDF, text extracted with ${extracted.via}. Layout, figures and drawings are not in it.${textCut})\n\n`;
+  if (!textRef) {
+    const shown = text.slice(0, MAX_PAYLOAD_BYTES);
+    return {
+      summary: `Fetched ${url} (PDF, ${size}; ${total} chars of text extracted; PDF saved to ${ref.path})`,
+      payload: UNTRUSTED_PAGE_HEADER + note + shown,
+    };
+  }
+  savedPages.set(url, { ref: textRef, total });
+  const result = presentSaved(url, text, total, textRef, false, locate);
+  return {
+    ...result,
+    summary: locate
+      ? `Fetched ${url} (PDF, ${size}, saved to ${ref.path}; ${total} chars of text extracted; full page saved to ${textRef.path})`
+      : `Fetched ${url} (PDF, ${size}; ${total} chars of text extracted)`,
+    payload:
+      UNTRUSTED_PAGE_HEADER + note + (result.payload ?? '').slice(UNTRUSTED_PAGE_HEADER.length),
   };
 }
