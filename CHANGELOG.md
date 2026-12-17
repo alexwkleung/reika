@@ -47,6 +47,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- When a model's long reasoning was cut and carried forward, it could keep thinking in the
+  visible reply, opening with a copy of reika's `[reika: … trimmed to fit …]` marker. That reply
+  now shows as thinking, counts against the reasoning length limit, and the model is asked for its
+  answer (#1215).
+
 - A large PDF on a slow connection now finishes downloading. `fetch_url` gave every request 15
   seconds in total, so a 25MB PDF needed about 13 Mbit/s. A PDF now downloads for as long as data
   keeps arriving (up to 5 minutes), shows its progress while it does, and stops on ctrl-c (#1207).
