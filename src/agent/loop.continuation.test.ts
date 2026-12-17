@@ -22,17 +22,31 @@ const h = vi.hoisted(() => ({
   // Reasoning to stream through onReasoningDelta before answering, so a test can drive the
   // mid-stream length ceiling the same way a real generation would.
   stream: [] as string[],
+  // The same, through onContentDelta: a model thinking in the content channel (#1214).
+  contentStream: [] as string[],
 }));
 vi.mock('../provider/client.js', () => ({
-  callModel: vi.fn(async (opts: { onReasoningDelta?: (t: string) => void }) => {
-    const chunk = h.stream.shift();
-    if (chunk) {
-      // Chunks larger than REASONING_SPIN_DEBOUNCE (400) so the ceiling check actually runs.
-      for (let i = 0; i < chunk.length; i += 1000)
-        opts.onReasoningDelta?.(chunk.slice(i, i + 1000));
-    }
-    return h.scripted.shift() ?? { content: 'done', toolCalls: undefined };
-  }),
+  callModel: vi.fn(
+    async (opts: {
+      onReasoningDelta?: (t: string) => void;
+      onContentDelta?: (t: string) => void;
+      signal?: AbortSignal;
+    }) => {
+      const chunk = h.stream.shift();
+      if (chunk) {
+        // Chunks larger than REASONING_SPIN_DEBOUNCE (400) so the ceiling check actually runs.
+        for (let i = 0; i < chunk.length; i += 1000)
+          opts.onReasoningDelta?.(chunk.slice(i, i + 1000));
+      }
+      const content = h.contentStream.shift();
+      if (content) {
+        // Small first chunks, so the marker arrives split the way a real stream splits it.
+        for (let i = 0; i < content.length && !opts.signal?.aborted; i += i < 40 ? 5 : 1000)
+          opts.onContentDelta?.(content.slice(i, i + (i < 40 ? 5 : 1000)));
+      }
+      return h.scripted.shift() ?? { content: 'done', toolCalls: undefined };
+    },
+  ),
 }));
 
 // CONTINUE is read at module load, so the env must be set before loop.js is imported.
@@ -136,6 +150,7 @@ function makeConfig(): Config {
 async function run(
   cwd: string,
   promptMode: 'agent' | 'plan' = 'agent',
+  streams: { onContentDelta?: (t: string) => void; onReasoningDelta?: (t: string) => void } = {},
 ): Promise<{ history: Message[]; messages: Message[] }> {
   const history: Message[] = [];
   const messages: Message[] = [];
@@ -148,6 +163,7 @@ async function run(
     payloads: new PayloadStore(),
     promptMode,
     onMessage: m => messages.push(m),
+    ...streams,
   });
   return { history, messages };
 }
@@ -159,6 +175,7 @@ describe('truncation continuation (integration)', () => {
     cwd = await mkdtemp(join(tmpdir(), 'reika-continue-'));
     h.scripted.length = 0;
     h.stream.length = 0;
+    h.contentStream.length = 0;
     vi.mocked(callModel).mockClear();
   });
   afterEach(async () => {
@@ -448,5 +465,83 @@ describe('truncation continuation (integration)', () => {
     const spec = taskSpecIndex(history);
     expect(spec).toBeGreaterThanOrEqual(0);
     expect(history[spec].role === 'tool' && history[spec].payload).toBe('THE ISSUE TEXT');
+  });
+});
+
+describe('a reply that copies the continuation marker (#1214)', () => {
+  let cwd: string;
+  // The shape qwen4 wrote after two carries: reika's marker with a count it never sent.
+  const ECHO =
+    '[reika: 138257 chars of your earlier reasoning trimmed to fit — what follows is your most ' +
+    'recent working]\n\n';
+  const stopped = (content: string): ModelResponse => ({
+    content,
+    finishReason: 'stop',
+    toolCalls: undefined,
+  });
+
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'reika-continue-echo-'));
+    h.scripted.length = 0;
+    h.stream.length = 0;
+    h.contentStream.length = 0;
+    vi.mocked(callModel).mockClear();
+  });
+  afterEach(async () => {
+    await rm(cwd, { recursive: true, force: true });
+  });
+
+  it('commits it as reasoning and asks for the answer', async () => {
+    const thinking = 'so the bore runs from below the plate to the flange top';
+    h.scripted.push(truncated(healthy()), stopped(`${ECHO}${thinking}`), stopped('done'));
+    const { messages } = await run(cwd);
+
+    const echoed = messages.find(m => m.role === 'assistant' && m.reasoning?.includes(thinking));
+    expect(echoed?.role === 'assistant' && echoed.content).toBeFalsy();
+    expect(JSON.stringify(messages)).not.toContain('138257');
+    // An answer-less round, which the empty-reply path already recovers from.
+    expect(
+      messages.some(m => m.role === 'system' && m.content.includes('stopped without replying')),
+    ).toBe(true);
+    const last = messages.at(-1);
+    expect(last?.role === 'assistant' && last.content).toBe('done');
+  });
+
+  it('streams it to the thinking view, marker dropped', async () => {
+    const thinking = 'so the bore runs from below the plate to the flange top';
+    h.contentStream.push('', `${ECHO}${thinking}`);
+    h.scripted.push(truncated(healthy()), stopped(`${ECHO}${thinking}`), stopped('done'));
+    let content = '';
+    let reasoning = '';
+    await run(cwd, 'agent', {
+      onContentDelta: t => (content += t),
+      onReasoningDelta: t => (reasoning += t),
+    });
+    expect(reasoning).toContain(thinking);
+    expect(reasoning).not.toContain('[reika:');
+    expect(content).not.toContain(thinking);
+  });
+
+  it('holds it to the reasoning ceiling', async () => {
+    // Thinking in content ran 10.9k chars past every reasoning cut; routed, the ceiling sees it.
+    // Distinct from the carried block, or the ladder refuses it as a restatement.
+    const fresh = Array.from(
+      { length: 500 },
+      (_, i) =>
+        `hole ${i} sits ${i * 3} mm in from corner ${i % 4}, clearing boss ${i + 2} by ${i % 9} mm`,
+    ).join('\n');
+    h.contentStream.push('', `${ECHO}${fresh}`);
+    h.scripted.push(truncated(healthy()), stopped(''), stopped('done'));
+    const { messages } = await run(cwd);
+    expect(messages.some(m => m.role === 'system' && m.content.includes('length ceiling'))).toBe(
+      true,
+    );
+  });
+
+  it('leaves a marker-shaped opening alone when nothing was carried', async () => {
+    h.scripted.push(stopped(`${ECHO}the answer`));
+    const { messages } = await run(cwd);
+    const last = messages.at(-1);
+    expect(last?.role === 'assistant' && last.content).toContain('the answer');
   });
 });

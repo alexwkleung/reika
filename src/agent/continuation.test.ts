@@ -7,6 +7,9 @@ import {
   continuationGate,
   continuationMarker,
   continuationTail,
+  markerEchoStream,
+  readMarkerEcho,
+  reclassifyMarkerEcho,
 } from './continuation.js';
 
 // Distinct prose, long enough to shingle. Repeating a *different* sentence each time keeps
@@ -164,5 +167,55 @@ describe('ContinuationGate', () => {
     const verdict = gate.allow(block);
     expect(verdict.ok).toBe(true);
     expect(verdict.sim).toBe(0);
+  });
+});
+
+describe('marker echo (#1214)', () => {
+  const marker = continuationMarker(138257);
+
+  it("reads reika's own marker as an echo, whatever count it carries", () => {
+    expect(readMarkerEcho(`${marker}\n\nso the bore`)).toEqual({ echo: true, body: 'so the bore' });
+    expect(readMarkerEcho(`  ${continuationMarker(5)}\nnext`)).toEqual({
+      echo: true,
+      body: 'next',
+    });
+  });
+
+  it('waits only while the opening could still be a marker', () => {
+    expect(readMarkerEcho('')).toBe('pending');
+    expect(readMarkerEcho('[rei')).toBe('pending');
+    expect(readMarkerEcho('[reika: 12 chars of your')).toBe('pending');
+    expect(readMarkerEcho('The answer')).toEqual({ echo: false });
+    expect(readMarkerEcho('[x] done')).toEqual({ echo: false });
+  });
+
+  it('is not fooled by a bracket that is not the marker', () => {
+    expect(readMarkerEcho('[reika: note]\nthe answer')).toEqual({ echo: false });
+    expect(readMarkerEcho('[reika: 12 chars\nno close')).toEqual({ echo: false });
+    expect(readMarkerEcho(`[reika: ${'x'.repeat(400)}`)).toEqual({ echo: false });
+  });
+
+  it('routes a split stream by its opening, holding nothing back', () => {
+    const run = (chunks: string[]) => {
+      let content = '';
+      let reasoning = '';
+      const feed = markerEchoStream(
+        t => (content += t),
+        t => (reasoning += t),
+      );
+      for (const c of chunks) feed(c);
+      return { content, reasoning };
+    };
+    const text = `${marker}\n\nso the bore runs up`;
+    const chunks = text.match(/.{1,4}/gs) ?? [];
+    expect(run(chunks)).toEqual({ content: '', reasoning: 'so the bore runs up' });
+    expect(run(['[x', '] done', ' now'])).toEqual({ content: '[x] done now', reasoning: '' });
+  });
+
+  it('moves a committed echo into reasoning, after any reasoning it had', () => {
+    const r = reclassifyMarkerEcho({ content: `${marker}\n\nworking`, reasoning: 'earlier' });
+    expect(r).toEqual({ content: '', reasoning: 'earlier\n\nworking' });
+    const plain = { content: 'answer', reasoning: 'r' };
+    expect(reclassifyMarkerEcho(plain)).toBe(plain);
   });
 });

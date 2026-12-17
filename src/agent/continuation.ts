@@ -69,6 +69,67 @@ export function continuationMarker(omitted: number): string {
   );
 }
 
+// A reply that copies the marker (#1214). After a carried tail or two, a model shown its own
+// thinking as assistant CONTENT may keep thinking there: qwen4 skipped its think block and opened
+// the reply with `[reika: 138257 chars … trimmed to fit …]`, a count reika never sent, then 10.9k
+// chars of working prose. The copied marker is the one boundary there is, so a reply opening with
+// it is reasoning, whole: thinking followed by an answer in one block cannot be split, and the
+// empty-reply nudge asks for the answer again — one round, against thinking shown as the reply.
+const MARKER_ECHO_RE = /^\s*\[reika:[^\]\n]{0,240}\]\s*/;
+const MARKER_OPEN = '[reika:';
+// Past this a marker that has not closed is not one, and the held text goes out as content.
+const MARKER_ECHO_DECIDE_CHARS = 280;
+
+export type MarkerEcho = { echo: true; body: string } | { echo: false } | 'pending';
+
+// Pure: what the reply's opening says so far. 'pending' only while it could still be a marker.
+export function readMarkerEcho(text: string): MarkerEcho {
+  const m = MARKER_ECHO_RE.exec(text);
+  if (m && /chars/.test(m[0])) return { echo: true, body: text.slice(m[0].length) };
+  const head = text.trimStart();
+  if (head.length < MARKER_OPEN.length) {
+    return MARKER_OPEN.startsWith(head) && text.length < MARKER_ECHO_DECIDE_CHARS
+      ? 'pending'
+      : { echo: false };
+  }
+  if (!head.startsWith(MARKER_OPEN)) return { echo: false };
+  // Open but not closed: wait for the `]`, unless the line ended or it ran too long.
+  const firstLine = head.split('\n')[0];
+  return !head.includes('\n') && !firstLine.includes(']') && text.length < MARKER_ECHO_DECIDE_CHARS
+    ? 'pending'
+    : { echo: false };
+}
+
+// Routes a reply's content deltas: held until its opening decides, then to `reasoning` (marker
+// dropped) when it is a copied marker, else to `content` unchanged, held text first.
+export function markerEchoStream(
+  content: (delta: string) => void,
+  reasoning: (delta: string) => void,
+): (delta: string) => void {
+  let held = '';
+  let route: ((delta: string) => void) | undefined;
+  return delta => {
+    if (route) return route(delta);
+    held += delta;
+    const read = readMarkerEcho(held);
+    if (read === 'pending') return;
+    route = read.echo ? reasoning : content;
+    const out = read.echo ? read.body : held;
+    held = '';
+    if (out) route(out);
+  };
+}
+
+// The committed response, read the same way: a copied marker moves the content to reasoning.
+export function reclassifyMarkerEcho<T extends { content: string; reasoning?: string }>(
+  response: T,
+): T {
+  const read = readMarkerEcho(response.content);
+  if (read === 'pending' || !read.echo) return response;
+  const reasoning = response.reasoning ? `${response.reasoning}\n\n${read.body}` : read.body;
+  return { ...response, content: '', reasoning };
+}
+
 // Is this cut-off block worth carrying forward, or is it degenerate?
 //
 // The discriminator is the repetition ratio, NOT which cut fired. Two different cuts can end the
