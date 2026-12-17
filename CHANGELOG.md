@@ -33,6 +33,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- `ask_user` can put up to five questions to you in a turn instead of one. It still never asks
+  the same question twice, and once you dismiss a question it asks nothing more that turn.
+
 - The agent prompt no longer tells the model the sandbox denies all network but git, gh and hf.
   It now says localhost and `glab` are reachable too, and, unless approvals are bypassed or the
   session started unattended, that a command you approve (an install, `curl`, `git push`) runs

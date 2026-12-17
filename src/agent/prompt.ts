@@ -280,7 +280,7 @@ function buildPlanPrompt(
       // pointing a model at a tool it does not have is worse than saying nothing.
       ...(canAsk
         ? [
-            '5. If the request could be planned two different ways — a choice of approach, of scope, or of where the change belongs — and the code you have read does not settle it, use ask_user ONCE, before writing the plan, then write the plan for the answer.',
+            '5. If the request could be planned two different ways — a choice of approach, of scope, or of where the change belongs — and the code you have read does not settle it, use ask_user before writing the plan, then write the plan for the answer.',
             '   Never ask what grep/read could tell you, and never ask instead of writing the plan.',
           ]
         : decideAlone

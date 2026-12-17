@@ -241,7 +241,7 @@ describe('plan prompt tracks the ask_user tool (#272)', () => {
   it('names ask_user by default, with no flag set', () => {
     delete process.env.REIKA_ASK;
     expect(planTools().map(t => t.name)).toContain('ask_user');
-    expect(planPromptWith(true)).toContain('use ask_user ONCE');
+    expect(planPromptWith(true)).toContain('use ask_user before writing the plan');
   });
 
   it('says nothing about asking when the tool is absent', () => {

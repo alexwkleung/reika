@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askUserTool, normalizeOptions, MAX_OPTIONS } from './ask.js';
+import { askUserTool, normalizeOptions, MAX_OPTIONS, MAX_QUESTIONS_PER_TURN } from './ask.js';
 import type { QuestionAnswer, QuestionRequest, ToolContext } from '../types.js';
 
 const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({
@@ -124,21 +124,48 @@ describe('ask_user', () => {
 
   // The cap is the whole reason this tool doesn't become a new loop surface — a model stuck on a
   // decision must not be able to keep asking its way around deciding.
-  it('refuses a second question in the same turn', async () => {
+  it('asks up to the per-turn cap, then refuses', async () => {
     const { seen, requestQuestion } = asker({ text: 'Flag it' });
     const shared = ctx({ requestQuestion });
-    await askUserTool.run({ question: 'first?', options: ['a', 'b'] }, shared);
+    for (let i = 1; i <= MAX_QUESTIONS_PER_TURN; i++) {
+      const res = await askUserTool.run(
+        { question: `question ${i}?`, options: ['a', 'b'] },
+        shared,
+      );
+      expect(res.summary).toContain('answered');
+    }
+    const res = await askUserTool.run({ question: 'one more?', options: ['a', 'b'] }, shared);
+    expect(seen).toHaveLength(MAX_QUESTIONS_PER_TURN);
+    expect(res.payload).toMatch(/the most allowed/);
+  });
+
+  it('refuses a question it already asked, however it is punctuated', async () => {
+    const { seen, requestQuestion } = asker({ text: 'Flag it' });
+    const shared = ctx({ requestQuestion });
+    await askUserTool.run({ question: 'Which file, a.ts or b.ts?', options: ['a', 'b'] }, shared);
+    const res = await askUserTool.run(
+      { question: 'which file — a.ts or b.ts', options: ['a', 'b'] },
+      shared,
+    );
+    expect(seen).toHaveLength(1);
+    expect(res.payload).toMatch(/do not ask it again/i);
+  });
+
+  it('stops asking for the turn once a question is dismissed', async () => {
+    const { seen, requestQuestion } = asker(null);
+    const shared = ctx({ requestQuestion });
+    const first = await askUserTool.run({ question: 'first?', options: ['a', 'b'] }, shared);
+    expect(first.payload).toMatch(/do not ask further questions/i);
     const res = await askUserTool.run({ question: 'second?', options: ['a', 'b'] }, shared);
     expect(seen).toHaveLength(1);
     expect(res.payload).toContain('first?');
-    expect(res.payload).toMatch(/only one question per turn/i);
   });
 
   it('records the question it asked', async () => {
     const { requestQuestion } = asker({ text: 'a' });
     const c = ctx({ requestQuestion });
     await askUserTool.run({ question: 'which one?', options: ['a', 'b'] }, c);
-    expect(c.askedQuestions).toEqual(['which one?']);
+    expect(c.askedQuestions).toEqual([{ question: 'which one?', dismissed: false }]);
   });
 
   // Malformed calls come back as a result, never a throw: a thrown error reads to the model as a
