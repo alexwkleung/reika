@@ -1,22 +1,22 @@
-  0  round   msgs=  2  chars=  8197  reprocess=  8197  first
-  1  round   msgs=  4  chars=  9473  reprocess=  1276  append-only
-  2  round   msgs=  6  chars= 10523  reprocess=  1050  append-only
-  3  round   msgs=  8  chars= 11812  reprocess=  1289  append-only
-  4  round   msgs= 10  chars= 12490  reprocess=   678  append-only
-  5  round   msgs= 12  chars= 13092  reprocess=   602  append-only
-  6  round   msgs= 14  chars= 13325  reprocess=   233  append-only
-  7  round   msgs= 16  chars= 13984  reprocess=   659  append-only
-  8  round   msgs= 18  chars= 15043  reprocess=  1059  append-only
-  9  round   msgs= 20  chars= 16349  reprocess=  1306  append-only
- 10  round   msgs= 22  chars= 16698  reprocess=   349  append-only
- 11  round   msgs= 24  chars= 16931  reprocess=   233  append-only
- 12  round   msgs= 26  chars= 17410  reprocess=   479  append-only
- 13  round   msgs= 28  chars= 18766  reprocess=  1356  append-only
- 14  round   msgs= 30  chars= 19113  reprocess=   347  append-only
- 15  round   msgs= 32  chars= 20166  reprocess=  1053  append-only
- 16  round   msgs= 34  chars= 21490  reprocess=  1324  append-only
- 17  round   msgs= 36  chars= 22552  reprocess=  1062  append-only
+  0  round   msgs=  2  chars=  8211  reprocess=  8211  first
+  1  round   msgs=  4  chars=  9487  reprocess=  1276  append-only
+  2  round   msgs=  6  chars= 10537  reprocess=  1050  append-only
+  3  round   msgs=  8  chars= 11826  reprocess=  1289  append-only
+  4  round   msgs= 10  chars= 12504  reprocess=   678  append-only
+  5  round   msgs= 12  chars= 13106  reprocess=   602  append-only
+  6  round   msgs= 14  chars= 13339  reprocess=   233  append-only
+  7  round   msgs= 16  chars= 13998  reprocess=   659  append-only
+  8  round   msgs= 18  chars= 15057  reprocess=  1059  append-only
+  9  round   msgs= 20  chars= 16363  reprocess=  1306  append-only
+ 10  round   msgs= 22  chars= 16712  reprocess=   349  append-only
+ 11  round   msgs= 24  chars= 16945  reprocess=   233  append-only
+ 12  round   msgs= 26  chars= 17424  reprocess=   479  append-only
+ 13  round   msgs= 28  chars= 18780  reprocess=  1356  append-only
+ 14  round   msgs= 30  chars= 19127  reprocess=   347  append-only
+ 15  round   msgs= 32  chars= 20180  reprocess=  1053  append-only
+ 16  round   msgs= 34  chars= 21504  reprocess=  1324  append-only
+ 17  round   msgs= 36  chars= 22566  reprocess=  1062  append-only
 
-requests=18 sent=277414 reprocessed=22552
+requests=18 sent=277666 reprocessed=22566
 sheds=0 folds=0
 first=1 append-only=17
