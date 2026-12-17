@@ -4500,6 +4500,7 @@ async function runTurnRounds(opts: {
             bashIdleMs: opts.config.bashIdleMs,
             sandbox: opts.config.sandbox,
             sandboxWritePaths: opts.config.sandboxWritePaths,
+            ocrLangs: opts.config.ocrLangs,
             unattended: opts.isUnattended?.() ?? opts.config.unattended,
             signal: opts.signal,
           });

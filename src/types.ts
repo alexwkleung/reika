@@ -399,6 +399,8 @@ export type ToolContext = {
   // REIKA_SANDBOX_WRITE_PATHS (#1135), resolved at config load: extra dirs a sandboxed command may
   // write. Undefined or empty is the profile as it was.
   sandboxWritePaths?: SandboxWritePath[];
+  // REIKA_OCR_LANGS, for the OCR `fetch_url` runs on a scanned PDF (#1201).
+  ocrLangs?: string[];
   // Threaded from Config (#526): a decline then means nobody was there to approve, not that the user
   // refused, and the summary has to say which — a model told "declined by user" stops or re-asks.
   unattended?: boolean;

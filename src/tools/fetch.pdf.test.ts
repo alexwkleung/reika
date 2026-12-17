@@ -4,14 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSpillDir } from './_spill.js';
 import { fetchUrlTool, parseSavedPage, resetSavedPages, UNTRUSTED_PAGE_HEADER } from './fetch.js';
 import type * as PdfTextModule from './_pdftext.js';
-import type { PdfText } from './_pdftext.js';
+import type { PdfOcr, PdfText } from './_pdftext.js';
 
 const extractPdfText = vi.hoisted(() =>
   vi.fn<(path: string, opts?: { sandbox?: boolean }) => Promise<PdfText>>(),
 );
+const ocrPdfPages = vi.hoisted(() => vi.fn<(path: string, from: number) => Promise<PdfOcr>>());
 vi.mock('./_pdftext.js', async importOriginal => ({
   ...(await importOriginal<typeof PdfTextModule>()),
   extractPdfText,
+  ocrPdfPages,
 }));
 
 const originalFetch = globalThis.fetch;
@@ -23,6 +25,7 @@ beforeEach(() => {
   resetSavedPages();
   process.env.REIKA_SPILL = '1';
   extractPdfText.mockReset();
+  ocrPdfPages.mockReset();
 });
 
 afterEach(async () => {
@@ -65,7 +68,7 @@ describe('fetch_url on a PDF (#1201)', () => {
     const pdfPath = pathAfter(result.summary, 'saved to');
     expect(pdfPath).toMatch(/\.pdf$/);
     expect(await readFile(pdfPath)).toEqual(PDF);
-    expect(extractPdfText).toHaveBeenCalledWith(pdfPath, { sandbox: undefined });
+    expect(extractPdfText).toHaveBeenCalledWith(pdfPath, { sandbox: undefined, signal: undefined });
 
     // The recap reads the text file back out of the summary, as for any saved page.
     const saved = parseSavedPage(result.summary);
@@ -104,6 +107,7 @@ describe('fetch_url on a PDF (#1201)', () => {
 
   it('keeps the PDF and names it when no text comes out', async () => {
     respond(PDF, 'application/pdf');
+    ocrPdfPages.mockResolvedValue({ ok: false, reason: 'unavailable', detail: 'needs macOS' });
     extractPdfText.mockResolvedValue({
       ok: false,
       reason: 'no-text',
@@ -161,5 +165,76 @@ describe('fetch_url on a PDF (#1201)', () => {
     const result = await fetchUrlTool.run({ url: 'https://example.com/a.pdf' }, { cwd: '/tmp' });
     pathAfter(result.summary, 'saved to');
     expect(result.payload).toContain('The text ran past 64MB and was cut there.');
+  });
+
+  describe('a scanned PDF', () => {
+    const batch = (from: number, count: number, total: number): PdfOcr => ({
+      ok: true,
+      total,
+      from,
+      pages: Array.from({ length: count }, (_, i) => `scanned text ${from + i + 1}`),
+      next: from + count < total ? from + count : null,
+    });
+
+    beforeEach(() => {
+      respond(PDF, 'application/pdf');
+      extractPdfText.mockResolvedValue({ ok: false, reason: 'no-text', detail: 'no text layer' });
+    });
+
+    it('recognizes a batch at a time, the next one on a repeat fetch, with no request', async () => {
+      ocrPdfPages
+        .mockResolvedValueOnce(batch(0, 20, 45))
+        .mockResolvedValueOnce(batch(20, 20, 45))
+        .mockResolvedValueOnce(batch(40, 5, 45));
+      const url = 'https://example.com/scan.pdf';
+
+      const first = await fetchUrlTool.run({ url }, { cwd: '/tmp' });
+      const pdfPath = pathAfter(first.summary, 'saved to');
+      expect(first.summary).toContain('scanned PDF');
+      expect(first.summary).toContain('OCR pages 1–20 of 45');
+      expect(first.payload).toContain('--- page 1 ---\nscanned text 1');
+      expect(first.payload).toContain('25 more pages not recognized yet');
+      expect(first.payload).toContain('recognize the next 20');
+      const text = parseSavedPage(first.summary)!.path;
+      expect(text).toBe(pdfPath.replace(/\.pdf$/, '.txt'));
+
+      const budget = { searches: { used: 0, max: 3 }, fetches: { used: 0, max: 1 } };
+      const second = await fetchUrlTool.run({ url }, { cwd: '/tmp', webBudget: budget });
+      expect(ocrPdfPages).toHaveBeenLastCalledWith(pdfPath, 20, {
+        sandbox: undefined,
+        langs: undefined,
+        signal: undefined,
+      });
+      expect(second.summary).toContain('OCR pages 21–40 of 45');
+      expect(second.payload).toContain('5 more pages');
+      expect(second.payload).toContain('recognize the next 5');
+      expect(second.payload).not.toContain('scanned text 1\n');
+
+      const third = await fetchUrlTool.run({ url }, { cwd: '/tmp', webBudget: budget });
+      expect(third.payload).toContain('All 45 pages recognized');
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(budget.fetches.used).toBe(0);
+
+      const saved = await readFile(text, 'utf8');
+      expect(saved).toContain('--- page 1 ---');
+      expect(saved).toContain('--- page 45 ---\nscanned text 45');
+
+      // Done: a fourth fetch is the ordinary saved-page repeat.
+      const fourth = await fetchUrlTool.run({ url }, { cwd: '/tmp' });
+      expect(fourth.summary).toContain('served from the saved copy');
+      expect(ocrPdfPages).toHaveBeenCalledTimes(3);
+    });
+
+    it('reports a failed later batch and stops offering more', async () => {
+      ocrPdfPages
+        .mockResolvedValueOnce(batch(0, 20, 30))
+        .mockResolvedValueOnce({ ok: false, reason: 'failed', detail: 'PDFKit: boom' });
+      const url = 'https://example.com/scan.pdf';
+      pathAfter((await fetchUrlTool.run({ url }, { cwd: '/tmp' })).summary, 'saved to');
+      const second = await fetchUrlTool.run({ url }, { cwd: '/tmp' });
+      expect(second.summary).toBe(
+        `Fetch failed: ${url} (OCR of the scanned PDF failed: PDFKit: boom)`,
+      );
+    });
   });
 });

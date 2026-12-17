@@ -164,7 +164,7 @@ window.
 | `REIKA_VISION_MODEL`    | _unset_      | Vision model for pasted/dragged-in images.                                                                                                                                                                       |
 | `REIKA_VISION_BASE_URL` | _falls back_ | Override server for the vision model                                                                                                                                                                             |
 | `REIKA_VISION_API_KEY`  | _falls back_ | Override key for the vision model                                                                                                                                                                                |
-| `REIKA_OCR_LANGS`       | _unset_      | Preferred languages (BCP-47, comma-separated) for OCR of pasted images, e.g. `en-US,ja-JP`.                                                                                                                      |
+| `REIKA_OCR_LANGS`       | _unset_      | Preferred languages (BCP-47, comma-separated) for OCR of pasted images and scanned PDFs, e.g. `en-US,ja-JP`.                                                                                                     |
 
 - **`REIKA_VISION`** — Can also be set per profile, as `REIKA_<NAME>_VISION`, since it is a property of the
   model, not the machine. `native` sends the image once, for the turn it was pasted in, and history

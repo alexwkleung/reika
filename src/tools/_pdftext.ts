@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
+import { readFile, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { onPath } from '../skills/skills.js';
 import { sandboxPlan } from './_sandbox.js';
+import { systemOcr } from '../ocr/system.js';
+import type { OcrProvider } from '../ocr/types.js';
 
 // Text out of a PDF `fetch_url` saved (#1201), with what the machine already has: poppler's
 // `pdftotext` when it is on PATH, else PDFKit through `osascript` on stock macOS. A PDF library
@@ -48,21 +51,16 @@ async function chooseExtractor(
 // The PDF is a stranger's file and the parser is native code, so it runs under the same Seatbelt
 // profile as a model's bash command: no network, writes only in the spill dir it sits in. Off
 // macOS, or with REIKA_SANDBOX=0, it runs as a model's `pdftotext` would there, unconfined.
-export async function extractPdfText(
-  path: string,
-  opts: { sandbox?: boolean } = {},
-): Promise<PdfText> {
-  const extractor = await chooseExtractor(path);
-  if (!extractor) {
-    return {
-      ok: false,
-      reason: 'no-extractor',
-      detail: 'no PDF text extractor on PATH (`pdftotext` comes with poppler)',
-    };
-  }
-  let { cmd, args } = extractor;
+type RunResult = { stdout: string; cut: boolean } | { failure: string };
+
+function runConfined(
+  cmd: string,
+  args: string[],
+  opts: { dir: string; sandbox?: boolean; timeoutMs: number; signal?: AbortSignal },
+): Promise<RunResult> {
+  if (opts.signal?.aborted) return Promise.resolve({ failure: 'aborted' });
   if (opts.sandbox !== false) {
-    const plan = sandboxPlan(dirname(path), { network: false });
+    const plan = sandboxPlan(opts.dir, { network: false });
     if ('args' in plan) {
       args = [...plan.args, cmd, ...args];
       cmd = '/usr/bin/sandbox-exec';
@@ -78,7 +76,9 @@ export async function extractPdfText(
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGKILL');
-    }, EXTRACT_TIMEOUT_MS);
+    }, opts.timeoutMs);
+    const abort = () => child.kill('SIGKILL');
+    opts.signal?.addEventListener('abort', abort, { once: true });
     child.stdout.on('data', (chunk: Buffer) => {
       if (cut) return;
       const room = MAX_TEXT_BYTES - bytes;
@@ -94,24 +94,144 @@ export async function extractPdfText(
     });
     child.on('error', err => {
       clearTimeout(timer);
-      resolve({ ok: false, reason: 'failed', detail: `${extractor.via}: ${err.message}` });
+      opts.signal?.removeEventListener('abort', abort);
+      resolve({ failure: err.message });
     });
     child.on('close', code => {
       clearTimeout(timer);
-      if (!cut && (timedOut || code !== 0)) {
-        // The last line: PDFKit leads with CoreGraphics noise, osascript ends on the real error.
-        const line = timedOut
-          ? `timed out after ${EXTRACT_TIMEOUT_MS / 1000}s`
-          : stderr.trim().split('\n').at(-1) || `exit ${code}`;
-        resolve({ ok: false, reason: 'failed', detail: `${extractor.via}: ${line}` });
+      opts.signal?.removeEventListener('abort', abort);
+      if (opts.signal?.aborted) {
+        resolve({ failure: 'aborted' });
         return;
       }
-      const text = Buffer.concat(chunks).toString('utf8');
-      resolve(
-        text.trim()
-          ? { ok: true, text, via: extractor.via, cut }
-          : { ok: false, reason: 'no-text', detail: 'no text layer (a scan?)' },
-      );
+      if (!cut && (timedOut || code !== 0)) {
+        // The last line: PDFKit leads with CoreGraphics noise, osascript ends on the real error.
+        resolve({
+          failure: timedOut
+            ? `timed out after ${opts.timeoutMs / 1000}s`
+            : stderr.trim().split('\n').at(-1) || `exit ${code}`,
+        });
+        return;
+      }
+      resolve({ stdout: Buffer.concat(chunks).toString('utf8'), cut });
     });
   });
+}
+
+export async function extractPdfText(
+  path: string,
+  opts: { sandbox?: boolean; signal?: AbortSignal } = {},
+): Promise<PdfText> {
+  const extractor = await chooseExtractor(path);
+  if (!extractor) {
+    return {
+      ok: false,
+      reason: 'no-extractor',
+      detail: 'no PDF text extractor on PATH (`pdftotext` comes with poppler)',
+    };
+  }
+  const run = await runConfined(extractor.cmd, extractor.args, {
+    dir: dirname(path),
+    sandbox: opts.sandbox,
+    timeoutMs: EXTRACT_TIMEOUT_MS,
+    signal: opts.signal,
+  });
+  if ('failure' in run) {
+    return { ok: false, reason: 'failed', detail: `${extractor.via}: ${run.failure}` };
+  }
+  return run.stdout.trim()
+    ? { ok: true, text: run.stdout, via: extractor.via, cut: run.cut }
+    : { ok: false, reason: 'no-text', detail: 'no text layer (a scan?)' };
+}
+
+// ---------------------------------------------------------------------------------------------
+// OCR for a PDF with no text layer (#1201): PDFKit renders a batch of pages to PNGs beside the
+// PDF, and system OCR reads each one. Local only: the PDF came from a URL the model chose, so its
+// pages never go to the vision-model fallback, which would upload them. A batch at a time, since
+// OCR is about half a second a page; `fetch_url` runs the next batch when the URL is fetched again.
+
+export const OCR_PAGE_BATCH = 20;
+const RENDER_TIMEOUT_MS = 60_000;
+// Long side of a rendered page. 2x a letter page is 1584px; a poster or drawing would otherwise
+// render to hundreds of megapixels.
+const MAX_RENDER_PX = 3000;
+
+const RENDER_SCRIPT = [
+  'function run(argv) {',
+  '  ObjC.import("PDFKit");',
+  '  ObjC.import("AppKit");',
+  '  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));',
+  '  if (doc.isNil()) throw new Error("could not open the PDF");',
+  '  const from = Number(argv[1]), to = Math.min(doc.pageCount, from + Number(argv[2]));',
+  '  const files = [];',
+  '  for (let i = from; i < to; i++) {',
+  '    const page = doc.pageAtIndex(i);',
+  '    const box = page.boundsForBox(0).size;',
+  `    const scale = Math.min(2, ${MAX_RENDER_PX} / Math.max(box.width, box.height, 1));`,
+  '    const image = page.thumbnailOfSizeForBox(',
+  '      $.NSMakeSize(box.width * scale, box.height * scale), 0);',
+  '    const rep = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation);',
+  '    const png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());',
+  '    const file = argv[3] + "-p" + (i + 1) + ".png";',
+  '    if (!png.writeToFileAtomically(file, true)) throw new Error("could not write " + file);',
+  '    files.push(file);',
+  '  }',
+  '  return JSON.stringify({ total: Number(doc.pageCount), files: files });',
+  '}',
+].join('\n');
+
+export type PdfOcr =
+  // `next` is the first page (0-based) not yet recognized, or null when this batch reached the end.
+  | { ok: true; total: number; from: number; pages: string[]; next: number | null }
+  | { ok: false; reason: 'unavailable' | 'failed'; detail: string };
+
+export async function ocrPdfPages(
+  path: string,
+  from: number,
+  opts: { sandbox?: boolean; ocr?: OcrProvider; langs?: string[]; signal?: AbortSignal } = {},
+): Promise<PdfOcr> {
+  if (process.platform !== 'darwin') {
+    return { ok: false, reason: 'unavailable', detail: 'page rendering needs macOS' };
+  }
+  const base = path.replace(/\.pdf$/i, '');
+  const run = await runConfined(
+    'osascript',
+    ['-l', 'JavaScript', '-e', RENDER_SCRIPT, path, String(from), String(OCR_PAGE_BATCH), base],
+    {
+      dir: dirname(path),
+      sandbox: opts.sandbox,
+      timeoutMs: RENDER_TIMEOUT_MS,
+      signal: opts.signal,
+    },
+  );
+  if ('failure' in run) return { ok: false, reason: 'failed', detail: `PDFKit: ${run.failure}` };
+  let rendered: { total: number; files: string[] };
+  try {
+    rendered = JSON.parse(run.stdout);
+  } catch {
+    return { ok: false, reason: 'failed', detail: 'PDFKit: unreadable page list' };
+  }
+  const ocr = opts.ocr ?? systemOcr(opts.langs);
+  const pages: string[] = [];
+  try {
+    for (const file of rendered.files) {
+      if (opts.signal?.aborted) return { ok: false, reason: 'failed', detail: 'aborted' };
+      const outcome = await ocr(await readFile(file));
+      if (!outcome.ok && outcome.reason === 'unavailable') {
+        return { ok: false, reason: 'unavailable', detail: 'system OCR is not available' };
+      }
+      pages.push(
+        outcome.ok
+          ? outcome.text
+          : outcome.reason === 'no-text'
+            ? '(no text recognized on this page)'
+            : `(OCR failed on this page${outcome.detail ? `: ${outcome.detail}` : ''})`,
+      );
+    }
+  } finally {
+    await Promise.all(rendered.files.map(f => rm(f, { force: true })));
+  }
+  const end = from + rendered.files.length;
+  const total = Number(rendered.total);
+  return { ok: true, total, from, pages, next: end < total ? end : null };
 }

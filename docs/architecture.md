@@ -66,6 +66,9 @@ It needs `@napi-rs/system-ocr`, which ships prebuilt binaries for macOS and Wind
 paste reports that OCR is unavailable instead of failing. It extracts _text_, so a screenshot of a
 stack trace or an error dialog works well and a UI mockup does not.
 
+The same recognizer reads a scanned PDF that `fetch_url` downloads (macOS only, since the pages are
+rendered with PDFKit). It is local only: a PDF the model fetched is never sent to the vision model.
+
 Two ways to do better than OCR:
 
 - **`REIKA_VISION_MODEL`** routes the image through a vision model, which transcribes the text first

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { appendFile, readFile } from 'node:fs/promises';
 import type * as DefuddleModule from 'defuddle/node';
 import type * as LinkedomModule from 'linkedom';
 import type { Tool, ToolContext, ToolResult } from '../types.js';
@@ -17,7 +17,7 @@ import {
   type SpillRef,
 } from './_spill.js';
 import { recordCapped } from './_spillstats.js';
-import { extractPdfText, MAX_TEXT_BYTES } from './_pdftext.js';
+import { extractPdfText, MAX_TEXT_BYTES, OCR_PAGE_BATCH, ocrPdfPages } from './_pdftext.js';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
@@ -49,7 +49,20 @@ const savedPages = new Map<string, { ref: SpillRef; total: number }>();
 // at nothing, and the miss path below would recover anyway, but a test should not depend on it.
 export function resetSavedPages(): void {
   savedPages.clear();
+  scannedPdfs.clear();
 }
+
+// A scanned PDF whose pages are not all recognized yet (#1201). Fetching its URL again recognizes
+// the next batch from the saved PDF, so it sends no request and spends no budget. Moved into
+// `savedPages` once the last page is done.
+type ScannedPdf = {
+  pdf: SpillRef;
+  text: SpillRef | null;
+  size: string;
+  next: number;
+  chars: number;
+};
+const scannedPdfs = new Map<string, ScannedPdf>();
 
 // The one summary shape for a saved page, fresh or served from the file: `compaction.ts` reads the
 // locator back out of it for the recap's "Pages fetched" line, so the tail must stay parseable.
@@ -411,6 +424,12 @@ export const fetchUrlTool: Tool = {
     // A page already saved this session is served from the file, ahead of the budget check: the
     // budget bounds egress, and this is none. A file that cannot be read (it should not happen
     // while the session lives, but fail-open is the rule) falls through to an ordinary fetch.
+    const scan = spilling ? scannedPdfs.get(url) : undefined;
+    if (scan) {
+      ctx.fetchedUrls?.add(url);
+      const next = await recognizePdfBatch(url, scan, ctx);
+      if (next) return next;
+    }
     const hit = spilling ? savedPages.get(url) : undefined;
     if (hit) {
       const full = await readFile(hit.ref.path, 'utf8').catch(() => undefined);
@@ -581,7 +600,15 @@ async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): Promise<
   const ref = await spillBytes('fetch', pdf, 'pdf');
   if (!ref) return { summary: `Fetch failed: ${url} (a PDF, and it could not be saved)` };
   const locate = canFollowLocator(ctx);
-  const extracted = await extractPdfText(ref.path, { sandbox: ctx.sandbox });
+  const extracted = await extractPdfText(ref.path, { sandbox: ctx.sandbox, signal: ctx.signal });
+  if (!extracted.ok && extracted.reason === 'no-text') {
+    const scanned = await recognizePdfBatch(
+      url,
+      { pdf: ref, text: null, size, next: 0, chars: 0 },
+      ctx,
+    );
+    if (scanned) return scanned;
+  }
   if (!extracted.ok) {
     const why = extracted.detail ?? extracted.reason;
     return {
@@ -615,5 +642,70 @@ async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): Promise<
       : `Fetched ${url} (PDF, ${size}; ${total} chars of text extracted)`,
     payload:
       UNTRUSTED_PAGE_HEADER + note + (result.payload ?? '').slice(UNTRUSTED_PAGE_HEADER.length),
+  };
+}
+
+// One batch of OCR on a scanned PDF. The first call comes from `savePdf`, which falls back to its
+// plain "no text" result on null, so a machine without OCR answers exactly as before; a later call
+// (the URL fetched again) reports its own failure. Each batch's pages go into the payload and are
+// appended to the `.txt`, which holds every page recognized so far.
+async function recognizePdfBatch(
+  url: string,
+  scan: ScannedPdf,
+  ctx: ToolContext,
+): Promise<ToolResult | null> {
+  const first = scan.next === 0;
+  const ocr = await ocrPdfPages(scan.pdf.path, scan.next, {
+    sandbox: ctx.sandbox,
+    langs: ctx.ocrLangs,
+    signal: ctx.signal,
+  });
+  if (!ocr.ok) {
+    if (first) return null;
+    scannedPdfs.delete(url);
+    return { summary: `Fetch failed: ${url} (OCR of the scanned PDF failed: ${ocr.detail})` };
+  }
+  const last = ocr.from + ocr.pages.length;
+  const span = last === ocr.from + 1 ? `page ${last}` : `pages ${ocr.from + 1}–${last}`;
+  const batch =
+    ocr.pages.map((text, i) => `--- page ${ocr.from + i + 1} ---\n${text.trim()}`).join('\n\n') +
+    '\n';
+  if (first) {
+    scan.text = await spillSibling(scan.pdf, batch);
+  } else if (scan.text) {
+    await appendFile(scan.text.path, '\n' + batch).catch(() => {
+      scan.text = null;
+    });
+  }
+  scan.chars += batch.length + (first ? 0 : 1);
+  scan.next = ocr.next ?? ocr.total;
+  const done = ocr.next === null;
+  if (done) {
+    scannedPdfs.delete(url);
+    if (scan.text) savedPages.set(url, { ref: scan.text, total: scan.chars });
+  } else {
+    scannedPdfs.set(url, scan);
+  }
+
+  const locate = canFollowLocator(ctx) && scan.text !== null;
+  const note =
+    `(Scanned PDF with no text layer: ${span} of ${ocr.total} recognized with OCR, which can ` +
+    'misread characters. Layout, figures and drawings are not in it.)\n\n';
+  const rest = ocr.total - scan.next;
+  const footer = done
+    ? locate
+      ? `\n\n(All ${ocr.total} pages recognized. The full text is saved to ${scan.text!.path}.)`
+      : ''
+    : `\n\n(${rest} more page${rest === 1 ? '' : 's'} not recognized yet. Call fetch_url on the same URL ` +
+      `again to recognize the next ${Math.min(OCR_PAGE_BATCH, rest)}: it reads the saved PDF and sends no request.` +
+      (locate ? ` Every page recognized so far is in ${scan.text!.path}.` : '') +
+      ')';
+  const shown = batch.trimEnd().slice(0, MAX_PAYLOAD_BYTES);
+  const where = locate
+    ? `, saved to ${scan.pdf.path}; OCR ${span} of ${ocr.total}; full page saved to ${scan.text!.path}`
+    : `; OCR ${span} of ${ocr.total}`;
+  return {
+    summary: `Fetched ${url} (scanned PDF, ${scan.size}${where})`,
+    payload: UNTRUSTED_PAGE_HEADER + note + shown + footer,
   };
 }
