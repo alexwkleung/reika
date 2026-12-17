@@ -2,6 +2,7 @@
 // forward, the model history at that moment, and what the round after the nudge did with it.
 import { continuationTail, readMarkerEcho } from '../src/agent/continuation.js';
 import { modelHistoryFromScrollback } from '../src/store/sessions.js';
+import { isInspectionEscape, isProvablyReadOnly } from '../src/tools/_readonly.js';
 import type { Message, ToolCall } from '../src/types.js';
 
 // The scrollback notice each carry leaves. The plan write's carry has its own nudge, so it is not
@@ -80,8 +81,11 @@ export type SampleKind =
   | 'thought'
   // The thinking went into the reply: a copied marker, or long content with little reasoning.
   | 'leak'
-  // A call with no thinking ahead of it — the "stop drafting, just write code" shape.
-  | 'acted-cold'
+  // A call with no thinking ahead of it, split by what the call does. Read from qwen4's real
+  // carries: an inspection call fetches what the cut thought was weighing (7 of 10, all fine),
+  // where a change — an edit, `git checkout -b` — dropped the thought for "just write code" (3).
+  | 'acted-gather'
+  | 'acted-commit'
   // A short reply with no thinking and no call.
   | 'short-reply'
   | 'empty';
@@ -94,6 +98,15 @@ export type SampleReading = {
   // A call identical (name and arguments) to one already in the history.
   restart: boolean;
 };
+
+const INSPECTION_TOOLS = new Set(['read', 'grep', 'glob', 'list', 'fetch_url', 'search']);
+
+// A call that only looks: an inspection tool, or a shell command reika classifies as read-only.
+function isInspection(c: ToolCall): boolean {
+  if (INSPECTION_TOOLS.has(c.name)) return true;
+  if (c.name !== 'bash' || typeof c.args.command !== 'string') return false;
+  return isProvablyReadOnly(c.args.command) || isInspectionEscape(c.args.command);
+}
 
 function callKey(c: { name: string; args: unknown }): string {
   return `${c.name}:${JSON.stringify(c.args)}`;
@@ -112,7 +125,7 @@ export function readSample(
   if (copiedMarker || (reasoningChars < THINK_MIN_CHARS && contentChars >= LEAK_MIN_CHARS))
     kind = 'leak';
   else if (reasoningChars >= THINK_MIN_CHARS) kind = 'thought';
-  else if (calls.length > 0) kind = 'acted-cold';
+  else if (calls.length > 0) kind = calls.every(isInspection) ? 'acted-gather' : 'acted-commit';
   else kind = contentChars > 0 ? 'short-reply' : 'empty';
   const earlier = new Set(
     history.flatMap(m => (m.role === 'assistant' ? (m.toolCalls ?? []).map(callKey) : [])),

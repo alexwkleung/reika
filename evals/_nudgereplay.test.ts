@@ -95,11 +95,24 @@ describe('readSample', () => {
     ).toBe('leak');
   });
 
-  it('separates a call with no thinking from a short reply and an empty one', () => {
-    const call = { id: 'b', name: 'edit', args: { path: 'src/a.ts' } };
-    expect(readSample({ content: 'Writing it.', toolCalls: [call] }, history).kind).toBe(
-      'acted-cold',
-    );
+  it('splits a call with no thinking into gathering and committing', () => {
+    const call = (name: string, args: Record<string, unknown>) => ({ id: 'x', name, args });
+    const kind = (c: ReturnType<typeof call>) =>
+      readSample({ content: '', toolCalls: [c] }, history).kind;
+    expect(kind(call('read', { path: 'src/a.ts' }))).toBe('acted-gather');
+    expect(kind(call('bash', { command: 'grep -rn "per line" src | head' }))).toBe('acted-gather');
+    expect(kind(call('edit', { path: 'src/a.ts' }))).toBe('acted-commit');
+    expect(kind(call('bash', { command: 'git checkout -b fix/x' }))).toBe('acted-commit');
+    // One change among inspections is still a commit.
+    expect(
+      readSample(
+        { content: '', toolCalls: [call('read', { path: 'b' }), call('write', { path: 'c' })] },
+        history,
+      ).kind,
+    ).toBe('acted-commit');
+  });
+
+  it('separates a short reply from an empty one', () => {
     expect(readSample({ content: 'ok' }, history).kind).toBe('short-reply');
     expect(readSample({ content: '' }, history).kind).toBe('empty');
   });

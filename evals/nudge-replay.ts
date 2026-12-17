@@ -10,9 +10,10 @@
 //     [--profile=<name>] [--max-tokens=4096] [--last-only] <session.jsonl ...>
 //
 // Each sample is read mechanically (_nudgereplay.ts): `thought` (reasoning first), `leak` (the
-// thinking went into the reply), `acted-cold` (a call with no thinking), plus `restart` (a call
-// identical to one already made). It answers what the next round does, not whether the turn ends
-// well; confirm a winner with a few whole runs after. Calls a model, so it cannot run in CI.
+// thinking went into the reply), `acted-gather` / `acted-commit` (a call with no thinking that only
+// looks, or that changes something), plus `restart` (a call identical to one already made). It
+// answers what the next round does, not whether the turn ends well; confirm a winner with a few
+// whole runs after. Calls a model, so it cannot run in CI.
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -78,6 +79,8 @@ type Row = SampleReading & {
   arm: string;
   reasoningHead: string;
   contentHead: string;
+  // Each call with its arguments, so a row can be re-read under a later rule.
+  callArgs: string[];
 };
 const rows: Row[] = [];
 const sessions = new Map<string, Awaited<ReturnType<typeof createSession>>>();
@@ -178,6 +181,9 @@ for (const { file, cwd, model, agent, moments } of plans) {
           arm,
           reasoningHead: sample.reasoning.slice(0, HEAD_CHARS),
           contentHead: sample.content.slice(0, HEAD_CHARS),
+          callArgs: (sample.toolCalls ?? []).map(c =>
+            `${c.name} ${JSON.stringify(c.args)}`.slice(0, HEAD_CHARS),
+          ),
         };
         rows.push(row);
         appendFileSync(out, `${JSON.stringify(row)}\n`);
@@ -196,7 +202,14 @@ for (const { file, cwd, model, agent, moments } of plans) {
 }
 
 // Per arm, over every moment: how the round after the nudge went.
-const KINDS: SampleKind[] = ['thought', 'leak', 'acted-cold', 'short-reply', 'empty'];
+const KINDS: SampleKind[] = [
+  'thought',
+  'leak',
+  'acted-gather',
+  'acted-commit',
+  'short-reply',
+  'empty',
+];
 console.log(
   `\n${'arm'.padEnd(10)}${['n', ...KINDS, 'restart', 'med-reason'].map(h => h.padStart(12)).join('')}`,
 );
