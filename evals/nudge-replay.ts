@@ -13,10 +13,10 @@
 // thinking went into the reply), `acted-cold` (a call with no thinking), plus `restart` (a call
 // identical to one already made). It answers what the next round does, not whether the turn ends
 // well; confirm a winner with a few whole runs after. Calls a model, so it cannot run in CI.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { ToolCall } from '../src/types.js';
+import type { Message, ToolCall } from '../src/types.js';
 import {
   type CarryMoment,
   type SampleKind,
@@ -82,6 +82,14 @@ type Row = SampleReading & {
 const rows: Row[] = [];
 const sessions = new Map<string, Awaited<ReturnType<typeof createSession>>>();
 
+// Rows are appended as each sample lands, so an interrupted run keeps what it measured.
+const outDir = join(homedir(), '.config', 'reika', 'evals');
+mkdirSync(outDir, { recursive: true });
+const out = join(outDir, `nudge-replay-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
+
+// Every moment is found up front, so progress can say how much of the run is left.
+type Plan = { file: string; cwd: string; model?: string; agent: Message[]; moments: CarryMoment[] };
+const plans: Plan[] = [];
 for (const file of files) {
   const header = JSON.parse(readFileSync(file, 'utf8').split('\n')[0]) as {
     cwd: string;
@@ -90,19 +98,28 @@ for (const file of files) {
   const { agent } = await loadSession(file);
   let moments: CarryMoment[] = findCarryMoments(agent);
   if (lastOnly) moments = moments.filter((m, i) => moments[i + 1]?.start !== m.start);
-  if (moments.length === 0) {
-    console.log(`${basename(file)}: no carries`);
-    continue;
-  }
-  const key = `${header.cwd}\0${opt('profile') ?? ''}`;
+  if (moments.length === 0) console.log(`${basename(file)}: no carries`);
+  else plans.push({ file, cwd: header.cwd, model: header.model, agent, moments });
+}
+const total = plans.reduce((n, p) => n + p.moments.length, 0) * samples * arms.length;
+console.log(
+  `${total} samples: ${plans.length} sessions, ${samples} per arm per moment, rows → ${out}`,
+);
+const started = Date.now();
+let done = 0;
+const minutes = (ms: number): string =>
+  ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)}h` : `${Math.round(ms / 60_000)}m`;
+
+for (const { file, cwd, model, agent, moments } of plans) {
+  const key = `${cwd}\0${opt('profile') ?? ''}`;
   let session = sessions.get(key);
   if (!session) {
-    session = await createSession({ cwd: header.cwd, canAsk: true, profile: opt('profile') });
+    session = await createSession({ cwd, canAsk: true, profile: opt('profile') });
     sessions.set(key, session);
   }
   const cfg = session.config;
-  if (header.model && header.model !== cfg.model)
-    console.log(`note: session ran ${header.model}, replaying on ${cfg.model}`);
+  if (model && model !== cfg.model)
+    console.log(`note: session ran ${model}, replaying on ${cfg.model}`);
   const tools = session.lists.agent;
 
   for (const [mi, moment] of moments.entries()) {
@@ -111,6 +128,8 @@ for (const file of files) {
       // Arm order rotates per sample, so a machine heating up over the run is spread across arms.
       for (let k = 0; k < arms.length; k++) {
         const arm = arms[(s + k) % arms.length];
+        process.stdout.write(`  [${done + 1}/${total}] ${arm.padEnd(8)} … `);
+        const sampleStart = Date.now();
         const history = momentHistory(agent, moment, ARMS[arm]);
         const system = buildRoundZeroPrefix({
           history,
@@ -151,7 +170,7 @@ for (const file of files) {
           toolCalls: response.toolCalls as ToolCall[] | undefined,
         };
         const reading = readSample(sample, history);
-        rows.push({
+        const row: Row = {
           ...reading,
           file: basename(file),
           moment: mi,
@@ -159,8 +178,18 @@ for (const file of files) {
           arm,
           reasoningHead: sample.reasoning.slice(0, HEAD_CHARS),
           contentHead: sample.content.slice(0, HEAD_CHARS),
-        });
-        process.stdout.write(`  ${arm}: ${reading.kind}${reading.restart ? ' (restart)' : ''}\n`);
+        };
+        rows.push(row);
+        appendFileSync(out, `${JSON.stringify(row)}\n`);
+        done++;
+        const elapsed = Date.now() - started;
+        const left = (elapsed / done) * (total - done);
+        console.log(
+          `${reading.kind}${reading.restart ? ' (restart)' : ''} ` +
+            `(${reading.reasoningChars}r/${reading.contentChars}c, ` +
+            `${Math.round((Date.now() - sampleStart) / 1000)}s) · ` +
+            `${minutes(elapsed)} in, ~${minutes(left)} left`,
+        );
       }
     }
   }
@@ -184,10 +213,6 @@ for (const arm of arms) {
   console.log(`${arm.padEnd(10)}${cells.map(c => String(c).padStart(12)).join('')}`);
 }
 
-const outDir = join(homedir(), '.config', 'reika', 'evals');
-mkdirSync(outDir, { recursive: true });
-const out = join(outDir, `nudge-replay-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
-writeFileSync(out, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 console.log(`\nrows: ${out}`);
 // MCP is pinned off, so no child outlives the run; exit rather than wait on idle handles.
 process.exit(0);
