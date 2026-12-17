@@ -72,7 +72,13 @@ import {
   verbatimAbortThreshold,
 } from './reasoningtrace.js';
 import { contentSpinSignal, CONTENT_SPIN_DEBOUNCE, CONTENT_SPIN_MIN_CHARS } from './contentspin.js';
-import { ContinuationGate, continuationGate, continuationTail } from './continuation.js';
+import {
+  ContinuationGate,
+  continuationGate,
+  continuationTail,
+  markerEchoStream,
+  reclassifyMarkerEcho,
+} from './continuation.js';
 import { biasableShingles, buildRuminationLogitBias } from './logitrecovery.js';
 import { EntropyTrace, formatEntropyReading } from './entropytrace.js';
 import {
@@ -3375,13 +3381,22 @@ async function runTurnRounds(opts: {
             }
           }
         : opts.onContentDelta;
+    // After a carried tail, a reply that opens by copying its marker is thinking written as the
+    // reply (#1214): routed to the reasoning handler, so it draws as thinking and the ceiling
+    // above counts it. Other rounds pass through untouched.
+    const routedContentDelta = pendingContinuation
+      ? markerEchoStream(
+          delta => onContentDelta?.(delta),
+          delta => onReasoningDelta?.(delta),
+        )
+      : onContentDelta;
     const live = startLiveRound(() => sentEstimate);
-    const response = await callModel({
+    const rawResponse = await callModel({
       system,
       history: callHistory,
       tools: sentTools,
       config: withGenReserve(opts.config, genReserve),
-      onContentDelta,
+      onContentDelta: routedContentDelta,
       onReasoningDelta,
       onOutputDelta: live && (text => live.add(text)),
       onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
@@ -3463,6 +3478,12 @@ async function runTurnRounds(opts: {
           }
         : undefined,
     });
+    const response = pendingContinuation ? reclassifyMarkerEcho(rawResponse) : rawResponse;
+    if (response !== rawResponse) {
+      debugLog(
+        `[reika:debug] continuation-echo round=${i} moved=${response.reasoning?.length ?? 0}c\n`,
+      );
+    }
 
     // The recovery round (if this was one) has now run — clear the live "recovering" pulse. Idempotent
     // and unconditional: a no-op on every normal round, so it can't leak the indicator into the next.
