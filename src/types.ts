@@ -328,6 +328,12 @@ export type QuestionRequest = {
 // What the user actually chose. `index` is undefined when they typed their own answer instead of
 // picking a row; `notes` carries free text added on top of a picked row. `text` is the resolved
 // answer either way, so a caller that only wants "what did they say" reads one field.
+export type AskedQuestion = {
+  question: string;
+  // The user closed it without answering, which ends asking for the turn.
+  dismissed: boolean;
+};
+
 export type QuestionAnswer = {
   text: string;
   index?: number;
@@ -385,9 +391,9 @@ export type ToolContext = {
   // hanging on a prompt nobody will see.
   requestQuestion?: (req: QuestionRequest) => Promise<QuestionAnswer | null>;
   // Questions already put to the user this turn, oldest first. Per-turn like resolvedDeps, and
-  // mutated by the ask tool. Enforces the one-question cap: a tool that can be called repeatedly is
-  // a new loop surface, and the answer to the second question is rarely what was blocking.
-  askedQuestions?: string[];
+  // mutated by the ask tool, which caps them (MAX_QUESTIONS_PER_TURN) and refuses a repeat: a tool
+  // that can be called repeatedly is a loop surface for a model that would rather ask than decide.
+  askedQuestions?: AskedQuestion[];
   onProgress?: (chunk: string) => void;
   spawnSubagent?: (opts: { task: string }) => Promise<ToolResult>;
   // The turn's background tasks (#1174, agent/backgroundtasks.ts). Undefined where the turn has no

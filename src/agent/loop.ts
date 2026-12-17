@@ -2,6 +2,7 @@ import { isAbsolute, relative } from 'node:path';
 import type {
   ApprovalAnswer,
   ApprovalRequest,
+  AskedQuestion,
   AutoApproveMode,
   BackgroundOutcome,
   Config,
@@ -1793,7 +1794,7 @@ async function runTurnRounds(opts: {
   const groundedUrls = new Set<string>();
   // Questions put to the user this turn (tools/ask.ts). Per-turn like resolvedDeps, and the ask tool
   // reads it to enforce its one-per-turn cap.
-  const askedQuestions: string[] = [];
+  const askedQuestions: AskedQuestion[] = [];
   // Q&A pairs the user has settled this turn. Recorded HERE rather than inside the tool because the
   // answer has to outlive its own tool result: that result ages out under compaction, and a model
   // that loses the answer re-derives the question it was stuck on — which is the spiral the tool was

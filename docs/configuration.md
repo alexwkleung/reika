@@ -207,11 +207,11 @@ window.
 
 ## Skills and prompts
 
-| Key                | Default                  | What                                                                                                                                                      |
-| ------------------ | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REIKA_SKILLS_DIR` | `~/.config/reika/skills` | Directory of `*.md` skill files, each of which becomes a slash command.                                                                                   |
-| `REIKA_SKILL_AUTO` | `ask`                    | What a command-shaped skill match may do to your prompt.                                                                                                  |
-| `REIKA_ASK`        | `1`                      | The `ask_user` tool: the model can put one multiple-choice question to you mid-turn instead of guessing when what it read contradicts what you asked for. |
+| Key                | Default                  | What                                                                                                                                                                         |
+| ------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_SKILLS_DIR` | `~/.config/reika/skills` | Directory of `*.md` skill files, each of which becomes a slash command.                                                                                                      |
+| `REIKA_SKILL_AUTO` | `ask`                    | What a command-shaped skill match may do to your prompt.                                                                                                                     |
+| `REIKA_ASK`        | `1`                      | The `ask_user` tool: the model can put multiple-choice questions to you mid-turn (up to five per turn) instead of guessing when what it read contradicts what you asked for. |
 
 - **`REIKA_SKILLS_DIR`** — A skill of the same name in `<cwd>/.reika/skills/` wins over it. See
   [Skills](skills.md#skills-reusable-prompt-templates)

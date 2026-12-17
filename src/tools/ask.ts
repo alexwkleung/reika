@@ -1,4 +1,4 @@
-import type { QuestionOption, Tool, ToolResult } from '../types.js';
+import type { AskedQuestion, QuestionOption, Tool, ToolResult } from '../types.js';
 
 // A menu, not a conversation. Two is the floor because a one-option "question" is a statement the
 // model should just act on; four is the ceiling because a fifth row is almost always padding — and a
@@ -8,6 +8,17 @@ import type { QuestionOption, Tool, ToolResult } from '../types.js';
 // genuine binary rendered as two rows beats the same binary padded to three.
 export const MIN_OPTIONS = 2;
 export const MAX_OPTIONS = 4;
+
+// Each question is user-gated, so the cap bounds a model asking its way around deciding rather than
+// rationing real questions; one per turn blocked a second genuine fork in a long turn. Re-asking is
+// refused separately (an asked question is settled), and a dismissal ends asking for the turn.
+export const MAX_QUESTIONS_PER_TURN = 5;
+
+const normalizeQuestion = (q: string) =>
+  q
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 
 // Keys a model plausibly uses for each field. Accepting its dialect costs a few lines here and saves
 // a rejected call — and a rejected call sends the model back to guessing, which is the failure this
@@ -101,6 +112,39 @@ function malformed(detail: string): ToolResult {
   };
 }
 
+function askRefusal(asked: AskedQuestion[], question: string): ToolResult | null {
+  const dismissed = asked.find(a => a.dismissed);
+  if (dismissed) {
+    return {
+      summary: 'ask_user: the user dismissed a question this turn',
+      payload:
+        `The user dismissed your earlier question this turn:\n  "${dismissed.question}"\n\n` +
+        'Do not ask further questions this turn. Proceed with your own best reading, and say in ' +
+        'your final message which way you went.',
+    };
+  }
+  const key = normalizeQuestion(question);
+  const repeat = asked.find(a => normalizeQuestion(a.question) === key);
+  if (repeat) {
+    return {
+      summary: 'ask_user: already asked this question',
+      payload:
+        `You already asked the user this question this turn:\n  "${repeat.question}"\n\n` +
+        'Its answer is settled. Proceed on that answer, and do not ask it again.',
+    };
+  }
+  if (asked.length >= MAX_QUESTIONS_PER_TURN) {
+    return {
+      summary: `ask_user: ${MAX_QUESTIONS_PER_TURN} questions already asked this turn`,
+      payload:
+        `You have already asked the user ${asked.length} questions this turn, the most allowed. ` +
+        'Proceed with the work using the answers you were given, and settle anything still open ' +
+        'from the code itself.',
+    };
+  }
+  return null;
+}
+
 export const askUserTool: Tool = {
   name: 'ask_user',
   // The trigger lives here rather than in the system prompt because this is the text a model
@@ -110,7 +154,7 @@ export const askUserTool: Tool = {
   description:
     'Ask the user ONE multiple-choice question and wait for their answer. Use only after you have ' +
     'read the relevant code and it contradicts the request, or two readings of the request would ' +
-    'produce different code. Never use it for anything a tool could answer. Once per turn.',
+    `produce different code. Never use it for anything a tool could answer. At most ${MAX_QUESTIONS_PER_TURN} per turn.`,
   parameters: {
     type: 'object',
     properties: {
@@ -161,18 +205,9 @@ export const askUserTool: Tool = {
       );
     }
 
-    // The cap. Answering a second question is almost never what unblocks a turn, and a tool that can
-    // be called repeatedly gives a model stuck on a decision a fresh way to keep not deciding.
-    const asked = ctx.askedQuestions;
-    if (asked && asked.length > 0) {
-      return {
-        summary: 'ask_user: already asked this turn',
-        payload:
-          `You have already asked the user a question this turn:\n  "${asked[0]}"\n\n` +
-          'Only one question per turn is allowed. Proceed with the work using the answer you were ' +
-          'given, and settle anything still open from the code itself.',
-      };
-    }
+    const asked = ctx.askedQuestions ?? [];
+    const refusal = askRefusal(asked, question);
+    if (refusal) return refusal;
 
     // No one to ask (subagent, test, non-interactive, or a session switched unattended mid-way #526).
     // Degrade to a directive rather than hanging on a prompt that will never be answered.
@@ -187,14 +222,14 @@ export const askUserTool: Tool = {
     }
 
     const answer = await ctx.requestQuestion({ question, options });
-    asked?.push(question);
+    ctx.askedQuestions?.push({ question, dismissed: !answer });
 
     if (!answer) {
       return {
         summary: 'ask_user: dismissed',
         payload:
-          'The user dismissed the question without answering. Continue with your own best reading, ' +
-          'and say in your final message which way you went.',
+          'The user dismissed the question without answering. Do not ask further questions this turn. ' +
+          'Continue with your own best reading, and say in your final message which way you went.',
       };
     }
 
