@@ -437,6 +437,9 @@
   color: var(--reika-muted);
 }
 .search-results li {
+  /* As wide as its text, so the tooltip centres on the address rather than on the row. */
+  width: fit-content;
+  max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

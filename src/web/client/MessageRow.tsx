@@ -213,11 +213,11 @@ function ToolRow({ m, groupedReads }: { m: Of<'tool'>; groupedReads: boolean }) 
       {m.command ? <CommandChip command={m.command} /> : null}
       {m.changes ? <Changes changes={m.changes} /> : null}
       {m.results?.length ? (
-        // The same short address the terminal draws, cut by CSS rather than by count; the whole
-        // address and the title are in the tooltip.
+        // The same short address the terminal draws, cut by CSS rather than by count; the title and
+        // the whole address are in the tooltip, on two lines since a title often holds a dash.
         <ul className="search-results">
           {m.results.map((r, i) => (
-            <li key={i} {...tip(r.title ? `${r.title} — ${r.url}` : r.url)}>
+            <li key={i} {...tip(r.title ? `${r.title}\n${r.url}` : r.url)}>
               {resultLabel(r.url)}
             </li>
           ))}
