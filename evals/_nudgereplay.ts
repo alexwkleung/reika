@@ -3,6 +3,7 @@
 import { continuationTail, readMarkerEcho } from '../src/agent/continuation.js';
 import { modelHistoryFromScrollback } from '../src/store/sessions.js';
 import { isInspectionEscape, isProvablyReadOnly } from '../src/tools/_readonly.js';
+import { writeTargets } from '../src/tools/_writetargets.js';
 import type { Message, ToolCall } from '../src/types.js';
 
 // The scrollback notice each carry leaves. The plan write's carry has its own nudge, so it is not
@@ -99,13 +100,29 @@ export type SampleReading = {
   restart: boolean;
 };
 
-const INSPECTION_TOOLS = new Set(['read', 'grep', 'glob', 'list', 'fetch_url', 'search']);
+// Calls that change nothing. ask_user waits on an answer rather than acting.
+const NON_CHANGING_TOOLS = new Set([
+  'read',
+  'grep',
+  'glob',
+  'list',
+  'fetch_url',
+  'search',
+  'ask_user',
+]);
+const STATE_MOVING_SHELL =
+  /\bgit\s+(?:checkout|switch|commit|reset|stash|merge|rebase|cherry-pick|apply|add|rm|mv|push|pull|branch\s+-[dDmM]|branch\s+[^-\s])|\b(?:npm|pnpm|yarn|pip3?)\s+(?:install|i|add|remove|uninstall)\b/;
 
-// A call that only looks: an inspection tool, or a shell command reika classifies as read-only.
+// A call that changes nothing. A shell command counts as a change only when it writes a file it
+// names or moves git or package state: read from the first run's rows, where proving a command
+// read-only misfiled 15 of 19 calls — `node -e` probes, `cd x && git status`. A program that writes
+// through its own code (`node -e "fs.writeFileSync…"`) reads as a look, the undercount accepted.
 function isInspection(c: ToolCall): boolean {
-  if (INSPECTION_TOOLS.has(c.name)) return true;
+  if (NON_CHANGING_TOOLS.has(c.name)) return true;
   if (c.name !== 'bash' || typeof c.args.command !== 'string') return false;
-  return isProvablyReadOnly(c.args.command) || isInspectionEscape(c.args.command);
+  const command = c.args.command;
+  if (isProvablyReadOnly(command) || isInspectionEscape(command)) return true;
+  return writeTargets(command, '/repo', '/home').length === 0 && !STATE_MOVING_SHELL.test(command);
 }
 
 function callKey(c: { name: string; args: unknown }): string {

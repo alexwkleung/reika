@@ -103,6 +103,15 @@ describe('readSample', () => {
     expect(kind(call('bash', { command: 'grep -rn "per line" src | head' }))).toBe('acted-gather');
     expect(kind(call('edit', { path: 'src/a.ts' }))).toBe('acted-commit');
     expect(kind(call('bash', { command: 'git checkout -b fix/x' }))).toBe('acted-commit');
+    expect(kind(call('bash', { command: "cat > a.ts <<'EOF'\nx\nEOF" }))).toBe('acted-commit');
+    // Misfiled as changes on the first run: a probe script, a cd-prefixed status, a question.
+    expect(kind(call('bash', { command: 'cd /repo && node -e "console.log(1)"' }))).toBe(
+      'acted-gather',
+    );
+    expect(kind(call('bash', { command: 'cd /repo && git status --short && git log -3' }))).toBe(
+      'acted-gather',
+    );
+    expect(kind(call('ask_user', { question: 'Which?' }))).toBe('acted-gather');
     // One change among inspections is still a commit.
     expect(
       readSample(
