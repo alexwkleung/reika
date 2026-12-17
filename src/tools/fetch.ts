@@ -115,6 +115,18 @@ const MAX_PDF_BYTES = 25 * 1024 * 1024;
 
 // The types a PDF arrives under. `octet-stream` is what a lot of servers send for one, so it is
 // let through to the magic check, which decides.
+// A PDF body is timed on silence, not total time (#1207). The 15s request timer covers headers and
+// body, and 25MB in 15s needs about 13 Mbit/s, so a large PDF on a slow link failed partway. Once a
+// response is a PDF its body may run as long as bytes keep arriving, up to a ceiling: the same split
+// bash makes between its idle bound and its ceiling (#408). Mutable for tests, like WINDOW_TIMINGS.
+export const PDF_DOWNLOAD_TIMINGS = {
+  idleMs: 15_000,
+  ceilingMs: 5 * 60_000,
+  // Progress goes to the live area only once a download has run this long, so a quick PDF does not
+  // flash a line.
+  progressAfterMs: 1_000,
+};
+
 const PDF_CONTENT_TYPE = /^application\/((x-)?pdf|octet-stream)\b/i;
 
 // Content types fetch_url reads at all. A PDF, image or archive run through the parser came back
@@ -201,9 +213,15 @@ async function readBodyCapped(res: Response): Promise<{ text: string; cut: boole
 }
 
 // The body's bytes, or null when they do not open with the PDF magic, or 'too-large' past
-// MAX_PDF_BYTES. A declared length over the limit is refused before a byte is read; the magic is
-// checked on the first chunk, so an `octet-stream` that is not a PDF is dropped there too.
-async function readPdfCapped(res: Response): Promise<Uint8Array | null | 'too-large'> {
+// MAX_PDF_BYTES, or `stalled` with the reason the download was given up on. A declared length over
+// the limit is refused before a byte is read; the magic is checked on the first chunk, so an
+// `octet-stream` that is not a PDF is dropped there too. Owns the request's abort from here: the
+// caller has cleared its 15s timer, and this arms the idle bound and the ceiling instead.
+async function readPdfCapped(
+  res: Response,
+  controller: AbortController,
+  onProgress?: (chunk: string) => void,
+): Promise<Uint8Array | null | 'too-large' | { stalled: string }> {
   const declared = Number(res.headers?.get?.('content-length'));
   if (declared > MAX_PDF_BYTES) {
     await res.body?.cancel().catch(() => {});
@@ -215,28 +233,95 @@ async function readPdfCapped(res: Response): Promise<Uint8Array | null | 'too-la
     if (all.byteLength > MAX_PDF_BYTES) return 'too-large';
     return isPdfMagic(all) ? all : null;
   }
+  const { idleMs, ceilingMs, progressAfterMs } = PDF_DOWNLOAD_TIMINGS;
+  const started = Date.now();
+  let why: 'idle' | 'ceiling' | undefined;
+  const giveUp = (reason: 'idle' | 'ceiling') => {
+    why = reason;
+    controller.abort();
+  };
+  const ceiling = setTimeout(() => giveUp('ceiling'), ceilingMs);
+  let idle = setTimeout(() => giveUp('idle'), idleMs);
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   let checked = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    bytes += value.byteLength;
-    if (!checked && bytes >= 5) {
-      checked = true;
-      if (!isPdfMagic(Buffer.concat(chunks))) {
-        await reader.cancel().catch(() => {});
-        return null;
+  const progress = downloadProgress(declared > 0 ? declared : null, onProgress);
+  const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+  const of = () => `${mb(bytes)}${declared > 0 ? ` of ${mb(declared)}` : ''}`;
+  const givenUp = () => ({
+    stalled:
+      why === 'idle'
+        ? `the PDF download stalled: no data for ${idleMs / 1000}s after ${of()}`
+        : why === 'ceiling'
+          ? `the PDF download was still running after ${ceilingMs / 60_000} minutes, at ${of()}`
+          : `the PDF download was stopped at ${of()}`,
+  });
+  // Cancelling the read as well as aborting the request: the body ends at once whatever is under
+  // it. A cancelled read reports done, so the loop's exit checks the signal before trusting it.
+  const cancel = () => void reader.cancel().catch(() => {});
+  controller.signal.addEventListener('abort', cancel, { once: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      clearTimeout(idle);
+      idle = setTimeout(() => giveUp('idle'), idleMs);
+      chunks.push(value);
+      bytes += value.byteLength;
+      if (!checked && bytes >= 5) {
+        checked = true;
+        if (!isPdfMagic(Buffer.concat(chunks))) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
       }
+      if (bytes > MAX_PDF_BYTES) {
+        await reader.cancel().catch(() => {});
+        return 'too-large';
+      }
+      if (Date.now() - started >= progressAfterMs) progress.at(bytes);
     }
-    if (bytes > MAX_PDF_BYTES) {
-      await reader.cancel().catch(() => {});
-      return 'too-large';
-    }
+  } catch (e) {
+    if (!controller.signal.aborted) throw e;
+    return givenUp();
+  } finally {
+    clearTimeout(idle);
+    clearTimeout(ceiling);
+    controller.signal.removeEventListener('abort', cancel);
+    progress.end();
   }
+  if (controller.signal.aborted) return givenUp();
   const all = Buffer.concat(chunks);
   return isPdfMagic(all) ? all : null;
+}
+
+// `Downloading PDF (24.0 MB): 10% 20% 30%`, or `Downloading PDF: 2 MB 4 MB` with no declared length.
+// The live area only appends, so the line grows a step at a time rather than being redrawn.
+function downloadProgress(
+  total: number | null,
+  emit: ((chunk: string) => void) | undefined,
+): { at: (bytes: number) => void; end: () => void } {
+  let started = false;
+  let shown = 0;
+  const step = total ? total / 10 : 2 * 1024 * 1024;
+  return {
+    at(bytes) {
+      if (!emit) return;
+      if (!started) {
+        started = true;
+        emit(
+          total ? `Downloading PDF (${(total / 1024 / 1024).toFixed(1)} MB):` : 'Downloading PDF:',
+        );
+      }
+      const reached = Math.floor(bytes / step);
+      if (reached <= shown) return;
+      shown = reached;
+      emit(total ? ` ${Math.min(100, reached * 10)}%` : ` ${reached * 2} MB`);
+    },
+    end() {
+      if (started) emit?.('\n');
+    },
+  };
 }
 
 function isPdfMagic(bytes: Uint8Array): boolean {
@@ -273,6 +358,10 @@ export type ExtractOptions = {
   // Hand back a PDF's bytes instead of refusing it. Only the fetch_url tool sets it, and only while
   // spilling is on, since a PDF is only useful as a file the model can extract from (#1201).
   keepPdf?: boolean;
+  // Live progress for a long PDF download (#1207); the tool passes its `ctx.onProgress`.
+  onProgress?: (chunk: string) => void;
+  // The turn's abort signal; ends the request where it stands.
+  signal?: AbortSignal;
 };
 
 // 303 and 307/308 are included alongside the classic 301/302: all of them move the request to a new
@@ -293,6 +382,11 @@ function redirectLocation(res: Response): string | undefined {
 export async function extractUrl(url: string, opts: ExtractOptions = {}): Promise<UrlExtraction> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  // Ctrl-c reaches the request. It mattered little while every request ended inside 15s; a PDF body
+  // can now run for minutes (#1207).
+  const stop = () => controller.abort();
+  if (opts.signal?.aborted) controller.abort();
+  opts.signal?.addEventListener('abort', stop, { once: true });
   try {
     const dispatcher = opts.allowPrivate ? undefined : await publicOnlyDispatcher();
     let current = url;
@@ -348,7 +442,14 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
       }
       const type = res.headers?.get?.('content-type') ?? '';
       if (type && !TEXT_CONTENT_TYPE.test(type)) {
-        const pdf = opts.keepPdf && PDF_CONTENT_TYPE.test(type) ? await readPdfCapped(res) : null;
+        let pdf: Awaited<ReturnType<typeof readPdfCapped>> = null;
+        if (opts.keepPdf && PDF_CONTENT_TYPE.test(type)) {
+          clearTimeout(timer);
+          pdf = await readPdfCapped(res, controller, opts.onProgress);
+        }
+        if (typeof pdf === 'object' && pdf !== null && 'stalled' in pdf) {
+          return { ok: false, reached: true, error: pdf.stalled };
+        }
         if (pdf === 'too-large') {
           const declared = Number(res.headers?.get?.('content-length'));
           const size = declared > MAX_PDF_BYTES ? ` (${Math.ceil(declared / 1024 / 1024)}MB)` : '';
@@ -399,6 +500,7 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
     return { ok: false, reached: false, error: rootMessage(e), ...(code ? { code } : {}) };
   } finally {
     clearTimeout(timer);
+    opts.signal?.removeEventListener('abort', stop);
   }
 }
 
@@ -473,7 +575,12 @@ export const fetchUrlTool: Tool = {
       };
     }
     if (budget) budget.used++;
-    const result = await extractUrl(url, { untruncated: spilling, keepPdf: spilling });
+    const result = await extractUrl(url, {
+      untruncated: spilling,
+      keepPdf: spilling,
+      onProgress: ctx.onProgress,
+      signal: ctx.signal,
+    });
     if (!result.ok) {
       const down = offlineCode(result);
       if (down) {

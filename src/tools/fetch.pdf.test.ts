@@ -261,3 +261,105 @@ describe('fetch_url on a PDF (#1201)', () => {
     });
   });
 });
+
+describe('fetch_url downloading a PDF slowly (#1207)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'pdftotext', cut: false });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // A body of `chunks` pieces, each arriving `gapMs` after the last, `Infinity` pieces for one that
+  // never ends. The first piece carries the PDF magic.
+  function slowPdf(chunks: number, gapMs: number, chunkBytes = 100 * 1024, declare = true): void {
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (sent >= chunks) return controller.close();
+        await new Promise(r => setTimeout(r, gapMs));
+        const chunk = new Uint8Array(chunkBytes);
+        if (sent === 0) chunk.set(PDF.subarray(0, 8));
+        sent++;
+        controller.enqueue(chunk);
+      },
+    });
+    const headers: Record<string, string> = { 'content-type': 'application/pdf' };
+    if (declare && Number.isFinite(chunks)) headers['content-length'] = String(chunks * chunkBytes);
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      new Response(body, { status: 200, headers }),
+    );
+  }
+
+  async function run(ms: number, ctx: Partial<Parameters<typeof fetchUrlTool.run>[1]> = {}) {
+    let live = '';
+    const pending = fetchUrlTool.run(
+      { url: 'https://example.com/manual.pdf' },
+      { cwd: '/tmp', onProgress: c => (live += c), ...ctx },
+    );
+    await vi.advanceTimersByTimeAsync(ms);
+    return { result: await pending, live: () => live };
+  }
+
+  it('finishes a download that runs past 15s while data keeps arriving', async () => {
+    slowPdf(10, 2_500);
+    const { result, live } = await run(30_000);
+    expect(result.summary).toMatch(/^Fetched .*\(PDF, 1000KB, saved to /);
+    pathAfter(result.summary, 'saved to');
+    expect(live()).toBe('Downloading PDF (1.0 MB): 10% 20% 30% 40% 50% 60% 70% 80% 90% 100%\n');
+  });
+
+  it('counts megabytes when no length is declared', async () => {
+    slowPdf(5, 1_000, 1024 * 1024, false);
+    const { result, live } = await run(10_000);
+    pathAfter(result.summary, 'saved to');
+    expect(live()).toBe('Downloading PDF: 2 MB 4 MB\n');
+  });
+
+  it('shows no progress for a download that is over within a second', async () => {
+    slowPdf(3, 100);
+    const { result, live } = await run(1_000);
+    pathAfter(result.summary, 'saved to');
+    expect(live()).toBe('');
+  });
+
+  it('gives up when no data arrives for 15s, and says how far it got', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(PDF));
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/pdf', 'content-length': '2097152' },
+        },
+      ),
+    );
+    const { result } = await run(20_000);
+    expect(result.summary).toBe(
+      'Fetch failed: https://example.com/manual.pdf (the PDF download stalled: no data for 15s after 0.0 MB of 2.0 MB)',
+    );
+  });
+
+  it('gives up at the ceiling even while data keeps arriving', async () => {
+    slowPdf(Infinity, 10_000, 1024);
+    const { result } = await run(6 * 60_000);
+    expect(result.summary).toMatch(
+      /\(the PDF download was still running after 5 minutes, at 0\.0 MB\)$/,
+    );
+  });
+
+  it('stops on the turn being aborted', async () => {
+    slowPdf(100, 1_000);
+    const turn = new AbortController();
+    setTimeout(() => turn.abort(), 3_000);
+    const { result } = await run(5_000, { signal: turn.signal });
+    expect(result.summary).toMatch(
+      /^Fetch failed: https:\/\/example\.com\/manual\.pdf \(the PDF download was stopped at 0\.\d MB of 9\.8 MB\)$/,
+    );
+    expect(extractPdfText).not.toHaveBeenCalled();
+  });
+});
