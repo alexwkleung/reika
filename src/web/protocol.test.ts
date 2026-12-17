@@ -72,6 +72,7 @@ const fullTool: Full<'tool'> = {
   diff: { text: '+ a', path: 'a.ts', added: 1, removed: 0, startLine: 4 },
   command: { text: 'ls', outputTail: 'a.ts', outputTruncated: false },
   changes: { files: [], more: 0 },
+  results: [{ title: 'A', url: 'https://a.example' }],
   exitCode: 0,
   durationMs: 40,
   nested: true,

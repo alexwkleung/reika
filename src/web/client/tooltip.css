@@ -15,6 +15,8 @@
   border-radius: var(--reika-radius-md);
   box-shadow: var(--reika-shadow-tip);
   overflow-wrap: anywhere;
+  /* A tip may hold a line break (a search result's title over its address). */
+  white-space: pre-line;
   pointer-events: none;
   /* Hidden until placed, so the first frame never draws it at the corner. */
   visibility: hidden;

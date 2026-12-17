@@ -81,6 +81,7 @@ const tool: Role<'tool'> = {
     ],
     more: 0,
   },
+  results: [{ title: LEAK, url: LEAK }],
   exitCode: 0,
   durationMs: 1,
   nested: false,

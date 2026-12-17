@@ -407,6 +407,7 @@ function renderMessageTxt(msg: Message): string | null {
         }
         if (msg.changes.more > 0) lines.push(`    …${msg.changes.more} more files changed`);
       }
+      for (const r of msg.results ?? []) lines.push(`    ${r.url}`);
       return lines.join('\n');
     }
     case 'shell': {
@@ -477,6 +478,9 @@ function redactMessage(msg: Message, cwd: string): Message {
         summary: red(msg.summary),
         ...(msg.payload !== undefined ? { payload: red(msg.payload) } : {}),
         ...(msg.diff ? { diff: { ...msg.diff, text: red(msg.diff.text) } } : {}),
+        ...(msg.results
+          ? { results: msg.results.map(r => ({ title: red(r.title), url: red(r.url) })) }
+          : {}),
         ...(msg.changes
           ? {
               changes: {

@@ -2427,3 +2427,42 @@ describe('Scrollback interrupted turn', () => {
     expect(lines.join('\n')).toContain('Status: (aborted)');
   });
 });
+
+describe('Scrollback search result list', () => {
+  const COLS = 40;
+  const frame = (messages: Message[]): string => {
+    const prev = process.stdout.columns;
+    Object.defineProperty(process.stdout, 'columns', { value: COLS, configurable: true });
+    try {
+      const { lastFrame } = render(
+        <Box flexDirection="column" paddingX={1} width={COLS}>
+          <Scrollback messages={messages} streaming="" streamingReasoning="" streamingTool="" />
+        </Box>,
+      );
+      return stripAnsi(lastFrame() ?? '');
+    } finally {
+      Object.defineProperty(process.stdout, 'columns', { value: prev, configurable: true });
+    }
+  };
+
+  it('draws one row per result under the summary, host kept and the path cut with an ellipsis', () => {
+    const out = frame([
+      {
+        role: 'tool',
+        callId: 's1',
+        summary: 'Found 2 result(s) for "asyncio"',
+        results: [
+          { title: 'A', url: 'https://docs.python.org/3/library/asyncio-task.html#coroutines' },
+          { title: 'B', url: 'http://example.com/' },
+        ],
+      },
+    ]);
+    const rows = out.split('\n');
+    const cut = rows.find(r => r.includes('docs.python.org'));
+    expect(cut).toBeDefined();
+    expect(cut!.trimEnd().endsWith('…')).toBe(true);
+    expect(cut).not.toContain('https://');
+    expect(rows.some(r => r.trim() === 'http://example.com')).toBe(true);
+    for (const r of rows) expect(stringWidth(r)).toBeLessThanOrEqual(COLS);
+  });
+});
