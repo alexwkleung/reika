@@ -9,13 +9,14 @@
 //   pnpm exec tsx evals/nudge-replay.ts [--samples=10] [--arms=base,think,think-v2]
 //     (any arm + `-reasoning` carries the tail in the reasoning channel instead of the reply)
 //     [--profile=<name>] [--max-tokens=4096] [--last-only] <session.jsonl ...>
+//   pnpm exec tsx evals/nudge-replay.ts --resume=<rows.jsonl>   (after ctrl-c; same arguments)
 //
 // Each sample is read mechanically (_nudgereplay.ts): `thought` (reasoning first), `leak` (the
 // thinking went into the reply), `acted-gather` / `acted-commit` (a call with no thinking that only
 // looks, or that changes something), plus `restart` (a call identical to one already made). It
 // answers what the next round does, not whether the turn ends well; confirm a winner with a few
 // whole runs after. Calls a model, so it cannot run in CI.
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { Message, ToolCall } from '../src/types.js';
@@ -57,7 +58,11 @@ const ARMS: Record<string, string> = {
 const STOP_CONTENT_CHARS = 1500;
 const STOP_REASONING_CHARS = 6000;
 
-const args = process.argv.slice(2);
+// --resume reads the arguments the run started with, so the plan and arm order come out the same.
+const resumePath = process.argv.find(a => a.startsWith('--resume='))?.slice('--resume='.length);
+const args: string[] = resumePath
+  ? (JSON.parse(readFileSync(`${resumePath}.args.json`, 'utf8')) as string[])
+  : process.argv.slice(2);
 const opt = (name: string): string | undefined =>
   args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const samples = Number(opt('samples') ?? 10);
@@ -96,7 +101,27 @@ const sessions = new Map<string, Awaited<ReturnType<typeof createSession>>>();
 // Rows are appended as each sample lands, so an interrupted run keeps what it measured.
 const outDir = join(homedir(), '.config', 'reika', 'evals');
 mkdirSync(outDir, { recursive: true });
-const out = join(outDir, `nudge-replay-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
+const out =
+  resumePath ??
+  join(outDir, `nudge-replay-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
+if (!resumePath) writeFileSync(`${out}.args.json`, JSON.stringify(args));
+// Samples already in the rows file, per moment and arm, are skipped on a resume.
+const owed = new Map<string, number>();
+const sampleKey = (file: string, moment: number, arm: string): string =>
+  `${file}\0${moment}\0${arm}`;
+if (resumePath)
+  for (const line of readFileSync(out, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    const row = JSON.parse(line) as Row;
+    rows.push(row);
+    const key = sampleKey(row.file, row.moment, row.arm);
+    owed.set(key, (owed.get(key) ?? 0) + 1);
+  }
+process.on('SIGINT', () => {
+  console.log(`\nstopped after ${rows.length} samples. resume with:`);
+  console.log(`  pnpm exec tsx evals/nudge-replay.ts --resume=${out}`);
+  process.exit(130);
+});
 
 // Every moment is found up front, so progress can say how much of the run is left.
 type Plan = { file: string; cwd: string; model?: string; agent: Message[]; moments: CarryMoment[] };
@@ -118,6 +143,7 @@ console.log(
 );
 const started = Date.now();
 let done = 0;
+let ranHere = 0;
 const minutes = (ms: number): string =>
   ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)}h` : `${Math.round(ms / 60_000)}m`;
 
@@ -139,6 +165,12 @@ for (const { file, cwd, model, agent, moments } of plans) {
       // Arm order rotates per sample, so a machine heating up over the run is spread across arms.
       for (let k = 0; k < arms.length; k++) {
         const arm = arms[(s + k) % arms.length];
+        const key = sampleKey(basename(file), mi, arm);
+        if ((owed.get(key) ?? 0) > 0) {
+          owed.set(key, owed.get(key)! - 1);
+          done++;
+          continue;
+        }
         process.stdout.write(`  [${done + 1}/${total}] ${arm.padEnd(16)} … `);
         const sampleStart = Date.now();
         const { nudge, tailIn } = armSpec(arm);
@@ -197,8 +229,9 @@ for (const { file, cwd, model, agent, moments } of plans) {
         rows.push(row);
         appendFileSync(out, `${JSON.stringify(row)}\n`);
         done++;
+        ranHere++;
         const elapsed = Date.now() - started;
-        const left = (elapsed / done) * (total - done);
+        const left = (elapsed / ranHere) * (total - done);
         console.log(
           `${reading.kind}${reading.restart ? ' (restart)' : ''} ` +
             `(${reading.reasoningChars}r/${reading.contentChars}c, ` +
