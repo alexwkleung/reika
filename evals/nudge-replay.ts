@@ -7,6 +7,7 @@
 // engine's cache covers it and each sample costs its generation.
 //
 //   pnpm exec tsx evals/nudge-replay.ts [--samples=10] [--arms=base,think,think-v2]
+//     (any arm + `-reasoning` carries the tail in the reasoning channel instead of the reply)
 //     [--profile=<name>] [--max-tokens=4096] [--last-only] <session.jsonl ...>
 //
 // Each sample is read mechanically (_nudgereplay.ts): `thought` (reasoning first), `leak` (the
@@ -64,7 +65,14 @@ const arms = (opt('arms') ?? 'base,think,think-v2').split(',');
 const maxTokens = Number(opt('max-tokens') ?? 4096);
 const lastOnly = args.includes('--last-only');
 const files = args.filter(a => !a.startsWith('--'));
-for (const a of arms) if (!ARMS[a]) throw new Error(`unknown arm ${a} (${Object.keys(ARMS)})`);
+// `think-reasoning` is the think nudge with the tail carried as reasoning rather than as the reply.
+const armSpec = (arm: string): { nudge: string; tailIn: 'content' | 'reasoning' } =>
+  arm.endsWith('-reasoning')
+    ? { nudge: ARMS[arm.slice(0, -'-reasoning'.length)], tailIn: 'reasoning' }
+    : { nudge: ARMS[arm], tailIn: 'content' };
+for (const a of arms)
+  if (!armSpec(a).nudge)
+    throw new Error(`unknown arm ${a} (${Object.keys(ARMS)}, each ±-reasoning)`);
 if (files.length === 0) {
   console.error('usage: nudge-replay.ts [--samples=N] [--arms=a,b] <session.jsonl ...>');
   process.exit(1);
@@ -131,9 +139,10 @@ for (const { file, cwd, model, agent, moments } of plans) {
       // Arm order rotates per sample, so a machine heating up over the run is spread across arms.
       for (let k = 0; k < arms.length; k++) {
         const arm = arms[(s + k) % arms.length];
-        process.stdout.write(`  [${done + 1}/${total}] ${arm.padEnd(8)} … `);
+        process.stdout.write(`  [${done + 1}/${total}] ${arm.padEnd(16)} … `);
         const sampleStart = Date.now();
-        const history = momentHistory(agent, moment, ARMS[arm]);
+        const { nudge, tailIn } = armSpec(arm);
+        const history = momentHistory(agent, moment, nudge, tailIn);
         const system = buildRoundZeroPrefix({
           history,
           bundle: session.bundle,
@@ -211,7 +220,7 @@ const KINDS: SampleKind[] = [
   'empty',
 ];
 console.log(
-  `\n${'arm'.padEnd(10)}${['n', ...KINDS, 'restart', 'med-reason'].map(h => h.padStart(12)).join('')}`,
+  `\n${'arm'.padEnd(18)}${['n', ...KINDS, 'restart', 'med-reason'].map(h => h.padStart(14)).join('')}`,
 );
 for (const arm of arms) {
   const mine = rows.filter(r => r.arm === arm);
@@ -223,7 +232,7 @@ for (const arm of arms) {
     mine.filter(r => r.restart).length,
     median,
   ];
-  console.log(`${arm.padEnd(10)}${cells.map(c => String(c).padStart(12)).join('')}`);
+  console.log(`${arm.padEnd(18)}${cells.map(c => String(c).padStart(14)).join('')}`);
 }
 
 console.log(`\nrows: ${out}`);
