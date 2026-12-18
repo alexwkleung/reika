@@ -7,6 +7,8 @@ import {
   continuationGate,
   continuationMarker,
   continuationTail,
+  continueNudge,
+  continueNudgeArm,
   markerEchoStream,
   readMarkerEcho,
   reclassifyMarkerEcho,
@@ -217,5 +219,32 @@ describe('marker echo (#1214)', () => {
     expect(r).toEqual({ content: '', reasoning: 'earlier\n\nworking' });
     const plain = { content: 'answer', reasoning: 'r' };
     expect(reclassifyMarkerEcho(plain)).toBe(plain);
+  });
+});
+
+describe('resume nudge arms (#1214)', () => {
+  it('runs the baseline unless the think arm is named exactly', () => {
+    expect(continueNudgeArm(undefined)).toBe('base');
+    expect(continueNudgeArm('')).toBe('base');
+    expect(continueNudgeArm('thnk')).toBe('base');
+    expect(continueNudgeArm(' Think ')).toBe('think');
+  });
+
+  it('keeps the baseline wording byte-identical', () => {
+    expect(continueNudge('base')).toBe(
+      '(your previous response was cut off at the token limit. the text above is your own work — it ' +
+        'ends mid-thought. continue from that exact point. any earlier part was trimmed to fit; what ' +
+        'remains is your most recent working. do not start over, and do not re-run tools you have ' +
+        'already called — their results are above.)',
+    );
+  });
+
+  it('names the thinking channel and what follows, and still forbids a restart', () => {
+    const think = continueNudge('think');
+    expect(think).toContain('in your thinking');
+    expect(think).toContain('then give your answer or call the next tool');
+    expect(think).toContain('do not start over');
+    expect(think).toContain('do not re-run tools');
+    expect(think).not.toContain('concisely');
   });
 });

@@ -69,6 +69,41 @@ export function continuationMarker(omitted: number): string {
   );
 }
 
+// The resume nudge, sent after a carried tail. Four jobs, and the string it replaced ("continue
+// concisely ... no long preamble") failed all four — it read as *start over, briefly*, and the
+// model did exactly that. Attribute the text above as the model's own; anchor the resume point (the
+// tail ends mid-sentence, so "that exact point" needs no interpretation); frame the trim as
+// superseded working rather than a gap, since an over-thinker will audit a gap; and forbid the
+// restart explicitly, because the observed failure re-ran `gh issue view` and two greps and put
+// identical payloads in context twice.
+const CONTINUE_NUDGE_BASE =
+  '(your previous response was cut off at the token limit. the text above is your own work — it ' +
+  'ends mid-thought. continue from that exact point. any earlier part was trimmed to fit; what ' +
+  'remains is your most recent working. do not start over, and do not re-run tools you have ' +
+  'already called — their results are above.)';
+// EXPERIMENT (#1214, REIKA_CONTINUE_NUDGE=think, default off): the base never says WHERE to
+// continue, and the text above is a reply, so after two carries qwen4 kept writing it — thinking as
+// the visible answer. This arm names the channel and what follows the thought. It can only ask: a
+// think block opens by the model's choice and its template. The risk is the base's history, a
+// resume read as a restart, so the restart clause stays. Decided on 3+ runs per arm.
+const CONTINUE_NUDGE_THINK =
+  '(your previous response was cut off at the token limit while you were still reasoning. the ' +
+  'text above is that reasoning, your own — it ends mid-thought. pick the thought up in your ' +
+  'thinking from where it stops, then give your answer or call the next tool. any earlier part ' +
+  'was trimmed to fit; what remains is your most recent working. do not start over, and do not ' +
+  're-run tools you have already called — their results are above.)';
+
+export type ContinueNudgeArm = 'base' | 'think';
+
+// Only the exact value selects the arm: a typo runs the baseline, and the debug line says which ran.
+export function continueNudgeArm(raw: string | undefined): ContinueNudgeArm {
+  return raw?.trim().toLowerCase() === 'think' ? 'think' : 'base';
+}
+
+export function continueNudge(arm: ContinueNudgeArm): string {
+  return arm === 'think' ? CONTINUE_NUDGE_THINK : CONTINUE_NUDGE_BASE;
+}
+
 // A reply that copies the marker (#1214). After a carried tail or two, a model shown its own
 // thinking as assistant CONTENT may keep thinking there: qwen4 skipped its think block and opened
 // the reply with `[reika: 138257 chars … trimmed to fit …]`, a count reika never sent, then 10.9k
