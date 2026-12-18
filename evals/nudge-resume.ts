@@ -9,6 +9,7 @@
 //     [--max-rounds=20] [--timeout-min=30] [--min-cuts=1] [--per-session=N] [--profile=<name>]
 //     [--quiet] <session.jsonl ...>
 //   pnpm exec tsx evals/nudge-resume.ts --resume=<output dir>   (after ctrl-c)
+//   pnpm exec tsx evals/nudge-resume.ts --resume=<output dir> --report   (table only, no runs)
 //
 // Each run gets a throwaway clone of the session's repo at main as of the session's start, with the
 // session's cwd rewritten to the clone in its history, so nothing it does reaches the real checkout.
@@ -33,7 +34,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { Message, ToolCall } from '../src/types.js';
-import { type CarryMoment, findCarryMoments, readSample } from './_nudgereplay.js';
+import { type CarryMoment, findCarryMoments, readRun, type RunRound } from './_nudgereplay.js';
 
 process.env.REIKA_MCP = '0';
 process.env.REIKA_CDP_SEARCH = '0';
@@ -77,6 +78,7 @@ type Result = {
   filesChanged: number;
   extraCarries: number;
   leaks: number;
+  coldCommits?: number;
   restarts: number;
   elapsedS: number;
   lastReply: string;
@@ -86,6 +88,26 @@ type Result = {
 const CARRY_NOTICE =
   /^(Reasoning hit the length ceiling|Response cut off at the token limit) — continuing/;
 const STOP_TEXT = /couldn't converge|stopped to avoid running|review them|stuck without/i;
+
+// The run's rounds, in the shape readRun takes: its first round follows the frozen carry, a later
+// one follows a new carry notice. The round-cap message is the harness's, not a round.
+function collectRunRounds(emitted: Message[]): RunRound[] {
+  const rounds: RunRound[] = [];
+  let afterCarry = true;
+  for (const m of emitted) {
+    if (m.role === 'system' && CARRY_NOTICE.test(m.content)) afterCarry = true;
+    else if (m.role === 'assistant' && !m.nested && !m.content.includes('(reached max turns')) {
+      rounds.push({
+        afterCarry,
+        reasoning: m.reasoning,
+        content: m.content,
+        toolCalls: m.toolCalls,
+      });
+      afterCarry = false;
+    }
+  }
+  return rounds;
+}
 
 // A change made before the carry is in the session but not in the clone, so the run would start on
 // a tree that disagrees with its own history.
@@ -120,6 +142,8 @@ async function runParent(): Promise<void> {
   const maxRounds = opt('max-rounds') ?? '20';
   const timeoutMs = Number(opt('timeout-min') ?? 30) * 60_000;
   const quiet = args.includes('--quiet');
+  // Prints the table over the runs already saved, recounted, and starts none.
+  const reportOnly = process.argv.includes('--report');
   const minCuts = Number(opt('min-cuts') ?? 1);
   const perSession = Number(opt('per-session') ?? Infinity);
   const files = args.filter(a => !a.startsWith('--'));
@@ -135,7 +159,9 @@ async function runParent(): Promise<void> {
   if (!resumeDir) writeFileSync(join(outDir, 'args.json'), JSON.stringify(args));
   const rowsPath = join(outDir, 'rows.jsonl');
 
-  type Plan = Omit<Spec, 'arm' | 'run' | 'outBase' | 'resultPath' | 'quiet' | 'timeoutMs'>;
+  type Plan = Omit<Spec, 'arm' | 'run' | 'outBase' | 'resultPath' | 'quiet' | 'timeoutMs'> & {
+    start: number;
+  };
   const plans: Plan[] = [];
   for (const file of files) {
     const header = JSON.parse(readFileSync(file, 'utf8').split('\n')[0]) as { cwd: string };
@@ -164,6 +190,7 @@ async function runParent(): Promise<void> {
       plans.push({
         file,
         moment,
+        start: moments[moment].start,
         commit,
         origCwd: header.cwd,
         remote,
@@ -202,10 +229,17 @@ async function runParent(): Promise<void> {
           quiet,
         };
         if (existsSync(spec.resultPath)) {
-          results.push(JSON.parse(readFileSync(spec.resultPath, 'utf8')) as Result);
+          const earlier = JSON.parse(readFileSync(spec.resultPath, 'utf8')) as Result;
+          // A run saved before readRun counted leaks on the first round after a carry only.
+          if (earlier.coldCommits === undefined && existsSync(`${spec.outBase}.jsonl`)) {
+            const { agent: saved } = await loadSession(`${spec.outBase}.jsonl`);
+            Object.assign(earlier, readRun(collectRunRounds(saved.slice(plan.start)), []));
+          }
+          results.push(earlier);
           console.log(`[${results.length}/${total}] ${name}: done earlier, skipped`);
           continue;
         }
+        if (reportOnly) continue;
         const specPath = join(outDir, `${name}.spec.json`);
         writeFileSync(specPath, JSON.stringify(spec));
         console.log(
@@ -263,7 +297,8 @@ async function runParent(): Promise<void> {
         console.log(
           `━━ ${result.outcome}, ${result.rounds} rounds, ` +
             `${result.edited ? `edited ${result.filesChanged} files` : 'no edit'}, ` +
-            `carries +${result.extraCarries}, leaks ${result.leaks}, restarts ${result.restarts}, ` +
+            `carries +${result.extraCarries}, leaks ${result.leaks}, cold commits ${result.coldCommits ?? '?'}, ` +
+            `restarts ${result.restarts}, ` +
             `${Math.round(result.elapsedS / 60)}m · ${minutes(elapsed)} in, ` +
             `~${minutes((elapsed / ranHere) * (total - results.length))} left`,
         );
@@ -280,6 +315,7 @@ async function runParent(): Promise<void> {
     'timeout',
     'carries',
     'leaks',
+    'cold',
     'restarts',
     'med-min',
   ];
@@ -298,6 +334,7 @@ async function runParent(): Promise<void> {
       count('timeout') + count('error'),
       sum(x => x.extraCarries),
       sum(x => x.leaks),
+      sum(x => x.coldCommits ?? 0),
       sum(x => x.restarts),
       mins.length ? Math.round(mins[Math.floor(mins.length / 2)]) : 0,
     ];
@@ -393,29 +430,13 @@ async function runChild(spec: Spec): Promise<void> {
       },
     });
 
-    // Leaks are read on the rounds right after a carry, the only rounds the nudge speaks to: the
-    // first round of the run, and the round after each new carry notice.
     const top = emitted.filter(m => !(m.role !== 'system' && m.nested));
-    let afterCarry = true;
-    let leaks = 0;
-    let rounds = 0;
+    const runRounds = collectRunRounds(top);
     let extraCarries = 0;
     let restarts = 0;
     for (const m of top) {
-      if (m.role === 'system' && CARRY_NOTICE.test(m.content)) {
-        extraCarries++;
-        afterCarry = true;
-      } else if (m.role === 'assistant') {
-        if (m.content.includes('(reached max turns')) continue;
-        rounds++;
-        if (afterCarry) {
-          const reading = readSample(
-            { reasoning: m.reasoning, content: m.content, toolCalls: m.toolCalls },
-            history,
-          );
-          if (reading.kind === 'leak') leaks++;
-          afterCarry = false;
-        }
+      if (m.role === 'system' && CARRY_NOTICE.test(m.content)) extraCarries++;
+      else if (m.role === 'assistant') {
         restarts += (m.toolCalls ?? []).filter(c =>
           before.has(`${c.name}:${JSON.stringify(c.args)}`),
         ).length;
@@ -443,13 +464,13 @@ async function runChild(spec: Spec): Promise<void> {
       arm: spec.arm,
       run: spec.run,
       outcome,
-      rounds,
+      rounds: runRounds.length,
       edited:
         filesChanged > 0 ||
         top.some(m => m.role === 'assistant' && (m.toolCalls ?? []).some(isEditCall)),
       filesChanged,
       extraCarries,
-      leaks,
+      ...readRun(runRounds, history),
       restarts,
       elapsedS: Math.round((Date.now() - started) / 1000),
       lastReply: lastReply.slice(0, 600),

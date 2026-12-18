@@ -125,6 +125,34 @@ function isInspection(c: ToolCall): boolean {
   return writeTargets(command, '/repo', '/home').length === 0 && !STATE_MOVING_SHELL.test(command);
 }
 
+// A whole run's rounds, read for the two failures a nudge can cause. A leak is counted on every
+// round, not only the one after a carry: on qwen4 the thinking reached the reply two rounds later,
+// and with reasoning beside it (944 chars of reasoning, 1295 of design prose next to a read), which
+// readSample alone files as a thought. A long reply on a round that also calls a tool is thinking,
+// since an answer ends the turn; a long reply with no call is the answer and is not counted. A cold
+// commit is a change made right after a carry with no thinking ahead of it: the shortcut.
+export type RunRound = {
+  afterCarry: boolean;
+  reasoning?: string;
+  content: string;
+  toolCalls?: ToolCall[];
+};
+export function readRun(
+  rounds: RunRound[],
+  history: Message[],
+): { leaks: number; coldCommits: number } {
+  let leaks = 0;
+  let coldCommits = 0;
+  for (const round of rounds) {
+    const reading = readSample(round, history);
+    const proseBesideCall =
+      (round.toolCalls?.length ?? 0) > 0 && reading.contentChars >= LEAK_MIN_CHARS;
+    if (reading.kind === 'leak' || proseBesideCall) leaks++;
+    if (round.afterCarry && reading.kind === 'acted-commit') coldCommits++;
+  }
+  return { leaks, coldCommits };
+}
+
 function callKey(c: { name: string; args: unknown }): string {
   return `${c.name}:${JSON.stringify(c.args)}`;
 }

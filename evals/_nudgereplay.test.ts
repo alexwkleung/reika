@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { continuationMarker } from '../src/agent/continuation.js';
 import type { Message } from '../src/types.js';
-import { findCarryMoments, momentHistory, readSample } from './_nudgereplay.js';
+import { findCarryMoments, momentHistory, readRun, readSample } from './_nudgereplay.js';
 
 const CEIL = 'Reasoning hit the length ceiling — continuing from where it stopped.';
 const WALL = 'Response cut off at the token limit — continuing from where it stopped.';
@@ -131,5 +131,51 @@ describe('readSample', () => {
     const other = { id: 'd', name: 'read', args: { path: 'src/b.ts' } };
     expect(readSample({ content: '', toolCalls: [again] }, history).restart).toBe(true);
     expect(readSample({ content: '', toolCalls: [other] }, history).restart).toBe(false);
+  });
+});
+
+describe('readRun', () => {
+  const read = { id: 'r', name: 'read', args: { path: 'src/a.ts' } };
+  const edit = {
+    id: 'e',
+    name: 'edit',
+    args: { path: 'src/a.ts', old_string: 'a', new_string: 'b' },
+  };
+  const thinking = 'weighing the two designs '.repeat(20);
+  const prose = 'The design is settled: add a span API, then thread it through the rows. '.repeat(
+    10,
+  );
+
+  it('counts design prose beside a call as a leak, even with reasoning ahead of it', () => {
+    const run = readRun(
+      [
+        { afterCarry: true, reasoning: thinking, content: '', toolCalls: [read] },
+        { afterCarry: false, reasoning: thinking, content: prose, toolCalls: [read] },
+      ],
+      [],
+    );
+    expect(run.leaks).toBe(1);
+  });
+
+  it('counts a leak on any round, not only the one after a carry', () => {
+    const run = readRun([{ afterCarry: false, reasoning: '', content: prose }], []);
+    expect(run.leaks).toBe(1);
+  });
+
+  it('does not count a long final answer that followed thinking', () => {
+    const run = readRun([{ afterCarry: false, reasoning: thinking, content: prose }], []);
+    expect(run.leaks).toBe(0);
+  });
+
+  it('counts a change made right after a carry with no thinking as a cold commit', () => {
+    const run = readRun(
+      [
+        { afterCarry: true, reasoning: '', content: 'writing code now', toolCalls: [edit] },
+        { afterCarry: true, reasoning: '', content: '', toolCalls: [read] },
+        { afterCarry: false, reasoning: '', content: '', toolCalls: [edit] },
+      ],
+      [],
+    );
+    expect(run.coldCommits).toBe(1);
   });
 });
