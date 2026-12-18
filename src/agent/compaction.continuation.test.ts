@@ -72,3 +72,19 @@ describe('spent continuation tail', () => {
     expect(history[1].role === 'assistant' && history[1].content).toBe(CONTINUATION_SHED_NOTE);
   });
 });
+
+describe('a tail carried in the reasoning channel (#1214)', () => {
+  it('sheds its reasoning with the tail, in one mark', () => {
+    const history: Message[] = [
+      { role: 'user', content: 'go' },
+      { role: 'assistant', content: '', reasoning: CARRIED, continuationTail: true },
+      { role: 'assistant', content: 'done' },
+    ];
+    const { marked } = batchAgePayloads(history, overBudget, 24_000);
+    const tail = history[1];
+
+    expect(tail.role === 'assistant' && tail.content).toBe(CONTINUATION_SHED_NOTE);
+    expect(tail.role === 'assistant' && tail.reasoningAged).toBe(true);
+    expect(marked).toBe(1);
+  });
+});

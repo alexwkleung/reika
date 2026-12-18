@@ -535,8 +535,11 @@ export function messagesToChatParams(
           },
         }));
       }
+      // A carried tail in the reasoning channel (#1214) is kept like a content tail would be: past
+      // the round window it is the only copy of the work it carries.
       const keepReasoning =
-        keepAllReasoning || (prefixStable ? !msg.reasoningAged : i >= keepReasoningFrom);
+        keepAllReasoning ||
+        (prefixStable ? !msg.reasoningAged : i >= keepReasoningFrom || !!msg.continuationTail);
       if (msg.reasoning && keepReasoning) {
         param.reasoning_content = msg.reasoning;
       }
@@ -913,7 +916,9 @@ function freshPayloadCharCap(
       // Match the build loop: reasoning only counts where it's actually sent.
       const includeReasoning =
         !!opts?.latches?.reasoningRoundtrip ||
-        (prefixStable ? !(m.role === 'assistant' && m.reasoningAged) : i >= keepReasoningFrom);
+        (prefixStable
+          ? !(m.role === 'assistant' && m.reasoningAged)
+          : i >= keepReasoningFrom || (m.role === 'assistant' && !!m.continuationTail));
       addNonFresh(i, nonFreshChars0(m, includeReasoning));
     }
   }

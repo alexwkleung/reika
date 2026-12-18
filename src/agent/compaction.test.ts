@@ -801,6 +801,7 @@ describe('batchAgePayloads', () => {
             timingsPerToken: false,
             assistantPrefill: false,
             noteOnToolResult: false,
+            reasoningRendersBehindNote: false,
           },
         });
 

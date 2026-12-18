@@ -104,6 +104,31 @@ export function continueNudge(arm: ContinueNudgeArm): string {
   return arm === 'think' ? CONTINUE_NUDGE_THINK : CONTINUE_NUDGE_BASE;
 }
 
+// EXPERIMENT (#1214, REIKA_CONTINUE_TAIL_IN=reasoning, default off): which channel the carried
+// tail rides in. In content, qwen4's template renders it as `<think></think>TAIL`, an empty thought
+// followed by prose, which is the leak's own shape; in reasoning it renders as a thought. Replayed
+// on qwen4 (440 samples), leaks fell 11 → 1 with the base nudge and the model reasoned more.
+export type ContinueTailIn = 'content' | 'reasoning';
+
+export function continueTailIn(raw: string | undefined): ContinueTailIn {
+  return raw?.trim().toLowerCase() === 'reasoning' ? 'reasoning' : 'content';
+}
+
+// Reasoning only where the note-slot probe saw it render behind a user note, since the nudge after
+// the tail is one: on a template that drops earlier reasoning there, the tail would reach nothing,
+// the failure #798 fixed by moving the tail INTO content. A session the live check moved to the
+// tool-result slot is such a template too, whatever the probe said.
+export function tailChannel(
+  requested: ContinueTailIn,
+  latches: { reasoningRendersBehindNote: boolean; noteOnToolResult: boolean },
+): ContinueTailIn {
+  return requested === 'reasoning' &&
+    latches.reasoningRendersBehindNote &&
+    !latches.noteOnToolResult
+    ? 'reasoning'
+    : 'content';
+}
+
 // A reply that copies the marker (#1214). After a carried tail or two, a model shown its own
 // thinking as assistant CONTENT may keep thinking there: qwen4 skipped its think block and opened
 // the reply with `[reika: 138257 chars … trimmed to fit …]`, a count reika never sent, then 10.9k

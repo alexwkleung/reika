@@ -78,7 +78,9 @@ import {
   continuationTail,
   continueNudge,
   continueNudgeArm,
+  continueTailIn,
   markerEchoStream,
+  tailChannel,
   reclassifyMarkerEcho,
 } from './continuation.js';
 import { biasableShingles, buildRuminationLogitBias } from './logitrecovery.js';
@@ -518,6 +520,8 @@ const CONTINUE = process.env.REIKA_CONTINUE !== '0';
 // The resume nudge's wording, and which arm of #1214's A/B it is (see agent/continuation.ts).
 const CONTINUE_NUDGE_ARM = continueNudgeArm(process.env.REIKA_CONTINUE_NUDGE);
 const CONTINUE_NUDGE = continueNudge(CONTINUE_NUDGE_ARM);
+// The channel the carried tail rides in, where the template allows it (#1214, continuation.ts).
+const CONTINUE_TAIL_IN = continueTailIn(process.env.REIKA_CONTINUE_TAIL_IN);
 // The plan write's resume nudge: same four jobs, minus the tool clause (the write round has none)
 // and plus the deliverable, since a draft carried forward is reasoning and the plan is still owed.
 const PLAN_WRITE_CONTINUE_NUDGE =
@@ -1856,8 +1860,9 @@ async function runTurnRounds(opts: {
   // though the partial was in history), followed by the resume nudge as role 'user' — the only role
   // that reaches the model, since messagesToChatParams drops system messages. Reasoning is deliberately
   // NOT set alongside the tail: sending both channels would pay for the same text twice and make the
-  // retention bound fiction. Shared by both cut paths so they cannot drift apart. Returns the chars
-  // trimmed, for the user-facing notice.
+  // retention bound fiction. REIKA_CONTINUE_TAIL_IN=reasoning moves it to the reasoning channel
+  // instead, on a template that renders it there (tailChannel). Shared by both cut paths so they
+  // cannot drift apart. Returns the chars trimmed, for the user-facing notice.
   const carryContinuation = (block: {
     // The cut-off thought so far, chronological — what the tail is cut from.
     carried: string;
@@ -1880,12 +1885,17 @@ async function runTurnRounds(opts: {
     pendingContinuation = block.carried;
     pendingReasoning = block.reasoning;
     const tail = continuationTail(block.carried);
-    opts.history.push({ role: 'assistant', content: tail.text, continuationTail: true });
+    const channel = tailChannel(CONTINUE_TAIL_IN, latchesFor(opts.config));
+    opts.history.push(
+      channel === 'reasoning'
+        ? { role: 'assistant', content: '', reasoning: tail.text, continuationTail: true }
+        : { role: 'assistant', content: tail.text, continuationTail: true },
+    );
     // `harness`: the nudge must reach the model, so it cannot be `meta` — but it is not a turn
     // boundary, and the task-spec pin elects the first tool payload after the newest real user
     // message. Without this, every continuation re-elects the spec to whatever result lands next.
     opts.history.push({ role: 'user', content: CONTINUE_NUDGE, harness: true });
-    debugLog(`[reika:debug] continuation-nudge arm=${CONTINUE_NUDGE_ARM}\n`);
+    debugLog(`[reika:debug] continuation-nudge arm=${CONTINUE_NUDGE_ARM} tail=${channel}\n`);
     return tail.omitted;
   };
   if (opts.resumeCarry) {
