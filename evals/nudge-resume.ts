@@ -5,7 +5,7 @@
 // an answer, no restarts, no runaway carries. A whole run reaches a double carry only by luck and
 // spends hours exploring first; this starts every run on one.
 //
-//   pnpm exec tsx evals/nudge-resume.ts [--runs=3] [--arms=base,think] [--ceil=8000]
+//   pnpm exec tsx evals/nudge-resume.ts [--runs=3] [--arms=base,base-reasoning] [--ceil=8000]
 //     [--max-rounds=20] [--timeout-min=30] [--min-cuts=1] [--per-session=N] [--profile=<name>]
 //     [--quiet] <session.jsonl ...>
 //   pnpm exec tsx evals/nudge-resume.ts --resume=<output dir>   (after ctrl-c)
@@ -73,6 +73,9 @@ type Result = {
   arm: string;
   run: number;
   outcome: Outcome;
+  // The channel the tails rode in by the end of the run: a `-reasoning` arm falls back to content
+  // on an endpoint with no `renders` note-slot verdict, which would make it a second base arm.
+  tailIn?: 'content' | 'reasoning';
   rounds: number;
   edited: boolean;
   filesChanged: number;
@@ -147,7 +150,9 @@ async function runParent(): Promise<void> {
   const minCuts = Number(opt('min-cuts') ?? 1);
   const perSession = Number(opt('per-session') ?? Infinity);
   const files = args.filter(a => !a.startsWith('--'));
-  for (const a of arms) if (a !== 'base' && a !== 'think') throw new Error(`unknown arm ${a}`);
+  // `-reasoning` carries the tail in the reasoning channel (REIKA_CONTINUE_TAIL_IN, #1214).
+  const ARMS = ['base', 'think', 'base-reasoning', 'think-reasoning'];
+  for (const a of arms) if (!ARMS.includes(a)) throw new Error(`unknown arm ${a}`);
   if (files.length === 0) {
     console.error('usage: nudge-resume.ts [--runs=N] [--arms=base,think] <session.jsonl ...>');
     process.exit(1);
@@ -254,7 +259,8 @@ async function runParent(): Promise<void> {
               stdio: 'inherit',
               env: {
                 ...process.env,
-                REIKA_CONTINUE_NUDGE: arm,
+                REIKA_CONTINUE_NUDGE: arm.replace(/-reasoning$/, ''),
+                REIKA_CONTINUE_TAIL_IN: arm.endsWith('-reasoning') ? 'reasoning' : 'content',
                 REIKA_REASONING_CEIL: ceil,
                 REIKA_MAX_TURNS: maxRounds,
               },
@@ -319,7 +325,7 @@ async function runParent(): Promise<void> {
     'restarts',
     'med-min',
   ];
-  console.log(`\n${'arm'.padEnd(8)}${cols.map(c => c.padStart(10)).join('')}`);
+  console.log(`\n${'arm'.padEnd(16)}${cols.map(c => c.padStart(10)).join('')}`);
   for (const arm of arms) {
     const R = results.filter(x => x.arm === arm);
     const count = (o: Outcome) => R.filter(x => x.outcome === o).length;
@@ -338,7 +344,7 @@ async function runParent(): Promise<void> {
       sum(x => x.restarts),
       mins.length ? Math.round(mins[Math.floor(mins.length / 2)]) : 0,
     ];
-    console.log(`${arm.padEnd(8)}${cells.map(c => String(c).padStart(10)).join('')}`);
+    console.log(`${arm.padEnd(16)}${cells.map(c => String(c).padStart(10)).join('')}`);
   }
   console.log(`\nrows and transcripts: ${outDir}`);
   process.exit(0);
@@ -346,6 +352,8 @@ async function runParent(): Promise<void> {
 
 async function runChild(spec: Spec): Promise<void> {
   const { createSession } = await import('../src/session.js');
+  const { tailChannel } = await import('../src/agent/continuation.js');
+  const { latchesFor } = await import('../src/provider/latches.js');
   const { loadSession, modelHistoryFromScrollback } = await import('../src/store/sessions.js');
   const { buildTranscriptMeta, renderTxt, serializeJsonl } =
     await import('../src/store/transcript.js');
@@ -430,6 +438,13 @@ async function runChild(spec: Spec): Promise<void> {
       },
     });
 
+    const wantTail = spec.arm.endsWith('-reasoning') ? 'reasoning' : 'content';
+    const tailIn = tailChannel(wantTail, latchesFor(session.config));
+    if (tailIn !== wantTail)
+      console.warn(
+        `\nwarning: ${spec.arm} carried its tails in content — no note-slot \`renders\` verdict ` +
+          `for ${session.config.model}`,
+      );
     const top = emitted.filter(m => !(m.role !== 'system' && m.nested));
     const runRounds = collectRunRounds(top);
     let extraCarries = 0;
@@ -464,6 +479,7 @@ async function runChild(spec: Spec): Promise<void> {
       arm: spec.arm,
       run: spec.run,
       outcome,
+      tailIn,
       rounds: runRounds.length,
       edited:
         filesChanged > 0 ||
