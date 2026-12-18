@@ -545,3 +545,52 @@ describe('a reply that copies the continuation marker (#1214)', () => {
     expect(last?.role === 'assistant' && last.content).toContain('the answer');
   });
 });
+
+describe('resuming a turn at a carry (evals/nudge-resume.ts, #1214)', () => {
+  let cwd: string;
+  const ECHO =
+    '[reika: 138257 chars of your earlier reasoning trimmed to fit — what follows is your most ' +
+    'recent working]\n\n';
+
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'reika-continue-resume-'));
+    h.scripted.length = 0;
+    h.stream.length = 0;
+    h.contentStream.length = 0;
+    vi.mocked(callModel).mockClear();
+  });
+  afterEach(async () => {
+    await rm(cwd, { recursive: true, force: true });
+  });
+
+  it('carries each cut as the loop would, with no new user message', async () => {
+    const thinking = 'so the bore runs from below the plate to the flange top';
+    h.scripted.push(
+      { content: `${ECHO}${thinking}`, finishReason: 'stop', toolCalls: undefined },
+      { content: 'done', finishReason: 'stop', toolCalls: undefined },
+    );
+    const history: Message[] = [{ role: 'user', content: 'the task' }];
+    const messages: Message[] = [];
+    await runTurn({
+      userInput: 'unused',
+      resumeCarry: [healthy(10), shortHealthy()],
+      history,
+      bundle: makeBundle(cwd),
+      config: makeConfig(),
+      tools: [],
+      payloads: new PayloadStore(),
+      onMessage: m => messages.push(m),
+    });
+
+    expect(history.filter(m => m.role === 'user' && !m.harness)).toHaveLength(1);
+    expect(history.filter(m => m.role === 'assistant' && m.continuationTail)).toHaveLength(2);
+    // Each tail is followed by its nudge, as carryContinuation pushes them.
+    const tails = history.flatMap((m, i) =>
+      m.role === 'assistant' && m.continuationTail ? [i] : [],
+    );
+    for (const i of tails) expect(isNudge(history[i + 1])).toBe(true);
+    // The carry is live state, not just history: a marker echo on the first round is caught.
+    const echoed = messages.find(m => m.role === 'assistant' && m.reasoning?.includes(thinking));
+    expect(echoed?.role === 'assistant' && echoed.content).toBeFalsy();
+  });
+});

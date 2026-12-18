@@ -124,6 +124,8 @@ export type SubmitOptions = {
   // user turn and no reply. The fold joins the same session-cumulative counters the automatic
   // shrink events advance, so the two paths stay in sync regardless of which fired last.
   manualCompact?: boolean;
+  // Eval-only (evals/nudge-resume.ts): resume a turn at a truncation carry. See RunTurn's resumeCarry.
+  resumeCarry?: string[];
   signal?: AbortSignal;
   // Per-submit over the session's own, for a front end whose handlers close over render state.
   events?: SessionEvents;
@@ -354,6 +356,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         // vibe) never refines, since its plan phase is a new task even when a plan sits right above.
         allowRefine: turnRefines(recorded),
         manualCompact: submit.manualCompact,
+        resumeCarry: submit.resumeCarry,
         // After the user echo, so the prompt is on screen while a probe runs; still before the
         // turn's first request, never between rounds.
         beforeFirstRequest: () =>

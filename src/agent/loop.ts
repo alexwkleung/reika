@@ -1717,13 +1717,18 @@ async function runTurnRounds(opts: {
   // the loop's own numbering (`shrink`) is the point of doing it here rather than beside the loop:
   // auto compaction and /compact stay in sync regardless of which fired last.
   manualCompact?: boolean;
+  // Eval-only (evals/nudge-resume.ts, #1214): the history ends mid-turn, just before a run of
+  // rounds cut and carried, and these are the cut blocks in order. No user message is pushed; each
+  // block is carried as the loop would have, so the ladder, the marker-echo routing and later
+  // carries all see the state a live turn reaches at that point.
+  resumeCarry?: string[];
   // Awaited after the user message is emitted and before the first request: what must settle before
   // the turn sends anything (the note-slot probe, #827), without leaving the screen blank meanwhile.
   beforeFirstRequest?: () => Promise<void>;
   // The turn's background tasks (#1174), made by `runTurn` and stopped by it, never by a caller.
   background?: BackgroundTasks;
 }): Promise<void> {
-  if (!opts.manualCompact) {
+  if (!opts.manualCompact && !opts.resumeCarry) {
     const userMsg: Message = {
       role: 'user',
       content: opts.userInput,
@@ -1883,6 +1888,13 @@ async function runTurnRounds(opts: {
     debugLog(`[reika:debug] continuation-nudge arm=${CONTINUE_NUDGE_ARM}\n`);
     return tail.omitted;
   };
+  if (opts.resumeCarry) {
+    let carried = '';
+    for (const cut of opts.resumeCarry) {
+      carried = carried ? `${carried}\n${cut}` : cut;
+      carryContinuation({ carried, reasoning: carried, newText: cut });
+    }
+  }
   // Consecutive plan-mode rounds that surfaced no new information (seenReadOnly didn't grow). Drives
   // the adaptive force-write: a converged or looping model stalls here; a productive one resets it.
   let planStaleRounds = 0;
