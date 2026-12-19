@@ -230,7 +230,9 @@ export function Input({
   // Ink attaches the handler in an effect, so a key that lands after a render commits but before
   // that effect runs reached the previous render's closure, with its stale value and history
   // index. Renders are synchronous here (Ink's legacy root), so a stable forwarder reading the
-  // newest handler from a ref is always current.
+  // newest handler from a ref is always current. Subscribing once also keeps this handler ahead
+  // of App's, which the Return and Up/Down gates below need; re-subscribed per render, a cursor
+  // blink moved it behind App's.
   const handleKeyRef = useRef<Parameters<typeof useInput>[0]>(() => {});
   const handleKey = useCallback<Parameters<typeof useInput>[0]>(
     (input, key) => handleKeyRef.current(input, key),
@@ -265,9 +267,11 @@ export function Input({
       // The suggestion overlay owns Return (App accepts the highlighted item,
       // or submits when the buffer is already complete). Every keypress hits
       // both useInput handlers, so without this gate the same Enter would
-      // also submit here. Ordering keeps it correct: this handler (child)
-      // registered first, so it runs before App mutates the overlay state —
-      // the same assumption the `suggesting` Up/Down gate below relies on.
+      // also submit here. Ordering keeps it correct: this handler runs before
+      // App mutates the overlay state, because the stable forwarder above
+      // subscribes once while App's inline handler re-subscribes to the end of
+      // the list on each of its renders. The `suggesting` Up/Down gate below
+      // relies on the same order.
       if (suggesting) return;
       if (value.endsWith('\\')) {
         update(value.slice(0, -1) + '\n', cursor);
