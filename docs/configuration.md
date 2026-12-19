@@ -184,8 +184,8 @@ window.
 | `REIKA_CDP_PORT`              | `9222`  | Chrome remote-debugging port for the above.                                                                       |
 | `REIKA_CHROME_PATH`           | _unset_ | The Chrome/Chromium binary for CDP search and `reika web --window`, instead of a search of the usual paths        |
 | `REIKA_PASTE_FETCH`           | `ask`   | Fetch `http(s)` URLs pasted into a prompt before the turn runs (up to 2, 8k chars each): `ask`, `apply` or `off`. |
-| `REIKA_MAX_SEARCHES_PER_TURN` | `3`     | Cap `search` calls per user turn (prevents runaway / quota burn)                                                  |
-| `REIKA_MAX_FETCHES_PER_TURN`  | `5`     | Cap `fetch_url` calls per user turn                                                                               |
+| `REIKA_MAX_SEARCHES_PER_TURN` | `10`    | Cap `search` calls per user turn (prevents runaway / quota burn)                                                  |
+| `REIKA_MAX_FETCHES_PER_TURN`  | `10`    | Cap `fetch_url` calls per user turn                                                                               |
 
 - **`REIKA_SEARXNG_URL`** — `fetch_url` is registered either way
 - **`REIKA_CDP_SEARCH`** — Drives a real Chrome over CDP for `search`; unset means **auto**. Three

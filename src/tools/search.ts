@@ -84,7 +84,7 @@ export function createSearchTool(provider: SearchProvider): Tool {
       const budget = ctx.webBudget?.searches;
       if (budget && budget.used >= budget.max) {
         return {
-          summary: `Search budget exceeded for this turn (max ${budget.max}). Summarize what you have or split into multiple turns.`,
+          summary: `Search limit reached (${budget.max} per user message). It resets when the user sends their next message, and no search runs before then. Work with what you have, and tell the user if more searching would help.`,
         };
       }
       if (budget) budget.used++;

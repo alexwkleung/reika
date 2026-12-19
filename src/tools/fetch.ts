@@ -571,7 +571,7 @@ export const fetchUrlTool: Tool = {
     const budget = ctx.webBudget?.fetches;
     if (budget && budget.used >= budget.max) {
       return {
-        summary: `Fetch budget exceeded for this turn (max ${budget.max}). Summarize what you have or split into multiple turns.`,
+        summary: `Fetch limit reached (${budget.max} per user message). It resets when the user sends their next message, and no fetch runs before then. Work with what you have, and tell the user if more pages would help.`,
       };
     }
     if (budget) budget.used++;
