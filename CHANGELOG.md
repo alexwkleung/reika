@@ -17,7 +17,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - The agent and grind prompts now say to write only the commit message or PR description, with no
   attribution trailers (`Co-Authored-By:`, `Signed-off-by:`) or `Generated with …` footers, even
   when the repo's own history carries them. Models copy those patterns out of a log and sign
-  commits in the user's name. `REIKA_COMMIT_TRAILERS=0` removes the line.
+  commits in the user's name. `REIKA_COMMIT_TRAILERS=0` removes the line (#1226).
 
 ### Changed
 
