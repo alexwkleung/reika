@@ -37,6 +37,39 @@ use pnpm otherwise.
 
 Reika is pre-1.0, so commands, settings and behavior can still change between releases.
 
+### Without internet access
+
+The package has no runtime dependencies: everything is bundled into it, so it installs from a single
+file. On a machine with internet, download it:
+
+```sh
+npm pack @alexwkleung/reika
+```
+
+Copy the `.tgz` across and install it with npm, which has to make no request:
+
+```sh
+npm i -g ./alexwkleung-reika-<version>.tgz --offline
+```
+
+npm may warn that the package has an install script not covered by `allowScripts`. That script only
+sets up git hooks in Reika's own checkout and does nothing here, so the warning is safe to ignore.
+
+Reading pasted images on macOS and Windows uses an optional package that an online install fetches
+by itself. To have it on an offline machine, pack it too, with the binary for that machine's platform
+(`darwin-arm64`, `darwin-x64`, `win32-x64-msvc` or `win32-arm64-msvc`), and install all three
+together:
+
+```sh
+npm pack @napi-rs/system-ocr @napi-rs/system-ocr-darwin-arm64
+npm i -g ./alexwkleung-reika-<version>.tgz ./napi-rs-system-ocr-*.tgz --offline
+```
+
+Without it, Reika works the same, and a pasted image is reported as unreadable. Point Reika at a
+model server on the machine or your network, and see
+[Keeping everything on your machine](privacy.md#keeping-everything-on-your-machine) for the settings
+that stop the features that would otherwise reach out.
+
 ## Pick a model
 
 ### Local
