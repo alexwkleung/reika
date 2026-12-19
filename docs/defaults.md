@@ -74,6 +74,7 @@ rather than experiments, and are covered in [Tools](tools.md) and [Configuration
 | Saving cut-off tool output            | `REIKA_SPILL=0`               | **Measured.** Eval fixtures, 3 runs each on one model. Bash: 5 of 6 runs read the saved file, and the baseline re-ran or recomputed, so it buys a re-run avoided. Glob 3 of 3; grep about 1 in 3, since the model can narrow the query instead.                                | #136, #139, #144 |
 | Background shell commands             | `REIKA_BACKGROUND_TASK=0`     | **Measured, narrow.** qwen4 used it 3/4 when told the suite is slow, 0/3 when not, and 4/6 with auto also on; inkling 0/3, shell-first. The slow-`bash` footer measured null (0/3 on, 0/3 off).                                                                                | #1174            |
 | Background slow `bash` runs           | `REIKA_BACKGROUND_AUTO=0`     | **Measured.** 3 runs per model: both moved the run 3/3 and passed 3/3, and no model reported a result before it arrived, the risk it was measured on. Not a time saving (qwen4 191s against 176s off, inkling 238s against 267s off).                                          | #1174            |
+| Commit-message hygiene                | `REIKA_COMMIT_TRAILERS=0`     | **Unmeasured, judged on cost.** One prompt line in agent and grind, ~70 tokens. It names the trailers models copy out of a repo's own log (`Co-Authored-By:`, `Signed-off-by:`, `Generated with …`), which the harness cannot see to catch later.                              |                  |
 
 ## Off by default
 
