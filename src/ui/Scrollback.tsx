@@ -380,8 +380,8 @@ export function tailText(
 //   which the Thinking block never got (`markdownTail` was simply not called there).
 // - Between blocks, where the cut backs up to the start of the block it landed in: the blocks it
 //   keeps render exactly as they did inside the whole text, so the rows already drawn only scroll
-//   off the top or append at the bottom. The retained text can be up to twice the window, which is
-//   the price of never reflowing.
+//   off the top or append at the bottom. The retained text can be up to twice the window (twice its
+//   lines, and twice `tailText`'s character backstop), which is the price of never reflowing.
 //
 // One block larger than the whole window (a paragraph that long, a table) has no boundary to back
 // up to, so its window slides a whole `maxLines` chunk at a time rather than a line at a time: the
@@ -395,15 +395,23 @@ export function markdownTail(text: string, maxLines: number): { text: string; tr
   const start = blockStartBefore(text, cut);
   const kept = text.slice(start);
   const lines = kept.split('\n');
-  if (lines.length <= maxLines * 2) return { text: kept, truncated: true };
-  const skip = Math.floor((lines.length - maxLines) / maxLines) * maxLines;
-  return { text: lines.slice(skip).join('\n'), truncated: true };
+  let out = kept;
+  if (lines.length > maxLines * 2) {
+    const skip = Math.floor((lines.length - maxLines) / maxLines) * maxLines;
+    out = lines.slice(skip).join('\n');
+  }
+  // The back-up is bounded in lines only: a block of long unwrapped lines (a thought that streams
+  // with no breaks, say) would hand back the whole thing and defeat the pre-trim. Re-apply
+  // `tailText`'s character backstop on top, at the same twice-the-window allowance as the lines.
+  return { text: tailText(out, maxLines * 2).text, truncated: true };
 }
 
 // Offset where the markdown block containing `cut` begins: the last of the text's own start, a
-// line following a blank line, a fence's opening line, a list item, a heading or a quote. Each
-// renders from its own first line, so a tail cut at one lays out as it did in the whole text. A
-// blank line inside a fence is code rather than a boundary, so fences are tracked to the end; an
+// line following a blank line or a closed fence, a fence's opening line, a list item or a heading.
+// Each renders from its own first line, so a tail cut at one lays out as it did in the whole text.
+// Not a `>` line: consecutive `>` lines are one paragraph inside one blockquote, so backing up to
+// one of them re-wraps the quote (a quote after a blank line is already a boundary by that rule).
+// A blank line inside a fence is code rather than a boundary, so fences are tracked to the end; an
 // indented code block is not, because its rows wrap per line as a fence's do.
 function blockStartBefore(full: string, cut: number): number {
   let start = 0;
@@ -411,9 +419,13 @@ function blockStartBefore(full: string, cut: number): number {
   // The text's own first line starts a block; so does the line after one that ended one.
   let opensBlock = true;
   let at = 0;
-  for (const line of full.slice(0, cut).split('\n')) {
+  const lines = full.slice(0, cut).split('\n');
+  for (let i = 0; i < lines.length; i++) {
     if (at >= cut) break;
+    const line = lines[i]!;
     const here = at;
+    // The split's last line is cut off mid-line, so where it ends is not known from it.
+    const complete = i < lines.length - 1;
     at += line.length + 1;
     const fenceLine = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
@@ -426,6 +438,11 @@ function blockStartBefore(full: string, cut: number): number {
       if (closer) {
         fence = null;
         opensBlock = true;
+        // The block after the fence starts on the next line, which may be blank and thus never
+        // named as a start before `cut`: record it here instead of leaving `start` at the fence's
+        // opening line — keeping a whole closed fence as "the block the cut landed in" lets the
+        // chunk slide below slice back into it and drop its opener.
+        if (complete) start = at;
       }
       continue;
     }
@@ -437,7 +454,6 @@ function blockStartBefore(full: string, cut: number): number {
       opensBlock ||
       fenceLine ||
       /^ {0,3}#{1,6}([ \t]|$)/.test(line) ||
-      /^ {0,3}>/.test(line) ||
       /^ {0,3}([-*+]|\d{1,9}[.)])[ \t]/.test(line)
     ) {
       start = here;

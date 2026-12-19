@@ -81,6 +81,37 @@ describe('markdownTail', () => {
     expect(at(16)).toEqual([block.slice(0, 12).join('\n').length + 1, 4]); // slides to a chunk edge
     expect(at(17)[0]).toBe(at(16)[0]); // ... and then holds still for a chunk
   });
+
+  // A closed fence is not the block the cut landed in: `start` has to move to the line after its
+  // closer. Left at the opener, a fence deeper than the window let the chunk slide slice back into
+  // it, dropping the opener and leaving the closer to open a block over the prose after it.
+  it('starts past a closed fence rather than sliding back into it', () => {
+    const fence = Array.from({ length: 12 }, (_, i) => `const v${i} = 1;`);
+    const prose = ['one', 'two', 'three', 'four'];
+    const text = ['```ts', ...fence, '```', '', ...prose].join('\n');
+    const { text: tail, truncated } = markdownTail(text, 4);
+    expect(truncated).toBe(true);
+    expect(tail).not.toContain('```');
+    expect(tail).not.toContain('const v');
+    expect(tail.trim().split('\n')).toEqual(prose);
+  });
+
+  // The back-up is bounded in lines only, so a block of long unwrapped lines still needs
+  // `tailText`'s character backstop: a thought streaming with no line breaks would otherwise be
+  // rendered whole on every flush.
+  it('keeps the character backstop on a block of long lines', () => {
+    const oneLine = 'thought '.repeat(5000);
+    expect(markdownTail(oneLine, 4).text.length).toBe(4 * 2 * 240);
+    const longLines = Array.from({ length: 30 }, (_, i) => `${i} `.concat('word '.repeat(80)));
+    expect(markdownTail(longLines.join('\n'), 4).text.length).toBeLessThanOrEqual(4 * 2 * 240);
+  });
+
+  // Consecutive `>` lines are one paragraph inside one blockquote, so backing up to a later `>` line
+  // re-wraps the quote — the same flicker the paragraph boundary exists to prevent.
+  it('does not treat a mid-quote line as a block start', () => {
+    const text = ['lead', '', '> q0', '> q1', '> q2', '> q3'].join('\n');
+    expect(markdownTail(text, 2).text.split('\n')[0]).toBe('> q0');
+  });
 });
 
 // #1164: a long thinking stream flickered and shifted. Both causes were in the pre-trim the live
