@@ -51,7 +51,12 @@ import { clipboardImageSupported, readClipboardImage } from './clipboard.js';
 import { isWarmEdge } from './warmtrigger.js';
 import { Suggestions, suggestionRows } from './Suggestions.js';
 import { ModelSelect } from './ModelSelect.js';
-import { backgroundWaitLabel, mcpStartupLine, prefillLabel } from '../display/format.js';
+import {
+  backgroundChipCount,
+  backgroundWaitLabel,
+  mcpStartupLine,
+  prefillLabel,
+} from '../display/format.js';
 import { useContentWidth } from './layout.js';
 import { ResumeSelect } from './ResumeSelect.js';
 import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
@@ -155,6 +160,7 @@ export function App() {
     typechecking,
     recovering,
     backgroundWait,
+    backgroundRunning,
     looping: reasoningSpin,
     promptProgress,
   } = liveView.view;
@@ -1040,6 +1046,7 @@ export function App() {
           ? 'safe'
           : undefined,
     unattended: unattended,
+    backgroundRunning: backgroundChipCount(backgroundRunning, backgroundWait),
     modeTag: mode,
     exitArmed: exitArmed && status === 'idle' && pending === null && inputValue === '',
   };

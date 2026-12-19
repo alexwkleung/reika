@@ -20,6 +20,11 @@ describe('BackgroundTasks', () => {
     expect(tasks.refusal()).toBeUndefined();
     tasks.start('npm test', () => deferred().promise);
     expect(tasks.refusal()).toMatch(/1 already running \(task 1 \(`npm test`\)\)/);
+    // Told plainly that nothing is queued and when it may be started, so the model does not spend
+    // a round re-sending the command it was just refused.
+    expect(tasks.refusal()).toMatch(/not queued/);
+    expect(tasks.refusal()).toMatch(/Do not call background_task for it again/);
+    expect(tasks.refusal()).toMatch(/wait for their results.*then start it if it is still needed/);
   });
 
   it('refuses once the turn is stopped', () => {
@@ -74,6 +79,36 @@ describe('BackgroundTasks', () => {
     );
     turn.abort();
     expect(tasks.killAll()).toEqual([]);
+  });
+
+  // What a front end draws its standing chip from: it has to count from the launch, not from the
+  // hold that only begins once the model has stopped.
+  it('reports the running count as tasks start, finish and are killed', async () => {
+    const tasks = new BackgroundTasks();
+    const seen: number[] = [];
+    tasks.onRunning = n => seen.push(n);
+    const first = deferred();
+    const second = deferred();
+    tasks.start('npm test', () => first.promise);
+    tasks.start('pnpm build', () => second.promise);
+    first.resolve({ summary: 'Ran: npm test (0 bytes output)', exitCode: 0 });
+    await new Promise(r => setTimeout(r, 0));
+    second.resolve({ summary: 'Ran: pnpm build (0 bytes output)', exitCode: 0 });
+    await tasks.waitAll();
+    expect(seen).toEqual([1, 2, 1, 0]);
+  });
+
+  it('reports the count when a bash call is moved to the background, and again when it ends', async () => {
+    const tasks = new BackgroundTasks();
+    const seen: number[] = [];
+    tasks.onRunning = n => seen.push(n);
+    const run = deferred();
+    const moved = tasks.runOrMove('npm test', () => run.promise, 1);
+    await expect(moved).resolves.toEqual({ movedId: 1 });
+    expect(seen).toEqual([1]);
+    run.resolve({ summary: 'Ran: npm test (0 bytes output)', exitCode: 0 });
+    await tasks.waitAll();
+    expect(seen).toEqual([1, 0]);
   });
 });
 

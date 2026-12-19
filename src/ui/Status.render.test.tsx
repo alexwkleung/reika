@@ -172,6 +172,20 @@ describe('Status wrap', () => {
     expect(own).toEqual(['Qwen2.5-Coder · ctrl-c to exit']);
   });
 
+  // The standing chip while a turn has background tasks running (#1174): on screen from the launch,
+  // which the busy label's "waiting" only is once the model has stopped.
+  it('stands a running-background chip up in the bar, and drops it when nothing runs', () => {
+    expect(render(<Status {...BASE} busy backgroundRunning={1} />).lastFrame()).toContain(
+      '1 bg task',
+    );
+    expect(render(<Status {...BASE} busy backgroundRunning={2} />).lastFrame()).toContain(
+      '2 bg tasks',
+    );
+    expect(render(<Status {...BASE} busy backgroundRunning={0} />).lastFrame()).not.toContain(
+      'bg task',
+    );
+  });
+
   it('re-packs when the terminal is resized, without anything else re-rendering', async () => {
     // Ink re-lays its yoga tree on resize but does not re-run components, so an idle status
     // (no timer ticking) would otherwise keep the old packing until the next keystroke.

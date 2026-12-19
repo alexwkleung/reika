@@ -16,6 +16,7 @@ import { isScrollUpWheel, nextFollow, type FollowEvent } from './follow.js';
 import { frameBatched, type FrameScheduler } from './framebatch.js';
 import { History } from './History.js';
 import type { Holder } from './holder.js';
+import { backgroundChipCount } from '../../display/format.js';
 import { BusyLine, busyLabel, LiveTurn } from './LiveTurn.js';
 import { StatusLine } from './StatusLine.js';
 import type { ClientState } from './store.js';
@@ -213,7 +214,13 @@ export function App({
             locked={s.versionMismatch !== null}
             restoreLine={restoreLine}
           />
-          <StatusLine session={s.session} stream={c.stream} />
+          <StatusLine
+            session={s.session}
+            stream={c.stream}
+            backgroundRunning={
+              s.live ? backgroundChipCount(s.live.backgroundRunning, s.live.backgroundWait) : 0
+            }
+          />
         </div>
       </div>
     </div>

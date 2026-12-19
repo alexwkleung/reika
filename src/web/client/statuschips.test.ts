@@ -190,6 +190,19 @@ describe('StatusLine', () => {
     expect(strip(state({ pr: { number: 3 } })).map(i => i.kind)).toEqual(['pr']);
   });
 
+  // The TUI's standing chip (#1174): the busy label that says "waiting" only appears once the model
+  // stops, so while it streams the strip is the only sign a build or a suite is still going.
+  it('shows the running background chip ahead of the numbers, only while one runs', () => {
+    const s = state({
+      contextWindow: 32_000,
+      lastUsage: { promptTokens: 1000, completionTokens: 1 },
+    });
+    expect(texts(s)).not.toContain('1 bg task');
+    expect(strip(s, 'open').length).toBe(1);
+    expect(statusStrip(s, 'open', 1).map(label)).toEqual(['1 bg task', '1.0k/32k (3%)']);
+    expect(statusStrip(s, 'open', 2).map(label)[0]).toBe('2 bg tasks');
+  });
+
   it('links the PR number and not its label, as the TUI does', () => {
     const html = (pr: WireState['pr']) =>
       renderToStaticMarkup(createElement(StatusLine, { session: state({ pr }), stream: 'open' }));

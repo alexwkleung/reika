@@ -9,12 +9,15 @@ import { tip } from './Tooltip.js';
 export function StatusLine({
   session,
   stream,
+  backgroundRunning = 0,
 }: {
   session: WireState | null;
   stream: StreamStatus | null;
+  // The live turn's running background tasks (#1174), which outlive no session but belong to a turn.
+  backgroundRunning?: number;
 }) {
   if (!session) return null;
-  const items = statusStrip(session, stream);
+  const items = statusStrip(session, stream, backgroundRunning);
   const renderItem = (item: (typeof items)[number], i: number) => {
     switch (item.kind) {
       case 'tag':
