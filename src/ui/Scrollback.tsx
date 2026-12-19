@@ -344,12 +344,16 @@ export function fitTail(block: LiveRows, allowance: number): { text: string; mar
   return { text: block.rows.slice(-Math.max(1, allowance - 1)).join('\n'), marker: true };
 }
 
+// Character allowance per line for `tailText`'s backstop. Named because `markdownTail` re-applies
+// the same allowance to a backed-up tail and has to slide that cut at the same scale.
+const TAIL_CHARS_PER_LINE = 240;
+
 // Keep only the last `maxLines` newline-rows, with a character backstop for pathological
 // long-unwrapped lines. `truncated` flags that earlier output was dropped from the view.
 export function tailText(
   text: string,
   maxLines: number,
-  maxChars = maxLines * 240,
+  maxChars = maxLines * TAIL_CHARS_PER_LINE,
 ): { text: string; truncated: boolean } {
   let out = text;
   let truncated = false;
@@ -365,12 +369,113 @@ export function tailText(
   return { text: out, truncated };
 }
 
-// `tailText` for text that gets rendered as markdown: a cut inside a code block keeps the block.
+// `tailText` for text that gets rendered as markdown: the tail has to be a SUFFIX of the text it was
+// cut from, not merely its last lines.
+//
+// Markdown lays a block out from that block's own start, so a cut landing mid-block re-wraps
+// everything it left behind. Every flush slid the cut forward one line, the paragraph's wrap phase
+// moved with it, and the words already on screen shifted a few columns each time — the flicker a
+// long thinking stream showed once it outgrew the pre-trim (#1164). Two shapes of cut do not:
+//
+// - Inside a fence, whose opener is put back. Code wraps line by line, so the restored block lays
+//   out from a fixed start and stays as short as the window it was given. Without the opener the
+//   tail's code parsed as prose, ran together into one wrapped paragraph, and its closer opened a
+//   block of its own that swallowed the prose after it — the defect the reply's tail had fixed,
+//   which the Thinking block never got (`markdownTail` was simply not called there).
+// - Between blocks, where the cut backs up to the start of the block it landed in: the blocks it
+//   keeps render exactly as they did inside the whole text, so the rows already drawn only scroll
+//   off the top or append at the bottom. The retained text can be up to twice the window in lines,
+//   but never more than `tailText`'s character backstop: the renderer costs about a millisecond per
+//   kilobyte and every flush pays it, so the back-up must not grow the bytes handed to it.
+//
+// One block larger than the whole window (a paragraph that long, a table) has no boundary to back
+// up to, so its window slides a whole `maxLines` chunk at a time rather than a line at a time: the
+// rows hold still between slides instead of moving on every flush. The character backstop below
+// slides in chunks on the same principle, so a block of long unwrapped lines is no exception.
 export function markdownTail(text: string, maxLines: number): { text: string; truncated: boolean } {
   const pre = tailText(text, maxLines);
   if (!pre.truncated) return pre;
-  const fence = openFenceBefore(text, text.length - pre.text.length);
-  return fence ? { text: `${fence}\n${pre.text}`, truncated: true } : pre;
+  const cut = text.length - pre.text.length;
+  const fence = openFenceBefore(text, cut);
+  if (fence) return { text: `${fence}\n${pre.text}`, truncated: true };
+  const start = blockStartBefore(text, cut);
+  const kept = text.slice(start);
+  const lines = kept.split('\n');
+  let out = kept;
+  if (lines.length > maxLines * 2) {
+    const skip = Math.floor((lines.length - maxLines) / maxLines) * maxLines;
+    out = lines.slice(skip).join('\n');
+  }
+  // The back-up is bounded in lines only: a block of long unwrapped lines (a thought that streams
+  // with no breaks, say) would hand back the whole thing and defeat the pre-trim. Re-apply
+  // `tailText`'s character backstop on top, at the window's own allowance — the block's line count
+  // may double, but the bytes handed to the renderer do not — and slide it a chunk at a time, for
+  // the reason the line window does: a plain `slice(-maxChars)` moves the cut by one stream chunk
+  // per flush, so a long-line paragraph re-wraps on every flush, the very flicker this function
+  // exists to stop. The window stays `maxChars/2`..`maxChars`, and its head only ever moves forward.
+  const maxChars = maxLines * TAIL_CHARS_PER_LINE;
+  const chunk = Math.max(1, Math.floor(maxChars / 2));
+  const over = out.length - maxChars;
+  if (over > 0) out = out.slice(Math.ceil(over / chunk) * chunk);
+  return { text: out, truncated: true };
+}
+
+// Offset where the markdown block containing `cut` begins: the last of the text's own start, a
+// line following a blank line or a closed fence, a fence's opening line, a list item or a heading.
+// Each renders from its own first line, so a tail cut at one lays out as it did in the whole text.
+// Not a `>` line: consecutive `>` lines are one paragraph inside one blockquote, so backing up to
+// one of them re-wraps the quote (a quote after a blank line is already a boundary by that rule).
+// A blank line inside a fence is code rather than a boundary, so fences are tracked to the end; an
+// indented code block is not, because its rows wrap per line as a fence's do.
+function blockStartBefore(full: string, cut: number): number {
+  let start = 0;
+  let fence: { ch: string; len: number } | null = null;
+  // The text's own first line starts a block; so does the line after one that ended one.
+  let opensBlock = true;
+  let at = 0;
+  const lines = full.slice(0, cut).split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (at >= cut) break;
+    const line = lines[i]!;
+    const here = at;
+    // The split's last line is cut off mid-line, so where it ends is not known from it.
+    const complete = i < lines.length - 1;
+    at += line.length + 1;
+    const fenceLine = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      // Inside a fence only its own closer ends the block.
+      const closer =
+        !!fenceLine &&
+        fenceLine[1][0] === fence.ch &&
+        fenceLine[1].length >= fence.len &&
+        !line.slice(fenceLine[0].length).trim();
+      if (closer) {
+        fence = null;
+        opensBlock = true;
+        // The block after the fence starts on the next line, which may be blank and thus never
+        // named as a start before `cut`: record it here instead of leaving `start` at the fence's
+        // opening line — keeping a whole closed fence as "the block the cut landed in" lets the
+        // chunk slide below slice back into it and drop its opener.
+        if (complete) start = at;
+      }
+      continue;
+    }
+    if (!line.trim()) {
+      opensBlock = true;
+      continue;
+    }
+    if (
+      opensBlock ||
+      fenceLine ||
+      /^ {0,3}#{1,6}([ \t]|$)/.test(line) ||
+      /^ {0,3}([-*+]|\d{1,9}[.)])[ \t]/.test(line)
+    ) {
+      start = here;
+    }
+    opensBlock = false;
+    if (fenceLine) fence = { ch: fenceLine[1][0], len: fenceLine[1].length };
+  }
+  return start;
 }
 
 // Live assistant text: rendered as a bounded tail (markdown preview); the committed
@@ -1192,17 +1297,20 @@ function reasoningLines(
 }
 
 // The live Thinking tail. Pre-trimmed like the reply's stream, since every flush re-parses it; the
-// committed block renders the whole text. `columns` is a parameter rather than a read inside
-// `reasoningLines` so the live-block memo can key on the width it actually measured with — a
-// resize has to be a miss, or the block keeps the old width until the text changes. Required here
-// for the same reason: there is one caller, and it has the width in hand.
-function streamingReasoningRows(
+// committed block renders the whole text. `markdownTail`, not `tailText`: the block is markdown, so
+// a cut mid-block re-wraps the paragraph it left behind and the rows on screen shift every flush
+// (#1164). `columns` is a parameter rather than a read inside `reasoningLines` so the live-block
+// memo can key on the width it actually measured with — a resize has to be a miss, or the block
+// keeps the old width until the text changes. Required here for the same reason: there is one
+// caller, and it has the width in hand.
+// Exported for unit tests.
+export function streamingReasoningRows(
   text: string,
   indent: number,
   bound: number,
   columns: number,
 ): LiveRows {
-  const pre = tailText(text, bound * 4);
+  const pre = markdownTail(text, bound * 4);
   return {
     rows: reasoningLines(hideDanglingMarkers(pre.text), indent, columns),
     cut: pre.truncated,

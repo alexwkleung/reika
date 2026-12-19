@@ -3,6 +3,17 @@
 User-facing changes in each release: fixes, changed behavior or defaults, new or renamed config
 keys, commands and tools. Reika is 0.x, so a minor version may change behavior and config.
 
+## [Unreleased]
+
+### Fixed
+
+- A long thinking stream no longer flickers in the live Thinking block. Past a certain length the
+  block shows only the end of the thought, and that tail was cut wherever the length fell: in the
+  middle of a paragraph, whose words then moved a few columns on every update, or in the middle of
+  a code fence, whose code ran together into one wrapped paragraph and whose closing fence
+  swallowed the lines after it. The tail now starts at the beginning of the paragraph it cut into
+  and keeps a cut fence's opening line (#1223).
+
 ## [0.19.0] - 2026-12-19
 
 ### Added

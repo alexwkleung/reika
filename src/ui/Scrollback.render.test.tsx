@@ -7,6 +7,7 @@ import stringWidth from 'string-width';
 import chalk from 'chalk';
 import stripAnsi from 'strip-ansi';
 import { Scrollback, markProse, noticeLead } from './Scrollback.js';
+import { glyphs } from './glyphs.js';
 import { drawnWidth } from './termtext.js';
 import { contentWidth } from './layout.js';
 import { clearIdentity, setIdentity } from './identity.js';
@@ -2464,5 +2465,193 @@ describe('Scrollback search result list', () => {
     expect(cut).not.toContain('https://');
     expect(rows.some(r => r.trim() === 'http://example.com')).toBe(true);
     for (const r of rows) expect(stringWidth(r)).toBeLessThanOrEqual(COLS);
+  });
+});
+
+// #1164: a long thinking stream flickered and shifted in the live Thinking block. The pre-trim the
+// block applies to every flush cut mid-block, and markdown lays a block out from its own start: a
+// cut inside a paragraph re-wrapped everything after it, and a cut inside a fence dropped the
+// opener, so the tail's code parsed as prose and its closer swallowed what came after it. Both
+// moved the words already on screen. This drives the real component with a scripted stream and
+// reads the frames: a settled row — anything above the one still being written — may scroll up, but
+// it may not change or vanish.
+// Pin the terminal size for a live-region test. Returns the restore to call in a `finally`.
+const setViewport = (rows: number, columns: number) => {
+  const prev = { rows: process.stdout.rows, columns: process.stdout.columns };
+  Object.defineProperty(process.stdout, 'rows', { value: rows, configurable: true });
+  Object.defineProperty(process.stdout, 'columns', { value: columns, configurable: true });
+  return () =>
+    Object.defineProperties(process.stdout, {
+      rows: { value: prev.rows, configurable: true },
+      columns: { value: prev.columns, configurable: true },
+    });
+};
+
+// A mock stream: the cumulative text the endpoint would have delivered, chunk by chunk, in the
+// order it arrives.
+const mockStream = (text: string, perChunk: number): string[] => {
+  const lines = text.split('\n');
+  return Array.from({ length: Math.ceil(lines.length / perChunk) }, (_, c) =>
+    lines.slice(0, (c + 1) * perChunk).join('\n'),
+  );
+};
+
+// Rows that may still change: the bottom one, which the next chunk of the stream lands in. Every
+// row above it is settled — it may slide up as the block scrolls, and it may leave the top of the
+// block, but it may not change. `prev` is compared against `cur` from its last settled row upward,
+// so rows that scrolled off the top are not counted against it.
+const moved = (prev: string[], cur: string[]): string[] => {
+  const settled = prev.slice(0, -1);
+  const anchor = settled.at(-1);
+  if (anchor === undefined || !anchor.trim()) return [];
+  const at = cur.lastIndexOf(anchor);
+  if (at === -1) return [`settled row ${JSON.stringify(anchor)} vanished`];
+  const out: string[] = [];
+  for (let i = 0; i < settled.length; i++) {
+    const row = settled[settled.length - 1 - i];
+    const now = cur[at - i];
+    if (at - i < 0) break; // scrolled off the top
+    if (now !== row) out.push(`${JSON.stringify(row)} became ${JSON.stringify(now)}`);
+  }
+  return out;
+};
+
+describe('a long thinking stream in the live region', () => {
+  // The Thinking block's body rows, bar stripped. The label row above them is not stream content.
+  const body = (frame: string | undefined): string[] =>
+    stripAnsi(frame ?? '')
+      .split('\n')
+      .map(l => l.trimEnd())
+      .filter(l => l.startsWith('▎ '))
+      .slice(1)
+      .map(l => l.slice(2));
+
+  const live = (reasoning: string) => (
+    <Scrollback messages={[]} streaming="" streamingReasoning={reasoning} streamingTool="" />
+  );
+
+  // Writes the scripted stream through the component and reports every settled row that moved.
+  const drive = (text: string): { frames: string[][]; lost: string[] } => {
+    const frames: string[][] = [];
+    const lost: string[] = [];
+    const { rerender, lastFrame } = render(live(''));
+    for (const [i, chunk] of mockStream(text, 3).entries()) {
+      rerender(live(chunk));
+      const rows = body(lastFrame());
+      const prev = frames.at(-1);
+      if (prev) {
+        if (rows.length < prev.length)
+          lost.push(`frame ${i}: height ${prev.length} -> ${rows.length}`);
+        for (const m of moved(prev, rows)) lost.push(`frame ${i}: ${m}`);
+      }
+      frames.push(rows);
+    }
+    return { frames, lost };
+  };
+
+  it('holds every settled row of a long unbroken thought', () => {
+    const thought = [
+      ...Array.from({ length: 20 }, (_, i) => `first thought ${i} about the loader.`),
+      '',
+      ...Array.from({ length: 90 }, (_, i) => `sentence ${i} of the long run about the loader.`),
+      '',
+      'then the answer.',
+    ].join('\n');
+    const restore = setViewport(24, 80);
+    try {
+      const { frames, lost } = drive(thought);
+      expect(lost).toEqual([]);
+      expect(frames.at(-1)).toContain('then the answer.');
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps a fenced block in a long thought as code, one line to a row', () => {
+    const thought = [
+      ...Array.from({ length: 40 }, (_, i) => `thought ${i} about the loader.`),
+      '',
+      '```ts',
+      ...Array.from({ length: 70 }, (_, i) => `const v${i} = load(${i});`),
+      '```',
+      '',
+      'Then the answer: it should be loaded once.',
+    ].join('\n');
+    const restore = setViewport(24, 80);
+    try {
+      const { frames, lost } = drive(thought);
+      expect(lost).toEqual([]);
+      const codeRows = [...new Set(frames.flat().filter(r => /const v\d+/.test(r)))];
+      expect(codeRows.length).toBeGreaterThan(0);
+      for (const row of codeRows) expect(row).toMatch(/^const v\d+ = load\(\d+\);$/);
+      expect(frames.at(-1)).toContain('Then the answer: it should be loaded once.');
+    } finally {
+      restore();
+    }
+  });
+});
+
+// #1164: the reply's live tail runs through the same `markdownTail` pre-trim the Thinking block
+// now uses, and that pre-trim can keep up to twice its window so the cut lands on a block boundary.
+// A long reply must hold its rows still the same way: a cut mid-paragraph re-wraps it from the cut,
+// so the rows already on screen moved on every flush.
+describe('a long streamed reply in the live region', () => {
+  // The reply's body rows: marker or two-space indent stripped, the blank rows *between* blocks
+  // kept (they occupy a row, so dropping them would shift the grid), the `…` marker and the
+  // frame's own padding away.
+  const body = (frame: string | undefined): string[] => {
+    const lines = stripAnsi(frame ?? '')
+      .split('\n')
+      .map(l => l.trimEnd());
+    const start = lines.findIndex(
+      l => l === '…' || l.startsWith('  ') || l.startsWith(`${glyphs.call} `),
+    );
+    if (start === -1) return [];
+    const rows = lines
+      .slice(start)
+      .filter(l => l !== '…')
+      .map(l =>
+        l.startsWith('  ')
+          ? l.slice(2)
+          : l.startsWith(`${glyphs.call} `)
+            ? l.slice(glyphs.call.length + 1)
+            : l,
+      );
+    while (rows.at(-1) === '') rows.pop();
+    return rows;
+  };
+
+  const live = (reply: string) => (
+    <Scrollback messages={[]} streaming={reply} streamingReasoning="" streamingTool="" />
+  );
+
+  it('holds every settled row of a long reply built from paragraphs', () => {
+    // Paragraphs deeper than the pre-trim's window, separated by blank lines: the cut lands inside
+    // one, and a re-wrap of that paragraph is what moves the rows on screen — so the cut has to
+    // back up to the paragraph's own start.
+    const reply = Array.from({ length: 20 }, (_, p) =>
+      Array.from({ length: 40 }, (_, i) => `paragraph ${p} line ${i} about the loader.`).join('\n'),
+    ).join('\n\n');
+    const restore = setViewport(24, 80);
+    try {
+      const frames: string[][] = [];
+      const lost: string[] = [];
+      const { rerender, lastFrame } = render(live(''));
+      for (const [i, chunk] of mockStream(reply, 3).entries()) {
+        rerender(live(chunk));
+        const rows = body(lastFrame());
+        const prev = frames.at(-1);
+        if (prev) {
+          if (rows.length < prev.length)
+            lost.push(`frame ${i}: height ${prev.length} -> ${rows.length}`);
+          for (const m of moved(prev, rows)) lost.push(`frame ${i}: ${m}`);
+        }
+        frames.push(rows);
+      }
+      expect(lost).toEqual([]);
+      expect(frames.at(-1)?.join(' ')).toContain('paragraph 19 line 39');
+    } finally {
+      restore();
+    }
   });
 });
