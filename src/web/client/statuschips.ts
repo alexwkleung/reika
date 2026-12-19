@@ -1,4 +1,5 @@
 import {
+  backgroundRunningLabel,
   contextFill,
   formatCache,
   formatContext,
@@ -34,7 +35,14 @@ export function shortenMiddle(text: string, max: number): string {
 // The TUI's warning point on its gauge.
 const CONTEXT_WARN_FILL = 0.8;
 
-export function statusStrip(s: WireState, stream: StreamStatus | null): StripItem[] {
+export function statusStrip(
+  s: WireState,
+  stream: StreamStatus | null,
+  // Background tasks the turn still has running (#1174), from backgroundChipCount — 0 during the
+  // hold, where the busy label already says it. The strip's state is the session's and a task's
+  // life is the turn's, so the live turn passes it in rather than it being read off `s`.
+  backgroundRunning = 0,
+): StripItem[] {
   const items: StripItem[] = [];
   // Where a tool can ask, as in the TUI: chat's tools never prompt, shell never runs the model.
   const gated = s.mode !== 'chat' && s.mode !== 'shell';
@@ -45,6 +53,15 @@ export function statusStrip(s: WireState, stream: StreamStatus | null): StripIte
   }
   if (gated && s.unattended && s.autoApprove !== 'bypass') {
     items.push({ kind: 'tag', text: 'unattended', tone: 'auto-approve' });
+  }
+  // The TUI's chip, in the same place: up front, so a build still running is read before the
+  // ambient numbers, and present while the model streams, when the busy label cannot say it.
+  if (backgroundRunning > 0) {
+    items.push({
+      kind: 'stat',
+      text: backgroundRunningLabel(backgroundRunning),
+      title: 'Background tasks still running this turn',
+    });
   }
 
   // Against the usable limit, as the TUI's gauge is: history is shed there, so a share of the raw

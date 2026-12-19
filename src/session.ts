@@ -71,6 +71,7 @@ export type SessionEvents = Partial<
     | 'onTypecheck'
     | 'onRecovering'
     | 'onBackgroundWait'
+    | 'onBackgroundRunning'
     | 'onReasoningStatus'
     | 'onReasoningReset'
     | 'onUsage'

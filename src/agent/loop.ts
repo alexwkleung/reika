@@ -1513,9 +1513,13 @@ export async function runTurn(
     autoBackground || opts.tools.some(t => t.name === 'background_task')
       ? new BackgroundTasks(opts.signal)
       : undefined;
+  if (background) background.onRunning = running => opts.onBackgroundRunning?.(running);
   try {
     await runTurnRounds({ ...opts, background });
   } finally {
+    // Whatever is left was killed above; a task settling from the abort reports asynchronously, so
+    // the chip is dropped here rather than waiting for it.
+    opts.onBackgroundRunning?.(0);
     for (const t of background?.killAll() ?? []) {
       opts.onMessage({
         role: 'system',
@@ -1618,6 +1622,10 @@ async function runTurnRounds(opts: {
   // ends. In-progress status, so a busy label and not a scrollback line; the "finished" receipt that
   // follows is the durable record.
   onBackgroundWait?: (tasks: number) => void;
+  // Ephemeral, human-only: how many background tasks are running right now (#1174), by either route.
+  // The hold's count above only exists once the model has stopped; this one covers the rounds
+  // before it, so a front end can stand a chip up while the model is still streaming.
+  onBackgroundRunning?: (running: number) => void;
   // Ephemeral, human-only hint that the current reasoning block looks like it may be spinning (long
   // AND locally repetitive). Drives a busy-indicator relabel so the user can decide to abort or wait
   // — a soft signal, never an automated cutoff (mid-stream we can't know if a semantic spiral will

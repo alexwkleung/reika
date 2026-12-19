@@ -282,6 +282,9 @@ export type LiveTurn = {
   recovering: EventArg<'onRecovering'>;
   // Background tasks the turn is held for (#1174); 0 when it is not.
   backgroundWait: EventArg<'onBackgroundWait'>;
+  // Background tasks still running (#1174), by either route; 0 when none are. Unlike the hold above
+  // this is set from the moment one starts, so a front end can show it while the model streams.
+  backgroundRunning: EventArg<'onBackgroundRunning'>;
   promptProgress: NonNullable<EventArg<'onPromptProgress'>> | null;
   // The reasoning block may be looping (the live hint, not a verdict).
   looping: EventArg<'onReasoningStatus'>;
@@ -310,6 +313,7 @@ export function emptyLive(): LiveTurn {
     typechecking: false,
     recovering: false,
     backgroundWait: 0,
+    backgroundRunning: 0,
     promptProgress: null,
     looping: false,
   };
@@ -986,6 +990,10 @@ export function createController(opts: {
         onBackgroundWait: backgroundWait => {
           setLive({ backgroundWait });
           front.events?.onBackgroundWait?.(backgroundWait);
+        },
+        onBackgroundRunning: backgroundRunning => {
+          setLive({ backgroundRunning });
+          front.events?.onBackgroundRunning?.(backgroundRunning);
         },
         onPlanProgress: steps => {
           // Copied: the loop mutates its tracker array in place.

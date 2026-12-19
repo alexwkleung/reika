@@ -299,3 +299,16 @@ export function formatCache(cachedTokens?: number, contextTokens?: number | null
 export function backgroundWaitLabel(tasks: number): string {
   return tasks === 1 ? 'Waiting for a background task' : `Waiting for ${tasks} background tasks`;
 }
+
+// The standing chip while the turn still has background tasks running (#1174), in both front ends.
+// Short: it shares the bar with the gauge, and the finished receipt is what names the command.
+export function backgroundRunningLabel(running: number): string {
+  return running === 1 ? '1 bg task' : `${running} bg tasks`;
+}
+
+// Whether that chip draws: it stands down while the turn is held for those very tasks, since the
+// busy label is already naming the wait — one fact, said once. Zero, so callers draw it on `> 0`
+// like every other count chip.
+export function backgroundChipCount(running: number, wait: number): number {
+  return wait > 0 ? 0 : running;
+}

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  backgroundChipCount,
+  backgroundRunningLabel,
+  backgroundWaitLabel,
   diffStatRuns,
   changeLabel,
   formatElapsed,
@@ -287,5 +290,25 @@ describe('diffStatRuns', () => {
     expect(diffStatRuns('Edited a.ts at line 3 (+2 -0)').filter(r => r.side)).toHaveLength(1);
     expect(diffStatRuns('(binary)')).toEqual([{ text: '(binary)' }]);
     expect(diffStatRuns('Ran: x (5 bytes output)')).toEqual([{ text: 'Ran: x (5 bytes output)' }]);
+  });
+});
+
+// The standing chip while a turn has background tasks running (#1174): on screen from the launch,
+// but not while the turn is held for those very tasks, where the busy label already names the wait.
+describe('background chips', () => {
+  it('names the running count, singular and plural', () => {
+    expect(backgroundRunningLabel(1)).toBe('1 bg task');
+    expect(backgroundRunningLabel(2)).toBe('2 bg tasks');
+  });
+
+  it('counts the chip from the launch, and stands it down during the hold', () => {
+    expect(backgroundChipCount(2, 0)).toBe(2);
+    expect(backgroundChipCount(2, 2)).toBe(0);
+    expect(backgroundChipCount(0, 0)).toBe(0);
+  });
+
+  it('names the wait the busy label shows while the turn is held', () => {
+    expect(backgroundWaitLabel(1)).toBe('Waiting for a background task');
+    expect(backgroundWaitLabel(3)).toBe('Waiting for 3 background tasks');
   });
 });

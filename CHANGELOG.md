@@ -5,6 +5,22 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ## [Unreleased]
 
+### Added
+
+- A `1 bg task` chip (or `2 bg tasks`) stays in the status bar, and in the web page's strip under
+  the input box, while a turn has a background task running — whether it was started with
+  `background_task` or moved there because it ran past 30 seconds. A test or a build running in the
+  background was otherwise only mentioned by the row that announced the move, which scrolls away
+  while the model keeps working; the chip hands over to the `Waiting for a background task` label
+  once the turn is held for the results (#1224).
+
+### Changed
+
+- A `background_task` refused because two are already running now says the command was not queued
+  and not to call the tool for it again until the results arrive, instead of only "keep working":
+  a model could re-send the refused command the next round and spend a round on the same refusal
+  (#1224).
+
 ### Fixed
 
 - A long thinking stream no longer flickers in the live Thinking block. Past a certain length the

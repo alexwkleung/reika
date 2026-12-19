@@ -5,6 +5,7 @@ import type { Usage } from '../types.js';
 import type { PrRef } from './pr.js';
 import { theme } from './theme.js';
 import {
+  backgroundRunningLabel,
   contextFill,
   formatCache,
   formatContext,
@@ -54,6 +55,10 @@ export type StatusProps = {
   // REIKA_UNATTENDED (#526). A standing chip because the mode silently declines: left on by
   // accident during the day, it refuses a command the user would have approved.
   unattended?: boolean;
+  // Background tasks the turn still has running (#1174), from backgroundChipCount: 0 during the
+  // hold, where the busy label already says "waiting". While the model streams this chip is the
+  // only sign a build or a suite is still going.
+  backgroundRunning?: number;
   modeTag?: string;
   exitArmed?: boolean;
   // The packing to draw, from `useStatusLayout`. App measures the same packing to budget the live
@@ -121,6 +126,7 @@ export function statusChips({
   pr,
   autoApprove,
   unattended,
+  backgroundRunning,
   modeTag,
   exitArmed,
 }: StatusProps): Chip[] {
@@ -169,6 +175,12 @@ export function statusChips({
   // Not under bypass: nothing prompts there, so there is nothing for unattended to decline.
   if (unattended && autoApprove !== 'bypass' && modeTag !== 'chat' && modeTag !== 'shell') {
     chips.push([{ text: 'unattended', color: theme.autoApprove }]);
+  }
+  // A task the turn is still running, by either route. Up front with the other "what is happening"
+  // chips, so it is read before the ambient numbers, and never under a dialog: it is the fact that
+  // stays true while the model streams on.
+  if (backgroundRunning && backgroundRunning > 0) {
+    chips.push([{ text: backgroundRunningLabel(backgroundRunning), color: theme.info }]);
   }
   chips.push(muted(model));
   if (tokens) chips.push(muted(tokens));

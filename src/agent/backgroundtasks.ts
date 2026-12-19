@@ -57,6 +57,15 @@ export class BackgroundTasks {
   private finished: (FinishedTask & { startedRound: number })[] = [];
   // Set by the loop at the top of every round.
   round = 0;
+  // Set by the loop while the turn runs: called with how many tasks are running whenever that
+  // changes, by either route (launched with the tool, or a slow `bash` the harness moved). Unlike
+  // the end-of-round hold, which only exists once the model has stopped, this covers the whole
+  // time a task runs, so a front end can stand a chip up while the model is still streaming.
+  onRunning?: (running: number) => void;
+
+  private notifyRunning(): void {
+    this.onRunning?.(this.running.size);
+  }
 
   constructor(
     private readonly turnSignal?: AbortSignal,
@@ -64,13 +73,20 @@ export class BackgroundTasks {
   ) {}
 
   // Asked before the approval prompt, so a launch that cannot run never asks the user to clear it.
+  // The directive is stated rather than implied: a refusal that only said "keep working" left the
+  // model free to re-send the same command in the next round, paying a round per refusal. Naming
+  // the tool and the moment it may be started — the message carrying the results — is what a
+  // small model can act on, and it is the moment it also learns whether it still wants it.
   refusal(): string | undefined {
     if (this.turnSignal?.aborted) return 'Background task not started: the turn was stopped.';
     if (this.running.size < this.maxRunning) return undefined;
     const list = [...this.running.values()].map(t => `task ${t.id} (\`${t.command}\`)`).join(', ');
     return (
       `Background task not started: ${this.running.size} already running (${list}), the most ` +
-      'allowed at once. Keep working; their results arrive when they finish.'
+      'allowed at once — this command is not queued. Do not call background_task for it again: ' +
+      'wait for their results, which are sent to you in a later message, then start it if it is ' +
+      'still needed. Until then, work on what does not depend on it, or finish your reply — the ' +
+      'turn waits for them.'
     );
   }
 
@@ -89,6 +105,7 @@ export class BackgroundTasks {
       .then(result => {
         this.turnSignal?.removeEventListener('abort', onTurnAbort);
         this.running.delete(id);
+        this.notifyRunning();
         // A task the harness killed on the way out has nobody left to read its result.
         if (controller.signal.aborted) return;
         this.finished.push({
@@ -101,6 +118,7 @@ export class BackgroundTasks {
         });
       });
     this.running.set(id, { id, command, startedAt, startedRound, controller, done });
+    this.notifyRunning();
     return id;
   }
 
@@ -126,6 +144,7 @@ export class BackgroundTasks {
       const timer = setTimeout(() => {
         id = this.nextId++;
         this.running.set(id, { id, command, startedAt, startedRound, controller, done });
+        this.notifyRunning();
         resolve({ movedId: id });
       }, afterMs);
       void run(controller.signal)
@@ -140,6 +159,7 @@ export class BackgroundTasks {
             return;
           }
           this.running.delete(id);
+          this.notifyRunning();
           if (!controller.signal.aborted) {
             this.finished.push({
               id,

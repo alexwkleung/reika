@@ -259,3 +259,39 @@ describe('statusRows', () => {
     expect(idle.at(-1)).toBe('ctrl-c to exit');
   });
 });
+
+// The standing chip while the turn has background tasks running (#1174). The busy label that says
+// "waiting" only appears once the model stops, so while it streams this is the only sign a build or
+// a suite is still going.
+describe('backgroundRunning chip', () => {
+  const base: StatusProps = {
+    model: 'test-model',
+    busy: true,
+    usage: { promptTokens: 0, completionTokens: 0 },
+  };
+  const texts = (p: StatusProps) => statusChips(p).map(c => c.map(seg => seg.text).join(''));
+
+  it('names the count, singular and plural', () => {
+    expect(texts({ ...base, backgroundRunning: 1 })).toContain('1 bg task');
+    expect(texts({ ...base, backgroundRunning: 2 })).toContain('2 bg tasks');
+  });
+
+  it('is absent with nothing running', () => {
+    expect(texts(base)).not.toContain('1 bg task');
+    expect(texts({ ...base, backgroundRunning: 0 }).some(t => t.includes('bg task'))).toBe(false);
+  });
+
+  it('reads up front, ahead of the ambient numbers, in the info colour', () => {
+    const chips = statusChips({
+      ...base,
+      backgroundRunning: 1,
+      contextTokens: 11_249,
+      contextWindow: 24_000,
+    });
+    const text = chips.map(c => c.map(seg => seg.text).join(''));
+    expect(text.indexOf('1 bg task')).toBeLessThan(text.indexOf('test-model'));
+    expect(chips.find(c => c[0]!.text === '1 bg task')).toEqual([
+      { text: '1 bg task', color: theme.info },
+    ]);
+  });
+});

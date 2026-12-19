@@ -1703,6 +1703,7 @@ describe('controller live turn state', () => {
       typechecking: false,
       recovering: false,
       backgroundWait: 0,
+      backgroundRunning: 0,
       promptProgress: null,
       looping: false,
     });
@@ -1751,6 +1752,7 @@ describe('controller live turn state', () => {
       tool: { name: 'bash', output: 'output' },
       subagent: true,
       backgroundWait: 2,
+      backgroundRunning: 0,
       note: true,
       typechecking: true,
       recovering: true,
