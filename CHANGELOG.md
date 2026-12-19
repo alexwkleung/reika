@@ -59,6 +59,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A key pressed right after another could be handled against the input box's state from before
+  the first one: Up could recall the same history entry twice, Down could fail to bring back the
+  draft, or an edit could land on the old text. Most likely on a busy machine (#PR).
+
 - When a model's long reasoning was cut and carried forward, it could keep thinking in the
   visible reply, opening with a copy of reika's `[reika: … trimmed to fit …]` marker. That reply
   now shows as thinking, counts against the reasoning length limit, and the model is asked for its
