@@ -12,7 +12,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   middle of a paragraph, whose words then moved a few columns on every update, or in the middle of
   a code fence, whose code ran together into one wrapped paragraph and whose closing fence
   swallowed the lines after it. The tail now starts at the beginning of the paragraph it cut into
-  and keeps a cut fence's opening line (#1164).
+  and keeps a cut fence's opening line (#1223).
 
 ## [0.19.0] - 2026-12-19
 
