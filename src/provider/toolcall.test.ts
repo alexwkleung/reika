@@ -1006,6 +1006,39 @@ describe('messagesToChatParams', () => {
     expect(assistant.reasoning_content).toBeUndefined();
   });
 
+  it('keeps a tail carried in reasoning outside the round window (#1214)', () => {
+    const tail: Message = {
+      role: 'assistant',
+      content: '',
+      reasoning: 'carried thought',
+      continuationTail: true,
+    };
+    const nudge: Message = { role: 'user', content: '(continue)', harness: true };
+    const reasoningOf = (history: Message[]) =>
+      messagesToChatParams('sys', history)
+        .filter(m => m.role === 'assistant')
+        .map(m => (m as { reasoning_content?: string }).reasoning_content);
+    // No tool round at all: the window keeps nothing.
+    expect(reasoningOf([{ role: 'user', content: 'go' }, tail, nudge])).toEqual([
+      'carried thought',
+    ]);
+    // Before the one round the window keeps.
+    expect(
+      reasoningOf([
+        { role: 'user', content: 'go' },
+        tail,
+        nudge,
+        {
+          role: 'assistant',
+          content: '',
+          reasoning: 'next',
+          toolCalls: [{ id: 'c1', name: 'read', args: {} }],
+        },
+        { role: 'tool', callId: 'c1', summary: 'r1' },
+      ]),
+    ).toEqual(['carried thought', 'next']);
+  });
+
   it('keeps reasoning for the last N tool-call rounds when reasoningRounds > 1', () => {
     const round = (n: number): Message[] => [
       {

@@ -99,6 +99,7 @@ export function applyNoteSlotVerdict(
   path = NOTE_SLOT_CACHE_PATH,
 ): void {
   if (verdict === 'hides') latchesFor(config).noteOnToolResult = true;
+  if (verdict === 'renders') latchesFor(config).reasoningRendersBehindNote = true;
   writeCache(path, endpointKey(config), verdict);
 }
 
@@ -254,6 +255,7 @@ function settleNoteSlot(config: Config, path: string): Promise<void> {
   const cached = cachedNoteSlotVerdict(config, path);
   if (cached) {
     if (cached === 'hides') latchesFor(config).noteOnToolResult = true;
+    if (cached === 'renders') latchesFor(config).reasoningRendersBehindNote = true;
     state.done = true;
     debugLog(`[reika:debug] note-slot cached verdict=${cached}\n`);
     return Promise.resolve();

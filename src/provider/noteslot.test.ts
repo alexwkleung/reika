@@ -148,6 +148,7 @@ describe('ensureNoteSlot', () => {
     const path = cachePath();
     await ensureNoteSlot(local, path);
     expect(latchesFor(local).noteOnToolResult).toBe(false);
+    expect(latchesFor(local).reasoningRendersBehindNote).toBe(true);
     expect(cachedNoteSlotVerdict(local, path)).toBe('renders');
   });
 
@@ -155,6 +156,16 @@ describe('ensureNoteSlot', () => {
     h.mode = 'never-renders';
     await ensureNoteSlot(local, cachePath());
     expect(latchesFor(local).noteOnToolResult).toBe(false);
+    expect(latchesFor(local).reasoningRendersBehindNote).toBe(false);
+  });
+
+  it('restores the renders latch from a cached verdict (#1214)', async () => {
+    const path = cachePath();
+    applyNoteSlotVerdict(local, 'renders', path);
+    resetEndpointLatches();
+    await ensureNoteSlot(local, path);
+    expect(h.calls).toBe(0);
+    expect(latchesFor(local).reasoningRendersBehindNote).toBe(true);
   });
 
   it('starts from a cached verdict without probing', async () => {

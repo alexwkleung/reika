@@ -179,3 +179,26 @@ describe('readRun', () => {
     expect(run.coldCommits).toBe(1);
   });
 });
+
+describe('momentHistory with the tail in reasoning', () => {
+  it('carries each tail in the reasoning channel with an empty reply, then the nudge', () => {
+    const moment = findCarryMoments(session)[1];
+    const history = momentHistory(session, moment, 'NUDGE', 'reasoning');
+    const tails = history.filter(m => m.role === 'assistant' && m.continuationTail);
+    expect(tails).toEqual([
+      {
+        role: 'assistant',
+        content: '',
+        reasoning: 'first half of the thought',
+        continuationTail: true,
+      },
+      {
+        role: 'assistant',
+        content: '',
+        reasoning: 'first half of the thought\nsecond half\nand a bit in content',
+        continuationTail: true,
+      },
+    ]);
+    expect(history.at(-1)).toEqual({ role: 'user', content: 'NUDGE', harness: true });
+  });
+});

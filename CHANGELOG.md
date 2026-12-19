@@ -7,6 +7,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- A cut-off thought is carried forward as the model's thinking rather than as its reply, on a
+  local engine whose chat template shows earlier reasoning there; on qwen4 this stopped it writing
+  its thinking as the answer after a continuation. `REIKA_CONTINUE_TAIL_IN=content` restores the
+  old behavior (#1218).
+
 - `REIKA_CONTINUE_NUDGE=think` (experimental, off by default) changes the nudge sent after a
   cut-off thought is carried forward: it asks the model to pick the thought up in its thinking and
   then answer, instead of continuing text that reads as its reply (#1216).

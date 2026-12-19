@@ -51,10 +51,14 @@ export function findCarryMoments(scrollback: Message[]): CarryMoment[] {
 // of everything carried so far and the nudge. The prefix is rebuilt from scrollback, so a fold or
 // an earlier carry in the same turn reads as its committed messages rather than as what the model
 // saw — an approximation, identical in every arm.
+// `tailIn: 'reasoning'` carries the tail in the reasoning channel (#1214). On qwen4's template the
+// content tail renders as `<think></think>TAIL`, an empty thought followed by prose, which is the
+// leak's own shape; in reasoning it renders as `<think>TAIL</think>` with no reply.
 export function momentHistory(
   scrollback: Message[],
   moment: CarryMoment,
   nudge: string,
+  tailIn: 'content' | 'reasoning' = 'content',
 ): Message[] {
   const history = modelHistoryFromScrollback(scrollback.slice(0, moment.start)).map(m =>
     structuredClone(m),
@@ -62,11 +66,12 @@ export function momentHistory(
   let carried = '';
   for (const cut of moment.cuts) {
     carried = carried ? `${carried}\n${cut}` : cut;
-    history.push({
-      role: 'assistant',
-      content: continuationTail(carried).text,
-      continuationTail: true,
-    });
+    const tail = continuationTail(carried).text;
+    history.push(
+      tailIn === 'reasoning'
+        ? { role: 'assistant', content: '', reasoning: tail, continuationTail: true }
+        : { role: 'assistant', content: tail, continuationTail: true },
+    );
     history.push({ role: 'user', content: nudge, harness: true });
   }
   return history;

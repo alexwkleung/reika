@@ -421,11 +421,20 @@ function shedOrder(
   for (let i = 0; i < protect; i++) {
     const m = history[i];
     if (m.role === 'assistant' && m.continuationTail && m.content !== CONTINUATION_SHED_NOTE) {
+      // A tail carried in the reasoning channel (#1214) is shed with it: the note alone would leave
+      // the whole tail in the request under a marker saying it is gone.
       const content = m.content;
+      const reasoningTail = !!m.reasoning && !m.reasoningAged;
       marks.push({
         kind: 'tail',
-        apply: () => (m.content = CONTINUATION_SHED_NOTE),
-        undo: () => (m.content = content),
+        apply: () => {
+          m.content = CONTINUATION_SHED_NOTE;
+          if (reasoningTail) m.reasoningAged = true;
+        },
+        undo: () => {
+          m.content = content;
+          if (reasoningTail) delete m.reasoningAged;
+        },
       });
     }
   }
@@ -433,7 +442,14 @@ function shedOrder(
     for (let i = 0; i < protect; i++) {
       if (i === specIdx) continue;
       const m = history[i];
-      if (!takeCrumbs && m.role === 'assistant' && m.reasoning && !m.reasoningAged) {
+      // A carried tail's reasoning goes with its tail mark above, never on its own.
+      if (
+        !takeCrumbs &&
+        m.role === 'assistant' &&
+        m.reasoning &&
+        !m.reasoningAged &&
+        !m.continuationTail
+      ) {
         if (!shedReasoning) continue;
         const had = 'reasoningAged' in m;
         const was = m.reasoningAged;

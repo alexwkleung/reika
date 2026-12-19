@@ -9,9 +9,11 @@ import {
   continuationTail,
   continueNudge,
   continueNudgeArm,
+  continueTailIn,
   markerEchoStream,
   readMarkerEcho,
   reclassifyMarkerEcho,
+  tailChannel,
 } from './continuation.js';
 
 // Distinct prose, long enough to shingle. Repeating a *different* sentence each time keeps
@@ -246,5 +248,25 @@ describe('resume nudge arms (#1214)', () => {
     expect(think).toContain('do not start over');
     expect(think).toContain('do not re-run tools');
     expect(think).not.toContain('concisely');
+  });
+});
+
+describe('the tail channel (#1214)', () => {
+  const renders = { reasoningRendersBehindNote: true, noteOnToolResult: false };
+
+  it('defaults to reasoning and reads only the exact baseline value as content', () => {
+    expect(continueTailIn(undefined)).toBe('reasoning');
+    expect(continueTailIn('reasoning')).toBe('reasoning');
+    expect(continueTailIn(' Content ')).toBe('content');
+    expect(continueTailIn('cont')).toBe('reasoning');
+  });
+
+  it('moves the tail to reasoning only on a template that renders it behind the nudge', () => {
+    expect(tailChannel('reasoning', renders)).toBe('reasoning');
+    expect(tailChannel('content', renders)).toBe('content');
+    expect(tailChannel('reasoning', { ...renders, reasoningRendersBehindNote: false })).toBe(
+      'content',
+    );
+    expect(tailChannel('reasoning', { ...renders, noteOnToolResult: true })).toBe('content');
   });
 });
