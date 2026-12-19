@@ -2628,9 +2628,10 @@ describe('a long streamed reply in the live region', () => {
   it('holds every settled row of a long reply built from paragraphs', () => {
     // Paragraphs deeper than the pre-trim's window, separated by blank lines: the cut lands inside
     // one, and a re-wrap of that paragraph is what moves the rows on screen — so the cut has to
-    // back up to the paragraph's own start.
-    const reply = Array.from({ length: 20 }, (_, p) =>
-      Array.from({ length: 40 }, (_, i) => `paragraph ${p} line ${i} about the loader.`).join('\n'),
+    // back up to the paragraph's own start. Three is enough to stream past the window and through
+    // several cuts; the test renders every chunk, so its length is its runtime.
+    const reply = Array.from({ length: 3 }, (_, p) =>
+      Array.from({ length: 60 }, (_, i) => `paragraph ${p} line ${i} about the loader.`).join('\n'),
     ).join('\n\n');
     const restore = setViewport(24, 80);
     try {
@@ -2649,7 +2650,7 @@ describe('a long streamed reply in the live region', () => {
         frames.push(rows);
       }
       expect(lost).toEqual([]);
-      expect(frames.at(-1)?.join(' ')).toContain('paragraph 19 line 39');
+      expect(frames.at(-1)?.join(' ')).toContain('paragraph 2 line 59');
     } finally {
       restore();
     }
