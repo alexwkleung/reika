@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Text, useInput, useStdin, useStdout } from 'ink';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
@@ -147,8 +147,10 @@ export function Input({
 
   // External value change (e.g., suggestion accept, submit clear) — snap cursor to
   // end. Our own recall calls update() (which syncs lastValueRef) first, so this
-  // only fires for App-driven changes, where leaving history navigation is right.
-  useEffect(() => {
+  // only fires for App-driven changes, where leaving history navigation is right. A layout
+  // effect: a passive one could run after the next key had moved lastValueRef on, and read our own
+  // earlier edit as an App change, undoing a recall.
+  useLayoutEffect(() => {
     if (value !== lastValueRef.current) {
       lastValueRef.current = value;
       setCursor(value.length);
@@ -225,154 +227,165 @@ export function Input({
     }
   };
 
-  useInput(
-    (input, key) => {
-      // A focus report, not a keystroke (focus.ts): it would otherwise be inserted as text —
-      // or, mid-paste, glued into the paste.
-      if (isFocusKeypress(input) && !key.ctrl && !key.meta) return;
-
-      // Mid-paste. Chunk boundaries land anywhere, so whatever arrives inside the window is
-      // paste content — including a fragment Ink parsed as Return (a chunk that begins at a
-      // line break), which is exactly the split that submits half a paste. A ctrl chord can't
-      // be paste content (Ink hands those over as the key name, not the byte); the one that
-      // realistically lands here is ctrl-c, which means abandon the paste.
-      if (pasteRef.current.timer) {
-        if (key.ctrl) {
-          clearTimeout(pasteRef.current.timer);
-          pasteRef.current = { text: '', timer: null };
-          return;
-        }
-        collectPaste(normalizePaste(input));
-        return;
-      }
-
-      // Any key other than a bare Up/Down resets the remembered goal column.
-      if (!((key.upArrow || key.downArrow) && !key.ctrl && !key.meta)) {
-        goalColRef.current = null;
-      }
-
-      if (key.return) {
-        // The suggestion overlay owns Return (App accepts the highlighted item,
-        // or submits when the buffer is already complete). Every keypress hits
-        // both useInput handlers, so without this gate the same Enter would
-        // also submit here. Ordering keeps it correct: this handler (child)
-        // registered first, so it runs before App mutates the overlay state —
-        // the same assumption the `suggesting` Up/Down gate below relies on.
-        if (suggesting) return;
-        if (value.endsWith('\\')) {
-          update(value.slice(0, -1) + '\n', cursor);
-          return;
-        }
-        // Busy is not a dead key: the parent queues the message and replays it
-        // through the normal submit path once the agent is idle again.
-        onSubmit(value);
-        return;
-      }
-
-      // Newline insertion. Both Shift+Enter (when the terminal is configured to
-      // emit it) and Ctrl+J arrive as a bare line feed — Ink names this 'enter'
-      // (input '\n', key.return false), distinct from Return's carriage return
-      // (\r). Insert a newline rather than submitting. A lone '\n' only; pasted
-      // text with embedded newlines is multi-char and falls to insertion below.
-      if (input === '\n') {
-        update(value.slice(0, cursor) + '\n' + value.slice(cursor), cursor + 1);
-        return;
-      }
-
-      // macOS terminals usually send Backspace as DEL (\x7f), which some Ink
-      // configurations route to key.delete rather than key.backspace. Treat both
-      // as backward delete so it works consistently across platforms.
-      if (key.backspace || key.delete) {
-        if (key.meta || key.ctrl) {
-          const start = wordBackward(value, cursor);
-          update(value.slice(0, start) + value.slice(cursor), start);
-        } else if (cursor > 0) {
-          update(value.slice(0, cursor - 1) + value.slice(cursor), cursor - 1);
-        }
-        return;
-      }
-
-      // Option/Alt+Arrow jumps by word; Ctrl+Arrow jumps to line start/end.
-      // (Cmd+Arrow can't be bound — macOS terminals never forward the ⌘ key.)
-      if (key.leftArrow) {
-        if (key.meta) setCursor(wordBackward(value, cursor));
-        else if (key.ctrl) setCursor(lineStart(value, cursor));
-        else setCursor(Math.max(0, cursor - 1));
-        return;
-      }
-      if (key.rightArrow) {
-        if (key.meta) setCursor(wordForward(value, cursor));
-        else if (key.ctrl) setCursor(lineEnd(value, cursor));
-        else setCursor(Math.min(value.length, cursor + 1));
-        return;
-      }
-
-      // Up/Down walk between the rows the buffer is drawn on (wrapped rows included), holding the
-      // on-screen column.
-      // While a completion/approval overlay is open it owns the arrows (App
-      // navigates the list), so we stay out of the way. Ctrl/Meta+Up/Down aren't
-      // ours either. At the buffer edge — Up on the top row, Down on the bottom
-      // one — there's no row to move to, so we recall message history instead.
-      if ((key.upArrow || key.downArrow) && !suggesting && !key.ctrl && !key.meta) {
-        const moved = moveByRow(
-          value,
-          cursor,
-          bufferWidth(stdout.columns, promptText),
-          key.upArrow ? -1 : 1,
-          goalColRef.current,
-        );
-        if (!moved) {
-          if (key.upArrow) recallPrev();
-          else recallNext();
-          return;
-        }
-        goalColRef.current = moved.col;
-        setCursor(moved.cursor);
-        return;
-      }
-
-      // Many macOS terminals emit readline word motions for Option+Arrow:
-      // ESC-b / ESC-f (Ink reports these as meta + 'b'/'f'), not a modified
-      // arrow sequence. Handle them so Option+Arrow word-jumps without Cmd.
-      if (key.meta && (input === 'b' || input === 'f')) {
-        setCursor(input === 'b' ? wordBackward(value, cursor) : wordForward(value, cursor));
-        return;
-      }
-
-      if (key.ctrl) {
-        if (input === 'a') setCursor(lineStart(value, cursor));
-        else if (input === 'e') setCursor(lineEnd(value, cursor));
-        else if (input === 'u') update(value.slice(cursor), 0);
-        else if (input === 'k') update(value.slice(0, cursor), cursor);
-        else if (input === 'w') {
-          const start = wordBackward(value, cursor);
-          update(value.slice(0, start) + value.slice(cursor), start);
-        } else if (input === 'v') onPasteImage?.();
-        return;
-      }
-
-      // Plain character insertion. A paste arrives here too: Ink hands the whole
-      // clipboard over as one multi-char `input` (it has no bracketed-paste
-      // support), and terminals encode the line breaks in a paste as carriage
-      // returns. Normalize before inserting — raw \r would carriage-return the
-      // rendered <Text> to column 0 and shred the box; CRs become \n so a
-      // multi-line paste lands as a clean multi-line buffer (same shape as
-      // Shift+Enter), which lineStart/lineEnd and the renderer already handle.
-      if (input && !key.meta && !key.upArrow && !key.downArrow && !key.tab && !key.escape) {
-        const text = normalizePaste(input);
-        if (!text) return;
-        // Big enough to be a paste the terminal may still be delivering: hold it open for the
-        // rest of the chunks instead of editing the buffer once per chunk.
-        if (text.length >= PASTE_CHUNK_MIN || text.includes('\n')) {
-          collectPaste(text);
-          return;
-        }
-        const next = value.slice(0, cursor) + text + value.slice(cursor);
-        update(next, cursor + text.length);
-      }
-    },
-    { isActive: !disabled },
+  // Ink attaches the handler in an effect, so a key that lands after a render commits but before
+  // that effect runs reached the previous render's closure, with its stale value and history
+  // index. Renders are synchronous here (Ink's legacy root), so a stable forwarder reading the
+  // newest handler from a ref is always current. Subscribing once also keeps this handler ahead
+  // of App's, which the Return and Up/Down gates below need; re-subscribed per render, a cursor
+  // blink moved it behind App's.
+  const handleKeyRef = useRef<Parameters<typeof useInput>[0]>(() => {});
+  const handleKey = useCallback<Parameters<typeof useInput>[0]>(
+    (input, key) => handleKeyRef.current(input, key),
+    [],
   );
+  handleKeyRef.current = (input, key) => {
+    // A focus report, not a keystroke (focus.ts): it would otherwise be inserted as text —
+    // or, mid-paste, glued into the paste.
+    if (isFocusKeypress(input) && !key.ctrl && !key.meta) return;
+
+    // Mid-paste. Chunk boundaries land anywhere, so whatever arrives inside the window is
+    // paste content — including a fragment Ink parsed as Return (a chunk that begins at a
+    // line break), which is exactly the split that submits half a paste. A ctrl chord can't
+    // be paste content (Ink hands those over as the key name, not the byte); the one that
+    // realistically lands here is ctrl-c, which means abandon the paste.
+    if (pasteRef.current.timer) {
+      if (key.ctrl) {
+        clearTimeout(pasteRef.current.timer);
+        pasteRef.current = { text: '', timer: null };
+        return;
+      }
+      collectPaste(normalizePaste(input));
+      return;
+    }
+
+    // Any key other than a bare Up/Down resets the remembered goal column.
+    if (!((key.upArrow || key.downArrow) && !key.ctrl && !key.meta)) {
+      goalColRef.current = null;
+    }
+
+    if (key.return) {
+      // The suggestion overlay owns Return (App accepts the highlighted item,
+      // or submits when the buffer is already complete). Every keypress hits
+      // both useInput handlers, so without this gate the same Enter would
+      // also submit here. Ordering keeps it correct: this handler runs before
+      // App mutates the overlay state, because the stable forwarder above
+      // subscribes once while App's inline handler re-subscribes to the end of
+      // the list on each of its renders. The `suggesting` Up/Down gate below
+      // relies on the same order.
+      if (suggesting) return;
+      if (value.endsWith('\\')) {
+        update(value.slice(0, -1) + '\n', cursor);
+        return;
+      }
+      // Busy is not a dead key: the parent queues the message and replays it
+      // through the normal submit path once the agent is idle again.
+      onSubmit(value);
+      return;
+    }
+
+    // Newline insertion. Both Shift+Enter (when the terminal is configured to
+    // emit it) and Ctrl+J arrive as a bare line feed — Ink names this 'enter'
+    // (input '\n', key.return false), distinct from Return's carriage return
+    // (\r). Insert a newline rather than submitting. A lone '\n' only; pasted
+    // text with embedded newlines is multi-char and falls to insertion below.
+    if (input === '\n') {
+      update(value.slice(0, cursor) + '\n' + value.slice(cursor), cursor + 1);
+      return;
+    }
+
+    // macOS terminals usually send Backspace as DEL (\x7f), which some Ink
+    // configurations route to key.delete rather than key.backspace. Treat both
+    // as backward delete so it works consistently across platforms.
+    if (key.backspace || key.delete) {
+      if (key.meta || key.ctrl) {
+        const start = wordBackward(value, cursor);
+        update(value.slice(0, start) + value.slice(cursor), start);
+      } else if (cursor > 0) {
+        update(value.slice(0, cursor - 1) + value.slice(cursor), cursor - 1);
+      }
+      return;
+    }
+
+    // Option/Alt+Arrow jumps by word; Ctrl+Arrow jumps to line start/end.
+    // (Cmd+Arrow can't be bound — macOS terminals never forward the ⌘ key.)
+    if (key.leftArrow) {
+      if (key.meta) setCursor(wordBackward(value, cursor));
+      else if (key.ctrl) setCursor(lineStart(value, cursor));
+      else setCursor(Math.max(0, cursor - 1));
+      return;
+    }
+    if (key.rightArrow) {
+      if (key.meta) setCursor(wordForward(value, cursor));
+      else if (key.ctrl) setCursor(lineEnd(value, cursor));
+      else setCursor(Math.min(value.length, cursor + 1));
+      return;
+    }
+
+    // Up/Down walk between the rows the buffer is drawn on (wrapped rows included), holding the
+    // on-screen column.
+    // While a completion/approval overlay is open it owns the arrows (App
+    // navigates the list), so we stay out of the way. Ctrl/Meta+Up/Down aren't
+    // ours either. At the buffer edge — Up on the top row, Down on the bottom
+    // one — there's no row to move to, so we recall message history instead.
+    if ((key.upArrow || key.downArrow) && !suggesting && !key.ctrl && !key.meta) {
+      const moved = moveByRow(
+        value,
+        cursor,
+        bufferWidth(stdout.columns, promptText),
+        key.upArrow ? -1 : 1,
+        goalColRef.current,
+      );
+      if (!moved) {
+        if (key.upArrow) recallPrev();
+        else recallNext();
+        return;
+      }
+      goalColRef.current = moved.col;
+      setCursor(moved.cursor);
+      return;
+    }
+
+    // Many macOS terminals emit readline word motions for Option+Arrow:
+    // ESC-b / ESC-f (Ink reports these as meta + 'b'/'f'), not a modified
+    // arrow sequence. Handle them so Option+Arrow word-jumps without Cmd.
+    if (key.meta && (input === 'b' || input === 'f')) {
+      setCursor(input === 'b' ? wordBackward(value, cursor) : wordForward(value, cursor));
+      return;
+    }
+
+    if (key.ctrl) {
+      if (input === 'a') setCursor(lineStart(value, cursor));
+      else if (input === 'e') setCursor(lineEnd(value, cursor));
+      else if (input === 'u') update(value.slice(cursor), 0);
+      else if (input === 'k') update(value.slice(0, cursor), cursor);
+      else if (input === 'w') {
+        const start = wordBackward(value, cursor);
+        update(value.slice(0, start) + value.slice(cursor), start);
+      } else if (input === 'v') onPasteImage?.();
+      return;
+    }
+
+    // Plain character insertion. A paste arrives here too: Ink hands the whole
+    // clipboard over as one multi-char `input` (it has no bracketed-paste
+    // support), and terminals encode the line breaks in a paste as carriage
+    // returns. Normalize before inserting — raw \r would carriage-return the
+    // rendered <Text> to column 0 and shred the box; CRs become \n so a
+    // multi-line paste lands as a clean multi-line buffer (same shape as
+    // Shift+Enter), which lineStart/lineEnd and the renderer already handle.
+    if (input && !key.meta && !key.upArrow && !key.downArrow && !key.tab && !key.escape) {
+      const text = normalizePaste(input);
+      if (!text) return;
+      // Big enough to be a paste the terminal may still be delivering: hold it open for the
+      // rest of the chunks instead of editing the buffer once per chunk.
+      if (text.length >= PASTE_CHUNK_MIN || text.includes('\n')) {
+        collectPaste(text);
+        return;
+      }
+      const next = value.slice(0, cursor) + text + value.slice(cursor);
+      update(next, cursor + text.length);
+    }
+  };
+  useInput(handleKey, { isActive: !disabled });
 
   const showPlaceholder = !value && !!placeholder && !disabled;
   const view = clampToViewport(value, cursor, (process.stdout.rows || 24) - reservedRows);
