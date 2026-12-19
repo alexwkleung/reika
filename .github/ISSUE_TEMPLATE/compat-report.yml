@@ -1,7 +1,7 @@
 name: Compatibility report
 description: How Reika ran on your OS, terminal, inference engine or model — working or not
 title: '[Compat] <model> on <engine>, <OS>'
-labels: [triage]
+labels: [compat]
 body:
   - type: markdown
     attributes:
