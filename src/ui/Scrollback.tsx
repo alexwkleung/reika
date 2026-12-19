@@ -344,12 +344,16 @@ export function fitTail(block: LiveRows, allowance: number): { text: string; mar
   return { text: block.rows.slice(-Math.max(1, allowance - 1)).join('\n'), marker: true };
 }
 
+// Character allowance per line for `tailText`'s backstop. Named because `markdownTail` re-applies
+// the same allowance to a backed-up tail and has to slide that cut at the same scale.
+const TAIL_CHARS_PER_LINE = 240;
+
 // Keep only the last `maxLines` newline-rows, with a character backstop for pathological
 // long-unwrapped lines. `truncated` flags that earlier output was dropped from the view.
 export function tailText(
   text: string,
   maxLines: number,
-  maxChars = maxLines * 240,
+  maxChars = maxLines * TAIL_CHARS_PER_LINE,
 ): { text: string; truncated: boolean } {
   let out = text;
   let truncated = false;
@@ -385,7 +389,8 @@ export function tailText(
 //
 // One block larger than the whole window (a paragraph that long, a table) has no boundary to back
 // up to, so its window slides a whole `maxLines` chunk at a time rather than a line at a time: the
-// rows hold still between slides instead of moving on every flush.
+// rows hold still between slides instead of moving on every flush. The character backstop below
+// slides in chunks on the same principle, so a block of long unwrapped lines is no exception.
 export function markdownTail(text: string, maxLines: number): { text: string; truncated: boolean } {
   const pre = tailText(text, maxLines);
   if (!pre.truncated) return pre;
@@ -402,8 +407,16 @@ export function markdownTail(text: string, maxLines: number): { text: string; tr
   }
   // The back-up is bounded in lines only: a block of long unwrapped lines (a thought that streams
   // with no breaks, say) would hand back the whole thing and defeat the pre-trim. Re-apply
-  // `tailText`'s character backstop on top, at the same twice-the-window allowance as the lines.
-  return { text: tailText(out, maxLines * 2).text, truncated: true };
+  // `tailText`'s character backstop on top, at the same twice-the-window allowance as the lines —
+  // and slide it a chunk at a time, for the reason the line window does: a plain `slice(-maxChars)`
+  // moves the cut by one stream chunk per flush, so a long-line paragraph re-wraps on every flush,
+  // the very flicker this function exists to stop. The window stays `maxChars/2`..`maxChars`, and
+  // its head only ever moves forward.
+  const maxChars = maxLines * 2 * TAIL_CHARS_PER_LINE;
+  const chunk = Math.max(1, Math.floor(maxChars / 2));
+  const over = out.length - maxChars;
+  if (over > 0) out = out.slice(Math.ceil(over / chunk) * chunk);
+  return { text: out, truncated: true };
 }
 
 // Offset where the markdown block containing `cut` begins: the last of the text's own start, a

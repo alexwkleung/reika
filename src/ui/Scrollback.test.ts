@@ -98,12 +98,45 @@ describe('markdownTail', () => {
 
   // The back-up is bounded in lines only, so a block of long unwrapped lines still needs
   // `tailText`'s character backstop: a thought streaming with no line breaks would otherwise be
-  // rendered whole on every flush.
+  // rendered whole on every flush. Its window is one to two allowances of `maxLines * 240` chars.
   it('keeps the character backstop on a block of long lines', () => {
-    const oneLine = 'thought '.repeat(5000);
-    expect(markdownTail(oneLine, 4).text.length).toBe(4 * 2 * 240);
+    const one = markdownTail('thought '.repeat(5000), 4).text.length;
+    expect(one).toBeLessThanOrEqual(4 * 2 * 240);
+    expect(one).toBeGreaterThanOrEqual(4 * 240);
     const longLines = Array.from({ length: 30 }, (_, i) => `${i} `.concat('word '.repeat(80)));
-    expect(markdownTail(longLines.join('\n'), 4).text.length).toBeLessThanOrEqual(4 * 2 * 240);
+    const many = markdownTail(longLines.join('\n'), 4).text.length;
+    expect(many).toBeLessThanOrEqual(4 * 2 * 240);
+    expect(many).toBeGreaterThanOrEqual(4 * 240);
+  });
+
+  // ... and that cut slides a chunk at a time, for the same reason the line window does: `slice
+  // (-maxChars)` would move it by one stream chunk per flush, re-wrapping a long-line paragraph on
+  // every flush — the flicker the back-up cannot answer, since the block has no boundary (#1164).
+  it('slides its character window a chunk at a time, never backward', () => {
+    const para = (n: number) =>
+      Array.from({ length: n }, (_, i) => `${i}: ${'word '.repeat(80)}`).join(' ');
+    let prev = 0;
+    let holds = 0;
+    let slides = 0;
+    for (let n = 1; n <= 30; n++) {
+      const text = para(n);
+      const { text: tail, truncated } = markdownTail(text, 2);
+      const start = text.length - tail.length;
+      expect(start).toBeGreaterThanOrEqual(prev);
+      if (truncated) {
+        expect(tail.length).toBeLessThanOrEqual(2 * 2 * 240);
+        expect(tail.length).toBeGreaterThanOrEqual(2 * 240);
+        // Once the head has moved at all, it must hold still between chunk slides.
+        if (prev > 0) {
+          if (start === prev) holds++;
+          else slides++;
+        }
+      }
+      prev = start;
+    }
+    // A chunk slides, then the head holds still for the rest of it — not a move on every append.
+    expect(slides).toBeGreaterThan(0);
+    expect(holds).toBeGreaterThan(0);
   });
 
   // Consecutive `>` lines are one paragraph inside one blockquote, so backing up to a later `>` line
@@ -125,11 +158,11 @@ describe('streamingReasoningRows', () => {
 
   // What the live block shows: the last `bound - 2` rows (the region's pool, less the block's fixed
   // rows). Frames are taken a line at a time, as a model's stream arrives.
-  const frames = (text: string): string[][] => {
+  const frames = (text: string, b = bound): string[][] => {
     const lines = text.split('\n');
     return Array.from({ length: lines.length }, (_, n) => {
-      const { rows } = streamingReasoningRows(lines.slice(0, n + 1).join('\n'), 0, bound, columns);
-      return rows.slice(-(bound - 2));
+      const { rows } = streamingReasoningRows(lines.slice(0, n + 1).join('\n'), 0, b, columns);
+      return rows.slice(-(b - 2));
     });
   };
 
@@ -184,6 +217,37 @@ describe('streamingReasoningRows', () => {
     expect(codeRows.length).toBeGreaterThan(0);
     for (const row of codeRows) expect(row).toMatch(/^const v\d+ = load\(\d+\);$/);
     expect(fs.at(-1)).toContain('Then the answer: it should be loaded once.');
+  });
+
+  // The line window is not the only slide. A thought that streams as one long paragraph with long
+  // lines has no block boundary to back up to and no line count to trim, so it goes through
+  // `markdownTail`'s character backstop. That cut has to slide a chunk at a time like the line one:
+  // `slice(-maxChars)` moved it with every appended line, so the paragraph re-wrapped on every
+  // flush — the same flicker, in the one shape the back-up cannot answer (#1164).
+  it('re-wraps a long-line paragraph only at a chunk slide, not on every flush', () => {
+    // Every token is unique, so a wrapped row identifies one position in the paragraph and the
+    // comparison below is not fooled by two rows that happen to read the same.
+    const thought = Array.from({ length: 100 }, (_, i) =>
+      Array.from({ length: 40 }, (_, k) => `w${i}x${k}`).join(' '),
+    ).join('\n');
+    const fs = frames(thought, 8);
+    expect(fs.at(-1)?.join(' ')).toContain('w99x39');
+    // A frame appends several wrapped rows at once, so rows leave the top of the block between
+    // frames: compare from the bottom row up, the way the block scrolls.
+    const rewrapped = (prev: string[], cur: string[]): boolean => {
+      if (cur.length < prev.length) return true;
+      const anchor = prev.at(-2);
+      if (anchor === undefined) return false;
+      const at = cur.lastIndexOf(anchor);
+      if (at === -1) return true;
+      for (let i = 1; prev.length - 2 - i >= 0 && at - i >= 0; i++) {
+        if (cur[at - i] !== prev[prev.length - 2 - i]) return true;
+      }
+      return false;
+    };
+    const changed = fs.filter((_, i) => i > 0 && rewrapped(fs[i - 1], fs[i]));
+    expect(changed.length).toBeGreaterThan(0); // the window does slide
+    expect(changed.length).toBeLessThanOrEqual(4); // ... a chunk at a time, not every flush
   });
 });
 
