@@ -1,5 +1,9 @@
 import hljs from 'highlight.js/lib/common';
+import openscad from 'highlight.js/lib/languages/openscad';
 import type { ReactNode } from 'react';
+
+// The TUI registers it too (`ui/highlight.ts`), so a scad fence reads the same in both.
+hljs.registerLanguage('openscad', openscad);
 
 // highlight.js hands back an HTML string. It never reaches the DOM as HTML: this parser accepts
 // only the three shapes highlight.js emits (`<span class="hljs-…">`, `</span>`, entity-escaped

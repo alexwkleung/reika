@@ -26,6 +26,13 @@ describe('highlightCode', () => {
     expect(stripAnsi(highlightCode(code, 'ts'))).toBe(code);
   });
 
+  it('colors an OpenSCAD fence, which the common set leaves out', () => {
+    const code = 'module m() { cube(10); }';
+    const out = highlightCode(code, 'scad');
+    expect(stripAnsi(out)).toBe(code);
+    expect(out).not.toBe(code);
+  });
+
   it('colors a scope by its most specific entry', () => {
     expect(highlightCode('f(x)', 'js')).toContain(TITLE('f')); // title.function.invoke
     expect(highlightCode('class A {}', 'ts')).toContain(CLASS('A')); // title.class

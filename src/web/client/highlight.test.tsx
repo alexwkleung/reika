@@ -56,6 +56,12 @@ describe('highlightCode', () => {
     expect(html).toContain('<span class="hljs-keyword">const</span>');
   });
 
+  it('highlights an OpenSCAD fence, which the common set leaves out', () => {
+    expect(markup('module m() { cube(10); }', 'scad')).toContain(
+      '<span class="hljs-keyword">module</span>',
+    );
+  });
+
   it('renders an unknown or missing language as plain escaped text', () => {
     expect(markup('<b>x</b>', 'nosuchlang')).toBe('<code>&lt;b&gt;x&lt;/b&gt;</code>');
     expect(markup('a < b')).toBe('<code>a &lt; b</code>');

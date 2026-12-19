@@ -100,6 +100,8 @@ export function detectLanguage(path: string): string {
       return 'bash';
     case 'toml':
       return 'ini';
+    case 'scad':
+      return 'openscad';
     default:
       return 'plaintext';
   }
