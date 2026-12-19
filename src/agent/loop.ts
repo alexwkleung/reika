@@ -225,50 +225,44 @@ export function willMutate(name: string, args: Record<string, unknown>, cwd: str
   return writeTargets(String(args.command ?? ''), cwd).length > 0;
 }
 
-// Extensions tsc never reads, so an edit to one cannot change the diagnostics. Short on purpose: a
-// wrong entry is a turn whose .ts edits go unchecked, where a missing one is only a wasted tsc run.
-// JSON stays out (resolveJsonModule types an imported .json, and tsconfig/package.json steer the
-// program), and so does anything extensionless.
-const TYPE_INERT_EXTENSIONS = new Set([
-  'md',
-  'mdx',
-  'markdown',
-  'txt',
-  'rst',
-  'css',
-  'scss',
-  'sass',
-  'less',
-  'html',
-  'svg',
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'webp',
-  'ico',
-  'yml',
-  'yaml',
-  'toml',
+// Extensions tsc can read, so only an edit to one of these can move its diagnostics. An allowlist
+// because the rest of the repo cannot: tsc resolves by recognized extension (+ `resolveJsonModule`
+// for JSON, and tsconfig/package.json steer the program), so a docs/script/asset edit is inert by
+// construction — an unlisted extension defaults to "don't check", never a needless tsc run. Wrong
+// in the other direction (someone adds a loader/preprocessor whose sources tsc now reads): add the
+// extension here and the gate covers it. JSON stays in whole since `resolveJsonModule` types an
+// imported .json and tsconfig/package.json shape the program. Extensionless files are never read
+// by tsc, so they stay out.
+const TYPE_RELEVANT_EXTENSIONS = new Set([
+  'ts',
+  'tsx',
+  'mts',
+  'cts',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'json',
 ]);
 
-function isTypeInertPath(path: string): boolean {
+function isTypeRelevantPath(path: string): boolean {
   const base = path.slice(path.lastIndexOf('/') + 1);
   const dot = base.lastIndexOf('.');
-  return dot > 0 && TYPE_INERT_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+  return dot > 0 && TYPE_RELEVANT_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
 }
 
 // The files a mutating call writes that could move tsc's output: the path for edit/write (a call
 // with no path counts, as willMutate counts it), and the parsed write targets for bash. The
-// baseline waits for the first call with one, so a turn that only edits docs runs no tsc at all,
-// and a docs edit ahead of a .ts edit leaves the baseline correct, since it changed no diagnostic.
+// baseline waits for the first call with one, so a turn that only edits docs/scripts/configs runs
+// no tsc at all, and an inert edit ahead of a .ts edit leaves the baseline correct, since it
+// changed no diagnostic.
 function typeRelevantTargets(name: string, args: Record<string, unknown>, cwd: string): string[] {
   if (MUTATING_TOOLS.has(name)) {
     const path = typeof args.path === 'string' ? args.path : '';
-    return isTypeInertPath(path) ? [] : [path];
+    return path === '' || isTypeRelevantPath(path) ? [path] : [];
   }
   if (name !== 'bash') return [];
-  return writeTargets(String(args.command ?? ''), cwd).filter(t => !isTypeInertPath(t));
+  return writeTargets(String(args.command ?? ''), cwd).filter(t => isTypeRelevantPath(t));
 }
 
 export function mayAffectTypes(name: string, args: Record<string, unknown>, cwd: string): boolean {
@@ -4429,8 +4423,8 @@ async function runTurnRounds(opts: {
       // non-TS project or an unrunnable checker leaves the baseline null, disabling the gate.
       // `willMutate`, not MUTATING_TOOLS: a shell edit is an edit, and a turn that does its writing
       // through bash used to finish unverified. `mayAffectTypes`, not `willMutate`: an edit to a
-      // file tsc never reads (docs, styles) waits, so a docs-only turn runs no tsc and does not
-      // report a pass it did not earn. The baseline capture is the first thing
+      // file tsc cannot read (docs, styles, scripts) waits, so a docs-only turn runs no tsc and
+      // does not report a pass it did not earn. The baseline capture is the first thing
       // REIKA_TYPECHECK=0 (typecheckEnabled) switches off — with it off nothing downstream can
       // fire either, since the gate is null-baseline fail-open.
       if (
