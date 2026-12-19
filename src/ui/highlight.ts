@@ -3,7 +3,11 @@ import chalk, { type ForegroundColorName } from 'chalk';
 // full import registers every grammar at startup, ~75ms against ~19ms. A fence in a language
 // outside it renders plain, the same as one in a language highlight.js has never had.
 import hljs from 'highlight.js/lib/common';
+import openscad from 'highlight.js/lib/languages/openscad';
 import { palette } from '../display/palette.js';
+
+// Outside the common set; 2KB, so registering it costs nothing measurable at startup.
+hljs.registerLanguage('openscad', openscad);
 
 type Paint = (text: string) => string;
 
