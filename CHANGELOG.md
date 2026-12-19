@@ -21,7 +21,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
-- The per-message web limits rose from 3 searches and 5 page fetches to 10 of each (`REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`). Three searches ran out in the middle of ordinary research. When a limit is reached, the model is now told that it resets on your next message and to tell you if more would help. Before, it was told to "split into multiple turns", which it cannot do, so it kept searching and getting refused.
+- The per-message web limits rose from 3 searches and 5 page fetches to 10 of each (`REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`). Three searches ran out in the middle of ordinary research. When a limit is reached, the model is now told that it resets on your next message and to tell you if more would help. Before, it was told to "split into multiple turns", which it cannot do, so it kept searching and getting refused (#1229).
 
 - A `background_task` refused because two are already running now says the command was not queued
   and not to call the tool for it again until the results arrive, instead of only "keep working":
