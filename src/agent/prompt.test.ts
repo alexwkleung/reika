@@ -168,11 +168,12 @@ describe('agent prompt subagent nudge (#273)', () => {
     expect(p).toContain('2. To find where something is defined');
     expect(p).toContain('3. When the request is to trace');
     expect(p).toContain('4. Before edit');
-    // 8 is the caller-check rule (#556, default on).
+    // 8 is the caller-check rule (#556, default on), 9 the commit-trailer rule, 10 the ask rule.
     expect(p).toContain('8. After you change what a function accepts');
-    expect(p).toContain('9. Stopping to ask');
-    expect(p).not.toContain(' 10. ');
-    expect(agentPrompt({ canAsk: false, canSubagent: true })).not.toContain(' 9. ');
+    expect(p).toContain('9. When you write a commit message');
+    expect(p).toContain('10. Stopping to ask');
+    expect(p).not.toContain(' 11. ');
+    expect(agentPrompt({ canAsk: false, canSubagent: true })).not.toContain(' 10. ');
   });
 
   // Scoped to exploration: the value is N reads collapsing into one digest payload in the parent;
@@ -212,7 +213,8 @@ describe('agent prompt caller-check rule (#556)', () => {
   it('adds one numbered rule, ahead of the ask rule', () => {
     const on = buildSystemPrompt({ bundle, mode: 'agent', canAsk: true });
     expect(on).toContain('7. After you change what a function accepts, returns or throws');
-    expect(on).toContain('8. Stopping to ask');
+    // 8 is the commit-trailer rule (default on), so the ask rule is 9.
+    expect(on).toContain('9. Stopping to ask');
   });
 
   it('touches only the agent prompt', () => {
@@ -223,6 +225,48 @@ describe('agent prompt caller-check rule (#556)', () => {
     ]) {
       expect(p).not.toContain('find every place that calls it');
     }
+  });
+});
+
+// Commit-message hygiene: the harness cannot see the message (it may ride `-F file`, a heredoc or a
+// composer), and the imitation prior lives in the repo's own log, so prevention is a prompt line.
+// Flagged for a byte-identical baseline arm like the caller check, and absent from minimal — that
+// prompt's contract is no project information at all.
+describe('commit-trailer rule', () => {
+  afterEach(() => {
+    delete process.env.REIKA_COMMIT_TRAILERS;
+  });
+
+  it('is on by default, and =0 removes it', () => {
+    const on = buildSystemPrompt({ bundle, mode: 'agent', canAsk: true });
+    expect(on).toContain('never add');
+    expect(on).toContain('Co-Authored-By:');
+    process.env.REIKA_COMMIT_TRAILERS = '1';
+    expect(buildSystemPrompt({ bundle, mode: 'agent', canAsk: true })).toBe(on);
+    process.env.REIKA_COMMIT_TRAILERS = '0';
+    expect(buildSystemPrompt({ bundle, mode: 'agent', canAsk: true })).not.toContain(
+      'Co-Authored-By:',
+    );
+  });
+
+  // The named strings, not the category: the literal is what the model is copying out of the log.
+  it('names the trailers it forbids, and who the authorship is', () => {
+    const p = buildSystemPrompt({ bundle, mode: 'agent', canAsk: true });
+    expect(p).toContain('`Co-Authored-By:`');
+    expect(p).toContain('`Signed-off-by:`');
+    expect(p).toContain('Generated with');
+    expect(p).toContain('Commit authorship belongs to the user.');
+  });
+
+  it('rides agent and grind, not minimal, plan or chat', () => {
+    const has = (o: Parameters<typeof buildSystemPrompt>[0]): boolean =>
+      buildSystemPrompt(o).includes('Co-Authored-By:');
+    expect(has({ bundle, mode: 'agent', canAsk: true })).toBe(true);
+    expect(has({ bundle, mode: 'agent', canAsk: false, decideAlone: true })).toBe(true);
+    expect(has({ bundle, grind: true })).toBe(true);
+    expect(has({ bundle, minimal: true })).toBe(false);
+    expect(has({ bundle, mode: 'plan' })).toBe(false);
+    expect(has({ bundle, mode: 'chat' })).toBe(false);
   });
 });
 

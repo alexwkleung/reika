@@ -159,6 +159,7 @@ function buildGrindPrompt(opts: {
     'Verify by running, not by re-thinking. When you notice yourself re-deriving something a command could check, run the command instead, and do not repeat an analysis you already did.',
     'Scale the steps to the task: for a one-line fix, steps 3 and 6 can be a sentence each, but never skip step 5. For a question rather than a change, do steps 1, 2 and 7.',
     'If a command or an edit fails, try a different approach. A failure is information, not a dead end.',
+    ...(commitTrailers() ? [COMMIT_TRAILER_RULE] : []),
     ...(opts.canAsk
       ? [
           'Stopping to ask is a legitimate outcome, not a failure to try harder: when what you have read contradicts the request, use ask_user instead of silently picking one reading.',
@@ -336,6 +337,20 @@ function sandboxSentence(
 const DECIDE_ALONE_RULE =
   'No one can answer questions this session: when the request is ambiguous or the code contradicts it, pick the most reasonable reading, carry on, and name each such choice in your final reply.';
 
+// Commit-message hygiene (on by default; `REIKA_COMMIT_TRAILERS=0` is the baseline arm). Models
+// copy the attribution trailers a repo's own log or AGENTS.md carries — `Co-Authored-By:`,
+// `Signed-off-by:`, "Generated with …" — into commits nobody asked them to sign, and the imitation
+// prior is what the negative line here is up against: name the strings, not the category. Agent and
+// grind only, like the caller check: minimal's contract is no project information at all.
+const COMMIT_TRAILER_RULE =
+  'When you write a commit message or a PR description, write only the message: never add ' +
+  'attribution trailers (`Co-Authored-By:`, `Signed-off-by:`) or "Generated with …" footers, ' +
+  'even when the history you have read carries them. Commit authorship belongs to the user.';
+
+function commitTrailers(): boolean {
+  return process.env.REIKA_COMMIT_TRAILERS !== '0';
+}
+
 function buildAgentPrompt(opts: {
   bundle: ContextBundle;
   planMode?: boolean;
@@ -393,6 +408,7 @@ function buildAgentPrompt(opts: {
           'After you change what a function accepts, returns or throws, find every place that calls it and read each one: check it still works with the new behavior, and fix any you break.',
         ]
       : []),
+    ...(commitTrailers() ? [COMMIT_TRAILER_RULE] : []),
     // Counterweight to rule 4, which is why it earns its tokens rather than restating the tool's
     // own description. Every rule above pushes one way — recover, keep going, don't give up — and
     // in that frame stopping to ask reads as giving up. The trigger lives in the ask_user

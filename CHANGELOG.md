@@ -14,6 +14,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   while the model keeps working; the chip hands over to the `Waiting for a background task` label
   once the turn is held for the results (#1224).
 
+- The agent and grind prompts now say to write only the commit message or PR description, with no
+  attribution trailers (`Co-Authored-By:`, `Signed-off-by:`) or `Generated with …` footers, even
+  when the repo's own history carries them. Models copy those patterns out of a log and sign
+  commits in the user's name. `REIKA_COMMIT_TRAILERS=0` removes the line (#1226).
+
 ### Changed
 
 - A `background_task` refused because two are already running now says the command was not queued
