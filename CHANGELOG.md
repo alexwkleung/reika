@@ -8,7 +8,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 ### Added
 
 - OpenSCAD code is syntax-highlighted in ` ```scad ` and ` ```openscad ` blocks and in
-  diffs of `.scad` files, in the terminal and the web page (#PR).
+  diffs of `.scad` files, in the terminal and the web page (#1220).
 
 - A cut-off thought is carried forward as the model's thinking rather than as its reply, on a
   local engine whose chat template shows earlier reasoning there; on qwen4 this stopped it writing
