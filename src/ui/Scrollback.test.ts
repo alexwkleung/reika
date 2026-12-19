@@ -5,6 +5,7 @@ import {
   fitTail,
   lastCall,
   markdownTail,
+  streamingReasoningRows,
   tailText,
 } from './Scrollback.js';
 
@@ -28,6 +29,130 @@ describe('markdownTail', () => {
     const closed = ['```ts', ...code, '```', 'one', 'two'].join('\n');
     expect(markdownTail(closed, 2)).toEqual(tailText(closed, 2));
     expect(markdownTail('```ts\nx', 5)).toEqual(tailText('```ts\nx', 5));
+  });
+
+  // #1164. Markdown lays a paragraph out from its own start, so a cut inside one re-wrapped
+  // everything after it: as the stream slid the cut forward a line, the words already on screen
+  // moved a few columns every flush. The cut backs up to the start of the block it landed in.
+  it('backs up to the start of the block a cut landed in', () => {
+    const text = ['lead', '', 'mid 0', 'mid 1', 'mid 2', 'mid 3', '', 'tail one', 'tail two'].join(
+      '\n',
+    );
+    // tailText would start at `mid 3`, mid-paragraph; the block it belongs to starts at `mid 0`.
+    expect(tailText(text, 4).text.split('\n')[0]).toBe('mid 3');
+    expect(markdownTail(text, 4)).toEqual({
+      text: ['mid 0', 'mid 1', 'mid 2', 'mid 3', '', 'tail one', 'tail two'].join('\n'),
+      truncated: true,
+    });
+  });
+
+  // The window may only ever lose lines from its front: a head that could move backward would
+  // re-wrap rows that are already on screen. `truncated` from the end while the stream grows, so
+  // the start offset is the whole story.
+  it('never moves the head of its window backward as the text grows', () => {
+    const paragraphs = Array.from({ length: 14 }, (_, p) =>
+      Array.from(
+        { length: 5 },
+        (_, i) => `para ${p} line ${i} about the loader and its call sites in order`,
+      ).join('\n'),
+    );
+    let prevStart = 0;
+    for (let n = 1; n <= 14; n++) {
+      const text = paragraphs.slice(0, n).join('\n\n');
+      const { text: tail } = markdownTail(text, 6);
+      const start = text.length - tail.length;
+      expect(start).toBeGreaterThanOrEqual(prevStart);
+      // ... and it is on a block boundary, so the blocks it keeps render as they did in full.
+      expect(['', '\n'].includes(text[start - 1] ?? '')).toBe(true);
+      prevStart = start;
+    }
+  });
+
+  // One block deeper than the whole window has no boundary to back up to, so its window slides a
+  // whole chunk at a time: still forward, just far enough not to re-wrap on every flush.
+  it('slides a block too big for the window a chunk at a time', () => {
+    const block = Array.from({ length: 30 }, (_, i) => `line ${i}`);
+    const at = (n: number) => {
+      const text = block.slice(0, n).join('\n');
+      const { text: tail } = markdownTail(text, 4);
+      return [text.length - tail.length, tail.split('\n').length];
+    };
+    expect(at(8)).toEqual([0, 8]); // still inside one window
+    expect(at(16)).toEqual([block.slice(0, 12).join('\n').length + 1, 4]); // slides to a chunk edge
+    expect(at(17)[0]).toBe(at(16)[0]); // ... and then holds still for a chunk
+  });
+});
+
+// #1164: a long thinking stream flickered and shifted. Both causes were in the pre-trim the live
+// Thinking block applies to every flush: a cut inside a fence lost the opener (so the tail's code
+// parsed as prose, ran together into one wrapped paragraph, and its closer swallowed what followed
+// it), and a cut inside a paragraph re-wrapped it from the cut, moving the rows on screen every
+// flush. `markdownTail` answers both; these pin the frame-level property they were breaking.
+describe('streamingReasoningRows', () => {
+  const bound = 14;
+  const columns = 80;
+
+  // What the live block shows: the last `bound - 2` rows (the region's pool, less the block's fixed
+  // rows). Frames are taken a line at a time, as a model's stream arrives.
+  const frames = (text: string): string[][] => {
+    const lines = text.split('\n');
+    return Array.from({ length: lines.length }, (_, n) => {
+      const { rows } = streamingReasoningRows(lines.slice(0, n + 1).join('\n'), 0, bound, columns);
+      return rows.slice(-(bound - 2));
+    });
+  };
+
+  // A settled row — everything but the bottom one, which is still receiving characters — has to be
+  // on screen the next frame too: it may move up as rows append underneath it, never change.
+  const settled = (fs: string[][]): string[] => {
+    const lost: string[] = [];
+    for (let i = 1; i < fs.length; i++) {
+      const prev = fs[i - 1];
+      const cur = fs[i];
+      if (cur.length < prev.length) lost.push(`frame ${i}: height ${prev.length} -> ${cur.length}`);
+      for (const row of prev.slice(1, -1)) {
+        if (row.trim() && !cur.includes(row)) lost.push(`frame ${i}: ${JSON.stringify(row)}`);
+      }
+    }
+    return lost;
+  };
+
+  // The shape the reporter saw: a long thought, longer than the pre-trim's window, streaming one
+  // line at a time. Every row above the one still being written has to stay put.
+  it('holds every settled row while a long thought streams', () => {
+    const thought = [
+      ...Array.from({ length: 20 }, (_, i) => `first thought ${i} about the loader.`),
+      '',
+      ...Array.from(
+        { length: 90 },
+        (_, i) => `sentence ${i} of the long run about the loader sites.`,
+      ),
+      '',
+      'then the answer.',
+    ].join('\n');
+    const fs = frames(thought);
+    expect(fs.at(-1)).toContain('then the answer.');
+    expect(settled(fs)).toEqual([]);
+  });
+
+  it('keeps a fenced block in a long thought as code, one line to a row', () => {
+    const thought = [
+      ...Array.from({ length: 40 }, (_, i) => `thought ${i} about the loader.`),
+      '',
+      '```ts',
+      ...Array.from({ length: 70 }, (_, i) => `const v${i} = load(${i});`),
+      '```',
+      '',
+      'Then the answer: it should be loaded once.',
+    ].join('\n');
+    const fs = frames(thought);
+    expect(settled(fs)).toEqual([]);
+    // The regression: past the pre-trim, the tail's code was parsed as prose — several statements
+    // run onto one wrapped row — and the closing fence then swallowed the prose after it.
+    const codeRows = [...new Set(fs.flat().filter(r => /const v\d+/.test(r)))];
+    expect(codeRows.length).toBeGreaterThan(0);
+    for (const row of codeRows) expect(row).toMatch(/^const v\d+ = load\(\d+\);$/);
+    expect(fs.at(-1)).toContain('Then the answer: it should be loaded once.');
   });
 });
 
