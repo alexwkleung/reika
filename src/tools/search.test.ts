@@ -37,7 +37,9 @@ describe('search tool — budget enforcement', () => {
     const budget = makeBudget(2);
     budget.searches.used = 2; // already at max
     const result = await tool.run({ query: 'x' }, { cwd: '/tmp', webBudget: budget });
-    expect(result.summary).toMatch(/Search budget exceeded/);
+    expect(result.summary).toMatch(
+      /Search limit reached \(2 per user message\)\. It resets when the user sends/,
+    );
     expect(provider.search).not.toHaveBeenCalled();
     expect(budget.searches.used).toBe(2); // unchanged
   });
@@ -141,7 +143,7 @@ describe('search tool — saved results (#297)', () => {
     ).toBe('a b');
     expect(parseSearchQuery('No results for "a b"')).toBeNull();
     expect(parseSearchQuery('Search failed: boom')).toBeNull();
-    expect(parseSearchQuery('Search budget exceeded for this turn (max 3). Summarize')).toBeNull();
+    expect(parseSearchQuery('Search limit reached (10 per user message). It resets')).toBeNull();
     expect(parseSearchQuery('Search still unavailable this turn: no browser')).toBeNull();
   });
 });

@@ -65,7 +65,9 @@ describe('fetch_url tool — budget enforcement', () => {
       { url: 'https://example.com' },
       { cwd: '/tmp', webBudget: budget },
     );
-    expect(result.summary).toMatch(/Fetch budget exceeded/);
+    expect(result.summary).toMatch(
+      /Fetch limit reached \(2 per user message\)\. It resets when the user sends/,
+    );
     expect(fetchMock).not.toHaveBeenCalled();
     expect(budget.fetches.used).toBe(2);
   });

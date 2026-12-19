@@ -109,7 +109,7 @@ describe('search tool — query-level failures stay query-level', () => {
     });
     await tool.run({ query: 'a' }, ctx);
     const second = await tool.run({ query: 'b' }, ctx);
-    expect(second.summary).toMatch(/budget exceeded/i);
+    expect(second.summary).toMatch(/limit reached/i);
   });
 
   it('works with no webHealth on the context at all', async () => {
