@@ -28,6 +28,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- The post-edit typecheck no longer runs after edits to files tsc cannot read. It only skipped a
+  short list of known-inert extensions (Markdown, CSS, images, YAML, …), so editing a script, a
+  lockfile, a `Makefile` or any other non-TS/JS file still captured a baseline and paid for a full
+  `tsc -p` run at the end of the turn, which could never surface an introduced diagnostic. The gate
+  now arms only for the extensions tsc resolves: `.ts`/`.tsx`/`.mts`/`.cts`, `.js`/`.jsx`/`.mjs`/`.cjs`
+  and `.json` (#1227).
+
 - A long thinking stream no longer flickers in the live Thinking block. Past a certain length the
   block shows only the end of the thought, and that tail was cut wherever the length fell: in the
   middle of a paragraph, whose words then moved a few columns on every update, or in the middle of

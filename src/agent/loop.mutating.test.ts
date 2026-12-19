@@ -88,23 +88,37 @@ describe('mayAffectTypes', () => {
     expect(mayAffectTypes('edit', { path: 'docs/guide.MDX' }, CWD)).toBe(false);
     expect(mayAffectTypes('edit', { path: 'src/app.css' }, CWD)).toBe(false);
     expect(mayAffectTypes('bash', { command: 'echo x >> notes.md' }, CWD)).toBe(false);
+    // Allowlist: any extension tsc does not resolve is inert, not just the common non-code ones.
+    expect(mayAffectTypes('write', { path: 'scripts/release.sh' }, CWD)).toBe(false);
+    expect(mayAffectTypes('write', { path: 'tools/check.py' }, CWD)).toBe(false);
+    expect(mayAffectTypes('write', { path: 'pnpm-lock.yaml' }, CWD)).toBe(false);
+    expect(mayAffectTypes('write', { path: 'src/gen.lock' }, CWD)).toBe(false);
+    expect(mayAffectTypes('write', { path: 'Makefile' }, CWD)).toBe(false);
+    expect(mayAffectTypes('write', { path: '.gitignore' }, CWD)).toBe(false);
+    expect(mayAffectTypes('bash', { command: 'sed -i s/a/b/ scripts/release.sh' }, CWD)).toBe(
+      false,
+    );
   });
 
-  it('is true for source, declarations and the JSON that steers the program', () => {
+  it('is true for every extension tsc resolves, plus the JSON that steers the program', () => {
     expect(mayAffectTypes('edit', { path: 'src/a.ts' }, CWD)).toBe(true);
+    expect(mayAffectTypes('edit', { path: 'src/a.tsx' }, CWD)).toBe(true);
+    expect(mayAffectTypes('edit', { path: 'src/a.mts' }, CWD)).toBe(true);
+    expect(mayAffectTypes('edit', { path: 'src/a.cts' }, CWD)).toBe(true);
     expect(mayAffectTypes('edit', { path: 'src/a.d.ts' }, CWD)).toBe(true);
     expect(mayAffectTypes('edit', { path: 'src/a.js' }, CWD)).toBe(true);
+    expect(mayAffectTypes('edit', { path: 'src/a.jsx' }, CWD)).toBe(true);
+    expect(mayAffectTypes('edit', { path: 'src/a.mjs' }, CWD)).toBe(true);
+    expect(mayAffectTypes('edit', { path: 'src/a.cjs' }, CWD)).toBe(true);
     // resolveJsonModule types an imported .json; tsconfig and package.json shape the program.
     expect(mayAffectTypes('edit', { path: 'src/data.json' }, CWD)).toBe(true);
     expect(mayAffectTypes('edit', { path: 'tsconfig.json' }, CWD)).toBe(true);
     expect(mayAffectTypes('write', { path: 'package.json' }, CWD)).toBe(true);
   });
 
-  it('errs toward checking when it cannot tell', () => {
-    // A missed check is an unverified turn; a wrong check is only a wasted tsc run.
+  it('still counts a call whose path it cannot read', () => {
+    // Fail toward checking: a malformed call is not evidence the target is inert.
     expect(mayAffectTypes('edit', {}, CWD)).toBe(true);
-    expect(mayAffectTypes('write', { path: 'Makefile' }, CWD)).toBe(true);
-    expect(mayAffectTypes('write', { path: '.gitignore' }, CWD)).toBe(true);
   });
 
   it('is true for a bash command when any one target is type-relevant', () => {
