@@ -1860,8 +1860,8 @@ async function runTurnRounds(opts: {
   // though the partial was in history), followed by the resume nudge as role 'user' — the only role
   // that reaches the model, since messagesToChatParams drops system messages. Reasoning is deliberately
   // NOT set alongside the tail: sending both channels would pay for the same text twice and make the
-  // retention bound fiction. REIKA_CONTINUE_TAIL_IN=reasoning moves it to the reasoning channel
-  // instead, on a template that renders it there (tailChannel). Shared by both cut paths so they
+  // retention bound fiction. On a template that renders reasoning behind the nudge it rides in the
+  // reasoning channel instead (tailChannel, REIKA_CONTINUE_TAIL_IN=content is the baseline). Shared by both cut paths so they
   // cannot drift apart. Returns the chars trimmed, for the user-facing notice.
   const carryContinuation = (block: {
     // The cut-off thought so far, chronological — what the tail is cut from.

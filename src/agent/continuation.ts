@@ -104,14 +104,14 @@ export function continueNudge(arm: ContinueNudgeArm): string {
   return arm === 'think' ? CONTINUE_NUDGE_THINK : CONTINUE_NUDGE_BASE;
 }
 
-// EXPERIMENT (#1214, REIKA_CONTINUE_TAIL_IN=reasoning, default off): which channel the carried
-// tail rides in. In content, qwen4's template renders it as `<think></think>TAIL`, an empty thought
-// followed by prose, which is the leak's own shape; in reasoning it renders as a thought. Replayed
-// on qwen4 (440 samples), leaks fell 11 → 1 with the base nudge and the model reasoned more.
+// Which channel the carried tail rides in (#1214; default reasoning, REIKA_CONTINUE_TAIL_IN=content
+// is the baseline arm). In content, qwen4's template renders it as `<think></think>TAIL`, an empty
+// thought followed by prose, which is the leak's own shape; in reasoning it renders as a thought.
+// On qwen4, leaks fell 11 → 1 in 110 replayed samples and 2 → 0 over 9 whole runs per arm.
 export type ContinueTailIn = 'content' | 'reasoning';
 
 export function continueTailIn(raw: string | undefined): ContinueTailIn {
-  return raw?.trim().toLowerCase() === 'reasoning' ? 'reasoning' : 'content';
+  return raw?.trim().toLowerCase() === 'content' ? 'content' : 'reasoning';
 }
 
 // Reasoning only where the note-slot probe saw it render behind a user note, since the nudge after

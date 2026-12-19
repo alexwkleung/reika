@@ -7,8 +7,8 @@ import type { ModelResponse } from '../provider/client.js';
 import { PayloadStore } from '../store/payloads.js';
 import type { Config, ContextBundle, Message } from '../types.js';
 
-// REIKA_CONTINUE_TAIL_IN=reasoning (#1214): the carried tail rides in the reasoning channel, but
-// only on an endpoint whose template the note-slot probe saw render reasoning behind a user note.
+// The carried tail rides in the reasoning channel by default (#1214), but only on an endpoint whose
+// template the note-slot probe saw render reasoning behind a user note.
 
 const h = vi.hoisted(() => ({ scripted: [] as ModelResponse[] }));
 vi.mock('../provider/client.js', () => ({
@@ -18,7 +18,7 @@ vi.mock('../provider/client.js', () => ({
 // Both flags are read at module load, so the env is set before loop.js is imported.
 const PRIOR = { continue: process.env.REIKA_CONTINUE, tailIn: process.env.REIKA_CONTINUE_TAIL_IN };
 process.env.REIKA_CONTINUE = '1';
-process.env.REIKA_CONTINUE_TAIL_IN = 'reasoning';
+delete process.env.REIKA_CONTINUE_TAIL_IN;
 afterAll(() => {
   if (PRIOR.continue === undefined) delete process.env.REIKA_CONTINUE;
   else process.env.REIKA_CONTINUE = PRIOR.continue;

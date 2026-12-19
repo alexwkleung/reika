@@ -254,11 +254,11 @@ describe('resume nudge arms (#1214)', () => {
 describe('the tail channel (#1214)', () => {
   const renders = { reasoningRendersBehindNote: true, noteOnToolResult: false };
 
-  it('reads only the exact flag value as reasoning', () => {
+  it('defaults to reasoning and reads only the exact baseline value as content', () => {
+    expect(continueTailIn(undefined)).toBe('reasoning');
     expect(continueTailIn('reasoning')).toBe('reasoning');
-    expect(continueTailIn(' Reasoning ')).toBe('reasoning');
-    expect(continueTailIn('reason')).toBe('content');
-    expect(continueTailIn(undefined)).toBe('content');
+    expect(continueTailIn(' Content ')).toBe('content');
+    expect(continueTailIn('cont')).toBe('reasoning');
   });
 
   it('moves the tail to reasoning only on a template that renders it behind the nudge', () => {
