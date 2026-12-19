@@ -98,23 +98,26 @@ describe('markdownTail', () => {
 
   // The back-up is bounded in lines only, so a block of long unwrapped lines still needs
   // `tailText`'s character backstop: a thought streaming with no line breaks would otherwise be
-  // rendered whole on every flush. Its window is one to two allowances of `maxLines * 240` chars.
+  // rendered whole on every flush. Its window is half to one allowance of `maxLines * 240` chars —
+  // the bound `tailText` kept before the back-up, since the renderer's cost is per byte.
   it('keeps the character backstop on a block of long lines', () => {
     const one = markdownTail('thought '.repeat(5000), 4).text.length;
-    expect(one).toBeLessThanOrEqual(4 * 2 * 240);
-    expect(one).toBeGreaterThanOrEqual(4 * 240);
+    expect(one).toBeLessThanOrEqual(4 * 240);
+    expect(one).toBeGreaterThanOrEqual(2 * 240);
     const longLines = Array.from({ length: 30 }, (_, i) => `${i} `.concat('word '.repeat(80)));
     const many = markdownTail(longLines.join('\n'), 4).text.length;
-    expect(many).toBeLessThanOrEqual(4 * 2 * 240);
-    expect(many).toBeGreaterThanOrEqual(4 * 240);
+    expect(many).toBeLessThanOrEqual(4 * 240);
+    expect(many).toBeGreaterThanOrEqual(2 * 240);
   });
 
   // ... and that cut slides a chunk at a time, for the same reason the line window does: `slice
   // (-maxChars)` would move it by one stream chunk per flush, re-wrapping a long-line paragraph on
   // every flush — the flicker the back-up cannot answer, since the block has no boundary (#1164).
   it('slides its character window a chunk at a time, never backward', () => {
+    // Each step appends less than a chunk (`maxLines * 120` chars), the way a stream flush does, so
+    // a head that holds still between slides is observable.
     const para = (n: number) =>
-      Array.from({ length: n }, (_, i) => `${i}: ${'word '.repeat(80)}`).join(' ');
+      Array.from({ length: n }, (_, i) => `${i}: ${'word '.repeat(20)}`).join(' ');
     let prev = 0;
     let holds = 0;
     let slides = 0;
@@ -124,8 +127,8 @@ describe('markdownTail', () => {
       const start = text.length - tail.length;
       expect(start).toBeGreaterThanOrEqual(prev);
       if (truncated) {
-        expect(tail.length).toBeLessThanOrEqual(2 * 2 * 240);
-        expect(tail.length).toBeGreaterThanOrEqual(2 * 240);
+        expect(tail.length).toBeLessThanOrEqual(2 * 240);
+        expect(tail.length).toBeGreaterThanOrEqual(240);
         // Once the head has moved at all, it must hold still between chunk slides.
         if (prev > 0) {
           if (start === prev) holds++;
@@ -247,7 +250,7 @@ describe('streamingReasoningRows', () => {
     };
     const changed = fs.filter((_, i) => i > 0 && rewrapped(fs[i - 1], fs[i]));
     expect(changed.length).toBeGreaterThan(0); // the window does slide
-    expect(changed.length).toBeLessThanOrEqual(4); // ... a chunk at a time, not every flush
+    expect(changed.length).toBeLessThanOrEqual(8); // ... a chunk at a time, not every flush
   });
 });
 

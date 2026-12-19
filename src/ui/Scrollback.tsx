@@ -384,8 +384,9 @@ export function tailText(
 //   which the Thinking block never got (`markdownTail` was simply not called there).
 // - Between blocks, where the cut backs up to the start of the block it landed in: the blocks it
 //   keeps render exactly as they did inside the whole text, so the rows already drawn only scroll
-//   off the top or append at the bottom. The retained text can be up to twice the window (twice its
-//   lines, and twice `tailText`'s character backstop), which is the price of never reflowing.
+//   off the top or append at the bottom. The retained text can be up to twice the window in lines,
+//   but never more than `tailText`'s character backstop: the renderer costs about a millisecond per
+//   kilobyte and every flush pays it, so the back-up must not grow the bytes handed to it.
 //
 // One block larger than the whole window (a paragraph that long, a table) has no boundary to back
 // up to, so its window slides a whole `maxLines` chunk at a time rather than a line at a time: the
@@ -407,12 +408,12 @@ export function markdownTail(text: string, maxLines: number): { text: string; tr
   }
   // The back-up is bounded in lines only: a block of long unwrapped lines (a thought that streams
   // with no breaks, say) would hand back the whole thing and defeat the pre-trim. Re-apply
-  // `tailText`'s character backstop on top, at the same twice-the-window allowance as the lines —
-  // and slide it a chunk at a time, for the reason the line window does: a plain `slice(-maxChars)`
-  // moves the cut by one stream chunk per flush, so a long-line paragraph re-wraps on every flush,
-  // the very flicker this function exists to stop. The window stays `maxChars/2`..`maxChars`, and
-  // its head only ever moves forward.
-  const maxChars = maxLines * 2 * TAIL_CHARS_PER_LINE;
+  // `tailText`'s character backstop on top, at the window's own allowance — the block's line count
+  // may double, but the bytes handed to the renderer do not — and slide it a chunk at a time, for
+  // the reason the line window does: a plain `slice(-maxChars)` moves the cut by one stream chunk
+  // per flush, so a long-line paragraph re-wraps on every flush, the very flicker this function
+  // exists to stop. The window stays `maxChars/2`..`maxChars`, and its head only ever moves forward.
+  const maxChars = maxLines * TAIL_CHARS_PER_LINE;
   const chunk = Math.max(1, Math.floor(maxChars / 2));
   const over = out.length - maxChars;
   if (over > 0) out = out.slice(Math.ceil(over / chunk) * chunk);
