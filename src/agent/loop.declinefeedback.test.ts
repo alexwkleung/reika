@@ -108,6 +108,20 @@ describe('decline with feedback', () => {
     expect(r.shown.some(m => m.role === 'user' && m.content === 'tell me the script')).toBe(false);
   });
 
+  // #1241: the row quotes what was typed; the model is sent the reason with its markers expanded.
+  it('sends the expanded reason, and quotes the typed one', async () => {
+    const r = await runGated({
+      feedback: 'see [Image 1]',
+      expanded: '<image>X</image>\n\nsee [Image 1]',
+    });
+    expect(r.summary).toBe('Bash declined by user: npm test\nThe user wrote: "see [Image 1]"');
+    expect(r.followUp).toEqual({
+      role: 'user',
+      content: '<image>X</image>\n\nsee [Image 1]',
+      harness: true,
+    });
+  });
+
   it('leaves a plain decline and an approval unchanged, with no follow-up message', async () => {
     const declined = await runGated(false);
     expect(declined.seen).toBe(false);

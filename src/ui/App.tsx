@@ -45,7 +45,7 @@ import { debugEnabled } from '../debug.js';
 import { noteFrameState } from './framedrops.js';
 import { compactThreshold } from '../agent/compaction.js';
 import { withLiveUsage } from '../agent/liveusage.js';
-import { nextImageMarker, type ImageAttachment } from '../agent/attachments.js';
+import { hasImageMarker, nextImageMarker, type ImageAttachment } from '../agent/attachments.js';
 import { submitStageLabel } from '../agent/submitinput.js';
 import { clipboardImageSupported, readClipboardImage } from './clipboard.js';
 import { isWarmEdge } from './warmtrigger.js';
@@ -68,7 +68,7 @@ import { QueuedList } from './QueuedList.js';
 import { createController, type InputFrontEnd, type TurnFrontEnd } from '../controller.js';
 import { useLiveView } from './liveview.js';
 import { type SubmitAnswers } from '../agent/busyqueue.js';
-import { rememberPaste, type PastedText } from '../display/pastes.js';
+import { hasPasteMarker, rememberPaste, type PastedText } from '../display/pastes.js';
 import type {
   ApprovalAnswer,
   ApprovalRequest,
@@ -960,6 +960,33 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, pending, confirm, replaying, preparing, queue]);
 
+  // A typed answer holds the same markers a prompt does (#1241): expanded here, the images taken
+  // like a sent line's. Undefined when there is nothing to expand, which keeps the common answer
+  // synchronous; 'busy' while an earlier Enter is still reading an image.
+  const answerExpandingRef = useRef(false);
+  const expandAnswer = async (text: string): Promise<string | undefined | 'busy'> => {
+    if (!hasImageMarker(text) && !hasPasteMarker(text)) return undefined;
+    if (answerExpandingRef.current) return 'busy';
+    answerExpandingRef.current = true;
+    try {
+      const images = imageAttachmentsRef.current;
+      const result = await controller.expandAnswer(text, {
+        images,
+        pastes: pastedTextsRef.current,
+        onStage: stage => setExpanding(submitStageLabel(stage)),
+      });
+      if (!result) return undefined;
+      for (const n of result.notices) controller.append({ role: 'system', ...n });
+      imageAttachmentsRef.current = imageAttachmentsRef.current.filter(
+        a => !images.includes(a) || !text.includes(a.marker),
+      );
+      return result.expanded === text ? undefined : result.expanded;
+    } finally {
+      answerExpandingRef.current = false;
+      setExpanding(null);
+    }
+  };
+
   const onSubmit = async (input: string, carried?: SubmitAnswers) => {
     // Left in the box rather than queued: the resume replaces the conversation the prompt was
     // typed against, and the user sees it land before deciding to send.
@@ -969,13 +996,16 @@ export function App() {
     // be queued as the user's next prompt.
     // A decline's reason, likewise not a message for the model's next turn. An empty one is not a
     // reason; the field stays open, and ctrl-c is the way back to a plain Decline.
-    if (controller.approval && approvalTypingRef.current) {
+    const req = controller.approval;
+    if (req && approvalTypingRef.current) {
       const text = input.trim();
       if (!text) return;
+      const expanded = await expandAnswer(text);
+      if (expanded === 'busy' || controller.approval !== req) return;
       setInputValue(preAnswerDraftRef.current);
       setSuggestionState(null);
       setApprovalTyping(false);
-      answerApproval({ feedback: text });
+      answerApproval({ feedback: text, ...(expanded ? { expanded } : {}) });
       return;
     }
     const q = controller.question;
@@ -985,16 +1015,19 @@ export function App() {
       // An empty own-answer isn't an answer; leave the box open rather than resolving with nothing.
       // An empty note is fine — it just means "this option, no comment".
       if (typing.forIndex === undefined && !text) return;
+      const expanded = text ? await expandAnswer(text) : undefined;
+      if (expanded === 'busy' || controller.question !== q) return;
       setInputValue('');
       setSuggestionState(null);
       setQuestionTyping(null);
+      const typed = expanded ? { expanded } : {};
       if (typing.forIndex === undefined) {
-        answerQuestion({ text });
+        answerQuestion({ text, ...typed });
       } else {
         answerQuestion({
           text: q.options[typing.forIndex].label,
           index: typing.forIndex,
-          ...(text ? { notes: text } : {}),
+          ...(text ? { notes: text, ...typed } : {}),
         });
       }
       return;

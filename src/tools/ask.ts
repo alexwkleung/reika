@@ -233,8 +233,13 @@ export const askUserTool: Tool = {
       };
     }
 
-    const parts = [`You asked: ${question}`, `The user answered: ${answer.text}`];
-    if (answer.notes) parts.push(`The user added: ${answer.notes}`);
+    const own = answer.index === undefined;
+    const parts = [
+      `You asked: ${question}`,
+      `The user answered: ${own ? (answer.expanded ?? answer.text) : answer.text}`,
+    ];
+    if (answer.notes)
+      parts.push(`The user added: ${own ? answer.notes : (answer.expanded ?? answer.notes)}`);
     // Settles the one point asked, not the turn — see buildQuestionLedger for why "act on it now"
     // was the wrong verb.
     parts.push(

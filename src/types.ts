@@ -306,8 +306,9 @@ export type ApprovalRequest = {
 
 // What a front end answers an approval with. `{ feedback }` is a decline that carries the user's
 // reason; the loop folds it into the tool's summary and hands the tool a plain `false`, so no tool
-// can mistake the (truthy) object for an approval.
-export type ApprovalAnswer = boolean | { feedback: string };
+// can mistake the (truthy) object for an approval. `expanded` is the reason with its image and
+// paste markers expanded (#1241): what the model is sent, where `feedback` is what the row quotes.
+export type ApprovalAnswer = boolean | { feedback: string; expanded?: string };
 
 // One choice in an `ask_user` question. `label` is the whole answer as far as the model is
 // concerned — it is what comes back when the user picks this row, so it must stand alone as a
@@ -339,6 +340,10 @@ export type QuestionAnswer = {
   text: string;
   index?: number;
   notes?: string;
+  // The typed part (`text` for an own answer, `notes` for a note) with its image and paste markers
+  // expanded (#1241). Only the tool's payload carries it: the summary and the per-round answer
+  // ledger keep the markers, or a screenshot's text would ride every request.
+  expanded?: string;
 };
 
 export type WebBudget = {

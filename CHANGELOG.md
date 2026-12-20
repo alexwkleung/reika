@@ -46,6 +46,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- An image pasted with ctrl-v, or a large paste, in an `ask_user` answer you type or in the reason
+  you give when declining an approval now reaches the model with its text. Before, the model got
+  only the `[Image 1]` or `[Pasted text #1 …]` placeholder (#1246).
+
 - `read` finds a file whose name differs from the one asked for only in whitespace: macOS puts a
   narrow no-break space (U+202F) before `AM`/`PM` in screenshot names, which looks like an ordinary
   space, so a model copying the name got ENOENT on a file that was right there and renamed it. The
