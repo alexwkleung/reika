@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { resetTesseractCache, tesseractOcr } from './tesseract.js';
 import type { OcrOutcome, OcrProvider } from './types.js';
 
 // Recognition runs in a throwaway child process, not in ours.
@@ -66,12 +67,14 @@ function resolveOcrModule(): string | null {
 // Exported for tests, which need each case to start from a clean probe.
 export function resetSystemOcrCache(): void {
   resolved = undefined;
+  resetTesseractCache();
 }
 
-// macOS Vision / Windows.Media.Ocr. Model-agnostic by construction: the model never sees the
-// image, only the text, so a text-only local model handles a pasted screenshot exactly as
-// well as a vision one.
+// macOS Vision / Windows.Media.Ocr via @napi-rs/system-ocr, or the local `tesseract` CLI on
+// Linux (#713). Model-agnostic by construction: the model never sees the image, only the text, so
+// a text-only local model handles a pasted screenshot exactly as well as a vision one.
 export function systemOcr(langs?: string[]): OcrProvider {
+  if (process.platform === 'linux') return tesseractOcr(langs);
   return async (image: Uint8Array): Promise<OcrOutcome> => {
     const modulePath = resolveOcrModule();
     if (!modulePath) return { ok: false, reason: 'unavailable' };

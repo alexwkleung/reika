@@ -96,7 +96,9 @@ async function expandImageMention(
   if (!result.ok) {
     notices.push(
       result.reason === 'unavailable'
-        ? `Can't attach ${label} — image OCR is unavailable on this platform.`
+        ? result.detail
+          ? `Can't attach ${label} — image OCR is unavailable (${result.detail}).`
+          : `Can't attach ${label} — image OCR is unavailable on this platform.`
         : result.reason === 'no-text'
           ? `No text found in ${label}.`
           : `Couldn't read ${label}: ${result.detail ?? 'OCR failed'}`,

@@ -144,6 +144,20 @@ describe('expandMentions', () => {
     ]);
   });
 
+  it('includes provider detail when OCR reports unavailable with a remedy', async () => {
+    await writeFile(join(cwd, 'shot.png'), 'PNGBYTES', 'utf8');
+    const out = await expandMentions('see @shot.png', cwd, {
+      ocr: async () => ({
+        ok: false as const,
+        reason: 'unavailable' as const,
+        detail: 'install tesseract-ocr, or set REIKA_VISION_MODEL',
+      }),
+    });
+    expect(out.notices).toEqual([
+      "Can't attach shot.png — image OCR is unavailable (install tesseract-ocr, or set REIKA_VISION_MODEL).",
+    ]);
+  });
+
   it('stays quiet about an image URL, which resolves to no file at all', async () => {
     const ocr = vi.fn(async () => ok('boom'));
     const out = await expandMentions('see https://example.com/logo.png', cwd, { ocr });

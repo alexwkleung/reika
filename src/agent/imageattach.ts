@@ -47,7 +47,9 @@ export async function readImageAttachment(
       ok: false,
       notice:
         result.reason === 'unavailable'
-          ? 'Image paste needs system OCR — macOS and Windows only.'
+          ? result.detail
+            ? `Image OCR is unavailable — ${result.detail}.`
+            : 'Image paste needs system OCR — macOS and Windows only.'
           : result.reason === 'no-text'
             ? 'No text found in the pasted image.'
             : `Couldn't read the pasted image: ${result.detail ?? 'OCR failed'}`,

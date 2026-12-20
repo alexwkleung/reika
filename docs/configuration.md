@@ -177,7 +177,11 @@ window.
   session-wide, not per profile: on a router, a model switch is a model load, so pick a vision
   model you can afford to swap to, or the main model itself if it can see
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
-  first entry
+  first entry. On Linux, BCP-47 tags map to Tesseract traineddata codes (for example `en-US` →
+  `eng`, `ja-JP` → `jpn`, `zh-CN`/`zh-Hans` → `chi_sim`, `zh-TW`/`zh-Hant` → `chi_tra`, `ko-KR` →
+  `kor`), and existing Tesseract codes such as `chi_sim` or `jpn_vert` pass through. Unsupported
+  tags fail clearly instead of falling back to English; matching traineddata packs must be
+  installed on the machine
 
 ## Web tools
 
