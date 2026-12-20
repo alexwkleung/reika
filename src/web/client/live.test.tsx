@@ -66,6 +66,17 @@ describe('LiveTurn', () => {
     expect(text(draw(live({ pending }), true, true, offset))).toMatch(/Running….*7s/);
   });
 
+  // A read of an image goes to the vision model, which can take a minute (#1235) — the same chip,
+  // and the same silence, as a long command. Everything else is a second's wait and gets nothing.
+  it('ages a read the same way and leaves other tools alone', () => {
+    const since = Date.now() - 60_000;
+    const read = text(draw(live({ pending: { name: 'read', since, call: 1 } })));
+    expect(read).toMatch(/Reading….*1m 00s/);
+    const edit = text(draw(live({ pending: { name: 'edit', since, call: 1 } })));
+    expect(edit).toContain('Editing…');
+    expect(edit).not.toContain('·');
+  });
+
   it('draws a compaction note stream as a note', () => {
     const html = draw(live({ note: true, reasoning: 'r', content: 'Established: x' }));
     expect(html).toContain('class="note"');

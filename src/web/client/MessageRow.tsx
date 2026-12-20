@@ -8,7 +8,7 @@ import {
   toolTimer,
 } from '../../display/format.js';
 import { foldedAssistantFields } from '../../display/reasoningfold.js';
-import { elidedReadSummary, noticeLead } from '../../display/scrollbackrules.js';
+import { elidedReadSummary, noticeLead, resultToolName } from '../../display/scrollbackrules.js';
 import { resultLabel } from '../../display/searchresults.js';
 import type { WireMessage } from '../protocol.js';
 import {
@@ -192,8 +192,8 @@ function Changes({ changes }: { changes: NonNullable<Of<'tool'>['changes']> }) {
 }
 
 function ToolRow({ m, groupedReads }: { m: Of<'tool'>; groupedReads: boolean }) {
-  // The chip times only a command result (#585): `command` is what a bash result carries.
-  const duration = m.command ? toolTimer('bash', m.durationMs) : '';
+  // The chip times a bash or read result (#585): `resultToolName` reads the tool off the message.
+  const duration = toolTimer(resultToolName(m), m.durationMs);
   return (
     <div className="row-tool-body">
       <div className="tool-summary">

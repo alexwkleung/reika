@@ -35,6 +35,7 @@ import {
   groupedReads,
   hasBlockUnderSummary,
   noticeLead,
+  resultToolName,
   type LogItem,
 } from '../display/scrollbackrules.js';
 
@@ -1095,12 +1096,12 @@ function renderMessage(
   }
   if (msg.role === 'tool') {
     // The committed half of the in-flight chip (#585): the same ` · 2m 05s`, from the duration the
-    // loop stamped around the call. `command` is the chip only a bash result carries — the marker
-    // this file already uses to treat a row as a command result — so the timer sits on exactly the
+    // loop stamped around the call. `resultToolName` names the tool the row came from — bash from
+    // its `command` chip, read from its summary's `Read ` verb — so the timer sits on exactly the
     // rows `toolTimer` times. Its width comes off the summary's wrap rather than being appended past
     // it: the chip lands at the end of the last wrapped row, and a wrap that didn't know about it
     // would spill onto a row of its own, while the live row it replaces is one row tall.
-    const duration = msg.command ? toolTimer('bash', msg.durationMs) : '';
+    const duration = toolTimer(resultToolName(msg), msg.durationMs);
     // The call row above carries the verb, so under a lone call the path reads cleanly on its own
     // — the shape a Read has had since #567. Stacked under two or more of them the marker stops
     // being a label: every row is `  ↳ path …`, so nothing says which rows are reads and the paths

@@ -42,6 +42,19 @@ export function elidedReadSummary(summary: string, grouped: boolean): string {
     : summary.replace(/^Read /, '');
 }
 
+// Which tool a committed result row came from — for the rules that key on the name, which is
+// `toolTimer`'s elapsed chip (#585): the live row knows its tool (`live.pending.name`) but the tool
+// message carries no name of its own, only what the result added to it. `command` is the chip only
+// a bash result has, and a read is the one result whose summary opens with its own verb (`Read …`,
+// the same marker `elidedReadSummary` and `groupedReads` read — the elision happens at render time,
+// after this). `''` for everything else, which `toolTimer` draws nothing for — so a tool added to
+// `TIMED_TOOLS` needs its marker here or its chip would show live and vanish at commit.
+export function resultToolName(msg: Message): string {
+  if (msg.role !== 'tool') return '';
+  if (msg.command) return 'bash';
+  return msg.summary.startsWith('Read ') ? 'read' : '';
+}
+
 // Whether a read result is one of several under the same call round (#627). Its verb was dropped
 // from the row on the argument that the call directly above carries it (#567) — an argument that
 // holds only while that call is alone. With siblings, every result row is `  ↳ path …` and the

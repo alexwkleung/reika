@@ -166,8 +166,32 @@ describe('tool rows', () => {
       durationMs: 3000,
     });
     expect(text(fast)).not.toContain('·');
-    const read = row({ role: 'tool', callId: 'c', summary: 'Read a.ts', durationMs: 9000 });
-    expect(text(read)).not.toContain('·');
+    const listed = row({
+      role: 'tool',
+      callId: 'c',
+      summary: 'Listed 12 entries in src',
+      durationMs: 9000,
+    });
+    expect(text(listed)).not.toContain('·');
+  });
+
+  // A read of an image is described by the vision model, which can take a minute (#1235): the same
+  // chip a long command carries, on the read row, live and committed.
+  it('times a read result past five seconds', () => {
+    const slow = row({
+      role: 'tool',
+      callId: 'c',
+      summary: 'Read shot.png: image (image/png, 40 bytes), described by the vision model',
+      durationMs: 60_000,
+    });
+    expect(text(slow)).toContain('described by the vision model · 1m 00s');
+    const fast = row({
+      role: 'tool',
+      callId: 'c',
+      summary: 'Read a.ts lines 1-9 of 9',
+      durationMs: 3000,
+    });
+    expect(text(fast)).not.toContain('·');
   });
 
   it('draws the command chip with the omission marker above the tail', () => {

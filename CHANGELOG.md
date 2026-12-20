@@ -33,6 +33,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   a model could re-send the refused command the next round and spend a round on the same refusal
   (#1224).
 
+- A `read` that runs past five seconds now shows its elapsed time, the way a long `bash` does
+  (`↳ Reading… · 1m 02s`, and ` · 1m 02s` on the row it commits as). An image described by
+  `REIKA_VISION_MODEL` can take a minute, and the row sat on `Reading…` with nothing to say it was
+  still going. Shorter reads are unchanged.
+
 ### Fixed
 
 - An `@`-mention at the end of a sentence (`look at @chart.png.`) now attaches the file. The

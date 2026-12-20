@@ -168,6 +168,13 @@ describe('toolTimer', () => {
     expect(toolTimer('bash', 4_212_000)).toBe(' · 1h 10m 12s');
   });
 
+  // A read of an image is described by the vision model (#1235), which on a full-screen capture can
+  // take a minute — the same kind of silent wait, and the same chip, as a long build.
+  it('ages a long-running read', () => {
+    expect(toolTimer('read', 7_000)).toBe(' · 7s');
+    expect(toolTimer('read', 303_000)).toBe(' · 5m 03s');
+  });
+
   // Below the threshold the row stays byte-identical to what it was — live or committed: a number
   // ticking up over every `ls` is a flicker, and the question the timer answers has not been asked
   // yet. The comparison is on the raw ms, so a call at 4.99s is still under.
@@ -175,11 +182,13 @@ describe('toolTimer', () => {
     expect(toolTimer('bash', TIMER_AFTER_S * 1000 - 1)).toBe('');
     expect(toolTimer('bash', 0)).toBe('');
     expect(toolTimer('bash', TIMER_AFTER_S * 1000)).toBe(' · 5s');
+    expect(toolTimer('read', TIMER_AFTER_S * 1000 - 1)).toBe('');
   });
 
-  it('times bash only', () => {
+  it('times bash and read only', () => {
     expect(toolTimer('edit', 60_000)).toBe('');
-    expect(toolTimer('read', 60_000)).toBe('');
+    expect(toolTimer('write', 60_000)).toBe('');
+    expect(toolTimer('grep', 60_000)).toBe('');
     expect(toolTimer('subagent', 60_000)).toBe('');
     expect(toolTimer('', 60_000)).toBe('');
   });
