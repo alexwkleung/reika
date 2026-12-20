@@ -43,6 +43,7 @@ import {
   quickFixture as f23c,
   unhintedFixture as f23b,
 } from './fixtures/23-background-task.js';
+import { fixture as f24 } from './fixtures/24-read-image.js';
 
 const FIXTURES: Fixture[] = [
   f1,
@@ -74,6 +75,7 @@ const FIXTURES: Fixture[] = [
   f23,
   f23b,
   f23c,
+  f24,
 ];
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -151,6 +153,11 @@ async function runFixture(
       const full = join(cwd, relPath);
       await mkdir(dirname(full), { recursive: true });
       await writeFile(full, content, 'utf8');
+    }
+    for (const [relPath, bytes] of Object.entries(fix.setupBinary ?? {})) {
+      const full = join(cwd, relPath);
+      await mkdir(dirname(full), { recursive: true });
+      await writeFile(full, bytes);
     }
     if (fix.gitInit) {
       const git = (...args: string[]) => execFileSync('git', args, { cwd, stdio: 'ignore' });

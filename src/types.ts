@@ -1,6 +1,7 @@
 import type { BackgroundTasks } from './agent/backgroundtasks.js';
 import type { Ignore } from 'ignore';
 import type { McpServerConfig } from './mcp/config.js';
+import type { OcrProvider } from './ocr/types.js';
 import type { Skill } from './skills/skills.js';
 import type { SandboxWritePath } from './tools/_sandboxpaths.js';
 
@@ -413,6 +414,10 @@ export type ToolContext = {
   // REIKA_SANDBOX_WRITE_PATHS (#1135), resolved at config load: extra dirs a sandboxed command may
   // write. Undefined or empty is the profile as it was.
   sandboxWritePaths?: SandboxWritePath[];
+  // The configured vision model as a reader, for `read` on an image file (tools/read.ts
+  // `imageReadTool`). Set only when REIKA_VISION_MODEL is, the same condition that puts that variant
+  // in the tool list; undefined and `read` refuses an image as before.
+  describeImage?: OcrProvider;
   // REIKA_OCR_LANGS, for the OCR `fetch_url` runs on a scanned PDF (#1201).
   ocrLangs?: string[];
   // Threaded from Config (#526): a decline then means nobody was there to approve, not that the user

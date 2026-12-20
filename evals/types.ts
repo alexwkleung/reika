@@ -5,6 +5,9 @@ export type EvalMode = 'agent' | 'plan' | 'minimal' | 'grind';
 export type Fixture = {
   name: string;
   setup: Record<string, string>;
+  // Files that are not text (an image a fixture's task depends on), written byte for byte beside
+  // `setup`. Kept apart so `setup` stays the UTF-8 map the end-state dump reads back.
+  setupBinary?: Record<string, Uint8Array>;
   prompt: string;
   // A second prompt submitted into the SAME session once the first turn ends, with the same mode and
   // tools. Plan refinement (#46) is a two-turn behavior — the second prompt is what makes that turn a

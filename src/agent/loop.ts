@@ -99,7 +99,8 @@ import { isInspectionEscape } from '../tools/_readonly.js';
 import { sandboxExecAvailable } from '../tools/_sandbox.js';
 import type { SandboxWritePath } from '../tools/_sandboxpaths.js';
 import { writeTargets } from '../tools/_writetargets.js';
-import { READ_DEFAULT_LIMIT } from '../tools/read.js';
+import { imageReadTool, READ_DEFAULT_LIMIT } from '../tools/read.js';
+import { imageReader } from '../ocr/select.js';
 import { recordFollowed, spillStatsEnabled } from '../tools/_spillstats.js';
 import {
   seedPlanProgress,
@@ -949,6 +950,7 @@ export function promptGates(
   | 'canFetch'
   | 'canSearch'
   | 'canEditByPosition'
+  | 'canReadImages'
 > {
   const has = (name: string): boolean => tools.some(t => t.name === name);
   const sandboxed = sandbox && has('bash') && sandboxExecAvailable();
@@ -966,6 +968,7 @@ export function promptGates(
     canEditByPosition: tools.some(
       t => t.name === 'edit' && 'insert_after' in (t.parameters.properties ?? {}),
     ),
+    canReadImages: tools.includes(imageReadTool),
   };
 }
 
@@ -4543,6 +4546,7 @@ async function runTurnRounds(opts: {
             sandbox: opts.config.sandbox,
             sandboxWritePaths: opts.config.sandboxWritePaths,
             ocrLangs: opts.config.ocrLangs,
+            describeImage: opts.config.visionModel ? imageReader(opts.config) : undefined,
             unattended: opts.isUnattended?.() ?? opts.config.unattended,
             signal: opts.signal,
           });

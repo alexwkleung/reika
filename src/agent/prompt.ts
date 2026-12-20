@@ -48,6 +48,8 @@ export function buildSystemPrompt(opts: {
   // describes a gutter the read output no longer has and names only old_string, which steered
   // inkling to Python patches when it lacked the exact text.
   canEditByPosition?: boolean;
+  // Whether this turn's read describes image files (tools/read.ts `imageReadTool`, REIKA_VISION_MODEL).
+  canReadImages?: boolean;
 }): string {
   const mode = opts.mode ?? 'agent';
   if (mode === 'chat') {
@@ -342,6 +344,9 @@ const DECIDE_ALONE_RULE =
 // `Signed-off-by:`, "Generated with …" — into commits nobody asked them to sign, and the imitation
 // prior is what the negative line here is up against: name the strings, not the category. Agent and
 // grind only, like the caller check: minimal's contract is no project information at all.
+export const READ_IMAGES_RULE =
+  'When you need what an image file shows (a screenshot, mockup or diagram), read it: you get a description of it. Do not inspect its pixels with scripts or OCR tools.';
+
 const COMMIT_TRAILER_RULE =
   'When you write a commit message or a PR description, write only the message: never add ' +
   'attribution trailers (`Co-Authored-By:`, `Signed-off-by:`) or "Generated with …" footers, ' +
@@ -363,6 +368,7 @@ function buildAgentPrompt(opts: {
   canFetch?: boolean;
   canSearch?: boolean;
   canEditByPosition?: boolean;
+  canReadImages?: boolean;
 }): string {
   // EXPERIMENT (#273): the subagent tool has carried its own trigger (">3 files, long reference
   // chains") since it was added, and the debug logs show it never gets called. The tool's real
@@ -409,6 +415,10 @@ function buildAgentPrompt(opts: {
         ]
       : []),
     ...(commitTrailers() ? [COMMIT_TRAILER_RULE] : []),
+    // Keyed to an observation (an image path in front of the model), not a permission: told nothing,
+    // a model that found a screenshot ran `file` on it and then wrote PIL pixel loops. Only with a
+    // vision model, so without one the prompt is byte-identical.
+    ...(opts.canReadImages ? [READ_IMAGES_RULE] : []),
     // Counterweight to rule 4, which is why it earns its tokens rather than restating the tool's
     // own description. Every rule above pushes one way — recover, keep going, don't give up — and
     // in that frame stopping to ask reads as giving up. The trigger lives in the ask_user

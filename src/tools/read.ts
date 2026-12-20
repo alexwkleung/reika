@@ -1,9 +1,11 @@
-import { readFile } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { resolveUserPath } from './_paths.js';
 import { createHash } from 'node:crypto';
 import { gutterLine } from './_lineref.js';
 import { onPath } from '../skills/skills.js';
+import { imageBlock } from '../agent/attachments.js';
+import { sniffKnownImageMime } from '../ocr/vision.js';
 import type { Tool, ToolResult } from '../types.js';
 
 // Lines returned when the model gives no `limit`. Exported because the agent loop has to resolve
@@ -84,6 +86,59 @@ export const readTool: Tool = {
     };
   },
 };
+
+// `read` when REIKA_VISION_MODEL is set (index.ts `readToolFor`): an image file comes back as the
+// vision model's description instead of the binary refusal. Without it the model had no way to see
+// a screenshot it found mid-turn, and went to tesseract or PIL pixel loops instead. Only the
+// description says so; with no vision model the tool list is byte-identical. Pixels never enter the
+// main model's context, so the string-only pipeline is untouched, as for a pasted image.
+export const READ_IMAGES_DESCRIPTION =
+  'Image files (.png, .jpg, .gif, .webp) come back as a text description of what they show.';
+
+export const imageReadTool: Tool = {
+  ...readTool,
+  description: `${readTool.description} ${READ_IMAGES_DESCRIPTION}`,
+  async run(args, ctx) {
+    const path = String(args.path);
+    const full = resolveUserPath(ctx.cwd, path);
+    const mime = ctx.describeImage ? sniffKnownImageMime(await readHead(full)) : null;
+    if (!mime || !ctx.describeImage) return readTool.run(args, ctx);
+    const bytes = await readFile(full);
+    const contentHash = createHash('sha1').update(bytes).digest('hex');
+    const relToCwd = relative(ctx.cwd, full);
+    const rel = relToCwd && !relToCwd.startsWith('..') ? relToCwd : path;
+    const outcome = await ctx.describeImage(bytes);
+    if (!outcome.ok) {
+      const why =
+        outcome.reason === 'no-text' ? 'it returned nothing' : (outcome.detail ?? 'it failed');
+      return {
+        summary: `Read ${rel}: image not described (${why})`,
+        payload: `(${rel} is an image (${mime}). The vision model could not describe it: ${why}.)`,
+        contentHash,
+      };
+    }
+    // Labelled as a description so the model does not treat it as having seen the pixels: a detail
+    // the reader left out is unknown, not absent.
+    return {
+      summary: `Read ${rel}: image (${mime}, ${bytes.length} bytes), described by the vision model`,
+      payload: `(A vision model's description of ${rel}, not the image itself.)\n${imageBlock({ path: rel }, outcome.text)}`,
+      contentHash,
+    };
+  },
+};
+
+// Enough for every magic sniffKnownImageMime checks; a text file is not read twice in full to learn
+// that it is not an image.
+async function readHead(full: string): Promise<Uint8Array> {
+  const handle = await open(full, 'r');
+  try {
+    const head = new Uint8Array(16);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    return head.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
 
 // Decoded as UTF-8, a binary file reads as lines of garbage with a valid hash, which a model
 // cannot tell from a real read (#1201). The NUL test is the one `_treediff.ts` uses; a PDF is

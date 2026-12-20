@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
-import { readTool } from './read.js';
+import { imageReadTool, READ_IMAGES_DESCRIPTION, readTool } from './read.js';
+import type { OcrProvider } from '../ocr/types.js';
 
 let cwd: string;
 
@@ -100,5 +101,62 @@ describe('readTool on a binary file', () => {
     await writeFile(join(cwd, 'notes.txt'), 'magic is %PDF-\n', 'utf8');
     const result = await readTool.run({ path: 'notes.txt' }, ctx());
     expect(result.summary).toMatch(/lines 1-1 of 1/);
+  });
+});
+
+// REIKA_VISION_MODEL's `read`: an image comes back as the vision model's description, anything else
+// exactly as readTool returns it.
+describe('imageReadTool', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
+
+  it('describes an image with the vision model and labels it a description', async () => {
+    await writeFile(join(cwd, 'shot.png'), PNG);
+    const seen: Uint8Array[] = [];
+    const describeImage: OcrProvider = async bytes => {
+      seen.push(bytes);
+      return { ok: true, text: 'A red error banner: "build failed".' };
+    };
+    const result = await imageReadTool.run({ path: 'shot.png' }, { ...ctx(), describeImage });
+    expect(Buffer.from(seen[0]!).equals(PNG)).toBe(true);
+    expect(result.summary).toBe(
+      `Read shot.png: image (image/png, ${PNG.length} bytes), described by the vision model`,
+    );
+    expect(result.payload).toContain('not the image itself');
+    expect(result.payload).toContain('<image path="shot.png">');
+    expect(result.payload).toContain('A red error banner: "build failed".');
+    expect(result.contentHash).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('says why when the vision model fails, without pretending to have read it', async () => {
+    await writeFile(join(cwd, 'shot.png'), PNG);
+    const describeImage: OcrProvider = async () => ({
+      ok: false,
+      reason: 'failed',
+      detail: 'could not reach vl at http://127.0.0.1:8000/v1: ECONNREFUSED',
+    });
+    const result = await imageReadTool.run({ path: 'shot.png' }, { ...ctx(), describeImage });
+    expect(result.summary).toContain('image not described');
+    expect(result.payload).toContain('could not describe it: could not reach vl');
+  });
+
+  it('reads a text file exactly as readTool does', async () => {
+    await writeFile(join(cwd, 'a.txt'), 'one\ntwo\n', 'utf8');
+    const describeImage: OcrProvider = async () => {
+      throw new Error('must not be called for text');
+    };
+    const plain = await readTool.run({ path: 'a.txt' }, ctx());
+    expect(await imageReadTool.run({ path: 'a.txt' }, { ...ctx(), describeImage })).toEqual(plain);
+  });
+
+  it('refuses an image as readTool does when there is no reader', async () => {
+    await writeFile(join(cwd, 'shot.png'), PNG);
+    const plain = await readTool.run({ path: 'shot.png' }, ctx());
+    expect(await imageReadTool.run({ path: 'shot.png' }, ctx())).toEqual(plain);
+  });
+
+  it('is readTool with one sentence added to the description', () => {
+    expect(imageReadTool.name).toBe('read');
+    expect(imageReadTool.parameters).toBe(readTool.parameters);
+    expect(imageReadTool.description).toBe(`${readTool.description} ${READ_IMAGES_DESCRIPTION}`);
   });
 });
