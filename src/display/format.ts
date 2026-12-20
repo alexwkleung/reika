@@ -206,12 +206,16 @@ export function toolVerb(name: string): string {
 // flicker rather than a signal. An empty return is what keeps every short call's row — live and
 // committed — byte-identical to what it was before it existed.
 //
-// `bash` only. It is the one call that can legitimately run for minutes — #408 sized its bounds for
-// a real build or test suite — and the one whose silence says nothing: a `subagent` streams its
-// rounds into the same region (#342), `fetch_url`/`search` narrate what they are doing, and the file
-// tools finish inside a second. A set rather than `name !== 'bash'` so widening the scope is a
-// one-line change if a second tool ever earns it.
-const TIMED_TOOLS = new Set(['bash']);
+// `bash` and `read`. Bash is the call that can legitimately run for minutes — #408 sized its bounds
+// for a real build or test suite — and the one whose silence says nothing. `read` is here for the
+// one shape of it that stalls the same way: an image handed to the vision model (#1235) is a local
+// model describing a full-screen capture, which can take a minute, and the row's own `Reading…` is
+// then the only thing on screen saying anything at all — it read as a hang. An ordinary read
+// finishes under `TIMER_AFTER_S`, so its row is byte-identical to what it was before the chip.
+// Everything else earns nothing: a `subagent` streams its rounds into the same region (#342),
+// `fetch_url`/`search` narrate what they are doing, and the rest finish inside a second. A set
+// rather than a name check so widening the scope stays a one-line change.
+const TIMED_TOOLS = new Set(['bash', 'read']);
 export const TIMER_AFTER_S = 5;
 
 // ` · 12s`, or '' for a call that is not one of the above, has no duration yet, or is still under

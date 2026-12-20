@@ -945,11 +945,18 @@ describe('Scrollback pending tool row', () => {
     expect(liveFrame('bash', '', TIMER_AFTER_S * 1000 - 1)).not.toContain('· ');
   });
 
+  // A read of an image goes to the vision model (#1235), which can take a minute on a full-screen
+  // capture: without the chip the row sat on `Reading…` with nothing to say it was still going.
+  it('ages a read row that has been running a while', () => {
+    const frame = liveFrame('read', '', 60_000);
+    expect(frame).toContain('↳ Reading… · 1m 00s');
+  });
+
   // The other tools finish in seconds, so a timer on them would be noise — and the number would sit
-  // on a row whose own claim (`Reading…`) is what the user is reading.
-  it('times bash only', () => {
-    expect(liveFrame('read', '', 60_000)).toContain('↳ Reading…');
-    expect(liveFrame('read', '', 60_000)).not.toContain('· ');
+  // on a row whose own claim (`Editing…`) is what the user is reading.
+  it('times bash and read only', () => {
+    expect(liveFrame('edit', '', 60_000)).toContain('↳ Editing…');
+    expect(liveFrame('edit', '', 60_000)).not.toContain('· ');
   });
 
   // The committed half of the same chip (#585): the `↳ Ran:` row carries the call's total, so the
@@ -971,8 +978,25 @@ describe('Scrollback pending tool row', () => {
     );
   });
 
+  // A slow read commits the same chip its live row carried — the swap stays a text-only change of
+  // verb here too. The tool message carries no tool name, so `resultToolName` reads the `Read `
+  // verb its summary keeps in the wire format (the elision is render-time only).
+  it('carries the call’s total on a read row too', () => {
+    const read: Message = {
+      role: 'tool',
+      callId: 't1',
+      summary: 'Read shots/home.png: image (image/png, 40 bytes), described by the vision model',
+      durationMs: 60_000,
+    };
+    expect(frameFor(read)).toContain('· 1m 00s');
+    // On the summary's own last row, not a row of its own: the wrap pays for the chip.
+    expect(frameFor(read)).toMatch(/vision model · 1m 00s/);
+    // Under the threshold it is the row it always was.
+    expect(frameFor({ ...read, durationMs: 1_000 })).not.toContain('· ');
+  });
+
   // Everything the rule excludes leaves the row exactly as it was before the chip existed: a quick
-  // command, a non-bash tool, and a call that never ran (no duration at all).
+  // command, a tool the timer does not time, and a call that never ran (no duration at all).
   it('leaves the committed row alone otherwise', () => {
     const base = {
       role: 'tool',
@@ -983,7 +1007,12 @@ describe('Scrollback pending tool row', () => {
     expect(frameFor({ ...base, durationMs: 1_000 })).toContain('↳ Ran: npm ci (12 bytes output)');
     expect(frameFor({ ...base, durationMs: 1_000 })).not.toContain('· ');
     expect(
-      frameFor({ role: 'tool', callId: 't1', summary: 'Read src/a.ts', durationMs: 60_000 }),
+      frameFor({
+        role: 'tool',
+        callId: 't1',
+        summary: 'Listed 12 entries in src',
+        durationMs: 60_000,
+      }),
     ).not.toContain('· ');
     expect(frameFor({ ...base, durationMs: undefined })).not.toContain('· ');
   });
