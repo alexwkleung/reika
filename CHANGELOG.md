@@ -30,6 +30,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- An `@`-mention at the end of a sentence (`look at @chart.png.`) attaches the file again. The
+  punctuation was read as part of the path, so the mention named no file and was dropped without a
+  word, and the model went looking for the file on its own (#1236).
+
 - `grep` and `glob` answer the patterns models write for other tools instead of a bare 0.
   `grep` searches an invalid regex such as `useThing(` as literal text, reads a leading `(?i)` as
   ignore-case, matches `$` on CRLF lines, keeps the prefix of an `include` like `test_*.py`, shows
