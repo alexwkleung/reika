@@ -36,7 +36,9 @@ async function chooseExtractor(
   path: string,
 ): Promise<{ via: 'pdftotext' | 'PDFKit'; cmd: string; args: string[] } | null> {
   if (await onPath('pdftotext')) {
-    return { via: 'pdftotext', cmd: 'pdftotext', args: ['-layout', '-nopgbrk', path, '-'] };
+    // Not `-layout`: it prints a two-column page's columns side by side, so every line joins two
+    // unrelated sentences, and pads it with 35-55% more characters of spaces.
+    return { via: 'pdftotext', cmd: 'pdftotext', args: ['-nopgbrk', path, '-'] };
   }
   if (process.platform === 'darwin') {
     return {

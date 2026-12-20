@@ -30,6 +30,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A PDF read with `pdftotext` comes out in reading order. It was extracted with `-layout`, which
+  prints a two-column paper's columns side by side, so each line joined half a sentence from one
+  column to half of one from the other, and spent a third more tokens on padding (#PR).
 - The note telling the model which tool results were dropped for room no longer names an older
   result when a newer one with the same summary is still in context. Reading a file twice gave both
   reads the same summary line, so the note seemed to say the copy the model could see had been
