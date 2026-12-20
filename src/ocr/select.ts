@@ -4,20 +4,49 @@ import type { OcrProvider } from './types.js';
 import { visionOcr } from './vision.js';
 
 // Which reader a pasted or dragged-in image goes through. A configured vision model
-// (REIKA_VISION_MODEL) wins outright — it's an opt-in, and the reason to set it is that OCR's
-// text-only extraction loses whatever the screenshot shows that isn't text. Connection settings
+// (REIKA_VISION_MODEL) leads — it's an opt-in, and the reason to set it is that OCR's text-only
+// extraction loses whatever the screenshot shows that isn't text — with OCR's exact text beside it
+// (`describeWithText`). Connection settings
 // fall back to the main server the same way subagent settings do, so a vision model served by the
 // same router needs one variable, not three. Callers pass the config resolved onto the active
 // profile, which is what makes "the main server" the one the session is on now.
 export function imageReader(config: Config): OcrProvider {
   if (config.visionModel) {
-    return visionOcr({
+    const vision = visionOcr({
       model: config.visionModel,
       baseURL: config.visionBaseURL ?? config.baseURL,
       apiKey: config.visionApiKey ?? config.apiKey,
     });
+    return config.visionWithOcr === false
+      ? vision
+      : describeWithText(vision, systemOcr(config.ocrLangs));
   }
   return systemOcr(config.ocrLangs);
+}
+
+// Below this many non-space characters OCR found no text worth a second copy: a diagram's labels,
+// a stray glyph on a photo. The description already covers those.
+export const MIN_OCR_TEXT_CHARS = 20;
+
+// Measured on a terminal screenshot: every letter and digit exact, but `checksums.json` came back as
+// `checksums•json` and `db:verify` as `db: verify`. The header says which half to trust.
+export const OCR_TEXT_HEADER =
+  'Text read by system OCR (exact letters and digits; punctuation and layout may be garbled):';
+
+// The vision model and system OCR together (REIKA_VISION_OCR, default on; `0` is the baseline arm).
+// A vision model paraphrases and misreads characters in exactly what people screenshot — errors,
+// hashes, paths, code — where OCR reads the bytes at full resolution in about half a second. A
+// separate OCR tool was the option not taken: the model would have to forecast which images need
+// exact text, the trigger shape #273 measured 0/2 on. Both run in parallel, so OCR adds no wait. A
+// vision failure stays a failure rather than falling back to OCR text: the outcome has no slot for a
+// user notice, and a broken vision server the user is never told about is the worse outcome.
+export function describeWithText(vision: OcrProvider, ocr: OcrProvider): OcrProvider {
+  return async image => {
+    const [described, read] = await Promise.all([vision(image), ocr(image)]);
+    if (!described.ok) return described;
+    if (!read.ok || read.text.replace(/\s/g, '').length < MIN_OCR_TEXT_CHARS) return described;
+    return { ok: true, text: [described.text, '', OCR_TEXT_HEADER, read.text].join('\n') };
+  };
 }
 
 // Whether a clipboard paste should skip reading altogether and hand the raw bytes to the model as

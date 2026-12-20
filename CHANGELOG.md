@@ -7,6 +7,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- With `REIKA_VISION_MODEL` set, system OCR now reads each image alongside the vision model, and
+  its exact text is attached under the description when it finds any, so an error message, hash or
+  path in a screenshot reaches the model character for character. `REIKA_VISION_OCR=0` turns it
+  off.
+
 - On Linux, images attached by path, dropped into the terminal, or uploaded in the web front end
   now use the local `tesseract` CLI when it is installed, with `REIKA_OCR_LANGS` BCP-47 tags mapped
   to Tesseract language codes (including English and CJK). When `tesseract` is missing, OCR reports

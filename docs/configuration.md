@@ -164,6 +164,7 @@ window.
 | `REIKA_VISION_MODEL`    | _unset_      | Vision model for pasted/dragged-in images, and for image files the model opens with `read`.                                                                                                                      |
 | `REIKA_VISION_BASE_URL` | _falls back_ | Override server for the vision model                                                                                                                                                                             |
 | `REIKA_VISION_API_KEY`  | _falls back_ | Override key for the vision model                                                                                                                                                                                |
+| `REIKA_VISION_OCR`      | on           | When `REIKA_VISION_MODEL` is set, also run system OCR and attach its text beside the description. `0` sends the description alone.                                                                               |
 | `REIKA_OCR_LANGS`       | _unset_      | Preferred languages (BCP-47, comma-separated) for OCR of pasted images and scanned PDFs, e.g. `en-US,ja-JP`.                                                                                                     |
 
 - **`REIKA_VISION`** — Can also be set per profile, as `REIKA_<NAME>_VISION`, since it is a property of the
@@ -176,6 +177,12 @@ window.
   the model to do that rather than inspect pixels with scripts. It is used for nothing else. It is
   session-wide, not per profile: on a router, a model switch is a model load, so pick a vision
   model you can afford to swap to, or the main model itself if it can see
+- **`REIKA_VISION_OCR`** — A vision model describes well but can slip a character copying an
+  error, a hash or a path, which is exactly what a screenshot is usually for. So system OCR reads
+  the same image alongside it (in parallel, about half a second), and when it finds more than a
+  few characters its text is added under the description, labelled as OCR output. On Linux this
+  needs `tesseract`; without it the description is sent alone. A failed vision read is still
+  reported as a failure, not replaced by the OCR text
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
   first entry. On Linux, BCP-47 tags map to Tesseract traineddata codes (for example `en-US` →
   `eng`, `ja-JP` → `jpn`, `zh-CN`/`zh-Hans` → `chi_sim`, `zh-TW`/`zh-Hant` → `chi_tra`, `ko-KR` →

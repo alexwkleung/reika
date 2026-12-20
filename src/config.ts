@@ -166,6 +166,7 @@ export function loadConfig(): Config {
     visionModel: emptyToUndefined(process.env.REIKA_VISION_MODEL),
     visionBaseURL,
     visionApiKey: emptyToUndefined(process.env.REIKA_VISION_API_KEY),
+    visionWithOcr: process.env.REIKA_VISION_OCR !== '0',
     vision,
     searxngUrl: emptyToUndefined(process.env.REIKA_SEARXNG_URL),
     cdpSearch: parseCdpSearch(process.env.REIKA_CDP_SEARCH),

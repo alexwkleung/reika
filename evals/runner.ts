@@ -44,6 +44,7 @@ import {
   unhintedFixture as f23b,
 } from './fixtures/23-background-task.js';
 import { fixture as f24 } from './fixtures/24-read-image.js';
+import { fixture as f25 } from './fixtures/25-vision-ocr-text.js';
 
 const FIXTURES: Fixture[] = [
   f1,
@@ -76,6 +77,7 @@ const FIXTURES: Fixture[] = [
   f23b,
   f23c,
   f24,
+  f25,
 ];
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 
