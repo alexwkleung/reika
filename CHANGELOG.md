@@ -38,7 +38,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   matches at the top level, looks inside a dot dir the pattern names (`.github/**/*.yml`), accepts
   a pattern that repeats `path`, and retries ignoring case; each retry is named in the summary. Its
   paths are now relative to cwd when `path` is set, and `.gitignore` is checked against those
-  paths, so an ignored file under `path` no longer leaks into the result.
+  paths, so an ignored file under `path` no longer leaks into the result (#1234).
 
 - A PDF read with `pdftotext` comes out in reading order. It was extracted with `-layout`, which
   prints a two-column paper's columns side by side, so each line joined half a sentence from one
