@@ -112,6 +112,35 @@ describe('ask_user', () => {
     expect(res.payload).toContain('The user added: only inline bodies');
   });
 
+  // #1241: the payload carries the expanded answer, the summary keeps the marker.
+  it('sends an expanded own answer in the payload only', async () => {
+    const { requestQuestion } = asker({
+      text: 'like [Image 1]',
+      expanded: '<image>X</image>\n\nlike [Image 1]',
+    });
+    const res = await askUserTool.run(
+      { question: 'q?', options: ['a', 'b'] },
+      ctx({ requestQuestion }),
+    );
+    expect(res.payload).toContain('The user answered: <image>X</image>');
+    expect(res.summary).toBe('Asked the user — answered: like [Image 1]');
+  });
+
+  it('sends an expanded note in the payload, with the picked label as the answer', async () => {
+    const { requestQuestion } = asker({
+      text: 'Flag it',
+      index: 0,
+      notes: '[Image 1]',
+      expanded: '<image>X</image>\n\n[Image 1]',
+    });
+    const res = await askUserTool.run(
+      { question: 'q?', options: ['Flag it', 'Leave it'] },
+      ctx({ requestQuestion }),
+    );
+    expect(res.payload).toContain('The user answered: Flag it');
+    expect(res.payload).toContain('The user added: <image>X</image>');
+  });
+
   it('tells the model the answer is settled', async () => {
     const { requestQuestion } = asker({ text: 'Flag it' });
     const res = await askUserTool.run(

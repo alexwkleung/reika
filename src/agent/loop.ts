@@ -4411,6 +4411,8 @@ async function runTurnRounds(opts: {
       let editFailure: EditFailure | undefined;
       // The reason a user typed when declining this call, appended to its summary after the run.
       let declineFeedback: string | undefined;
+      // The reason as the model is sent it: markers expanded (#1241). The row quotes `declineFeedback`.
+      let declineModelText: string | undefined;
       // Read-first (#72): path this call put file bytes in front of the model for, and whether the
       // model authored them (`write`) rather than being handed them. Applied once the tool message
       // exists, since handed-back grounding keys on its history index. See readfirst.ts.
@@ -4535,6 +4537,7 @@ async function runTurnRounds(opts: {
                 const answer = await opts.requestApproval!(req);
                 if (typeof answer === 'boolean') return answer;
                 declineFeedback = answer.feedback;
+                declineModelText = answer.expanded ?? answer.feedback;
                 return false;
               }),
             requestQuestion,
@@ -4554,7 +4557,7 @@ async function runTurnRounds(opts: {
             ? withDeclineFeedback(result.summary, declineFeedback)
             : result.summary;
           payload = result.payload;
-          if (declineFeedback) roundDeclineFeedback.push(declineFeedback);
+          if (declineFeedback) roundDeclineFeedback.push(declineModelText ?? declineFeedback);
           diff = result.diff;
           command = result.command;
           changes = result.changes;

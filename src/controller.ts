@@ -22,6 +22,7 @@ import {
 } from './agent/modes.js';
 import { createPrefixWarmer } from './agent/warm.js';
 import { imageReadLabel, readImageAttachment, type ImageRead } from './agent/imageattach.js';
+import { expandTypedAnswer } from './agent/answerinput.js';
 import { isWarmableInput } from './ui/warmtrigger.js';
 import { resolveReplyCommand, unknownCommandText } from './agent/replycommands.js';
 import { copyReceipt, pickCopyText } from './agent/copycommand.js';
@@ -37,6 +38,7 @@ import {
   buildSubmitInput,
   skillToConfirm,
   urlsToConfirm,
+  type SubmitNotice,
   type SubmitStage,
 } from './agent/submitinput.js';
 import {
@@ -440,6 +442,16 @@ export type Controller = {
   readImage(bytes: Uint8Array, origin: string): Promise<ImageRead>;
   // What readImage is about to run, for a front end that narrates the wait; null for native bytes.
   imageReadLabel(): string | null;
+  // A typed approval reason or `ask_user` answer with its image and paste markers expanded
+  // (#1241), on the active profile. Null before boot.
+  expandAnswer(
+    text: string,
+    opts: {
+      images: ImageAttachment[];
+      pastes: PastedText[];
+      onStage?: (stage: SubmitStage) => void;
+    },
+  ): Promise<{ expanded: string; notices: SubmitNotice[] } | null>;
   // When this conversation began: launch, or the last `newConversation`.
   readonly startedAt: number;
   // `/new`: drops both sides and everything the session learned about the engine, and starts over
@@ -1641,6 +1653,8 @@ export function createController(opts: {
     },
     readImage: (bytes, origin) => readImageAttachment(bytes, session?.config ?? null, origin),
     imageReadLabel: () => imageReadLabel(session?.config ?? null),
+    expandAnswer: async (text, opts) =>
+      session ? expandTypedAnswer(text, { config: session.config, ...opts }) : null,
     warm: text => {
       if (!session || snapshot.status !== 'idle' || snapshot.preparing) return;
       if (snapshot.mode === 'shell' || !isWarmableInput(text)) return;
