@@ -1,6 +1,6 @@
-import { open, readFile } from 'node:fs/promises';
+import { access, open, readFile } from 'node:fs/promises';
 import { relative } from 'node:path';
-import { resolveUserPath } from './_paths.js';
+import { resolveUserPath, whitespaceSibling } from './_paths.js';
 import { createHash } from 'node:crypto';
 import { gutterLine } from './_lineref.js';
 import { onPath } from '../skills/skills.js';
@@ -13,6 +13,19 @@ import type { Tool, ToolResult } from '../types.js';
 // a default read followed by an explicit `limit` is only recognizable as narrowing if both sides
 // agree on what the default was.
 export const READ_DEFAULT_LIMIT = 300;
+
+// A path that exists as given is used untouched; only an absent one falls back to a sibling that
+// differs in whitespace alone, and the resolved real name is what the summary reports so the
+// model can copy it into its next call.
+async function resolveReadable(cwd: string, path: string): Promise<string> {
+  const full = resolveUserPath(cwd, path);
+  try {
+    await access(full);
+    return full;
+  } catch {
+    return (await whitespaceSibling(full)) ?? full;
+  }
+}
 
 // line-ranged by default
 export const readTool: Tool = {
@@ -34,7 +47,7 @@ export const readTool: Tool = {
     const path = String(args.path);
     const offset = Math.max(1, Number(args.offset ?? 1));
     const limit = Math.max(1, Number(args.limit ?? READ_DEFAULT_LIMIT));
-    const full = resolveUserPath(ctx.cwd, path);
+    const full = await resolveReadable(ctx.cwd, path);
     const bytes = await readFile(full);
     const kind = binaryKind(bytes);
     if (kind) return await binaryRefusal(kind, bytes.length, path, full);
@@ -100,7 +113,7 @@ export const imageReadTool: Tool = {
   description: `${readTool.description} ${READ_IMAGES_DESCRIPTION}`,
   async run(args, ctx) {
     const path = String(args.path);
-    const full = resolveUserPath(ctx.cwd, path);
+    const full = await resolveReadable(ctx.cwd, path);
     const mime = ctx.describeImage ? sniffKnownImageMime(await readHead(full)) : null;
     if (!mime || !ctx.describeImage) return readTool.run(args, ctx);
     const bytes = await readFile(full);
