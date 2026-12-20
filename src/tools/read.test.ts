@@ -59,6 +59,30 @@ describe('readTool', () => {
     expect(result.payload).toContain('offset=8');
     expect(result.summary).toMatch(/lines 5-7 of 10/);
   });
+  // macOS names screenshots with U+202F before AM/PM; a model copying the name from a listing
+  // types a plain space. Reading it should not need a rename.
+  it('finds a file whose name differs only in whitespace', async () => {
+    const real = 'Screenshot 2026-12-20 at 12.26.23\u202fPM.txt';
+    await writeFile(join(cwd, real), 'a\nb\n', 'utf8');
+    const result = await readTool.run({ path: 'Screenshot 2026-12-20 at 12.26.23 PM.txt' }, ctx());
+    expect(result.summary).toContain(real);
+    expect(result.payload).toContain('│a');
+  });
+
+  it('finds a file with a no-break space, and reports the on-disk name', async () => {
+    const real = 'notes\u00a0today.txt';
+    await writeFile(join(cwd, real), 'hello\n', 'utf8');
+    const result = await readTool.run({ path: 'notes today.txt' }, ctx());
+    expect(result.summary).toContain(real);
+    expect(result.payload).toContain('hello');
+  });
+
+  it('refuses to guess between two names that differ only in whitespace', async () => {
+    await writeFile(join(cwd, 'a b.txt'), 'one\n', 'utf8');
+    await writeFile(join(cwd, 'a\u00a0b.txt'), 'two\n', 'utf8');
+    await expect(readTool.run({ path: 'a  b.txt' }, ctx())).rejects.toThrow(/ENOENT/);
+  });
+
   // Spill locators (tools/_spill.ts) live in the OS temp dir, so an out-of-cwd read is the
   // common case rather than an oddity; a `../../..` chain is what the model would copy next.
   it('echoes an out-of-cwd path as given instead of a ../ chain', async () => {

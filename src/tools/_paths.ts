@@ -1,4 +1,5 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -9,6 +10,26 @@ export function resolveUserPath(cwd: string, path: string): string {
   if (path === '~') return homedir();
   if (path.startsWith('~/')) return resolve(homedir(), path.slice(2));
   return resolve(cwd, path);
+}
+
+const squashWhitespace = (s: string): string => s.replace(/\s+/gu, ' ');
+
+// macOS names screenshots with U+202F (narrow no-break space) before "AM"/"PM", and other apps
+// leave U+00A0; both render as an ordinary space, so a model copying a name from a listing sends
+// a plain space and gets ENOENT on a file that is right there. Retry the basename against its
+// directory with every whitespace run read as one space. Only a single unambiguous match wins,
+// and undefined leaves the caller with its original path so the ENOENT it reports is the real one.
+export async function whitespaceSibling(full: string): Promise<string | undefined> {
+  const dir = dirname(full);
+  const want = squashWhitespace(basename(full));
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return undefined;
+  }
+  const hits = names.filter(n => squashWhitespace(n) === want);
+  return hits.length === 1 ? join(dir, hits[0]!) : undefined;
 }
 
 // Pure string form of the test. `relative` returns a `..`-prefixed path for an escape and an
