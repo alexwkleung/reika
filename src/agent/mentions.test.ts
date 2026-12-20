@@ -40,6 +40,30 @@ describe('expandMentions', () => {
     expect(out.found).toEqual([]);
   });
 
+  it('drops the punctuation after a mention that ends a sentence', async () => {
+    await writeFile(join(cwd, 'foo.ts'), 'X', 'utf8');
+    const out = await expandMentions('look at @foo.ts. Then @foo.ts, and (see @foo.ts)', cwd);
+    expect(out.found).toEqual(['foo.ts', 'foo.ts', 'foo.ts']);
+    expect(out.augmented).toContain('<file path="foo.ts">');
+  });
+
+  it('keeps a trailing dot that is really part of the file name', async () => {
+    await writeFile(join(cwd, 'notes.'), 'N', 'utf8');
+    await writeFile(join(cwd, 'notes'), 'other', 'utf8');
+    const out = await expandMentions('read @notes.', cwd);
+    expect(out.found).toEqual(['notes.']);
+    expect(out.augmented).toContain('<file path="notes.">\nN');
+  });
+
+  it('describes an image mention that ends a sentence', async () => {
+    await writeFile(join(cwd, 'chart.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const ocr = vi.fn(async () => ok('Builds per day'));
+    const out = await expandMentions('Look at @chart.png. What is the title?', cwd, { ocr });
+    expect(ocr).toHaveBeenCalledTimes(1);
+    expect(out.found).toEqual(['chart.png']);
+    expect(out.augmented).toContain('Builds per day');
+  });
+
   it('handles multiple mentions in one input', async () => {
     await writeFile(join(cwd, 'a.ts'), 'A', 'utf8');
     await writeFile(join(cwd, 'b.ts'), 'B', 'utf8');
