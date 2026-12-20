@@ -30,7 +30,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
-- An `@`-mention at the end of a sentence (`look at @chart.png.`) attaches the file again. The
+- An `@`-mention at the end of a sentence (`look at @chart.png.`) now attaches the file. The
   punctuation was read as part of the path, so the mention named no file and was dropped without a
   word, and the model went looking for the file on its own (#1236).
 
