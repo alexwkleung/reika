@@ -30,6 +30,16 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `grep` and `glob` answer the patterns models write for other tools instead of a bare 0.
+  `grep` searches an invalid regex such as `useThing(` as literal text, reads a leading `(?i)` as
+  ignore-case, matches `$` on CRLF lines, keeps the prefix of an `include` like `test_*.py`, shows
+  a match past column 300 of a long line, and on a 0 names the files it skipped for size and the
+  dot and build dirs it did not enter. `glob` matches a slashless `*.ts` at any depth when nothing
+  matches at the top level, looks inside a dot dir the pattern names (`.github/**/*.yml`), accepts
+  a pattern that repeats `path`, and retries ignoring case; each retry is named in the summary. Its
+  paths are now relative to cwd when `path` is set, and `.gitignore` is checked against those
+  paths, so an ignored file under `path` no longer leaks into the result.
+
 - A PDF read with `pdftotext` comes out in reading order. It was extracted with `-layout`, which
   prints a two-column paper's columns side by side, so each line joined half a sentence from one
   column to half of one from the other, and spent a third more tokens on padding (#1233).
