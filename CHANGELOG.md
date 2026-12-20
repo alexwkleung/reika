@@ -7,6 +7,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- With `REIKA_VISION_MODEL` set, the model can look at an image file it finds while working: `read`
+  on a `.png`, `.jpg`, `.gif` or `.webp` returns the vision model's description of it instead of
+  refusing the file, and the agent prompt tells it to do that rather than inspect pixels with
+  scripts. Before, only an image you pasted or `@`-mentioned was described (#1235).
+
 - A `1 bg task` chip (or `2 bg tasks`) stays in the status bar, and in the web page's strip under
   the input box, while a turn has a background task running — whether it was started with
   `background_task` or moved there because it ran past 30 seconds. A test or a build running in the

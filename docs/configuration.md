@@ -161,7 +161,7 @@ window.
 | Key                     | Default      | What                                                                                                                                                                                                             |
 | ----------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `REIKA_VISION`          | describe     | Pasted images. `describe` (the default) turns the image into text first, with a vision model or system OCR; `native` sends the image itself to the model as a multimodal part, for a model that can already see. |
-| `REIKA_VISION_MODEL`    | _unset_      | Vision model for pasted/dragged-in images.                                                                                                                                                                       |
+| `REIKA_VISION_MODEL`    | _unset_      | Vision model for pasted/dragged-in images, and for image files the model opens with `read`.                                                                                                                      |
 | `REIKA_VISION_BASE_URL` | _falls back_ | Override server for the vision model                                                                                                                                                                             |
 | `REIKA_VISION_API_KEY`  | _falls back_ | Override key for the vision model                                                                                                                                                                                |
 | `REIKA_OCR_LANGS`       | _unset_      | Preferred languages (BCP-47, comma-separated) for OCR of pasted images and scanned PDFs, e.g. `en-US,ja-JP`.                                                                                                     |
@@ -170,8 +170,12 @@ window.
   model, not the machine. `native` sends the image once, for the turn it was pasted in, and history
   keeps a short note in its place saying it was not transcribed.
 - **`REIKA_VISION_MODEL`** — When set, this model describes images instead of system OCR. The
-  description reaches the main model as text, so the main model can stay text-only. It is used for
-  nothing else
+  description reaches the main model as text, so the main model can stay text-only. It also lets
+  the model look at an image file it finds while working: `read` on a `.png`, `.jpg`, `.gif` or
+  `.webp` returns this model's description instead of refusing the file, and the agent prompt tells
+  the model to do that rather than inspect pixels with scripts. It is used for nothing else. It is
+  session-wide, not per profile: on a router, a model switch is a model load, so pick a vision
+  model you can afford to swap to, or the main model itself if it can see
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
   first entry
 

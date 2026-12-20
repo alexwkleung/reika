@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
 import { homedir } from 'node:os';
-import { buildSystemPrompt, reikaSelfLine } from './prompt.js';
+import { buildSystemPrompt, READ_IMAGES_RULE, reikaSelfLine } from './prompt.js';
 import { buildPlanWritePrompt, promptGates } from './loop.js';
 import { defaultTools, planTools } from '../tools/index.js';
-import type { ContextBundle } from '../types.js';
+import type { Config, ContextBundle } from '../types.js';
 
 const bundle: ContextBundle = {
   projectSummary: '',
@@ -533,5 +533,25 @@ describe('sandbox sentence — REIKA_SANDBOX_WRITE_PATHS (#1135)', () => {
     expect(promptGates(noBash, true, false, sandboxWritePaths).sandboxWritePaths).toBeUndefined();
     const on = promptGates(tools, true, false, sandboxWritePaths);
     expect(on.sandboxWritePaths).toBe(on.sandbox ? sandboxWritePaths : undefined);
+  });
+});
+
+// The image rule rides the image-reading `read` (REIKA_VISION_MODEL) and nothing else, so a session
+// without a vision model sends the prompt it always did.
+describe('agent prompt image rule', () => {
+  it('is there only when read can describe images', () => {
+    const on = buildSystemPrompt({ bundle, mode: 'agent', canAsk: true, canReadImages: true });
+    const off = buildSystemPrompt({ bundle, mode: 'agent', canAsk: true });
+    expect(on).toContain(READ_IMAGES_RULE);
+    expect(off).not.toContain(READ_IMAGES_RULE);
+    expect(buildSystemPrompt({ bundle, mode: 'agent', canAsk: true, canReadImages: false })).toBe(
+      off,
+    );
+  });
+
+  it('follows the tool list through promptGates', () => {
+    const vision = { visionModel: 'qwen-vl' } as Config;
+    expect(promptGates(defaultTools(vision), false).canReadImages).toBe(true);
+    expect(promptGates(defaultTools(), false).canReadImages).toBe(false);
   });
 });

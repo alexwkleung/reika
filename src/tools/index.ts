@@ -1,5 +1,5 @@
 import type { Config, Tool } from '../types.js';
-import { readTool } from './read.js';
+import { imageReadTool, readTool } from './read.js';
 import { listTool } from './list.js';
 import { grepTool } from './grep.js';
 import { globTool } from './glob.js';
@@ -27,7 +27,7 @@ export type ToolListOptions = { offline?: boolean };
 
 export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
   const tools: Tool[] = [
-    readTool,
+    readToolFor(config),
     listTool,
     grepTool,
     globTool,
@@ -42,6 +42,12 @@ export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[
   // work surface whose runs are what is being measured.
   if (backgroundTaskEnabled()) tools.push(backgroundTaskTool);
   return tools;
+}
+
+// The image-reading `read` only with a vision model to read with. REIKA_VISION_MODEL is session-wide
+// (not per profile), like this list, so the round-0 prefix cannot change under a `/model` switch.
+function readToolFor(config: Config | undefined): Tool {
+  return config?.visionModel ? imageReadTool : readTool;
 }
 
 // #1132: the positional variant only under REIKA_EDIT_POSITION=1, so with it off the tool list in
@@ -91,7 +97,7 @@ function askEnabled(): boolean {
 // provider is configured (`makeSearchProvider`), and neither when the machine has no route out
 // (#392). Given at session start, not per turn — the list is part of the round-0 prefix.
 export function planTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
-  const tools = [readTool, listTool, grepTool, globTool];
+  const tools = [readToolFor(config), listTool, grepTool, globTool];
   // `ask_user` belongs here as much as in agent mode: plan mode is where an ambiguity should surface,
   // before any code is written, and the tool touches nothing in the repo. It is also outside the
   // withdrawal set (LOOP_WITHDRAW_TOOLS) on purpose — a model that has been told to stop exploring
@@ -137,7 +143,7 @@ export function minimalTools(): Tool[] {
 // — the long unattended grind is exactly where the model would be left guessing. Same gating as
 // agent and plan mode.
 export function grindTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
-  const tools: Tool[] = [readTool, editToolForSession(), grindBashTool];
+  const tools: Tool[] = [readToolFor(config), editToolForSession(), grindBashTool];
   if (askEnabled()) tools.push(askUserTool);
   tools.push(...webTools(config, opts));
   return tools;
