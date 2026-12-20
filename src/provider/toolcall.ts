@@ -728,6 +728,25 @@ export function droppedPayloadMessages(history: Message[], prefixStable = false)
   );
 }
 
+// The dropped results the notice should name: those with no LIVE later result under the same
+// summary. Two reads of one file share a summary (`Read lib/a.scad lines 1-110 of 110`), so naming
+// the aged one read as a claim that the live copy above was gone, and a model spent its reasoning
+// on the contradiction. A newer live copy is the current state, so there is nothing to re-run.
+export function unsupersededDroppedMessages(
+  history: Message[],
+  prefixStable = false,
+): Extract<Message, { role: 'tool' }>[] {
+  const dropped = new Set(droppedPayloadMessages(history, prefixStable));
+  const lastLiveAt = new Map<string, number>();
+  history.forEach((m, i) => {
+    if (m.role === 'tool' && m.payload && !dropped.has(m)) lastLiveAt.set(m.summary, i);
+  });
+  return history.filter(
+    (m, i): m is Extract<Message, { role: 'tool' }> =>
+      m.role === 'tool' && dropped.has(m) && !((lastLiveAt.get(m.summary) ?? -1) > i),
+  );
+}
+
 export function hasDroppedPayloads(history: Message[], prefixStable = false): boolean {
   return droppedPayloadCount(history, prefixStable) > 0;
 }

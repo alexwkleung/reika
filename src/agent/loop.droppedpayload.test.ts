@@ -57,6 +57,22 @@ const pinnedOnly: Message[] = [
   { role: 'tool', callId: 'c2', summary: 'Read b.ts', payload: 'FRESH' },
 ];
 
+// The same file read twice: the older copy aged, the newer one live. Both share a summary, so
+// naming the aged one read as a claim that the live copy was gone.
+const rereadOnly: Message[] = [
+  ...explored,
+  {
+    role: 'tool',
+    callId: 'c1',
+    summary: 'Ran: gh issue view 213 (505 bytes output)',
+    payload: 'ISSUE',
+  },
+  { role: 'assistant', content: '', toolCalls: [{ id: 'c2', name: 'read', args: {} }] },
+  { role: 'tool', callId: 'c2', summary: 'Read b.ts lines 1-110 of 110', payload: 'OLD' },
+  { role: 'assistant', content: '', toolCalls: [{ id: 'c3', name: 'read', args: {} }] },
+  { role: 'tool', callId: 'c3', summary: 'Read b.ts lines 1-110 of 110', payload: 'NEW' },
+];
+
 describe('dropped-payload notice in the system suffix (#227)', () => {
   // The debug line detects the notice by searching the composed request for this exact sentence,
   // so a reworded ledger must not be able to leave that detection silently broken.
@@ -111,6 +127,17 @@ describe('dropped-payload notice in the system suffix (#227)', () => {
         baseSystem: 'BASE',
         promptMode,
         history: pinnedOnly,
+        round: 0,
+        planSteps: null,
+      });
+      expect(s).not.toContain('dropped to make room');
+    });
+
+    it(`stays silent in ${promptMode} mode when every drop has a live newer copy`, () => {
+      const s = buildSteadySystem({
+        baseSystem: 'BASE',
+        promptMode,
+        history: rereadOnly,
         round: 0,
         planSteps: null,
       });

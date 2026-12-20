@@ -44,7 +44,7 @@ import {
   AGED_ARG_ECHO_DIRECTIVE,
   agedArgEcho,
   droppedPayloadCount,
-  droppedPayloadMessages,
+  unsupersededDroppedMessages,
   findFreshToolBlockStart,
   lastUserMessageIndex,
   oversizeOpeningPayloadIndex,
@@ -1321,17 +1321,16 @@ function prefixed(ledger: string): string {
 // cap arithmetic at once. As a ledger it costs one line, rides the same transport as every other
 // ledger (system suffix, or the trailing note under REIKA_PREFIX_STABLE where the tail is rewritten
 // each round anyway), and touches no budget walk. Emitted only when something actually was dropped,
-// so it can never make a false claim.
+// so it can never make a false claim. A dropped result with a live newer copy under the same summary
+// is left out, or the notice reads as saying the live copy is gone.
 // Single gate for all four compositions (see buildDroppedPayloadLedger). Routing every call site
 // through one predicate is deliberate: the first version of this change reached only two of the
 // four, and a bare `FLAG && hasDroppedPayloads(...)` at each site is the same mistake waiting to
 // happen. Returns '' when the flag is off or nothing was actually dropped.
 function droppedPayloadLedgerFor(history: Message[], prefixStable: boolean): string {
   if (!DROPPED_LEDGER) return '';
-  const dropped = droppedPayloadMessages(history, prefixStable);
-  return dropped.length
-    ? buildDroppedPayloadLedger(dropped.map(m => (m.role === 'tool' ? m.summary : '')))
-    : '';
+  const dropped = unsupersededDroppedMessages(history, prefixStable);
+  return dropped.length ? buildDroppedPayloadLedger(dropped.map(m => m.summary)) : '';
 }
 
 // How many dropped calls the notice names, newest first; the rest are counted. Bounded because the
@@ -2852,6 +2851,7 @@ async function runTurnRounds(opts: {
       debugLog(
         `[reika:debug] round=${i} dropped-ledger active=${ledgerActive} ` +
           `payloads=${droppedPayloadCount(opts.history, prefixStable)} ` +
+          `superseded=${droppedPayloadCount(opts.history, prefixStable) - unsupersededDroppedMessages(opts.history, prefixStable).length} ` +
           `via=${system.includes(DROPPED_LEDGER_MARKER) ? 'system' : ledgerActive ? 'tail' : 'none'}\n`,
       );
     }
