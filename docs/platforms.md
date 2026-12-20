@@ -52,12 +52,12 @@ first turn, remembers the answer for a week, and keeps checking during the sessi
 
 Everything outside this table works the same everywhere.
 
-| Feature                                      | macOS                       | Linux                                              | Windows (WSL)                                      |
-| -------------------------------------------- | --------------------------- | -------------------------------------------------- | -------------------------------------------------- |
-| Command sandbox (`REIKA_SANDBOX`)            | on by default               | not available — commands run unconfined            | not available — commands run unconfined            |
-| Web search through Chrome                    | on when Chrome is found     | off by default, `REIKA_CDP_SEARCH=1`               | off by default, `REIKA_CDP_SEARCH=1`               |
-| Pasting an image from the clipboard (ctrl-v) | yes                         | no                                                 | no                                                 |
-| Images attached by path (`@shot.png`)        | yes (system OCR by default) | with `REIKA_VISION_MODEL` or `REIKA_VISION=native` | with `REIKA_VISION_MODEL` or `REIKA_VISION=native` |
+| Feature                                      | macOS                       | Linux                                                                | Windows (WSL)                                                        |
+| -------------------------------------------- | --------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Command sandbox (`REIKA_SANDBOX`)            | on by default               | not available — commands run unconfined                              | not available — commands run unconfined                              |
+| Web search through Chrome                    | on when Chrome is found     | off by default, `REIKA_CDP_SEARCH=1`                                 | off by default, `REIKA_CDP_SEARCH=1`                                 |
+| Pasting an image from the clipboard (ctrl-v) | yes                         | no                                                                   | no                                                                   |
+| Images attached by path (`@shot.png`)        | yes (system OCR by default) | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` |
 
 **Sandbox.** It uses macOS's own `sandbox-exec`. On Linux, the tool that would do the same job can't let
 a sandboxed command reach a model server on the same machine, so there's no sandbox there yet.
@@ -69,10 +69,13 @@ you to opt in. Reika looks for Chrome or Chromium in the usual install paths; `R
 it at another binary.
 
 **Images.** Reika reads the clipboard itself, and only has a clipboard reader for macOS and Windows;
-WSL counts as Linux. An image attached by path works everywhere, as long as something can read it. Of
-these platforms, the built-in OCR only ships for macOS, so on Linux the image needs
-`REIKA_VISION_MODEL` (a vision model describes it as text) or `REIKA_VISION=native` (for a main model
-that can see images). See [Configuration](configuration.md).
+WSL counts as Linux. An image attached by path (or uploaded in the web front end) works everywhere,
+as long as something can read it. On macOS and Windows, Reika uses `@napi-rs/system-ocr`; on Linux
+(and WSL), it uses the local `tesseract` command when installed (with optional language packs such
+as `tesseract-ocr-jpn`, `tesseract-ocr-chi-sim`, `tesseract-ocr-chi-tra`, or `tesseract-ocr-kor`).
+If `tesseract` is not installed, or when you want descriptions beyond extracted text, set
+`REIKA_VISION_MODEL` (a vision model describes it as text) or `REIKA_VISION=native` (for a main
+model that can see images). See [Configuration](configuration.md).
 
 ## Windows
 

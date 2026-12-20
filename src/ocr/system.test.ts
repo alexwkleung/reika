@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { parseWorkerResult } from './system.js';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseWorkerResult, resetSystemOcrCache, systemOcr } from './system.js';
+import { TESSERACT_UNAVAILABLE_DETAIL } from './tesseract.js';
 
 describe('parseWorkerResult', () => {
   it('returns the recognized text, trimmed', () => {
@@ -70,5 +74,73 @@ describe('parseWorkerResult', () => {
   it('does not treat unparseable output as success', () => {
     const out = parseWorkerResult('not json at all', 0, null);
     expect(out.ok).toBe(false);
+  });
+});
+
+describe('systemOcr platform dispatch', () => {
+  const originalPath = process.env.PATH;
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    process.env.PATH = originalPath;
+    resetSystemOcrCache();
+    await Promise.all(tempDirs.splice(0).map(d => rm(d, { recursive: true, force: true })));
+  });
+
+  it('uses tesseract on Linux and reports unavailable when missing', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    const dir = await mkdtemp(join(tmpdir(), 'reika-sys-ocr-'));
+    tempDirs.push(dir);
+    process.env.PATH = dir;
+    resetSystemOcrCache();
+
+    expect(await systemOcr()(new Uint8Array([1, 2, 3]))).toEqual({
+      ok: false,
+      reason: 'unavailable',
+      detail: TESSERACT_UNAVAILABLE_DETAIL,
+    });
+
+    const script = join(dir, 'tesseract.cjs');
+    const bin = join(dir, 'tesseract');
+    await writeFile(script, `process.stdout.write('linux text');\n`, 'utf8');
+    await writeFile(
+      bin,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`,
+      'utf8',
+    );
+    await chmod(bin, 0o755);
+    resetSystemOcrCache();
+
+    expect(await systemOcr(['en-US'])(new Uint8Array([1, 2, 3]))).toEqual({
+      ok: true,
+      text: 'linux text',
+    });
+  });
+
+  it('does not route non-Linux platforms to tesseract', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('freebsd');
+    const dir = await mkdtemp(join(tmpdir(), 'reika-sys-ocr-'));
+    tempDirs.push(dir);
+    const marker = join(dir, 'ran');
+    const script = join(dir, 'tesseract.cjs');
+    const bin = join(dir, 'tesseract');
+    await writeFile(
+      script,
+      `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'yes');\nprocess.stdout.write('should not run');\n`,
+      'utf8',
+    );
+    await writeFile(
+      bin,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`,
+      'utf8',
+    );
+    await chmod(bin, 0o755);
+    process.env.PATH = dir;
+    resetSystemOcrCache();
+
+    const out = await systemOcr()(new Uint8Array([1, 2, 3]));
+    expect(out).not.toEqual({ ok: true, text: 'should not run' });
+    await expect(readFile(marker, 'utf8')).rejects.toThrow();
   });
 });

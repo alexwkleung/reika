@@ -39,6 +39,20 @@ describe('readImageAttachment (#979)', () => {
   });
 
   it('words each failure for the user', async () => {
+    ocr.result = { ok: false, reason: 'unavailable' };
+    expect(await readImageAttachment(png, null, 'image')).toEqual({
+      ok: false,
+      notice: 'Image paste needs system OCR — macOS and Windows only.',
+    });
+    ocr.result = {
+      ok: false,
+      reason: 'unavailable',
+      detail: 'install tesseract-ocr, or set REIKA_VISION_MODEL',
+    };
+    expect(await readImageAttachment(png, null, 'image')).toEqual({
+      ok: false,
+      notice: 'Image OCR is unavailable — install tesseract-ocr, or set REIKA_VISION_MODEL.',
+    });
     ocr.result = { ok: false, reason: 'no-text' };
     expect(await readImageAttachment(png, null, 'image')).toEqual({
       ok: false,

@@ -61,10 +61,12 @@ Cmd+←/→ depends on terminal configuration; Ctrl+A/E always works.
 
 ## Images
 
-Ctrl-v pastes an image through the OS text recognizer, so it works with any model, text-only included.
-It needs `@napi-rs/system-ocr`, which ships prebuilt binaries for macOS and Windows only; on Linux the
-paste reports that OCR is unavailable instead of failing. It extracts _text_, so a screenshot of a
-stack trace or an error dialog works well and a UI mockup does not.
+Ctrl-v pastes an image (macOS and Windows clipboard reader) and `@shot.png` / dropped paths / web
+uploads attach images through local text recognition, so they work with any model, text-only
+included. On macOS and Windows that uses `@napi-rs/system-ocr`; on Linux it uses the local
+`tesseract` CLI when installed (streaming image bytes over stdin/stdout with no temp files), and
+reports OCR unavailable with install guidance when `tesseract` is absent. It extracts _text_, so a
+screenshot of a stack trace or an error dialog works well and a UI mockup does not.
 
 The same recognizer reads a scanned PDF that `fetch_url` downloads (macOS only, since the pages are
 rendered with PDFKit). It is local only: a PDF the model fetched is never sent to the vision model.
