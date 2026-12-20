@@ -35,6 +35,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `read` finds a file whose name differs from the one asked for only in whitespace: macOS puts a
+  narrow no-break space (U+202F) before `AM`/`PM` in screenshot names, which looks like an ordinary
+  space, so a model copying the name got ENOENT on a file that was right there and renamed it. The
+  summary reports the real on-disk name so later calls can reuse it; two names that differ only in
+  whitespace still leave the ENOENT rather than guessing (#1240).
+
 - An `@`-mention at the end of a sentence (`look at @chart.png.`) now attaches the file. The
   punctuation was read as part of the path, so the mention named no file and was dropped without a
   word, and the model went looking for the file on its own (#1236).
