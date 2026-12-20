@@ -116,7 +116,7 @@ async function binaryRefusal(
   let next = `Inspect it with a shell tool instead, e.g. \`file ${quoted}\`.`;
   if (kind === 'a PDF') {
     if (await onPath('pdftotext')) {
-      next = `Extract its text with \`pdftotext -layout ${quoted} -\`.`;
+      next = `Extract its text with \`pdftotext ${quoted} -\`.`;
     } else if (process.platform === 'darwin') {
       next = `Extract its text with \`osascript -l JavaScript -e 'ObjC.import("PDFKit"); $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(${JSON.stringify(full).replace(/'/g, `'\\''`)})).string.js'\`.`;
     } else {
