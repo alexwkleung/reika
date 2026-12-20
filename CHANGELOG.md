@@ -36,7 +36,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A `read` that runs past five seconds now shows its elapsed time, the way a long `bash` does
   (`↳ Reading… · 1m 02s`, and ` · 1m 02s` on the row it commits as). An image described by
   `REIKA_VISION_MODEL` can take a minute, and the row sat on `Reading…` with nothing to say it was
-  still going. Shorter reads are unchanged.
+  still going. Shorter reads are unchanged (#1238).
 
 ### Fixed
 
