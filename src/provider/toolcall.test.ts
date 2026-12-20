@@ -14,6 +14,7 @@ afterAll(() => {
 const {
   dedupToolContent,
   droppedPayloadCount,
+  unsupersededDroppedMessages,
   hasDroppedPayloads,
   oversizeOpeningPayloadIndex,
   lastUserMessageIndex,
@@ -1763,5 +1764,46 @@ describe('messagesToChatParams prefix-stable', () => {
       { role: 'assistant', content: 'Compaction note 1\n\nEstablished:\n' },
     ]);
     expect(messagesToChatParams('sys', history).at(-1)?.role).toBe('tool');
+  });
+});
+
+describe('unsupersededDroppedMessages', () => {
+  const call = (id: string, summary: string, payload: string, aged = false): Message[] => [
+    { role: 'assistant', content: '', toolCalls: [{ id, name: 'read', args: {} }] },
+    { role: 'tool', callId: id, summary, payload, ...(aged ? { aged: true } : {}) },
+  ];
+  const READ = 'Read lib/a.scad lines 1-110 of 110';
+
+  it('leaves out an aged read whose newer copy under the same summary is live', () => {
+    const history: Message[] = [
+      { role: 'user', content: 'go' },
+      ...call('a', READ, 'OLD', true),
+      ...call('b', 'Fetched https://example.com/page', 'PAGE', true),
+      ...call('c', READ, 'NEW'),
+    ];
+    expect(droppedPayloadCount(history, true)).toBe(2);
+    expect(unsupersededDroppedMessages(history, true).map(m => m.callId)).toEqual(['b']);
+  });
+
+  it('keeps a drop when the only same-summary copy is older, or also dropped', () => {
+    const history: Message[] = [
+      { role: 'user', content: 'go' },
+      ...call('a', READ, 'ONE', true),
+      ...call('b', READ, 'TWO', true),
+      ...call('c', 'Read other.ts', 'FRESH'),
+    ];
+    expect(unsupersededDroppedMessages(history, true).map(m => m.callId)).toEqual(['a', 'b']);
+  });
+
+  it('applies in the default mode too, where the trailing tool block is what stays live', () => {
+    const history: Message[] = [
+      { role: 'user', content: 'go' },
+      ...call('spec', 'spec', 'SPEC'),
+      ...call('a', READ, 'OLD'),
+      ...call('b', 'Read b.ts', 'B'),
+      ...call('c', READ, 'NEW'),
+    ];
+    expect(droppedPayloadCount(history)).toBe(2);
+    expect(unsupersededDroppedMessages(history).map(m => m.callId)).toEqual(['b']);
   });
 });
