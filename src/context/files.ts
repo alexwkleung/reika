@@ -1,8 +1,8 @@
 import { fdir } from 'fdir';
 import type { Ignore } from 'ignore';
 import { relative } from 'node:path';
+import { SKIP_DIRS } from '../tools/_walk.js';
 
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'target', 'coverage', 'out']);
 const MAX_FILES = 10_000;
 
 // The cap is applied inside the crawl, not only to its result: a home directory holds ~500k

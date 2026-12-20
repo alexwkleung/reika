@@ -1,9 +1,11 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import type { Ignore } from 'ignore';
+import picomatch from 'picomatch';
 import type { Tool } from '../types.js';
 import { resolveUserPath } from './_paths.js';
 import { isFilteredTarget, shouldSkipDir } from './_walk.js';
+import { skippedDirsNote } from './glob.js';
 import { buildCappedFooter, buildSpillFooter, spillEnabled, spillResult } from './_spill.js';
 import { recordCapped } from './_spillstats.js';
 
@@ -19,7 +21,11 @@ const SPILL_MAX_MATCHES = 300;
 const MAX_FILE_BYTES = 1_000_000;
 const LINE_TRUNC = 300;
 const CONTEXT = 2; // lines of surrounding context emitted above/below each match
+// How much of a long line is shown before the match when the match sits past LINE_TRUNC.
+const MATCH_LEAD = 100;
+const OVERSIZE_LISTED = 3;
 const NULL_BYTE_RE = /\x00/;
+const LINE_SPLIT_RE = /\r?\n/;
 
 type GrepState = {
   count: number;
@@ -27,6 +33,10 @@ type GrepState = {
   scanned: number;
   excluded: number;
   limit: number;
+  // Files the search never read, for the note a zero carries: a hit in a 1.2MB generated file is
+  // otherwise indistinguishable from no hit at all.
+  oversize: string[];
+  skippedDirs: Set<string>;
   // Where the inline page ends in `out`, and how many matches it holds — set once the emitted
   // count first crosses MAX_MATCHES, at a range boundary so a match's context block is never
   // cut in half. Undefined means everything collected fits inline.
@@ -39,29 +49,25 @@ export const grepTool: Tool = {
   description:
     'Search file contents with a JavaScript regex. Returns up to 100 matches, each with a few ' +
     'lines of surrounding context so you can read the body without a follow-up call (match lines ' +
-    'are prefixed `path:line:`, context lines `path:line-`). Refine pattern or scope if truncated.',
+    'are prefixed `path:line:`, context lines `path:line-`). Matches one line at a time; prefix ' +
+    '(?i) to ignore case. Refine pattern or scope if truncated.',
   parameters: {
     type: 'object',
     properties: {
       pattern: { type: 'string', description: 'Regex pattern (JavaScript syntax).' },
       path: { type: 'string', description: 'Directory or file to search. Default cwd.' },
-      include: { type: 'string', description: 'Optional filename filter, e.g. ".ts" or "*.ts".' },
+      include: {
+        type: 'string',
+        description: 'Optional filename filter, e.g. "*.ts", "*.{ts,tsx}" or "src/**/*.ts".',
+      },
     },
     required: ['pattern'],
   },
   async run(args, ctx) {
-    const { pattern, note } = normalizePattern(String(args.pattern));
+    const { pattern, note, re, preRe } = compilePattern(String(args.pattern));
     const startPath = String(args.path ?? '.');
     const include = args.include ? String(args.include) : undefined;
-    const suffix = include ? includeSuffixes(include) : undefined;
-    let re: RegExp;
-    let preRe: RegExp;
-    try {
-      re = new RegExp(pattern);
-      preRe = new RegExp(pattern, 'm');
-    } catch (e) {
-      return { summary: `Invalid regex: ${(e as Error).message}${note}` };
-    }
+    const suffix = include ? includeMatcher(include) : undefined;
     const start = resolveUserPath(ctx.cwd, startPath);
     const st = await stat(start).catch(() => null);
     if (!st) return { summary: `Grep failed: path not found: ${startPath}` };
@@ -75,21 +81,27 @@ export const grepTool: Tool = {
       scanned: 0,
       excluded: 0,
       limit: spilling ? SPILL_MAX_MATCHES : MAX_MATCHES,
+      oversize: [],
+      skippedDirs: new Set(),
     };
     await walk(start, ctx.cwd, ig, suffix, re, preRe, state);
+    if (state.count === 0 && st.isFile() && state.oversize.length > 0) {
+      return { summary: `Grep skipped ${startPath}: over ${MAX_FILE_BYTES / 1_000_000}MB` };
+    }
     if (state.count === 0 && suffix && state.scanned === 0 && state.excluded > 0) {
       return {
         summary:
           `Found 0 matches — include "${include}" matched none of the ` +
-          `${state.excluded} file(s) under ${startPath}`,
+          `${state.excluded} file(s) under ${startPath}${skippedDirsNote(state.skippedDirs)}`,
       };
     }
     const atCeiling = state.count >= state.limit;
     // Nothing was held back (or spilling is off): the ordinary result, byte-identical to the
     // pre-spill behavior so the flag is a clean A/B.
     if (!spilling || state.inlineEnd === undefined) {
+      const why = state.count === 0 ? zeroNote(pattern, state) : '';
       return {
-        summary: `Found ${state.count}${atCeiling ? '+' : ''} matches for /${pattern}/${note}`,
+        summary: `Found ${state.count}${atCeiling ? '+' : ''} matches for /${pattern}/${note}${why}`,
         payload: state.out.join('\n'),
       };
     }
@@ -114,7 +126,7 @@ async function walk(
   path: string,
   cwd: string,
   ig: Ignore | undefined,
-  suffix: string[] | undefined,
+  suffix: IncludeMatcher | undefined,
   re: RegExp,
   preRe: RegExp,
   state: GrepState,
@@ -131,7 +143,10 @@ async function walk(
   for (const entry of entries) {
     if (state.count >= state.limit) return;
     if (entry.isDirectory()) {
-      if (shouldSkipDir(entry.name)) continue;
+      if (shouldSkipDir(entry.name)) {
+        state.skippedDirs.add(entry.name);
+        continue;
+      }
       const subPath = join(path, entry.name);
       const relSub = relative(cwd, subPath);
       if (ig && relSub.length > 0 && ig.ignores(relSub + '/')) continue;
@@ -146,20 +161,24 @@ async function scanFile(
   filePath: string,
   cwd: string,
   ig: Ignore | undefined,
-  suffix: string[] | undefined,
+  suffix: IncludeMatcher | undefined,
   re: RegExp,
   preRe: RegExp,
   state: GrepState,
 ): Promise<void> {
-  if (suffix && !suffix.some(sfx => filePath.endsWith(sfx))) {
+  const relFile = relative(cwd, filePath);
+  if (suffix && !suffix(relFile)) {
     state.excluded++;
     return;
   }
-  const relFile = relative(cwd, filePath);
   if (ig && ig.ignores(relFile)) return;
   state.scanned++;
   const st = await stat(filePath).catch(() => null);
-  if (!st || st.size > MAX_FILE_BYTES) return;
+  if (!st) return;
+  if (st.size > MAX_FILE_BYTES) {
+    state.oversize.push(relFile);
+    return;
+  }
   const text = await readFile(filePath, 'utf8').catch(() => null);
   if (text === null) return;
   if (NULL_BYTE_RE.test(text)) return;
@@ -169,7 +188,8 @@ async function scanFile(
   // pass on a cross-line match (`\s` spans '\n') that no single line has — the per-line loop
   // below stays the arbiter.
   if (!preRe.test(text)) return;
-  const lines = text.split('\n');
+  // CRLF files: split on the pair, or every line keeps a trailing \r and `foo$` never matches.
+  const lines = text.split(LINE_SPLIT_RE);
 
   // Collect matching line indices, respecting the global match cap.
   const hits: number[] = [];
@@ -201,9 +221,8 @@ async function scanFile(
     if (state.out.length > 0) state.out.push('--');
     const [lo, hi] = ranges[r];
     for (let i = lo; i <= hi; i++) {
-      const raw = lines[i];
-      const line = raw.length > LINE_TRUNC ? raw.slice(0, LINE_TRUNC) + '…' : raw;
       const isHit = hitSet.has(i);
+      const line = isHit ? truncateAroundMatch(lines[i], re) : truncateHead(lines[i]);
       state.out.push(`${relFile}:${i + 1}${isHit ? ':' : '-'} ${line}`);
       if (isHit) state.count++;
     }
@@ -270,14 +289,123 @@ export function normalizePattern(raw: string): { pattern: string; note: string }
   return { pattern: out, note };
 }
 
-// Models send glob-style filters ("*.css", "**/*.css"), lists ("*.ts,*.tsx") and braces
-// ("*.{ts,tsx}"). Each alternative reduces to the suffix after its last '*'. A list read as one
-// filter kept only its last entry, so "*.ts,*.tsx" searched .tsx alone and answered a silent 0.
-export function includeSuffixes(include: string): string[] | undefined {
-  const brace = /^(.*)\{([^}]*)\}(.*)$/.exec(include);
-  const parts = brace
-    ? brace[2].split(',').map(alt => brace[1] + alt.trim() + brace[3])
-    : include.split(/[,\s]+/);
-  const suffixes = parts.map(p => p.slice(p.lastIndexOf('*') + 1)).filter(Boolean);
-  return suffixes.length > 0 ? suffixes : undefined;
+type IncludeMatcher = (relPath: string) => boolean;
+
+// Models send glob-style filters ("*.css", "**/*.css"), lists ("*.ts,*.tsx"), braces
+// ("*.{ts,tsx}"), bare extensions (".ts", "ts"), names ("Dockerfile") and paths ("src/**/*.ts").
+// A list read as one filter kept only its last entry, so "*.ts,*.tsx" searched .tsx alone and
+// answered a silent 0. An entry without a slash is matched against the file name, one with a
+// slash against the cwd-relative path. Exported for tests.
+export function includeMatcher(include: string): IncludeMatcher | undefined {
+  const tests: IncludeMatcher[] = [];
+  for (const part of splitTopLevel(include.trim())) {
+    if (part === '*' || part === '**' || part === '**/*') return undefined;
+    if (!picomatch.scan(part).isGlob) {
+      tests.push(literalInclude(part));
+      continue;
+    }
+    const isMatch = picomatch(part.replace(/^\.\//, ''), { dot: true });
+    tests.push(part.includes('/') ? p => isMatch(p) : p => isMatch(basename(p)));
+  }
+  return tests.length > 0 ? p => tests.some(t => t(p)) : undefined;
+}
+
+// ".ts" and "ts" are extensions; "Dockerfile" and "index.ts" are names; "src/a.ts" is a path.
+function literalInclude(part: string): IncludeMatcher {
+  if (part.startsWith('.')) return p => p.endsWith(part);
+  if (part.includes('/')) {
+    const path = part.replace(/^\.\//, '');
+    return p => p === path || p.endsWith(`/${path}`);
+  }
+  if (part.includes('.')) return p => basename(p) === part;
+  return p => basename(p) === part || p.endsWith(`.${part}`);
+}
+
+// Split on commas and whitespace outside braces; inside a brace, drop the spaces ("{ts, tsx}").
+function splitTopLevel(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const c of text) {
+    if (c === '{') depth++;
+    else if (c === '}') depth = Math.max(0, depth - 1);
+    const space = /\s/.test(c);
+    if (depth === 0 && (c === ',' || space)) {
+      if (cur) parts.push(cur);
+      cur = '';
+      continue;
+    }
+    if (!space) cur += c;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
+type Compiled = { pattern: string; note: string; re: RegExp; preRe: RegExp };
+
+// A pattern sent in another tool's dialect is read in that dialect and the summary says so:
+// `(?i)` (PCRE's case flag, an invalid group in JS) becomes the i flag, and a pattern that does
+// not compile — usually literal code like `useThing(` — is searched as literal text rather than
+// costing a round on the error. Exported for tests.
+export function compilePattern(raw: string): Compiled {
+  let source = raw;
+  let flags = '';
+  let caseNote = '';
+  if (source.startsWith('(?i)')) {
+    source = source.slice(4);
+    flags = 'i';
+    caseNote = ' (case-insensitive)';
+  }
+  const { pattern, note } = normalizePattern(source);
+  try {
+    return {
+      pattern,
+      note: note + caseNote,
+      re: new RegExp(pattern, flags),
+      preRe: new RegExp(pattern, flags + 'm'),
+    };
+  } catch (e) {
+    const reason = (e as Error).message.replace(/^Invalid regular expression: \/.*\/[a-z]*: /, '');
+    const literal = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return {
+      pattern: source,
+      note: `${caseNote} (not a valid regex: ${reason}; searched as literal text)`,
+      re: new RegExp(literal, flags),
+      preRe: new RegExp(literal, flags + 'm'),
+    };
+  }
+}
+
+// Why a search came back empty, when the harness knows something the model does not: a pattern
+// that can only match across lines, files it never read, directories it never entered.
+function zeroNote(pattern: string, state: GrepState): string {
+  const notes: string[] = [];
+  if (pattern.includes('\\n') || pattern.includes('\n')) {
+    notes.push(
+      ' — matching is per line, so a pattern containing \\n never matches; search for one line of it',
+    );
+  }
+  if (state.oversize.length > 0) {
+    const listed = state.oversize.slice(0, OVERSIZE_LISTED).join(', ');
+    const extra = state.oversize.length - OVERSIZE_LISTED;
+    const more = extra > 0 ? `, +${extra} more` : '';
+    notes.push(` — skipped files over ${MAX_FILE_BYTES / 1_000_000}MB: ${listed}${more}`);
+  }
+  notes.push(skippedDirsNote(state.skippedDirs));
+  return notes.join('');
+}
+
+function truncateHead(line: string): string {
+  return line.length > LINE_TRUNC ? line.slice(0, LINE_TRUNC) + '…' : line;
+}
+
+// A hit past column LINE_TRUNC (minified code, a long JSON line) would be cut off by a head
+// truncation, so the shown slice starts a little before the match instead.
+function truncateAroundMatch(line: string, re: RegExp): string {
+  if (line.length <= LINE_TRUNC) return line;
+  const at = line.search(re);
+  if (at < LINE_TRUNC - MATCH_LEAD) return truncateHead(line);
+  const from = at - MATCH_LEAD;
+  const to = from + LINE_TRUNC;
+  return '…' + line.slice(from, to) + (to < line.length ? '…' : '');
 }

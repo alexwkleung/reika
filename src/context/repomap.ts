@@ -2,8 +2,8 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { extname, join, relative } from 'node:path';
 import type { Ignore } from 'ignore';
 import { mapLimit } from '../limit.js';
+import { SKIP_DIRS } from '../tools/_walk.js';
 
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'target', 'coverage', 'out']);
 // Go test files define only TestXxx/BenchmarkXxx, which pass the exported-name filter below
 // and would crowd the map with names nothing references.
 const SKIP_FILES = [/_test\.go$/];

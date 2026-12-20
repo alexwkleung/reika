@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
-import { grepTool, includeSuffixes, normalizePattern } from './grep.js';
+import { compilePattern, grepTool, includeMatcher, normalizePattern } from './grep.js';
 import { resetSpillDir } from './_spill.js';
 
 let cwd: string;
@@ -254,14 +254,106 @@ describe('normalizePattern (shell-grep dialect)', () => {
   });
 });
 
-describe('includeSuffixes', () => {
-  it('reduces each alternative to the suffix after its last star', () => {
-    expect(includeSuffixes('*.ts')).toEqual(['.ts']);
-    expect(includeSuffixes('*.ts,*.tsx,*.md')).toEqual(['.ts', '.tsx', '.md']);
-    expect(includeSuffixes('src/**/*.{ts, tsx}')).toEqual(['.ts', '.tsx']);
+describe('includeMatcher', () => {
+  const match = (include: string, paths: string[]) => {
+    const m = includeMatcher(include)!;
+    return paths.filter(p => m(p));
+  };
+
+  it('matches every entry of a list or a brace, spaces inside the brace included', () => {
+    const paths = ['a.ts', 'b/c.tsx', 'd.md', 'e.js'];
+    expect(match('*.ts,*.tsx,*.md', paths)).toEqual(['a.ts', 'b/c.tsx', 'd.md']);
+    expect(match('src/**/*.{ts, tsx}', ['src/a.ts', 'src/b/c.tsx', 'lib/d.ts'])).toEqual([
+      'src/a.ts',
+      'src/b/c.tsx',
+    ]);
+  });
+
+  it('keeps the prefix of a name pattern instead of reducing it to a suffix', () => {
+    expect(match('test_*.py', ['test_a.py', 'util.py', 'pkg/test_b.py'])).toEqual([
+      'test_a.py',
+      'pkg/test_b.py',
+    ]);
+  });
+
+  it('reads bare extensions and bare names', () => {
+    expect(match('.ts', ['a.ts', 'b.tsx'])).toEqual(['a.ts']);
+    expect(match('ts', ['a.ts', 'b.tsx'])).toEqual(['a.ts']);
+    expect(match('Dockerfile', ['Dockerfile', 'x/Dockerfile', 'x.Dockerfile.bak'])).toEqual([
+      'Dockerfile',
+      'x/Dockerfile',
+    ]);
   });
 
   it('treats a bare star as no filter', () => {
-    expect(includeSuffixes('*')).toBeUndefined();
+    expect(includeMatcher('*')).toBeUndefined();
+    expect(includeMatcher('**/*')).toBeUndefined();
+  });
+});
+
+describe('compilePattern', () => {
+  it('searches an invalid regex as literal text and says so', () => {
+    const c = compilePattern('useThing(');
+    expect(c.re.test('const x = useThing(1);')).toBe(true);
+    expect(c.note).toMatch(/not a valid regex.*searched as literal text/);
+  });
+
+  it('reads a leading (?i) as the case flag', () => {
+    const c = compilePattern('(?i)HELLO');
+    expect(c.re.test('hello world')).toBe(true);
+    expect(c.note).toContain('case-insensitive');
+  });
+
+  it('leaves a valid pattern alone', () => {
+    const c = compilePattern('foo\\(');
+    expect(c.note).toBe('');
+    expect(c.re.test('foo(')).toBe(true);
+  });
+});
+
+describe('grep silent zeros', () => {
+  const run = (args: Record<string, unknown>) => grepTool.run(args, { cwd, ignore: ignore() });
+
+  it('matches $ at the end of a CRLF line', async () => {
+    await writeFile(join(cwd, 'crlf.txt'), 'hello world\r\nfoo bar\r\n');
+    const result = await run({ pattern: 'world$' });
+    expect(result.summary).toMatch(/^Found 1 matches/);
+    expect(result.payload).not.toContain('\r');
+  });
+
+  it('names files skipped for size when nothing matched', async () => {
+    await writeFile(join(cwd, 'big.js'), 'a'.repeat(1_100_000) + '\nNEEDLE\n');
+    const result = await run({ pattern: 'NEEDLE' });
+    expect(result.summary).toMatch(/Found 0 matches.*skipped files over 1MB: big\.js/);
+  });
+
+  it('says a single oversize file was skipped rather than reporting 0', async () => {
+    await writeFile(join(cwd, 'big.js'), 'a'.repeat(1_100_000));
+    const result = await run({ pattern: 'a', path: 'big.js' });
+    expect(result.summary).toMatch(/skipped big\.js: over 1MB/);
+  });
+
+  it('names dot and build dirs it did not enter when nothing matched', async () => {
+    await mkdir(join(cwd, '.github/workflows'), { recursive: true });
+    await writeFile(join(cwd, '.github/workflows/ci.yml'), 'name: ci\n');
+    await writeFile(join(cwd, 'a.ts'), '');
+    const result = await run({ pattern: 'name: ci' });
+    expect(result.summary).toMatch(/not searched: \.github/);
+    const filtered = await run({ pattern: 'name', include: '*.yml' });
+    expect(filtered.summary).toMatch(/matched none.*not searched: \.github/);
+  });
+
+  it('says a pattern spanning lines cannot match', async () => {
+    await writeFile(join(cwd, 'a.ts'), 'one\ntwo\n');
+    const result = await run({ pattern: 'one\\ntwo' });
+    expect(result.summary).toMatch(/matching is per line/);
+  });
+
+  it('shows the match on a long line instead of the head', async () => {
+    await writeFile(join(cwd, 'min.js'), 'x'.repeat(500) + 'NEEDLE_FAR' + 'y'.repeat(500) + '\n');
+    const result = await run({ pattern: 'NEEDLE_FAR' });
+    const hit = (result.payload ?? '').split('\n').find(l => l.startsWith('min.js:1:'))!;
+    expect(hit).toContain('NEEDLE_FAR');
+    expect(hit).toMatch(/^min\.js:1: …x+NEEDLE_FARy+…$/);
   });
 });

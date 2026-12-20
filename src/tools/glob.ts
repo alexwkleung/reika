@@ -1,15 +1,19 @@
 // Glob tool — find files by path pattern (no content reading).
 import { fdir } from 'fdir';
 import picomatch from 'picomatch';
-import { relative } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import type { Ignore } from 'ignore';
 import { resolveUserPath } from './_paths.js';
-import { isFilteredTarget } from './_walk.js';
+import { isFilteredTarget, SKIP_DIRS } from './_walk.js';
 import { buildCappedFooter, buildSpillFooter, spillEnabled, spillResult } from './_spill.js';
 import { recordCapped } from './_spillstats.js';
 import type { Tool } from '../types.js';
 
 const MAX_MATCHES = 200;
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'target', 'coverage', 'out']);
+const SKIPPED_DIRS_LISTED = 3;
+
+type Attempt = { base: string; pattern: string; nocase: boolean; note: string };
+type Crawl = { files: string[]; skippedDirs: Set<string> };
 
 export const globTool: Tool = {
   name: 'glob',
@@ -34,38 +38,41 @@ export const globTool: Tool = {
     if (!pattern) return { summary: 'Glob failed: empty pattern' };
     const startPath = String(args.path ?? '.');
     const start = resolveUserPath(ctx.cwd, startPath);
-    // Same explicit-target rule as `list`: a glob based inside an ignored path (build output, a
-    // sibling repo) should match there instead of returning nothing. See _walk.ts.
-    const ig = isFilteredTarget(ctx.cwd, start, ctx.ignore) ? undefined : ctx.ignore;
-
-    let isMatch: (path: string) => boolean;
     try {
-      isMatch = picomatch(pattern, { dot: false });
+      picomatch(pattern);
     } catch (e) {
       return { summary: `Glob failed: invalid pattern (${(e as Error).message})` };
     }
 
-    const crawler = new fdir()
-      .withRelativePaths()
-      .exclude((dirName, dirPath) => {
-        if (dirName.startsWith('.') || SKIP_DIRS.has(dirName)) return true;
-        const rel = relative(ctx.cwd, dirPath);
-        return ig != null && rel.length > 0 && ig.ignores(rel + '/');
-      })
-      .filter(relPath => {
-        if (ig?.ignores(relPath)) return false;
-        return isMatch(relPath);
-      })
-      .crawl(start);
-
-    const files = (await crawler.withPromise()) as string[];
+    // A zero is the costly answer: a small model reads it as "no such files" and moves on. So a
+    // pattern written the way other tools read it is retried their way, and the summary says which
+    // reading found the files.
+    const attempts = globAttempts(pattern, start, args.path !== undefined, ctx.cwd);
+    let files: string[] = [];
+    let note = '';
+    const skippedDirs = new Set<string>();
+    for (const attempt of attempts) {
+      const crawl = await crawlGlob(attempt, ctx.cwd, ctx.ignore);
+      for (const d of crawl.skippedDirs) skippedDirs.add(d);
+      if (crawl.files.length > 0) {
+        files = crawl.files;
+        note = attempt.note;
+        break;
+      }
+    }
     files.sort();
+    if (files.length === 0) {
+      return {
+        summary: `Found 0 file(s) matching ${pattern}${skippedDirsNote(skippedDirs)}`,
+        payload: '(no matches)',
+      };
+    }
     const truncated = files.length > MAX_MATCHES;
     // Off, or nothing held back: byte-identical to the pre-spill behavior so the flag is a clean A/B.
     if (!spillEnabled() || !truncated) {
       return {
-        summary: `Found ${files.length}${truncated ? '+' : ''} file(s) matching ${pattern}`,
-        payload: files.slice(0, MAX_MATCHES).join('\n') || '(no matches)',
+        summary: `Found ${files.length}${truncated ? '+' : ''} file(s) matching ${pattern}${note}`,
+        payload: files.slice(0, MAX_MATCHES).join('\n'),
       };
     }
     // The crawl already holds every match, so saving the rest costs one write and no extra walking.
@@ -74,22 +81,129 @@ export const globTool: Tool = {
     const ref = await spillResult('glob', files.join('\n'));
     const { page, entries, unreached } = sampleAcrossEntries(files, MAX_MATCHES);
     recordCapped({ tool: 'glob', total: files.length, shown: page.length, spilled: !!ref });
-    const note = samplingNote(entries, unreached);
+    const sampled = samplingNote(entries, unreached);
     const footer = ref
       ? buildSpillFooter({
           shown: page.length,
           total: String(files.length),
           unit: 'paths',
           ref,
-          note,
+          note: sampled,
         })
-      : buildCappedFooter({ shown: page.length, total: String(files.length), unit: 'paths', note });
+      : buildCappedFooter({
+          shown: page.length,
+          total: String(files.length),
+          unit: 'paths',
+          note: sampled,
+        });
     return {
-      summary: `Found ${files.length} file(s) matching ${pattern} — showing ${page.length}`,
+      summary: `Found ${files.length} file(s) matching ${pattern}${note} — showing ${page.length}`,
       payload: page.join('\n') + footer,
     };
   },
 };
+
+// The readings tried in order, first non-empty wins. A literal leading directory moves into the
+// crawl base (`.github/**/*.yml` crawls `.github`), which is the explicit-target rule `path`
+// already has: naming a dot dir, a build dir or an ignored dir is a request to look inside it.
+// Exported for tests.
+export function globAttempts(
+  pattern: string,
+  start: string,
+  pathGiven: boolean,
+  cwd: string,
+): Attempt[] {
+  const structural: Attempt[] = [{ ...rebase(start, pattern), nocase: false, note: '' }];
+  // `path: "src"` with `src/**/*.ts`: the pattern was written from cwd. Only taken when that
+  // reading stays inside `path`, so a retry never widens the search the model scoped.
+  if (pathGiven) {
+    const fromCwd = rebase(cwd, pattern);
+    if (fromCwd.base !== structural[0].base && isWithin(start, fromCwd.base)) {
+      structural.push({ ...fromCwd, nocase: false, note: ' (pattern read relative to cwd)' });
+    }
+  }
+  // fd and rg read `*.ts` as any depth; picomatch reads it as the base directory only.
+  if (!pattern.includes('/')) {
+    structural.push({
+      base: start,
+      pattern: `**/${pattern}`,
+      nocase: false,
+      note: ` (no match at the top level; matched as **/${pattern})`,
+    });
+  }
+  const nocase = structural.map(a => ({
+    ...a,
+    nocase: true,
+    note: `${a.note} (no exact-case match; matched ignoring case)`,
+  }));
+  return [...structural, ...nocase];
+}
+
+function rebase(start: string, pattern: string): { base: string; pattern: string } {
+  const scan = picomatch.scan(pattern);
+  if (!scan.isGlob || !scan.base || scan.negated) return { base: start, pattern };
+  return { base: resolveUserPath(start, scan.base), pattern: scan.glob };
+}
+
+function isWithin(outer: string, inner: string): boolean {
+  const rel = relative(outer, inner);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+async function crawlGlob(
+  attempt: Attempt,
+  cwd: string,
+  ignore: Ignore | undefined,
+): Promise<Crawl> {
+  const skippedDirs = new Set<string>();
+  // Same explicit-target rule as `list`: a glob based inside an ignored path (build output, a
+  // sibling repo) should match there instead of returning nothing. See _walk.ts.
+  const ig = isFilteredTarget(cwd, attempt.base, ignore) ? undefined : ignore;
+  let isMatch: (path: string) => boolean;
+  try {
+    isMatch = picomatch(attempt.pattern, { dot: false, nocase: attempt.nocase });
+  } catch {
+    return { files: [], skippedDirs };
+  }
+  const crawler = new fdir()
+    .withRelativePaths()
+    .exclude((dirName, dirPath) => {
+      if (dirName.startsWith('.') || SKIP_DIRS.has(dirName)) {
+        skippedDirs.add(dirName);
+        return true;
+      }
+      // ignore() is asked with cwd-relative paths: a rule like `src/gen.ts` means nothing
+      // relative to a `path` the model scoped the glob to.
+      const rel = relative(cwd, dirPath);
+      return ig != null && rel.length > 0 && ig.ignores(rel + '/');
+    })
+    .filter(relPath => {
+      if (!isMatch(relPath)) return false;
+      return !ig?.ignores(relative(cwd, join(attempt.base, relPath)));
+    })
+    .crawl(attempt.base);
+  const found = ((await crawler.withPromise().catch(() => [])) as string[]).map(p =>
+    displayPath(cwd, join(attempt.base, p)),
+  );
+  return { files: found, skippedDirs };
+}
+
+// Paths come back cwd-relative, as grep's do, so the next `read` takes them as they are. A path
+// outside cwd stays absolute rather than becoming a run of `../`.
+function displayPath(cwd: string, abs: string): string {
+  const rel = relative(cwd, abs);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return abs;
+  return sep === '/' ? rel : rel.split(sep).join('/');
+}
+
+// `.git` is left out: naming it would only invite a search of git's object store.
+export function skippedDirsNote(dirs: Set<string>): string {
+  const named = [...dirs].filter(d => d !== '.git').sort();
+  if (named.length === 0) return '';
+  const names = named.slice(0, SKIPPED_DIRS_LISTED).join(', ');
+  const more = named.length > SKIPPED_DIRS_LISTED ? ', …' : '';
+  return ` — not searched: ${names}${more} (dot and build dirs are skipped unless named; set \`path\` to one to look inside)`;
+}
 
 // An over-cap page is otherwise the *lexicographic* head, which is one alphabetical region of the
 // tree rather than a view of it: measured on a 2300-file monorepo, `**/*.ts` matched 560 files

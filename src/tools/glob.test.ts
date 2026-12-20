@@ -223,3 +223,77 @@ describe('sampleAcrossEntries', () => {
     expect(sampleAcrossEntries(sorted, 100).page).toEqual(sorted);
   });
 });
+
+describe('globTool readings that would otherwise return 0', () => {
+  it('returns cwd-relative paths when path scopes the glob', async () => {
+    await setupFixture();
+    const result = await globTool.run(
+      { pattern: '**/*.ts', path: 'src' },
+      { cwd, ignore: ignore() },
+    );
+    expect((result.payload ?? '').split('\n')).toContain('src/agent/loop.ts');
+  });
+
+  it('checks .gitignore against cwd-relative paths when path scopes the glob', async () => {
+    await setupFixture();
+    const ig = ignore().add('src/agent/loop.ts');
+    const result = await globTool.run({ pattern: '**/*.ts', path: 'src' }, { cwd, ignore: ig });
+    const paths = (result.payload ?? '').split('\n');
+    expect(paths).not.toContain('src/agent/loop.ts');
+    expect(paths).toContain('src/agent/loop.test.ts');
+  });
+
+  it('matches a slashless pattern at any depth when the top level has none, and says so', async () => {
+    await setupFixture();
+    const result = await globTool.run({ pattern: '*.tsx' }, { cwd, ignore: ignore() });
+    expect((result.payload ?? '').split('\n')).toContain('src/ui/App.tsx');
+    expect(result.summary).toContain('matched as **/*.tsx');
+  });
+
+  it('keeps top-level-only semantics when the top level matches', async () => {
+    await setupFixture();
+    const result = await globTool.run({ pattern: '*.md' }, { cwd, ignore: ignore() });
+    expect(result.payload).toBe('README.md');
+    expect(result.summary).not.toContain('matched as');
+  });
+
+  it('looks inside a dot dir the pattern names', async () => {
+    await mkdir(join(cwd, '.github/workflows'), { recursive: true });
+    await writeFile(join(cwd, '.github/workflows/ci.yml'), '');
+    const result = await globTool.run({ pattern: '.github/**/*.yml' }, { cwd, ignore: ignore() });
+    expect(result.payload).toBe('.github/workflows/ci.yml');
+  });
+
+  it('reads a pattern that repeats the path prefix relative to cwd', async () => {
+    await setupFixture();
+    const result = await globTool.run(
+      { pattern: 'src/**/*.tsx', path: 'src' },
+      { cwd, ignore: ignore() },
+    );
+    expect((result.payload ?? '').split('\n')).toContain('src/ui/App.tsx');
+    expect(result.summary).toContain('relative to cwd');
+  });
+
+  it('never widens a scoped glob when reading the pattern from cwd', async () => {
+    await setupFixture();
+    const result = await globTool.run(
+      { pattern: 'tests/*.ts', path: 'src' },
+      { cwd, ignore: ignore() },
+    );
+    expect(result.payload).toBe('(no matches)');
+  });
+
+  it('retries ignoring case and says so', async () => {
+    await setupFixture();
+    const result = await globTool.run({ pattern: '**/readme.md' }, { cwd, ignore: ignore() });
+    expect(result.payload).toBe('README.md');
+    expect(result.summary).toContain('ignoring case');
+  });
+
+  it('names skipped dirs on a zero', async () => {
+    await mkdir(join(cwd, 'node_modules/x'), { recursive: true });
+    await writeFile(join(cwd, 'node_modules/x/a.ts'), '');
+    const result = await globTool.run({ pattern: '**/*.ts' }, { cwd, ignore: ignore() });
+    expect(result.summary).toMatch(/Found 0 .*not searched: node_modules/);
+  });
+});
