@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, resolve } from 'node:path';
 import { imageBlock } from './attachments.js';
@@ -40,9 +40,8 @@ export async function expandMentions(
   const blocks: string[] = [];
   const found: string[] = [];
   const notices: string[] = [];
-  for (const mention of [...mentions, ...bareImages]) {
-    const expanded = expandHome(unescapeDropped(mention));
-    const full = isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
+  for (const written of [...mentions, ...bareImages]) {
+    const { mention, full } = await resolveMention(written, cwd);
     if (IMAGE_EXTS.has(extname(full).toLowerCase())) {
       const block = await expandImageMention(full, mention, opts?.ocr, notices);
       if (block) {
@@ -116,6 +115,35 @@ function expandHome(p: string): string {
 // Terminals escape spaces when a file is dropped onto them.
 function unescapeDropped(p: string): string {
   return p.replace(/\\ /g, ' ');
+}
+
+function mentionFullPath(mention: string, cwd: string): string {
+  const expanded = expandHome(unescapeDropped(mention));
+  return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
+}
+
+// A mention that ends a sentence or a clause carries the punctuation (`@chart.png.`), and the
+// pattern's `\S+` takes it, so the path named no file and the mention was skipped without a word.
+// The punctuation is dropped only when the path as written does not exist, so a file whose name
+// really ends in one still resolves.
+const TRAILING_PUNCTUATION_RE = /[.,;:!?)\]}'"]+$/;
+
+async function resolveMention(
+  mention: string,
+  cwd: string,
+): Promise<{ mention: string; full: string }> {
+  const full = mentionFullPath(mention, cwd);
+  const trimmed = mention.replace(TRAILING_PUNCTUATION_RE, '');
+  if (!trimmed || trimmed === mention || (await exists(full))) return { mention, full };
+  const trimmedFull = mentionFullPath(trimmed, cwd);
+  return (await exists(trimmedFull)) ? { mention: trimmed, full: trimmedFull } : { mention, full };
+}
+
+async function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
 }
 
 function collectMentions(input: string): string[] {
