@@ -34,7 +34,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   result when a newer one with the same summary is still in context. Reading a file twice gave both
   reads the same summary line, so the note seemed to say the copy the model could see had been
   dropped, and the model spent reasoning on the contradiction. When every dropped result has a newer
-  copy in context, no note is sent at all (#PR).
+  copy in context, no note is sent at all (#1232).
 
 - The post-edit typecheck no longer runs after edits to files tsc cannot read. It only skipped a
   short list of known-inert extensions (Markdown, CSS, images, YAML, …), so editing a script, a
