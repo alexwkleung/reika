@@ -33,6 +33,19 @@ describe('hasActivity', () => {
 });
 
 describe('buildSummary', () => {
+  it('totals the context trims and compactions in the scrollback notices own words', () => {
+    const out = buildSummary([], baseUsage, startedAt, baseApprovals, { sheds: 3, folds: 1 });
+    expect(out).toContain('Context:         3 trims, 1 compaction');
+    expect(buildSummary([], baseUsage, startedAt, baseApprovals, { sheds: 1, folds: 0 })).toContain(
+      'Context:         1 trim',
+    );
+  });
+
+  it('leaves the context line off when nothing was trimmed', () => {
+    const out = buildSummary([], baseUsage, startedAt, baseApprovals, { sheds: 0, folds: 0 });
+    expect(out).not.toContain('Context:');
+  });
+
   it('reports zero turns and zero tools on empty history', () => {
     const out = buildSummary([], baseUsage, startedAt, baseApprovals);
     expect(out).toContain('0 user · 0 assistant');

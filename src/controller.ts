@@ -1242,6 +1242,7 @@ export function createController(opts: {
       usage: snapshot.usage,
       startedAt,
       approvals: snapshot.approvals,
+      shrink: snapshot.shrink,
       mcpList: () => session?.mcp.list(),
       ...(front.helpKeys ? { helpKeys: front.helpKeys } : {}),
     });

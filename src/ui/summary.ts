@@ -12,6 +12,9 @@ export function buildSummary(
   usage: Usage,
   startedAt: number,
   approvals: Approvals,
+  // How often the session's context was trimmed and compacted. The status bar used to carry these;
+  // the scrollback has a line for each event, and this is the running total.
+  shrink?: { sheds: number; folds: number },
 ): string {
   const elapsed = Math.floor((Date.now() - startedAt) / 1000);
   const userTurns = messages.filter(m => m.role === 'user' && !m.nested && !m.meta).length;
@@ -68,9 +71,20 @@ export function buildSummary(
           )}% of prompt)`,
         ]
       : []),
+    ...(shrink && (shrink.sheds > 0 || shrink.folds > 0)
+      ? [`Context:         ${contextEvents(shrink.sheds, shrink.folds)}`]
+      : []),
     `Files modified:  ${filesText}`,
     `Approvals:       ${approvals.approved} approved, ${approvals.declined} declined`,
   ].join('\n');
+}
+
+// `3 trims, 1 compaction`: the scrollback's own words for a shed and a fold.
+function contextEvents(sheds: number, folds: number): string {
+  const parts: string[] = [];
+  if (sheds > 0) parts.push(`${sheds} trim${sheds === 1 ? '' : 's'}`);
+  if (folds > 0) parts.push(`${folds} compaction${folds === 1 ? '' : 's'}`);
+  return parts.join(', ');
 }
 
 export function hasActivity(messages: Message[]): boolean {

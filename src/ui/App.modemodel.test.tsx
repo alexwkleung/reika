@@ -117,7 +117,7 @@ async function submit(app: Harness, text: string) {
 function statusModel(app: Harness): string {
   const row = plain(app.lastFrame())
     .split('\n')
-    .find(l => l.includes('shift+tab to cycle'));
+    .find(l => /^\s*(agent|plan|minimal|vibe|grind|chat|shell) · /.test(l));
   return (row ?? '').split('·')[1]?.trim() ?? '';
 }
 

@@ -9,7 +9,6 @@ import {
   contextFill,
   formatCache,
   formatContext,
-  formatShrink,
   formatTokensPerSecond,
   kFormat,
 } from '../display/format.js';
@@ -18,6 +17,8 @@ export { formatCache, formatContext };
 import { useContentWidth } from './layout.js';
 import {
   type Chip,
+  FLOATING_GROUP,
+  inGroup,
   SEP,
   type Segment,
   packChips,
@@ -38,10 +39,6 @@ export type StatusProps = {
   // The shed ceiling (compactThreshold) when the window is known — what the fill % is measured
   // against, so 100% means "the next request sheds", not "the window is physically full".
   contextUsable?: number;
-  // Session-cumulative shrink events: batch-age sheds and compaction folds. Ambient chips — the
-  // gauge sawtooth already shows the events, the counts say how many teeth.
-  sheds?: number;
-  folds?: number;
   cachedTokens?: number;
   // Decode throughput of the last measurable round (#204), from agent/decoderate.ts — the engine's
   // own number where the engine reports one (#536, llama.cpp), our derivation otherwise. Absent
@@ -119,8 +116,6 @@ export function statusChips({
   contextTokens,
   contextWindow,
   contextUsable,
-  sheds,
-  folds,
   cachedTokens,
   decodeRate,
   pr,
@@ -130,7 +125,6 @@ export function statusChips({
   modeTag,
   exitArmed,
 }: StatusProps): Chip[] {
-  const keys = busy ? 'esc to stop' : 'ctrl-c to exit';
   const approx = usage.estimated ? '~' : '';
   const tokens =
     usage.promptTokens > 0 || usage.completionTokens > 0
@@ -148,52 +142,54 @@ export function statusChips({
   // How fast the last measurable round decoded (#204). No color of its own: it is a fact about the
   // engine, not a warning about anything the user should act on.
   const rate = formatTokensPerSecond(decodeRate);
-  const shrink = formatShrink(sheds ?? 0, folds ?? 0);
   // Which PR the checked-out branch is attached to, when one exists — the number links out.
   const prChipSegments = prChip(pr);
 
-  // The line as a list of chips, each an unbreakable run of colored segments; the separator goes
-  // in between at layout time.
+  // Grouped by how often they are read: what changes how input behaves, then the engine, then how
+  // full the context is, then the session's running total and the branch. A wrap falls between
+  // groups (statuspack.ts). No sheds or folds: each one has its own scrollback line, and /stats
+  // has the totals. No standing key hints either: shift+tab is on the splash and in /help, and
+  // ctrl-c's exit asks for a second press, which says so.
   const chips: Chip[] = [];
-  if (modeTag) {
-    chips.push([
-      { text: modeTag, color: modeColor(modeTag) },
-      { text: ' (shift+tab to cycle)', color: theme.muted },
-    ]);
-  }
+  if (modeTag) chips.push(inGroup('state', [{ text: modeTag, color: modeColor(modeTag) }]));
   // The approval chip only means something where a tool can ask: chat mode's tools (fetch,
   // search) never request approval and shell mode never runs the model, so in both the chip
   // would promise a gate that nothing goes through (#373).
   if (autoApprove && modeTag !== 'chat' && modeTag !== 'shell') {
-    chips.push([
-      {
-        text: autoApprove === 'bypass' ? 'bypass approvals' : 'auto approve',
-        color: autoApprove === 'bypass' ? theme.error : theme.autoApprove,
-      },
-    ]);
+    chips.push(
+      inGroup('state', [
+        {
+          text: autoApprove === 'bypass' ? 'bypass approvals' : 'auto approve',
+          color: autoApprove === 'bypass' ? theme.error : theme.autoApprove,
+        },
+      ]),
+    );
   }
   // Not under bypass: nothing prompts there, so there is nothing for unattended to decline.
   if (unattended && autoApprove !== 'bypass' && modeTag !== 'chat' && modeTag !== 'shell') {
-    chips.push([{ text: 'unattended', color: theme.autoApprove }]);
+    chips.push(inGroup('state', [{ text: 'unattended', color: theme.autoApprove }]));
   }
   // A task the turn is still running, by either route. Up front with the other "what is happening"
   // chips, so it is read before the ambient numbers, and never under a dialog: it is the fact that
   // stays true while the model streams on.
   if (backgroundRunning && backgroundRunning > 0) {
-    chips.push([{ text: backgroundRunningLabel(backgroundRunning), color: theme.info }]);
+    chips.push(
+      inGroup('state', [{ text: backgroundRunningLabel(backgroundRunning), color: theme.info }]),
+    );
   }
-  chips.push(muted(model));
-  if (tokens) chips.push(muted(tokens));
-  if (rate) chips.push(muted(rate));
-  if (ctx) chips.push([{ text: ctx, color: ctxColor }]);
-  if (shrink) chips.push(muted(shrink));
-  if (cache) chips.push(muted(cache));
-  if (prChipSegments) chips.push(prChipSegments);
-  chips.push(
-    exitArmed
-      ? [{ text: 'press ctrl-c again to exit', color: theme.tool }]
-      : [{ text: keys, color: theme.muted }],
-  );
+  chips.push(inGroup('engine', muted(model)));
+  if (rate) chips.push(inGroup('engine', muted(rate)));
+  if (ctx) chips.push(inGroup('context', [{ text: ctx, color: ctxColor }]));
+  if (cache) chips.push(inGroup('context', muted(cache)));
+  if (tokens) chips.push(inGroup('totals', muted(tokens)));
+  if (prChipSegments) chips.push(inGroup('pr', prChipSegments));
+  if (exitArmed) {
+    chips.push(
+      inGroup(FLOATING_GROUP, [{ text: 'press ctrl-c again to exit', color: theme.tool }]),
+    );
+  } else if (busy) {
+    chips.push(inGroup(FLOATING_GROUP, [{ text: 'esc to stop', color: theme.muted }]));
+  }
   return chips;
 }
 

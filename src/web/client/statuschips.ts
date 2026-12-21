@@ -3,7 +3,6 @@ import {
   contextFill,
   formatCache,
   formatContext,
-  formatShrink,
   formatTokensPerSecond,
   kFormat,
 } from '../../display/format.js';
@@ -64,6 +63,11 @@ export function statusStrip(
     });
   }
 
+  // The TUI's order (Status.tsx): the engine's rate, how full the context is and its cache share,
+  // then the session's totals and the branch. The model is the input box's pill.
+  const rate = formatTokensPerSecond(s.decodeRate ?? undefined);
+  if (rate) items.push({ kind: 'stat', text: rate, title: 'Decode speed' });
+
   // Against the usable limit, as the TUI's gauge is: history is shed there, so a share of the raw
   // window tops out short of 100% and its warning never fired (#1001). The raw window stays in the
   // tooltip, and is the ceiling only for a server that does not send the limit.
@@ -74,12 +78,12 @@ export function statusStrip(
     const ceiling = usable ?? window;
     const fill = contextFill(contextTokens, ceiling) ?? 0;
     const pct = Math.round(fill * 100);
-    // The TUI's own text, `20k/32k (85% of 23k)`, less its `ctx`: the bar beside it says that.
-    const size = `${kFormat(contextTokens)}/${kFormat(window)}`;
+    // The TUI's own text, `20k/23k (85%)`, less its `ctx`: the bar beside it says that. The raw
+    // window is in the title.
     items.push({
       kind: 'meter',
       fill: Math.min(1, fill),
-      text: usable ? `${size} (${pct}% of ${kFormat(usable)})` : `${size} (${pct}%)`,
+      text: `${kFormat(contextTokens)}/${kFormat(ceiling)} (${pct}%)`,
       title: usable
         ? `${kFormat(contextTokens)} of a ${kFormat(window)} window. Older history is shed at ${kFormat(usable)} to leave room for the reply.`
         : `${kFormat(contextTokens)} of a ${kFormat(window)} window.`,
@@ -96,6 +100,14 @@ export function statusStrip(
     });
   }
 
+  const cached = s.lastUsage?.cachedTokens;
+  if (cached != null && contextTokens > 0) {
+    items.push({
+      kind: 'stat',
+      text: formatCache(cached, contextTokens),
+      title: `${kFormat(cached)} of the last prompt's ${kFormat(contextTokens)} tokens came from the provider's cache`,
+    });
+  }
   const approx = s.usage.estimated ? '~' : '';
   if (s.usage.promptTokens > 0 || s.usage.completionTokens > 0) {
     items.push({
@@ -104,19 +116,6 @@ export function statusStrip(
       title: 'Tokens sent and received this session',
     });
   }
-  const rate = formatTokensPerSecond(s.decodeRate ?? undefined);
-  if (rate) items.push({ kind: 'stat', text: rate, title: 'Decode speed' });
-  const cached = s.lastUsage?.cachedTokens;
-  if (cached != null && contextTokens > 0) {
-    items.push({
-      kind: 'stat',
-      text: formatCache(cached, contextTokens),
-      title: 'Share of the last prompt the provider served from its cache',
-    });
-  }
-  const shrink = formatShrink(s.shrink.sheds, s.shrink.folds);
-  if (shrink)
-    items.push({ kind: 'stat', text: shrink, title: 'Context shed and folded this session' });
   if (s.pr) {
     const url = s.pr.url && s.pr.url.startsWith('https://') ? s.pr.url : null;
     items.push({ kind: 'pr', number: s.pr.number, url, state: s.pr.state ?? null });

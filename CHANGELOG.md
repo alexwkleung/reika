@@ -53,6 +53,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The status bar is shorter and grouped: mode and approvals, then the model and its speed, then the
+  context gauge and cache share, then token totals and the PR. When it wraps, it breaks between
+  those groups. The context chip reads against the shed point only (`ctx 45k/57k (79%)`), the cache
+  chip drops its token count, and the shed and fold counts, the `shift+tab to cycle` hint and the
+  idle `ctrl-c to exit` hint are gone. Shift+tab is on the startup screen, and `/stats` now totals
+  context trims and compactions. The web page's status line follows the same order (#PRNUM).
+
 - Resuming a session puts the prompts and commands typed in it into input history, so ↑ recalls
   them as if they had been typed in this launch (#1270).
 

@@ -85,16 +85,16 @@ describe('formatContext', () => {
     expect(formatContext(45_000, 128_000)).toBe('ctx 45k/128k (35%)');
   });
 
-  it('measures the percent against the usable ceiling when it is known, keeping the raw ratio', () => {
+  it('measures against the usable ceiling when it is known, with one denominator', () => {
     // 24k window, 6144 reserve: compactThreshold ≈ 16,070. A prompt at that size is at the shed
     // trigger — 100% — even though it fills only 67% of the raw window.
-    expect(formatContext(16_070, 24_000, 16_070)).toBe('ctx 16k/24k (100% of 16k)');
+    expect(formatContext(16_070, 24_000, 16_070)).toBe('ctx 16k/16k (100%)');
     // Just after a shed (the 0.7 low watermark) reads 70%, not 47%.
-    expect(formatContext(11_249, 24_000, 16_070)).toBe('ctx 11k/24k (70% of 16k)');
+    expect(formatContext(11_249, 24_000, 16_070)).toBe('ctx 11k/16k (70%)');
   });
 
   it('can exceed 100% — the request that trips the shed measured above the ceiling', () => {
-    expect(formatContext(17_000, 24_000, 16_070)).toBe('ctx 17k/24k (106% of 16k)');
+    expect(formatContext(17_000, 24_000, 16_070)).toBe('ctx 17k/16k (106%)');
   });
 
   it('shows only the size when the window is unknown', () => {
@@ -192,16 +192,16 @@ describe('prChip', () => {
 });
 
 describe('formatCache', () => {
-  it('shows the cached share of the last prompt and its size', () => {
-    expect(formatCache(40_000, 50_000)).toBe('80% cached (40k)');
+  it('shows the cached share of the last prompt, without the count the context chip gives', () => {
+    expect(formatCache(40_000, 50_000)).toBe('80% cached');
   });
 
-  it('drops the count on a cold call, where it would only repeat the percent', () => {
+  it('reads 0% on a cold call', () => {
     expect(formatCache(0, 50_000)).toBe('0% cached');
   });
 
-  it('keeps the count when a small hit rounds to 0%', () => {
-    expect(formatCache(200, 50_000)).toBe('0% cached (200)');
+  it('tells a small hit that rounds to 0% from a cold call', () => {
+    expect(formatCache(200, 50_000)).toBe('<1% cached');
   });
 
   it('renders nothing when the provider does not report cache hits', () => {
@@ -224,8 +224,6 @@ describe('statusRows', () => {
     contextTokens: 11_249,
     contextWindow: 24_000,
     contextUsable: 16_070,
-    sheds: 1,
-    folds: 0,
     cachedTokens: 9000,
     decodeRate: 21.4,
     pr: { number: 99 },
@@ -242,21 +240,23 @@ describe('statusRows', () => {
   });
 
   it('counts the rows Ink hard-wraps a chip wider than the pane onto', () => {
-    // `agent (shift+tab to cycle)` is 26 columns; at 10 it takes three rows on its own.
+    // The model's name is 28 columns; at 10 it takes three rows on its own.
     expect(statusRows({ ...props, autoApprove: undefined }, 10)).toBeGreaterThanOrEqual(
       3 + packChips([[{ text: 'x', color: '' }]], 10).length,
     );
   });
 
-  it('draws the same chips for the whole of a turn: only abort and exit differ', () => {
+  it('draws the same chips for the whole of a turn: only the key hint differs', () => {
     // The phase and the timer moved to the spinner: as chips they changed every second, and on a
     // narrow pane each change could move the bar's last row and the input box with it (#948).
     const text = (p: StatusProps) => statusChips(p).map(c => c.map(seg => seg.text).join(''));
     const busy = text(props);
     const idle = text({ ...props, busy: false });
-    expect(busy.slice(0, -1)).toEqual(idle.slice(0, -1));
+    expect(busy.slice(0, -1)).toEqual(idle);
     expect(busy.at(-1)).toBe('esc to stop');
-    expect(idle.at(-1)).toBe('ctrl-c to exit');
+    expect(text({ ...props, busy: false, exitArmed: true }).at(-1)).toBe(
+      'press ctrl-c again to exit',
+    );
   });
 });
 

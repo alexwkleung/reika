@@ -12,6 +12,7 @@ export type ReplyCommandContext = {
   usage: Usage;
   startedAt: number;
   approvals: Approvals;
+  shrink?: { sheds: number; folds: number };
   // `/mcp`'s listing, or undefined where the session has no MCP manager.
   mcpList: () => string | undefined;
   // The key rows `/help` ends with, which differ by front end; the TUI's when absent.
@@ -31,7 +32,7 @@ export function resolveReplyCommand(name: string, ctx: ReplyCommandContext): str
     }
     case 'stats':
       return hasActivity(ctx.messages)
-        ? buildSummary(ctx.messages, ctx.usage, ctx.startedAt, ctx.approvals)
+        ? buildSummary(ctx.messages, ctx.usage, ctx.startedAt, ctx.approvals, ctx.shrink)
         : 'No activity yet.';
     case 'skills':
       return skillsText(ctx.skills);
