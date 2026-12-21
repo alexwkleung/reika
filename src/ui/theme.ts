@@ -17,9 +17,11 @@ export type Theme = Record<keyof typeof palette, string>;
 const ansi16: Partial<Theme> = {
   accent: 'magentaBright',
   inlineCode: 'magenta',
-  tool: 'white',
-  reply: 'gray',
-  secondary: 'gray',
+  // The neutral slots spread across the three dull tones 16 colors offers, so the muted <
+  // secondary < tool ordering survives (all three were `gray`/`white` before and collapsed).
+  tool: 'whiteBright',
+  reply: 'white',
+  secondary: 'white',
   muted: 'gray',
   reasoning: 'blueBright',
   prefill: 'blueBright',

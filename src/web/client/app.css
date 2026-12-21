@@ -3,8 +3,8 @@
 :root {
   color-scheme: dark;
 
-  /* Page-only values. The background is dark enough that the palette's muted grey (#808080) clears
-     4.5:1 for body text (4.7:1 here). */
+  /* Page-only values. --reika-code-bg is the darkest text surface a muted-grey label sits on:
+     the palette's muted #8e8e8e clears 4.5:1 there (5.0:1 on #1d1d1d) and 5.5:1 on the page. */
   --reika-page-bg: #141414;
   --reika-text: #e4e4e4;
   --reika-code-bg: #1d1d1d;

@@ -11,10 +11,10 @@ import { SHIMMER_RADIUS } from './workingwords.js';
 // level a magenta label sits ~9 L* under a yellow one (its channels carry far less of the
 // luminance weight), so the default turn read dimmer than every harness state and its sweep
 // was the faintest. Solving the channel level per hue makes every accent rest at the same
-// lightness and sweep by the same amount. Base lands a step above theme.muted's L* 54, the
+// lightness and sweep by the same amount. Base lands a step above theme.muted's L* 59, the
 // live/finished distinction.
-const BASE_L = 63;
-const PEAK_L = 77; // brightest level at the tip.
+const BASE_L = 68;
+const PEAK_L = 82; // brightest level at the tip.
 // How much of the accent's chroma the label keeps. 1 would be the pure hue (a cyan label's red
 // channel pinned to 0, which goes murky at the dim end); a little white mixed in keeps the
 // baseline legible while the tint still reads.
