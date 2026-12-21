@@ -327,15 +327,17 @@ export type QuestionRequest = {
   options: QuestionOption[];
 };
 
-// What the user actually chose. `index` is undefined when they typed their own answer instead of
-// picking a row; `notes` carries free text added on top of a picked row. `text` is the resolved
-// answer either way, so a caller that only wants "what did they say" reads one field.
 export type AskedQuestion = {
   question: string;
   // The user closed it without answering, which ends asking for the turn.
   dismissed: boolean;
+  // Answered in the user's own words, which may leave it open, so it can be asked again.
+  ownAnswer?: boolean;
 };
 
+// What the user actually chose. `index` is undefined when they typed their own answer instead of
+// picking a row; `notes` carries free text added on top of a picked row. `text` is the resolved
+// answer either way, so a caller that only wants "what did they say" reads one field.
 export type QuestionAnswer = {
   text: string;
   index?: number;

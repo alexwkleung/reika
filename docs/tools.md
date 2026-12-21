@@ -53,10 +53,12 @@ Two tools ask about more than the obvious:
 
 **`ask_user`** renders the same way: `↑↓` + `Enter` picks an option, and `Tab` picks one _and_ adds a
 note in your own words. The last row is always there for typing your own answer when none of the
-options fits. The model gets up to five questions per turn, never the same one twice, and none after you dismiss
-one; each answer is pinned into context afterwards so it isn't forgotten and asked again later in the
-same turn. Small models can and do frame a question
-around a misreading, so the options are not a summary of the request; that last row is the way out.
+options fits. The model gets up to five questions per turn, and none after you dismiss one. Once you
+pick an option it cannot ask that question again. An answer you typed yourself may leave the question
+open ("can you search for it?"), so there it may ask about what is left. Each answer is pinned into
+context afterwards so it isn't forgotten later in the same turn. Small models can and do frame a
+question around a misreading, so the options are not a summary of the request; that last row is the
+way out.
 `Ctrl-C` backs out of the answer field and puts the list back, so an answer started by mistake costs a
 keystroke rather than the question; from the list itself it drops the question.
 

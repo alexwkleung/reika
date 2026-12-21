@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OWN_ANSWER_DIRECTIVE } from '../tools/ask.js';
 import { buildQuestionLedger } from './loop.js';
 
 describe('buildQuestionLedger', () => {
@@ -29,6 +30,23 @@ describe('buildQuestionLedger', () => {
     expect(out).toMatch(/settles this one point/i);
     expect(out).toMatch(/continue what you were doing/i);
     expect(out).not.toMatch(/\bbuild\b/i);
+  });
+
+  it('leaves a typed answer open to a follow-up question', () => {
+    const out = buildQuestionLedger([{ question: 'Sizes?', answer: 'search for them', own: true }]);
+    expect(out).toContain('A: search for them');
+    expect(out).toContain(OWN_ANSWER_DIRECTIVE);
+    expect(out).not.toMatch(/it is settled|do not re-open/i);
+  });
+
+  it('keeps picked and typed answers under their own wording', () => {
+    const out = buildQuestionLedger([
+      { question: 'picked?', answer: 'a' },
+      { question: 'typed?', answer: 'b', own: true },
+    ]);
+    const settled = out.indexOf('it is settled');
+    expect(out.indexOf('Q: typed?')).toBeLessThan(settled);
+    expect(out.indexOf('Q: picked?')).toBeGreaterThan(settled);
   });
 
   it('marks itself as harness-generated, not user input', () => {

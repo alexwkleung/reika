@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { askUserTool, normalizeOptions, MAX_OPTIONS, MAX_QUESTIONS_PER_TURN } from './ask.js';
+import {
+  askUserTool,
+  normalizeOptions,
+  MAX_OPTIONS,
+  MAX_QUESTIONS_PER_TURN,
+  OWN_ANSWER_DIRECTIVE,
+} from './ask.js';
 import type { QuestionAnswer, QuestionRequest, ToolContext } from '../types.js';
 
 const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({
@@ -142,7 +148,7 @@ describe('ask_user', () => {
   });
 
   it('tells the model the answer is settled', async () => {
-    const { requestQuestion } = asker({ text: 'Flag it' });
+    const { requestQuestion } = asker({ text: 'Flag it', index: 0 });
     const res = await askUserTool.run(
       { question: 'q?', options: ['a', 'b'] },
       ctx({ requestQuestion }),
@@ -169,7 +175,7 @@ describe('ask_user', () => {
   });
 
   it('refuses a question it already asked, however it is punctuated', async () => {
-    const { seen, requestQuestion } = asker({ text: 'Flag it' });
+    const { seen, requestQuestion } = asker({ text: 'Flag it', index: 0 });
     const shared = ctx({ requestQuestion });
     await askUserTool.run({ question: 'Which file, a.ts or b.ts?', options: ['a', 'b'] }, shared);
     const res = await askUserTool.run(
@@ -178,6 +184,17 @@ describe('ask_user', () => {
     );
     expect(seen).toHaveLength(1);
     expect(res.payload).toMatch(/do not ask it again/i);
+  });
+
+  it('does not call a typed answer settled, and lets the question be asked again', async () => {
+    const { seen, requestQuestion } = asker({ text: 'can you search for them?' });
+    const shared = ctx({ requestQuestion });
+    const call = { question: 'What are the hole sizes?', options: ['4 mm', '5 mm'] };
+    const res = await askUserTool.run(call, shared);
+    expect(res.payload).toContain(OWN_ANSWER_DIRECTIVE);
+    expect(res.payload).not.toMatch(/this is settled/i);
+    await askUserTool.run(call, shared);
+    expect(seen).toHaveLength(2);
   });
 
   it('stops asking for the turn once a question is dismissed', async () => {
@@ -191,7 +208,7 @@ describe('ask_user', () => {
   });
 
   it('records the question it asked', async () => {
-    const { requestQuestion } = asker({ text: 'a' });
+    const { requestQuestion } = asker({ text: 'a', index: 0 });
     const c = ctx({ requestQuestion });
     await askUserTool.run({ question: 'which one?', options: ['a', 'b'] }, c);
     expect(c.askedQuestions).toEqual([{ question: 'which one?', dismissed: false }]);
