@@ -25,11 +25,18 @@ type LaunchConfig = Pick<Config, 'modeModelErrors' | 'projectEnvNotice'> &
 export function sandboxWritePathLines(
   config: LaunchConfig,
   platform: NodeJS.Platform = process.platform,
-): { content: string; tone: 'info' | 'warn' }[] {
+): { content: string; tone: 'info' | 'warn'; emphasis?: 'lead' }[] {
   if (config.sandbox === false || platform !== 'darwin') return [];
-  const lines: { content: string; tone: 'info' | 'warn' }[] = [];
+  const lines: { content: string; tone: 'info' | 'warn'; emphasis?: 'lead' }[] = [];
   if (config.sandboxWritePaths?.length) {
-    lines.push({ content: sandboxWritePathsNotice(config.sandboxWritePaths), tone: 'info' });
+    // `emphasis: 'lead'` tints the "Sandbox:" label in the info color and leaves the rest muted,
+    // so a widened sandbox reads as a signal rather than one more grey line. The skipped-entry line
+    // below gets the same shape without asking: a warn notice defaults to 'lead'.
+    lines.push({
+      content: sandboxWritePathsNotice(config.sandboxWritePaths),
+      tone: 'info',
+      emphasis: 'lead',
+    });
   }
   for (const error of config.sandboxWritePathErrors ?? [])
     lines.push({ content: error, tone: 'warn' });
@@ -47,8 +54,14 @@ export function buildLaunchNotices(input: {
 }): Message[] {
   const { facts, config, mode, defaultMode, profile } = input;
   const notices: Message[] = [];
-  const say = (content: string, tone?: 'info' | 'warn'): void => {
-    notices.push({ role: 'system', content, ...(tone ? { tone } : {}), skipAutosave: true });
+  const say = (content: string, tone?: 'info' | 'warn', emphasis?: 'line' | 'lead'): void => {
+    notices.push({
+      role: 'system',
+      content,
+      ...(tone ? { tone } : {}),
+      ...(emphasis ? { emphasis } : {}),
+      skipAutosave: true,
+    });
   };
   // Opening somewhere other than where the env alone would put the session is a fact the user has
   // to see — a plan-mode start answers a task with a plan, not edits — so it gets a persistent
@@ -69,9 +82,14 @@ export function buildLaunchNotices(input: {
   // session's model, which reads as the feature not working unless the typo is named.
   for (const problem of config.modeModelErrors ?? []) say(problem, 'warn');
   if (config.projectEnvNotice) say(config.projectEnvNotice, 'warn');
-  for (const line of sandboxWritePathLines(config)) say(line.content, line.tone);
+  for (const line of sandboxWritePathLines(config)) say(line.content, line.tone, line.emphasis);
   // The healthy MCP summary is the only good news (#265). Keying on the failure wording instead
-  // would miss `REIKA_MCP_SERVERS: …`, the case where no server started at all.
-  for (const notice of facts.mcpNotices) say(notice, notice.startsWith('MCP: ') ? 'info' : 'warn');
+  // would miss `REIKA_MCP_SERVERS: …`, the case where no server started at all. `'lead'` tints the
+  // "MCP:" label in the info color so the label reads like the Sandbox line above it; the warn
+  // lines already get their lead by default.
+  for (const notice of facts.mcpNotices) {
+    const healthy = notice.startsWith('MCP: ');
+    say(notice, healthy ? 'info' : 'warn', healthy ? 'lead' : undefined);
+  }
   return notices;
 }

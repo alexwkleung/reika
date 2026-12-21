@@ -96,7 +96,11 @@ describe('buildUrlGroundingNotice', () => {
       { url: 'https://a.example', res: { ok: true, content: 'x', extractedChars: 1 } },
       { url: 'https://b.example', res: { ok: true, content: 'y', extractedChars: 1 } },
     ]);
-    expect(notice).toEqual({ tone: 'info', content: 'Grounded 2 links — all reachable.' });
+    expect(notice).toEqual({
+      tone: 'info',
+      emphasis: 'lead',
+      content: 'Grounded 2 links — all reachable.',
+    });
   });
 
   it('warns and names the unreachable URL(s)', () => {
@@ -119,6 +123,7 @@ describe('buildUrlGroundingNotice', () => {
     ]);
     expect(notice).toEqual({
       tone: 'info',
+      emphasis: 'lead',
       content: "Grounded 1 link — couldn't verify 1 (no response; network may be down).",
     });
   });
@@ -149,6 +154,7 @@ describe('buildUrlGroundingNotice', () => {
     ];
     expect(buildUrlGroundingNotice(results)).toEqual({
       tone: 'info',
+      emphasis: 'lead',
       content: "Grounded 1 link — couldn't verify 1 (the server did not confirm the page).",
     });
     expect(buildUrlGroundingNote(results)).toContain(`? ${url} — the server answered ${status}`);
@@ -258,7 +264,11 @@ describe('groundUrls', () => {
       mockOk('<article>x</article>'),
     );
     const out = await groundUrls({ cwd: '/tmp' }, 'https://example.com/page');
-    expect(out.notice).toEqual({ tone: 'info', content: 'Grounded 1 link — all reachable.' });
+    expect(out.notice).toEqual({
+      tone: 'info',
+      emphasis: 'lead',
+      content: 'Grounded 1 link — all reachable.',
+    });
   });
 
   it('returns no receipt when grounding is a no-op (no URLs)', async () => {
@@ -350,7 +360,11 @@ describe('groundUrlsForPlan', () => {
       'load https://cdn.example.com/three.min.js',
     );
     expect(out.note).toBeUndefined();
-    expect(out.notice).toEqual({ tone: 'info', content: 'Grounded 1 link — all reachable.' });
+    expect(out.notice).toEqual({
+      tone: 'info',
+      emphasis: 'lead',
+      content: 'Grounded 1 link — all reachable.',
+    });
   });
 
   it('flags a plan URL that does not resolve', async () => {

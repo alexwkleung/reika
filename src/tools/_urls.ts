@@ -234,7 +234,7 @@ export function buildUrlGroundingNote(results: UrlGroundingResult[]): string {
 // alarm. Returns undefined for an empty run (caller emits nothing).
 export function buildUrlGroundingNotice(
   results: UrlGroundingResult[],
-): { tone: 'info' | 'warn'; content: string } | undefined {
+): { tone: 'info' | 'warn'; content: string; emphasis?: 'lead' } | undefined {
   if (results.length === 0) return undefined;
   const n = results.length;
   const links = `${n} link${n === 1 ? '' : 's'}`;
@@ -258,12 +258,14 @@ export function buildUrlGroundingNotice(
   if (unverified.length > 0) {
     return {
       tone: 'info',
+      // "Grounded 1 link" takes the info color; the counts stay muted, like the warn lead.
+      emphasis: 'lead',
       content: `Grounded ${links} — couldn't verify ${unverified.length} (${
         online ? 'the server did not confirm the page' : 'no response; network may be down'
       }).`,
     };
   }
-  return { tone: 'info', content: `Grounded ${links} — all reachable.` };
+  return { tone: 'info', emphasis: 'lead', content: `Grounded ${links} — all reachable.` };
 }
 
 // Flag-only note for a finalized plan, mirroring groundcheck.ts's symbol/path advisory: lists the
@@ -289,7 +291,7 @@ export function buildPlanUrlNote(results: UrlGroundingResult[]): string {
 // scrollback line AFTER the action it describes. Both undefined when nothing was grounded.
 export type UrlGroundingOutcome = {
   note?: string;
-  notice?: { tone: 'info' | 'warn'; content: string };
+  notice?: { tone: 'info' | 'warn'; content: string; emphasis?: 'lead' };
   dead?: { url: string; error: string }[];
 };
 

@@ -823,6 +823,8 @@ describe('isBroadWorkdir', () => {
     expect(notice).toContain('(~)');
     expect(notice).toContain('/etc');
     expect(notice).not.toContain('/Users/someone');
+    // The lead the scrollback tints is the broad workdir itself, not the sentence that carries it.
+    expect(notice.startsWith('Broad working directory (~) — ')).toBe(true);
   });
 });
 

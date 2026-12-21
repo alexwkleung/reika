@@ -157,6 +157,7 @@ export function resolveSkillCommand(
       {
         content: `Skill /${skill.name} applied — its body was sent as this prompt${extra ? ', with your text after it' : ''}.`,
         tone: 'info',
+        emphasis: 'lead',
       },
     ],
     echo: false,

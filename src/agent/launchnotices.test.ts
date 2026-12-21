@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildLaunchNotices, sandboxWritePathLines, type LaunchFacts } from './launchnotices.js';
 import type { Config, Mode } from '../types.js';
 
@@ -7,7 +7,8 @@ const quiet: LaunchFacts = { model: 'local', offline: false, mcpNotices: [] };
 function notices(
   facts: Partial<LaunchFacts> = {},
   opts: {
-    config?: Pick<Config, 'modeModelErrors' | 'projectEnvNotice'>;
+    config?: Pick<Config, 'modeModelErrors' | 'projectEnvNotice'> &
+      Partial<Pick<Config, 'sandbox' | 'sandboxWritePaths' | 'sandboxWritePathErrors'>>;
     mode?: Mode;
     defaultMode?: Mode;
     profile?: string;
@@ -59,7 +60,14 @@ describe('buildLaunchNotices', () => {
     expect(
       notices({ mcpNotices: ['MCP: 2 servers, 5 tools', 'REIKA_MCP_SERVERS: bad JSON'] }),
     ).toEqual([
-      { role: 'system', content: 'MCP: 2 servers, 5 tools', tone: 'info', skipAutosave: true },
+      {
+        role: 'system',
+        content: 'MCP: 2 servers, 5 tools',
+        tone: 'info',
+        // "MCP:" takes the info color; the counts stay muted.
+        emphasis: 'lead',
+        skipAutosave: true,
+      },
       {
         role: 'system',
         content: 'REIKA_MCP_SERVERS: bad JSON',
@@ -145,6 +153,9 @@ describe('sandboxWritePathLines (#1135)', () => {
           'Sandbox: shell commands may also write to /Volumes/MyApp * (REIKA_SANDBOX_WRITE_PATHS). ' +
           'A shell edit there shows a diff only for files the command names directly; a formatter or script writing there shows nothing.',
         tone: 'info',
+        // "Sandbox:" takes the info color, the rest stays muted — the line announces a widened
+        // sandbox, which is not one more grey line.
+        emphasis: 'lead',
       },
       { content: config.sandboxWritePathErrors[0], tone: 'warn' },
     ]);
@@ -155,5 +166,30 @@ describe('sandboxWritePathLines (#1135)', () => {
     expect(sandboxWritePathLines({ ...config, sandbox: false }, 'darwin')).toEqual([]);
     expect(sandboxWritePathLines(config, 'linux')).toEqual([]);
     expect(sandboxWritePathLines({}, 'darwin')).toEqual([]);
+  });
+
+  // The emphasis has to survive the trip to the scrollback, or the label stays grey like the rest.
+  it('carries the lead emphasis onto the launch message', () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+    try {
+      expect(
+        buildLaunchNotices({
+          facts: quiet,
+          config: { sandboxWritePaths: config.sandboxWritePaths },
+          mode: 'agent',
+          defaultMode: 'agent',
+          profile: 'default',
+        }),
+      ).toEqual([
+        expect.objectContaining({
+          role: 'system',
+          tone: 'info',
+          emphasis: 'lead',
+          skipAutosave: true,
+        }),
+      ]);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
