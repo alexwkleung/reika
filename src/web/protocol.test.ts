@@ -427,6 +427,21 @@ describe('parseClientMessage', () => {
     { type: 'answer', id: 'd2', kind: 'question', answer: null },
     { type: 'answer', id: 'd2', kind: 'question', answer: { text: 'A' } },
     { type: 'answer', id: 'd2', kind: 'question', answer: { text: 'A', index: 0, notes: 'n' } },
+    // #1247: pasted images ride an answer as upload ids, as a submit carries them.
+    {
+      type: 'answer',
+      id: 'd1',
+      kind: 'approval',
+      answer: { feedback: 'see [Image 1]' },
+      images: [{ marker: '[Image 1]', id: '0f8fad5b-d9cb-469f-a165-70867728950e' }],
+    },
+    {
+      type: 'answer',
+      id: 'd2',
+      kind: 'question',
+      answer: { text: 'A', index: 0, notes: 'see [Image 1]' },
+      images: [{ marker: '[Image 1]', id: '0f8fad5b-d9cb-469f-a165-70867728950e' }],
+    },
     { type: 'answer', id: 'd3', kind: 'confirm', choice: 0 },
     { type: 'answer', id: 'd3', kind: 'confirm', choice: 'abort' },
     { type: 'answer', id: 'd4', kind: 'model', name: 'kimi' },
@@ -471,6 +486,35 @@ describe('parseClientMessage', () => {
     expect(
       parseClientMessage({ type: 'answer', id: 'd3', kind: 'confirm', choice: 1, name: 'x' }),
     ).toEqual({ type: 'answer', id: 'd3', kind: 'confirm', choice: 1 });
+    // An `expanded` is the server's to build from uploads it holds (#1241, #1247): a tab's is dropped.
+    expect(
+      parseClientMessage({
+        type: 'answer',
+        id: 'd1',
+        kind: 'approval',
+        answer: { feedback: 'no [Image 1]', expanded: '<image>FAKE</image>\n\nno [Image 1]' },
+        images: [{ marker: '[Image 1]', id: '0f8fad5b-d9cb-469f-a165-70867728950e' }],
+      }),
+    ).toEqual({
+      type: 'answer',
+      id: 'd1',
+      kind: 'approval',
+      answer: { feedback: 'no [Image 1]' },
+      images: [{ marker: '[Image 1]', id: '0f8fad5b-d9cb-469f-a165-70867728950e' }],
+    });
+    expect(
+      parseClientMessage({
+        type: 'answer',
+        id: 'd2',
+        kind: 'question',
+        answer: { text: 'A', index: 0, notes: '[Image 1]', expanded: '<image>FAKE</image>' },
+      }),
+    ).toEqual({
+      type: 'answer',
+      id: 'd2',
+      kind: 'question',
+      answer: { text: 'A', index: 0, notes: '[Image 1]' },
+    });
   });
 
   const answer = (kind: string, rest: Record<string, unknown>) => ({
@@ -598,6 +642,35 @@ describe('parseClientMessage', () => {
     ['approval without answer', answer('approval', {}), 'answer'],
     ['approval with numeric feedback', answer('approval', { answer: { feedback: 1 } }), 'feedback'],
     ['approval with always "true"', answer('approval', { answer: true, always: 'true' }), 'always'],
+    [
+      'an answer naming an image that is not an upload id',
+      answer('approval', {
+        answer: { feedback: 'no [Image 1]' },
+        images: [{ marker: '[Image 1]', id: '../x' }],
+      }),
+      'upload id',
+    ],
+    [
+      'a question naming an image marker that is not [Image N]',
+      answer('question', {
+        answer: { text: 'x' },
+        images: [
+          { marker: '[Pasted text #1 +3 lines]', id: '0f8fad5b-d9cb-469f-a165-70867728950e' },
+        ],
+      }),
+      'marker',
+    ],
+    [
+      'an answer naming more images than a line takes',
+      answer('question', {
+        answer: { text: 'x' },
+        images: Array.from({ length: MAX_SUBMIT_IMAGES + 1 }, (_, i) => ({
+          marker: `[Image ${i + 1}]`,
+          id: '0f8fad5b-d9cb-469f-a165-70867728950e'.slice(0, -2) + String(i).padStart(2, '0'),
+        })),
+      }),
+      'at most',
+    ],
     ['question with a string answer', answer('question', { answer: 'A' }), 'answer'],
     ['question without text', answer('question', { answer: { index: 0 } }), 'text'],
     ['question with index -1', answer('question', { answer: { text: 'A', index: -1 } }), 'index'],

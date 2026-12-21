@@ -8,13 +8,7 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
 } from 'react';
-import {
-  MAX_SUBMIT_IMAGES,
-  WIRE_MODES,
-  type ClientMessage,
-  type WireCatalog,
-  type WireState,
-} from '../protocol.js';
+import { WIRE_MODES, type ClientMessage, type WireCatalog, type WireState } from '../protocol.js';
 import { isLargePaste, type PastedText } from '../../display/pastes.js';
 import { isTypingEdge } from './typingedge.js';
 import type { Mode } from '../../types.js';
@@ -26,19 +20,12 @@ import {
   type Completion,
 } from './completion.js';
 import { afterSend, parkPaste, pastesFor } from './composerpastes.js';
-import {
-  chipLabel,
-  imageRefusal,
-  imagesFor,
-  nextImageMarker,
-  stillReading,
-  withoutMarker,
-  type ImageChip,
-} from './composerimages.js';
+import type { ImageChip } from './composerimages.js';
 import { connectionNotice } from './connection.js';
+import { useImageChips, type ImageFieldText } from './imagechips.js';
+import { ImageChipList } from './ImageChipList.js';
 import { notRecalling, recallStep, type Recall } from './inputhistory.js';
-import { caretLines, carriesImage, composerKeyAction, IMAGES_UNSUPPORTED } from './keys.js';
-import { ImagePreview } from './ImagePreview.js';
+import { caretLines, carriesImage, composerKeyAction } from './keys.js';
 import { PillMenu, type PillOption } from './PillMenu.js';
 import { ProjectPath } from './ProjectPath.js';
 import type { SendResult, UploadResult } from './send.js';
@@ -158,22 +145,15 @@ export function Composer({
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [parked, setParked] = useState<PastedText[]>([]);
-  const [chips, setChips] = useState<ImageChip[]>([]);
-  const [viewing, setViewing] = useState<string | null>(null);
-  // Every thumbnail URL not yet let go: revoked when its chip is gone for good, and on unmount.
-  const previews = useRef(new Set<string>());
-  const letGo = (gone: ImageChip[]): void => {
-    for (const c of gone) {
-      if (c.preview && previews.current.delete(c.preview)) URL.revokeObjectURL(c.preview);
-    }
-  };
-  useEffect(() => {
-    const live = previews.current;
-    return () => {
-      for (const url of live) URL.revokeObjectURL(url);
-      live.clear();
-    };
-  }, []);
+  // The box's images (#979): each goes up as it arrives, and its marker lands at the caret. A
+  // dialog field keeps its own with the same rules (#1247).
+  const attached = useImageChips({
+    send,
+    upload,
+    refusal: mode === 'shell' ? "Can't attach an image in shell mode." : null,
+    setError,
+  });
+  const { chips, setChips, letGo, discard } = attached;
   const [recall, setRecall] = useState<Recall>(notRecalling);
   const [completion, setCompletion] = useState<{ list: Completion; selected: number } | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -205,7 +185,7 @@ export function Composer({
     // The line ran: its chips will not come back.
     if (ownLine.current) letGo(ownLine.current.chips);
     ownLine.current = null;
-  }, [preparing]);
+  }, [preparing, letGo]);
   if (restoreLine) {
     restoreLine.current = () => {
       const line = ownLine.current;
@@ -274,6 +254,14 @@ export function Composer({
     caret.current = at;
     setText(next);
   };
+  // What the box is to the image rules: its text, the caret, and the two ways a marker lands in it.
+  const boxField = (el: HTMLTextAreaElement): ImageFieldText => ({
+    value: el.value,
+    start: selection(el).start,
+    end: selection(el).end,
+    replace: (next, at) => replaceText(next, at),
+    edit: fn => setText(fn),
+  });
 
   const requestCompletion = (value: string): void => {
     const seq = ++completionSeq.current;
@@ -297,14 +285,14 @@ export function Composer({
   const sending = useRef(false);
   const submit = async (value: string): Promise<void> => {
     if (sending.current || locked) return;
-    if (stillReading(chips)) {
+    if (attached.stillReading()) {
       setError('An image is still being read.');
       return;
     }
     sending.current = true;
     closeCompletion();
     const pastes = pastesFor(value, parked);
-    const images = imagesFor(value, chips);
+    const images = attached.imagesFor(value);
     const message: ClientMessage = {
       type: 'submit',
       text: value,
@@ -451,77 +439,14 @@ export function Composer({
     setRecall(notRecalling);
   };
 
-  const discard = (gone: ImageChip[]): void => {
-    const ids = gone.flatMap(c => (c.state.kind === 'ready' ? [c.state.id] : []));
-    if (ids.length > 0) void send({ type: 'discard', ids });
-  };
-
   const removeChip = (marker: string): void => {
-    const chip = chips.find(c => c.marker === marker);
-    if (chip) {
-      discard([chip]);
-      letGo([chip]);
-    }
-    setChips(cs => cs.filter(c => c.marker !== marker));
-    setText(t => withoutMarker(t, marker));
+    if (box.current) attached.removeChip(marker, boxField(box.current));
     box.current?.focus();
   };
 
   // Each image goes up at once and its marker lands at the caret, as a paste's text would.
   const addImages = (files: File[], el: HTMLTextAreaElement): void => {
-    if (!upload) {
-      setError(IMAGES_UNSUPPORTED);
-      return;
-    }
-    if (mode === 'shell') {
-      setError("Can't attach an image in shell mode.");
-      return;
-    }
-    const taken: ImageChip[] = [];
-    for (const file of files) {
-      const refusal = imageRefusal(file);
-      if (refusal) {
-        setError(refusal);
-        continue;
-      }
-      if (chips.length + taken.length >= MAX_SUBMIT_IMAGES) {
-        setError(`At most ${MAX_SUBMIT_IMAGES} images per message.`);
-        break;
-      }
-      const marker = nextImageMarker([...chips, ...taken], [el.value, ...history]);
-      const preview = typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
-      if (preview) previews.current.add(preview);
-      taken.push({
-        marker,
-        name: file.name || 'Pasted image',
-        size: file.size,
-        preview,
-        state: { kind: 'reading' },
-      });
-      void upload(file).then(result => {
-        const state: ImageChip['state'] =
-          result.kind === 'ok'
-            ? { kind: 'ready', id: result.upload.id, chars: result.upload.chars }
-            : {
-                kind: 'failed',
-                error: result.kind === 'signed-out' ? 'Signed out' : result.error,
-              };
-        if (state.kind === 'failed') setText(t => withoutMarker(t, marker));
-        setChips(cs => {
-          const live = cs.some(c => c.marker === marker);
-          // Removed while it was read: the server's copy goes too.
-          if (!live && state.kind === 'ready') void send({ type: 'discard', ids: [state.id] });
-          return cs.map(c => (c.marker === marker ? { ...c, state } : c));
-        });
-      });
-    }
-    if (taken.length === 0) return;
-    setChips(cs => [...cs, ...taken]);
-    const { start, end } = selection(el);
-    const before = el.value.slice(0, start);
-    const lead = before === '' || /\s$/.test(before) ? '' : ' ';
-    const inserted = `${lead}${taken.map(c => c.marker).join(' ')} `;
-    replaceText(before + inserted + el.value.slice(end), start + inserted.length);
+    attached.addImages(files, boxField(el), history);
     setRecall(notRecalling);
   };
 
@@ -645,14 +570,7 @@ export function Composer({
               onChange={e => {
                 const value = e.target.value;
                 // Deleting a marker drops its image, as in the TUI; a failed one stays until removed.
-                const dropped = chips.filter(
-                  c => c.state.kind === 'ready' && !value.includes(c.marker),
-                );
-                if (dropped.length > 0) {
-                  discard(dropped);
-                  letGo(dropped);
-                  setChips(cs => cs.filter(c => !dropped.includes(c)));
-                }
+                attached.markersGone(value);
                 if (isTypingEdge(text, e.target.value)) {
                   void send({ type: 'typing', text: e.target.value });
                 }
@@ -675,50 +593,11 @@ export function Composer({
               }}
             />
           </div>
-          {chips.length > 0 ? (
-            <ul className="composer-images" aria-label="Attached images">
-              {chips.map(chip => {
-                const { name, detail } = chipLabel(chip);
-                return (
-                  <li
-                    key={chip.marker}
-                    className={`composer-image composer-image-${chip.state.kind}`}
-                  >
-                    {chip.preview ? (
-                      <button
-                        type="button"
-                        className="composer-image-thumb"
-                        aria-label={`View ${chip.marker}`}
-                        {...tip('View', { aria: false })}
-                        onClick={() => setViewing(chip.marker)}
-                      >
-                        <img src={chip.preview} alt="" />
-                      </button>
-                    ) : null}
-                    <span className="composer-image-marker">{chip.marker}</span>
-                    <span className="composer-image-name">{name}</span>
-                    <span
-                      className="composer-image-detail"
-                      role={chip.state.kind === 'failed' ? 'alert' : undefined}
-                    >
-                      {detail}
-                    </span>
-                    <button
-                      type="button"
-                      className="composer-image-remove"
-                      aria-label={`Remove ${chip.marker}`}
-                      {...tip('Remove', { aria: false })}
-                      onClick={() => removeChip(chip.marker)}
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
-                      </svg>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : null}
+          <ImageChipList
+            chips={chips}
+            onRemove={removeChip}
+            onClosePreview={() => box.current?.focus()}
+          />
           <div className="composer-bar">
             <PillMenu
               ariaLabel={`Mode: ${mode}`}
@@ -785,20 +664,6 @@ export function Composer({
           </div>
         </div>
       </div>
-      {(() => {
-        const chip = chips.find(c => c.marker === viewing);
-        if (!chip?.preview) return null;
-        return (
-          <ImagePreview
-            src={chip.preview}
-            caption={`${chip.marker} ${chipLabel(chip).name}`}
-            onClose={() => {
-              setViewing(null);
-              box.current?.focus();
-            }}
-          />
-        );
-      })()}
       {error ? (
         <div className="composer-error" role="alert">
           {error}

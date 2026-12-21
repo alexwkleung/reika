@@ -1,8 +1,9 @@
 import { parseHTML } from 'linkedom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ClientMessage, WireDialog } from '../protocol.js';
-import type { SendResult } from './send.js';
+import type { SendResult, UploadResult } from './send.js';
 import type { OpenDialog } from './store.js';
+import type { Upload } from './Composer.js';
 
 const { window, document } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>',
@@ -22,7 +23,10 @@ const { ANSWERED_ELSEWHERE, Dialogs } = await import('./Dialogs.js');
 
 type Pending = { message: ClientMessage; resolve: (r: SendResult) => void };
 
-async function mount(dialog: WireDialog, opts: { reply?: SendResult; hold?: boolean } = {}) {
+async function mount(
+  dialog: WireDialog,
+  opts: { reply?: SendResult; hold?: boolean; upload?: Upload } = {},
+) {
   const sent: ClientMessage[] = [];
   const pending: Pending[] = [];
   const send = (message: ClientMessage) => {
@@ -37,7 +41,12 @@ async function mount(dialog: WireDialog, opts: { reply?: SendResult; hold?: bool
   const counts = { restored: 0 };
   await act(async () =>
     root.render(
-      <Dialogs dialogs={dialogs} send={send} onDontSend={() => void counts.restored++} />,
+      <Dialogs
+        dialogs={dialogs}
+        send={send}
+        upload={opts.upload}
+        onDontSend={() => void counts.restored++}
+      />,
     ),
   );
   const buttons = () => [...container.querySelectorAll('button')] as HTMLButtonElement[];
@@ -69,6 +78,25 @@ async function mount(dialog: WireDialog, opts: { reply?: SendResult; hold?: bool
       Object.defineProperty(e, 'key', { value: k });
       target.dispatchEvent(e);
     });
+  const field = (label: string) =>
+    container.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+  const transfer = (files: File[]) => ({
+    files,
+    items: files.map(f => ({ kind: 'file', type: f.type })),
+    getData: () => '',
+  });
+  const paste = (label: string, files: File[]) =>
+    act(async () => {
+      const e = new window.Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(e, 'clipboardData', { value: transfer(files) });
+      field(label).dispatchEvent(e);
+    });
+  const drop = (label: string, files: File[]) =>
+    act(async () => {
+      const e = new window.Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(e, 'dataTransfer', { value: transfer(files) });
+      field(label).dispatchEvent(e);
+    });
   return {
     sent,
     pending,
@@ -76,6 +104,9 @@ async function mount(dialog: WireDialog, opts: { reply?: SendResult; hold?: bool
       return counts.restored;
     },
     container,
+    field,
+    paste,
+    drop,
     button,
     click,
     type,
@@ -435,5 +466,157 @@ describe('confirm, model and session', () => {
     await m.click('Cancel');
     expect(m.sent).toEqual([{ type: 'answer', id: 'd1', kind: 'session', session: null }]);
     await m.unmount();
+  });
+});
+
+describe('images in answers (#1247)', () => {
+  const shot = (type = 'image/png') => new File([new Uint8Array(2048)], 'shot.png', { type });
+  const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const uploading = () => {
+    let answer!: (r: UploadResult) => void;
+    const upload = vi.fn(
+      () =>
+        new Promise<UploadResult>(resolve => {
+          answer = resolve;
+        }),
+    );
+    return { upload, answer: (r: UploadResult) => act(async () => answer(r)) };
+  };
+  const question: WireDialog = {
+    kind: 'question',
+    question: 'Which one?',
+    options: [{ label: 'A' }],
+  };
+
+  it('a pasted image in the decline reason rides the decline as an upload id', async () => {
+    const u = uploading();
+    const m = await mount(approval, { upload: u.upload });
+    await m.paste('Reason to send with No', [shot()]);
+    expect(m.field('Reason to send with No').value).toBe('[Image 1] ');
+    expect(m.container.textContent).toContain('Reading…');
+    // Answering while it is read is held back, with the composer's line.
+    await m.click('No, with reason');
+    expect(m.sent).toEqual([]);
+    expect(m.container.textContent).toContain('An image is still being read.');
+    await u.answer({ kind: 'ok', upload: { id, chars: 812 } });
+    expect(m.container.querySelector('.composer-image-ready')?.textContent).toContain('812 chars');
+    await m.click('No, with reason');
+    expect(m.sent).toEqual([
+      {
+        type: 'answer',
+        id: 'd1',
+        kind: 'approval',
+        answer: { feedback: '[Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      },
+    ]);
+    await m.unmount();
+  });
+
+  it('a dropped image in the note rides the picked option', async () => {
+    const u = uploading();
+    const m = await mount(question, { upload: u.upload });
+    await m.drop('Note for the option you pick', [shot()]);
+    expect(m.field('Note for the option you pick').value).toBe('[Image 1] ');
+    await u.answer({ kind: 'ok', upload: { id, chars: 40 } });
+    await m.click('A');
+    expect(m.sent).toEqual([
+      {
+        type: 'answer',
+        id: 'd1',
+        kind: 'question',
+        answer: { text: 'A', index: 0, notes: '[Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      },
+    ]);
+    await m.unmount();
+  });
+
+  it('a pasted image in the answer itself rides the own answer', async () => {
+    const u = uploading();
+    const m = await mount(question, { upload: u.upload });
+    await m.type('see ', 'Something else');
+    await m.paste('Something else', [shot()]);
+    expect(m.field('Something else').value).toBe('see [Image 1] ');
+    await u.answer({ kind: 'ok', upload: { id, chars: 9 } });
+    await m.click('Send answer');
+    expect(m.sent).toEqual([
+      {
+        type: 'answer',
+        id: 'd1',
+        kind: 'question',
+        answer: { text: 'see [Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      },
+    ]);
+    await m.unmount();
+  });
+
+  it('each field numbers its own markers and names only its own upload', async () => {
+    const u = uploading();
+    const ids = ['0f8fad5b-d9cb-469f-a165-70867728950e', '0f8fad5b-d9cb-469f-a165-70867728950f'];
+    const upload = vi
+      .fn<(f: Blob) => Promise<UploadResult>>()
+      .mockResolvedValueOnce({ kind: 'ok', upload: { id: ids[0]!, chars: 3 } })
+      .mockResolvedValueOnce({ kind: 'ok', upload: { id: ids[1]!, chars: 4 } });
+    const m = await mount(question, { upload });
+    await m.paste('Note for the option you pick', [shot()]);
+    await m.paste('Something else', [shot()]);
+    await act(async () => {});
+    expect(m.field('Note for the option you pick').value).toBe('[Image 1] ');
+    expect(m.field('Something else').value).toBe('[Image 1] ');
+    await m.click('Send answer');
+    expect(m.sent).toEqual([
+      {
+        type: 'answer',
+        id: 'd1',
+        kind: 'question',
+        answer: { text: '[Image 1]' },
+        images: [{ marker: '[Image 1]', id: ids[1] }],
+      },
+    ]);
+    expect(u.upload).not.toHaveBeenCalled();
+    await m.unmount();
+  });
+
+  it('a refused image says why, inserts nothing, and a failed read takes its marker out', async () => {
+    const upload = vi.fn<(f: Blob) => Promise<UploadResult>>(async () => ({
+      kind: 'failed',
+      error: 'No text found in the pasted image.',
+    }));
+    const m = await mount(approval, { upload });
+    await m.paste('Reason to send with No', [shot('image/svg+xml')]);
+    expect(m.container.textContent).toContain('Only PNG, JPEG, WebP and GIF');
+    expect(m.field('Reason to send with No').value).toBe('');
+    expect(upload).not.toHaveBeenCalled();
+    await m.paste('Reason to send with No', [shot()]);
+    expect(m.container.textContent).toContain('No text found in the pasted image.');
+    expect(m.field('Reason to send with No').value).toBe('');
+    expect(m.container.querySelector('.composer-image-failed')).not.toBeNull();
+    await m.unmount();
+  });
+
+  it('removing a chip discards the upload and its marker, and a closed dialog hands its uploads back', async () => {
+    const u = uploading();
+    const m = await mount(approval, { upload: u.upload });
+    await m.paste('Reason to send with No', [shot()]);
+    await u.answer({ kind: 'ok', upload: { id, chars: null } });
+    const remove = m.container.querySelector(
+      'button[aria-label="Remove [Image 1]"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      remove.dispatchEvent(new window.Event('click', { bubbles: true }));
+    });
+    expect(m.sent).toEqual([{ type: 'discard', ids: [id] }]);
+    expect(m.field('Reason to send with No').value).toBe('');
+    await m.unmount();
+
+    // A dialog that closes with a ready upload still held hands it back.
+    const n = await mount(approval, {
+      upload: async () => ({ kind: 'ok', upload: { id, chars: 5 } }),
+    });
+    await n.paste('Reason to send with No', [shot()]);
+    await n.unmount();
+    expect(n.sent).toEqual([{ type: 'discard', ids: [id] }]);
   });
 });

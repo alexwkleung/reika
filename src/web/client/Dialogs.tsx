@@ -6,7 +6,8 @@ import { shortenMiddle } from './statuschips.js';
 const WHERE_MAX_CHARS = 48;
 import { DiffView } from './DiffView.js';
 import { digitPick } from './keys.js';
-import type { Send } from './Composer.js';
+import type { Send, Upload } from './Composer.js';
+import { useDialogField } from './dialogfield.js';
 import type { OpenDialog } from './store.js';
 import './dialogs.css';
 import { tip } from './Tooltip.js';
@@ -130,6 +131,8 @@ function useEscape(cancel: () => void, disabled: boolean): void {
     if (disabled) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey) return;
+      // An image at full size over the dialog shuts itself on Esc; the dialog stays.
+      if (document.querySelector('.image-preview')) return;
       e.preventDefault();
       e.stopPropagation();
       latest.current();
@@ -288,23 +291,39 @@ function Preview({ d }: { d: Of<'approval'> }) {
   );
 }
 
-function ApprovalDialog({ id, d, send }: { id: string; d: Of<'approval'>; send: Send }) {
+function ApprovalDialog({
+  id,
+  d,
+  send,
+  upload,
+}: {
+  id: string;
+  d: Of<'approval'>;
+  send: Send;
+  upload?: Upload;
+}) {
   const a = useAnswer(send);
-  const [reason, setReason] = useState('');
+  const reason = useDialogField(send, upload);
   const heading = approvalHeading(d.tool, d.subject);
   const stat = d.tool === 'bash' || d.tool === 'fetch_url' ? null : diffStat(d.preview);
+  const said = reason.text.trim();
   // The TUI's order: Approve, Decline, Always. Its fourth row (decline and say why) is the reason
   // field under the buttons, which turns No into a decline with feedback.
   const answers: [string, () => Answer][] = [
     ['Yes', () => ({ type: 'answer', id, kind: 'approval', answer: true })],
     [
-      reason.trim() ? 'No, with reason' : 'No',
-      () => ({
-        type: 'answer',
-        id,
-        kind: 'approval',
-        answer: reason.trim() ? { feedback: reason.trim() } : false,
-      }),
+      said ? 'No, with reason' : 'No',
+      () => {
+        // An image in the reason rides the typed text, as in the TUI's box (#1241, #1247).
+        const images = said ? reason.images() : [];
+        return {
+          type: 'answer',
+          id,
+          kind: 'approval',
+          answer: said ? { feedback: said } : false,
+          ...(images.length > 0 ? { images } : {}),
+        };
+      },
     ],
     // Approves this one and turns the session's auto-approve on; a warning still prompts after it.
     [
@@ -312,7 +331,13 @@ function ApprovalDialog({ id, d, send }: { id: string; d: Of<'approval'>; send: 
       () => ({ type: 'answer', id, kind: 'approval', answer: true, always: true }),
     ],
   ];
-  const pick = (i: number) => void a.answer(answers[i]![1]());
+  const pick = (i: number) => {
+    if (i === 1 && said && reason.reading()) {
+      reason.setError('An image is still being read.');
+      return;
+    }
+    void a.answer(answers[i]![1]());
+  };
   // y and n focus Yes and No; unlike the TUI's y/n, they do not answer, as the digits do not.
   useFocusKeys(answers.length, a.disabled, { y: 0, n: 1 });
   useEscape(() => void send({ type: 'abort' }), a.disabled);
@@ -375,28 +400,51 @@ function ApprovalDialog({ id, d, send }: { id: string; d: Of<'approval'>; send: 
           />
         ))}
       </div>
-      <input
-        className="dialog-input"
-        type="text"
-        aria-label="Reason to send with No"
-        placeholder="Tell the model why (optional, sent with No)"
-        value={reason}
-        disabled={a.disabled}
-        onChange={e => setReason(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter' && reason.trim()) pick(1);
-        }}
-      />
+      <div className="dialog-field">
+        <input
+          ref={reason.input}
+          className="dialog-input"
+          type="text"
+          aria-label="Reason to send with No"
+          placeholder="Tell the model why (optional, sent with No)"
+          value={reason.text}
+          disabled={a.disabled}
+          onChange={reason.onChange}
+          onPaste={reason.onPaste}
+          onDragOver={reason.onDragOver}
+          onDrop={reason.onDrop}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && reason.text.trim()) pick(1);
+          }}
+        />
+        {reason.chips}
+      </div>
     </Frame>
   );
 }
 
-function QuestionDialog({ id, d, send }: { id: string; d: Of<'question'>; send: Send }) {
+function QuestionDialog({
+  id,
+  d,
+  send,
+  upload,
+}: {
+  id: string;
+  d: Of<'question'>;
+  send: Send;
+  upload?: Upload;
+}) {
   const a = useAnswer(send);
-  const [free, setFree] = useState('');
-  const [note, setNote] = useState('');
+  const note = useDialogField(send, upload);
+  const free = useDialogField(send, upload);
   // A note rides the picked option, as the TUI's Tab on an option adds one: the model gets both.
-  const pick = (index: number) =>
+  const pick = (index: number) => {
+    const said = note.text.trim();
+    if (said && note.reading()) {
+      note.setError('An image is still being read.');
+      return;
+    }
+    const images = said ? note.images() : [];
     void a.answer({
       type: 'answer',
       id,
@@ -404,13 +452,26 @@ function QuestionDialog({ id, d, send }: { id: string; d: Of<'question'>; send: 
       answer: {
         text: d.options[index]!.label,
         index,
-        ...(note.trim() ? { notes: note.trim() } : {}),
+        ...(said ? { notes: said } : {}),
       },
+      ...(images.length > 0 ? { images } : {}),
     });
+  };
   const sendFree = () => {
-    if (free.trim()) {
-      void a.answer({ type: 'answer', id, kind: 'question', answer: { text: free.trim() } });
+    const said = free.text.trim();
+    if (!said) return;
+    if (free.reading()) {
+      free.setError('An image is still being read.');
+      return;
     }
+    const images = free.images();
+    void a.answer({
+      type: 'answer',
+      id,
+      kind: 'question',
+      answer: { text: said },
+      ...(images.length > 0 ? { images } : {}),
+    });
   };
   useFocusKeys(d.options.length, a.disabled);
   useEscape(() => void send({ type: 'abort' }), a.disabled);
@@ -430,32 +491,46 @@ function QuestionDialog({ id, d, send }: { id: string; d: Of<'question'>; send: 
           />
         ))}
       </ol>
-      <input
-        className="dialog-input"
-        type="text"
-        aria-label="Note for the option you pick"
-        placeholder="Add a note to the option you pick (optional)"
-        value={note}
-        disabled={a.disabled}
-        onChange={e => setNote(e.target.value)}
-      />
-      <div className="dialog-free">
+      <div className="dialog-field">
         <input
+          ref={note.input}
           className="dialog-input"
           type="text"
-          aria-label="Something else"
-          placeholder="Something else…"
-          value={free}
+          aria-label="Note for the option you pick"
+          placeholder="Add a note to the option you pick (optional)"
+          value={note.text}
           disabled={a.disabled}
-          onChange={e => setFree(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter') sendFree();
-          }}
+          onChange={note.onChange}
+          onPaste={note.onPaste}
+          onDragOver={note.onDragOver}
+          onDrop={note.onDrop}
         />
+        {note.chips}
+      </div>
+      <div className="dialog-free">
+        <div className="dialog-field">
+          <input
+            ref={free.input}
+            className="dialog-input"
+            type="text"
+            aria-label="Something else"
+            placeholder="Something else…"
+            value={free.text}
+            disabled={a.disabled}
+            onChange={free.onChange}
+            onPaste={free.onPaste}
+            onDragOver={free.onDragOver}
+            onDrop={free.onDrop}
+            onKeyDown={e => {
+              if (e.key === 'Enter') sendFree();
+            }}
+          />
+          {free.chips}
+        </div>
         <button
           type="button"
           className="dialog-button"
-          disabled={a.disabled || !free.trim()}
+          disabled={a.disabled || !free.text.trim()}
           onClick={sendFree}
         >
           Send answer
@@ -611,10 +686,13 @@ function SessionDialog({ id, d, send }: { id: string; d: Of<'session'>; send: Se
 export function Dialogs({
   dialogs,
   send,
+  upload,
   onDontSend = () => {},
 }: {
   dialogs: OpenDialog[];
   send: Send;
+  // Images pasted into an answer or a decline reason go up the composer's way (#1247).
+  upload?: Upload;
   // A confirm's "Don't send": the input box takes its line back if it was this tab's.
   onDontSend?: () => void;
 }) {
@@ -624,9 +702,9 @@ export function Dialogs({
   // Keyed by id, so a new dialog starts with fresh answer state.
   switch (d.kind) {
     case 'approval':
-      return <ApprovalDialog key={id} id={id} d={d} send={send} />;
+      return <ApprovalDialog key={id} id={id} d={d} send={send} upload={upload} />;
     case 'question':
-      return <QuestionDialog key={id} id={id} d={d} send={send} />;
+      return <QuestionDialog key={id} id={id} d={d} send={send} upload={upload} />;
     case 'confirm':
       return <ConfirmDialog key={id} id={id} d={d} send={send} onDontSend={onDontSend} />;
     case 'model':
