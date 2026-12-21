@@ -326,6 +326,31 @@ describe('isProvablyReadOnly — gh reads', () => {
     expect(isProvablyReadOnly('timeout 5 -k 1s cat f')).toBe(false);
   });
 
+  // The same table the sandbox's network reader uses (`INERT_VERSION_SEGMENTS`): an interpreter's
+  // version flag prints one line and exits before it reads a script, an `--eval` program or a preload
+  // (measured, node 26). Chained onto a read — `gh label list && node --version` — it used to refuse
+  // the whole call in plan mode. Only that shape: the verb plus its ONE version flag.
+  it('admits a version-only interpreter segment, and nothing more of an interpreter', () => {
+    expect(isProvablyReadOnly('node --version')).toBe(true);
+    expect(isProvablyReadOnly('gh label list && node --version')).toBe(true);
+    expect(isProvablyReadOnly('node -v')).toBe(true);
+    expect(isProvablyReadOnly('python3 --version')).toBe(true);
+    expect(isProvablyReadOnly('python3 -V && cat package.json')).toBe(true);
+    expect(isProvablyReadOnly('timeout 5 node -v')).toBe(true);
+    // Every other interpreter shape stays refused: a program, a script, a second flag, another name.
+    expect(isProvablyReadOnly('node script.js -v')).toBe(false);
+    expect(isProvablyReadOnly('node -v -e "fetch(1)"')).toBe(false);
+    expect(isProvablyReadOnly('node -v /tmp/x.js')).toBe(false);
+    expect(isProvablyReadOnly('node -V')).toBe(false);
+    expect(isProvablyReadOnly('node --version=1')).toBe(false);
+    expect(isProvablyReadOnly('python3 --version -c "import os"')).toBe(false);
+    expect(isProvablyReadOnly('python3 -c "import os"')).toBe(false);
+    expect(isProvablyReadOnly('node')).toBe(false);
+    expect(isProvablyReadOnly('NODE_OPTIONS=--require=./x.js node -v')).toBe(false);
+    expect(isProvablyReadOnly('env NODE_OPTIONS=--require=./x.js node -v')).toBe(false);
+    expect(isProvablyReadOnly('node -v && rm -rf src')).toBe(false);
+  });
+
   // Plan mode's set must stay inside what agent mode already runs unprompted; a verb admitted here
   // but flagged there would make plan mode the looser of the two.
   it('admits nothing the danger scan flags', async () => {
@@ -354,6 +379,9 @@ describe('isProvablyReadOnly — gh reads', () => {
       'gh search code x',
       'gh search commits x',
       'gh api repos/o/r',
+      'node --version',
+      'python3 --version',
+      'gh label list && node --version',
     ]) {
       expect(isProvablyReadOnly(cmd)).toBe(true);
       expect(detectDangerousPatterns(cmd)).toEqual([]);
@@ -362,6 +390,9 @@ describe('isProvablyReadOnly — gh reads', () => {
 
   it('is not an inspection escape for the ladder', () => {
     expect(isInspectionEscape('gh issue view 213')).toBe(false);
+    // The version carve-out is `planReads`-only: the ladder's polarity is over-detection, and it does
+    // not recognize an interpreter at all, so a withdrawn model running one is not "inspecting".
+    expect(isInspectionEscape('node --version')).toBe(false);
   });
 });
 
