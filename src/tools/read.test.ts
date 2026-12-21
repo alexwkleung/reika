@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
-import { imageReadTool, READ_IMAGES_DESCRIPTION, readTool } from './read.js';
+import { imageReadTool, MAX_OCR_IMAGE_BYTES, READ_IMAGES_DESCRIPTION, readTool } from './read.js';
 import type { OcrProvider } from '../ocr/types.js';
 
 let cwd: string;
@@ -125,6 +125,62 @@ describe('readTool on a binary file', () => {
     await writeFile(join(cwd, 'notes.txt'), 'magic is %PDF-\n', 'utf8');
     const result = await readTool.run({ path: 'notes.txt' }, ctx());
     expect(result.summary).toMatch(/lines 1-1 of 1/);
+  });
+});
+
+// #1204: no vision model, so an image's text comes from system OCR.
+describe('readTool on an image with system OCR', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
+  const never: OcrProvider = async () => {
+    throw new Error('must not be called');
+  };
+
+  it('returns the recognized text, labelled as OCR and without a line gutter', async () => {
+    await writeFile(join(cwd, 'shot.png'), PNG);
+    const seen: Uint8Array[] = [];
+    const ocrImage: OcrProvider = async bytes => {
+      seen.push(bytes);
+      return { ok: true, text: 'TypeError: x is not a function' };
+    };
+    const result = await readTool.run({ path: 'shot.png' }, { ...ctx(), ocrImage });
+    expect(Buffer.from(seen[0]!).equals(PNG)).toBe(true);
+    expect(result.summary).toBe(
+      `Read shot.png: image (image/png, ${PNG.length} bytes), text recognized by system OCR`,
+    );
+    expect(result.payload).toContain('not the image itself');
+    expect(result.payload).toContain('<image path="shot.png">\nTypeError: x is not a function');
+    expect(result.payload).not.toContain('│');
+  });
+
+  it.each([
+    [{ ok: false, reason: 'no-text' } as const, 'System OCR found no text in it.'],
+    [
+      { ok: false, reason: 'unavailable', detail: 'install tesseract-ocr' } as const,
+      'System OCR is unavailable: install tesseract-ocr.',
+    ],
+    [
+      { ok: false, reason: 'failed', detail: 'timed out' } as const,
+      'System OCR failed: timed out.',
+    ],
+  ])('keeps the refusal and says why on %o', async (outcome, why) => {
+    await writeFile(join(cwd, 'shot.png'), PNG);
+    const result = await readTool.run(
+      { path: 'shot.png' },
+      { ...ctx(), ocrImage: async () => outcome },
+    );
+    expect(result.summary).toContain('not text (a PNG image');
+    expect(result.payload).toContain(why);
+    expect(result.payload).toContain('`file shot.png`');
+  });
+
+  it('does not run OCR on an oversized image, another binary, or text opening like a BMP', async () => {
+    await writeFile(join(cwd, 'big.png'), Buffer.concat([PNG, Buffer.alloc(MAX_OCR_IMAGE_BYTES)]));
+    await writeFile(join(cwd, 'a.bin'), Buffer.from([1, 0, 2]));
+    await writeFile(join(cwd, 'cars.txt'), 'BMW\n', 'utf8');
+    const withOcr = { ...ctx(), ocrImage: never };
+    expect((await readTool.run({ path: 'big.png' }, withOcr)).payload).toContain('too large');
+    expect((await readTool.run({ path: 'a.bin' }, withOcr)).summary).toContain('binary data');
+    expect((await readTool.run({ path: 'cars.txt' }, withOcr)).payload).toContain('│BMW');
   });
 });
 

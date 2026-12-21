@@ -101,6 +101,7 @@ import type { SandboxWritePath } from '../tools/_sandboxpaths.js';
 import { writeTargets } from '../tools/_writetargets.js';
 import { imageReadTool, READ_DEFAULT_LIMIT } from '../tools/read.js';
 import { imageReader } from '../ocr/select.js';
+import { systemOcr } from '../ocr/system.js';
 import { recordFollowed, spillStatsEnabled } from '../tools/_spillstats.js';
 import {
   seedPlanProgress,
@@ -4550,6 +4551,7 @@ async function runTurnRounds(opts: {
             sandboxWritePaths: opts.config.sandboxWritePaths,
             ocrLangs: opts.config.ocrLangs,
             describeImage: opts.config.visionModel ? imageReader(opts.config) : undefined,
+            ocrImage: opts.config.visionModel ? undefined : systemOcr(opts.config.ocrLangs),
             unattended: opts.isUnattended?.() ?? opts.config.unattended,
             signal: opts.signal,
           });

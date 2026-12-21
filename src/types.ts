@@ -421,8 +421,11 @@ export type ToolContext = {
   sandboxWritePaths?: SandboxWritePath[];
   // The configured vision model as a reader, for `read` on an image file (tools/read.ts
   // `imageReadTool`). Set only when REIKA_VISION_MODEL is, the same condition that puts that variant
-  // in the tool list; undefined and `read` refuses an image as before.
+  // in the tool list.
   describeImage?: OcrProvider;
+  // Local system OCR for `read` on an image file, set only when there is no vision model (#1204).
+  // With neither, `read` refuses an image.
+  ocrImage?: OcrProvider;
   // REIKA_OCR_LANGS, for the OCR `fetch_url` runs on a scanned PDF (#1201).
   ocrLangs?: string[];
   // Threaded from Config (#526): a decline then means nobody was there to approve, not that the user

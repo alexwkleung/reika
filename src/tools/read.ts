@@ -6,7 +6,7 @@ import { gutterLine } from './_lineref.js';
 import { onPath } from '../skills/skills.js';
 import { imageBlock } from '../agent/attachments.js';
 import { sniffKnownImageMime } from '../ocr/vision.js';
-import type { Tool, ToolResult } from '../types.js';
+import type { Tool, ToolContext, ToolResult } from '../types.js';
 
 // Lines returned when the model gives no `limit`. Exported because the agent loop has to resolve
 // the same window this tool does to tell a narrowing re-read from a repeat (agent/readtrace.ts):
@@ -50,7 +50,11 @@ export const readTool: Tool = {
     const full = await resolveReadable(ctx.cwd, path);
     const bytes = await readFile(full);
     const kind = binaryKind(bytes);
-    if (kind) return await binaryRefusal(kind, bytes.length, path, full);
+    if (kind) {
+      const image = await readImageText(bytes, path, relative(ctx.cwd, full), ctx);
+      if (image?.result) return image.result;
+      return await binaryRefusal(kind, bytes.length, path, full, image?.why);
+    }
     const text = bytes.toString('utf8');
     // Hash the whole file (not the returned slice) so a window-varying re-read of the same
     // region hashes identically; the loop's ReadTrace uses it to tell an unchanged re-read
@@ -153,6 +157,43 @@ async function readHead(full: string): Promise<Uint8Array> {
   }
 }
 
+// Larger than any screenshot; a bigger file the model picked is not worth the decode.
+export const MAX_OCR_IMAGE_BYTES = 32 * 1024 * 1024;
+
+// With no vision model, an image's text comes from local system OCR in place of the refusal (#1204).
+// The tool description does not mention it: the round-0 prefix stays byte-identical, and a model
+// that never opens an image pays nothing. Null when the bytes are no image or there is no reader.
+async function readImageText(
+  bytes: Buffer,
+  path: string,
+  relToCwd: string,
+  ctx: ToolContext,
+): Promise<{ result?: ToolResult; why?: string } | null> {
+  const mime = ctx.ocrImage ? sniffKnownImageMime(bytes) : null;
+  if (!mime || !ctx.ocrImage) return null;
+  if (bytes.length > MAX_OCR_IMAGE_BYTES) return { why: 'It is too large for system OCR.' };
+  const outcome = await ctx.ocrImage(bytes);
+  if (!outcome.ok) {
+    if (outcome.reason === 'no-text') return { why: 'System OCR found no text in it.' };
+    const detail = outcome.detail ? `: ${outcome.detail}` : '';
+    return {
+      why:
+        outcome.reason === 'unavailable'
+          ? `System OCR is unavailable${detail}.`
+          : `System OCR failed${detail}.`,
+    };
+  }
+  const rel = relToCwd && !relToCwd.startsWith('..') ? relToCwd : path;
+  return {
+    result: {
+      summary: `Read ${rel}: image (${mime}, ${bytes.length} bytes), text recognized by system OCR`,
+      // Text-only by nature, so a model must not take a silent icon or colour for an absent one.
+      payload: `(Text system OCR recognized in ${rel}, not the image itself. Characters can be misread, and anything that is not text is missing.)\n${imageBlock({ path: rel }, outcome.text)}`,
+      contentHash: createHash('sha1').update(bytes).digest('hex'),
+    },
+  };
+}
+
 // Decoded as UTF-8, a binary file reads as lines of garbage with a valid hash, which a model
 // cannot tell from a real read (#1201). The NUL test is the one `_treediff.ts` uses; a PDF is
 // named by its magic too, since one with uncompressed streams can open with no NUL at all.
@@ -179,6 +220,7 @@ async function binaryRefusal(
   size: number,
   path: string,
   full: string,
+  why?: string,
 ): Promise<ToolResult> {
   const quoted = /^[\w./~+-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`;
   let next = `Inspect it with a shell tool instead, e.g. \`file ${quoted}\`.`;
@@ -195,6 +237,6 @@ async function binaryRefusal(
   }
   return {
     summary: `Read ${path}: not text (${kind}, ${size} bytes)`,
-    payload: `(${path} is ${kind}, not a text file, so read cannot show it. ${next})`,
+    payload: `(${path} is ${kind}, not a text file, so read cannot show it. ${why ? `${why} ` : ''}${next})`,
   };
 }
