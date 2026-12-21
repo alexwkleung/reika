@@ -51,6 +51,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - Resuming a session puts the prompts and commands typed in it into input history, so ↑ recalls
   them as if they had been typed in this launch (#1270).
+
 - ctrl-c on a typed line still clears the input box, and the line now goes to input history, so ↑
   brings back a prompt cleared by accident (#1269).
 
