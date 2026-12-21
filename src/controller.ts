@@ -528,6 +528,8 @@ export type Controller = {
   // Stops the turn, shell command or MCP call that is running, or the prompt still being expanded.
   // False when nothing was.
   abort(): boolean;
+  // A line the user cleared without sending, kept for ↑ so an accidental clear costs nothing.
+  keepDraft(line: string): void;
   // For a front end shutting down: aborts what runs and refuses every later turn, shell run and
   // MCP call, a line still asking its questions included, which `abort` cannot reach because
   // nothing is running yet.
@@ -2099,6 +2101,10 @@ export function createController(opts: {
         aborter = null;
         setStatus('idle');
       }
+    },
+    keepDraft: line => {
+      const trimmed = line.trim();
+      if (trimmed) recordHistory(trimmed);
     },
     abort: () => {
       if (expander && !expander.signal.aborted) {
