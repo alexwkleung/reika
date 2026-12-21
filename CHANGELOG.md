@@ -7,6 +7,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- New editing keys in the input box: Ctrl+B and Ctrl+F move one character, Ctrl+D deletes the
+  character under the cursor, and Alt+D deletes the word after it. `/help` now lists every key,
+  and [Keys](docs/usage.md#keys) documents them (#1271).
+
 - Esc stops a running turn in the terminal, as it already did in the web page: from an empty input
   box, so a line being typed is never stopped by accident. The status bar now says `esc to stop`
   while a turn runs; ctrl-c still works (#1268).

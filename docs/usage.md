@@ -267,6 +267,26 @@ themselves, and the model is told to name any judgment call it made alone in its
 How far the model gets on its own depends on the model and the context window. Reika only guarantees
 it won't sit waiting for you.
 
+## Keys
+
+In the terminal. The web page has its own, listed in [Web front end](web.md).
+
+| Key             | What                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------- |
+| Enter           | Send. While a turn runs, the line is queued and sent when it ends.                                |
+| Ctrl+J          | New line. Shift+Enter does the same where the terminal sends it, as does a trailing `\`.          |
+| ↑ / ↓           | Move between the lines of the box; past the first or last line, the lines you sent.               |
+| Esc             | Stop the running turn, from an empty box.                                                         |
+| Ctrl+C          | Stop the running turn; on a typed line, clear it (↑ brings it back); twice on an empty box, exit. |
+| Shift+Tab       | Cycle the mode (agent → plan → minimal → vibe → grind → chat → shell).                            |
+| Ctrl+V          | Paste an image: its text is read out and attached (macOS and Windows).                            |
+| Ctrl+A / Ctrl+E | Start / end of the line.                                                                          |
+| Ctrl+B / Ctrl+F | Back / forward one character.                                                                     |
+| Alt+← / Alt+→   | Back / forward one word (Alt+B / Alt+F too).                                                      |
+| Ctrl+W / Alt+D  | Delete the word before / after the cursor.                                                        |
+| Ctrl+U / Ctrl+K | Delete to the start / end of the box.                                                             |
+| Ctrl+D          | Delete the character under the cursor.                                                            |
+
 ## Slash commands
 
 Type `/` in the input to see suggestions. Highlights:

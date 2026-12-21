@@ -1,0 +1,93 @@
+import { describe, expect, it, vi } from 'vitest';
+import React, { useState } from 'react';
+import { render } from 'ink-testing-library';
+import { Input } from './Input.js';
+
+// The readline editing keys, driven through a rendered Input. Cursor moves are checked through
+// the next insertion, since the cursor itself is only an inverse cell.
+
+const until = (check: () => void): Promise<void> =>
+  vi.waitFor(check, { timeout: 3000, interval: 10 }).then(() => undefined);
+
+type Stdin = ReturnType<typeof render>['stdin'];
+
+const listening = (stdin: Stdin): Promise<void> =>
+  until(() => expect(stdin.listenerCount('readable')).toBeGreaterThan(0));
+
+function Harness() {
+  const [value, setValue] = useState('');
+  return (
+    <Input
+      value={value}
+      onChange={setValue}
+      onSubmit={() => setValue('')}
+      disabled={false}
+      mode="agent"
+      suggesting={false}
+      history={[]}
+    />
+  );
+}
+
+// The text inside the box, cursor and border stripped.
+function boxText(frame: string | undefined): string {
+  const row = (frame ?? '')
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .split('\n')
+    .find(l => l.includes('> '));
+  return (row ?? '').replace(/^.*?> /, '').replace(/[│\s\u00a0]+$/, '');
+}
+
+async function typed(text: string) {
+  const app = render(<Harness />);
+  await listening(app.stdin);
+  app.stdin.write(text);
+  await until(() => expect(boxText(app.lastFrame())).toBe(text));
+  return app;
+}
+
+const CTRL_A = '\x01';
+const CTRL_B = '\x02';
+const CTRL_D = '\x04';
+const CTRL_F = '\x06';
+const CTRL_W = '\x17';
+const ALT_D = '\x1bd';
+
+describe('Input editing keys', () => {
+  it('ctrl-d deletes the character under the cursor', async () => {
+    const app = await typed('abc def');
+    app.stdin.write(CTRL_A);
+    app.stdin.write(CTRL_D);
+    await until(() => expect(boxText(app.lastFrame())).toBe('bc def'));
+  });
+
+  it('ctrl-d at the end of the line changes nothing', async () => {
+    const app = await typed('abc');
+    app.stdin.write(CTRL_D);
+    app.stdin.write('X');
+    await until(() => expect(boxText(app.lastFrame())).toBe('abcX'));
+  });
+
+  it('ctrl-f and ctrl-b move one character', async () => {
+    const app = await typed('abc');
+    app.stdin.write(CTRL_A);
+    app.stdin.write(CTRL_F);
+    app.stdin.write(CTRL_F);
+    app.stdin.write(CTRL_B);
+    app.stdin.write('X');
+    await until(() => expect(boxText(app.lastFrame())).toBe('aXbc'));
+  });
+
+  it('alt-d deletes the word ahead', async () => {
+    const app = await typed('abc def ghi');
+    app.stdin.write(CTRL_A);
+    app.stdin.write(ALT_D);
+    await until(() => expect(boxText(app.lastFrame())).toBe(' def ghi'));
+  });
+
+  it('ctrl-w deletes the word behind', async () => {
+    const app = await typed('abc def');
+    app.stdin.write(CTRL_W);
+    await until(() => expect(boxText(app.lastFrame())).toBe('abc'));
+  });
+});

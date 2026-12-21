@@ -352,10 +352,20 @@ export function Input({
       setCursor(input === 'b' ? wordBackward(value, cursor) : wordForward(value, cursor));
       return;
     }
+    // Alt+D deletes the word ahead, readline's counterpart of ctrl-w.
+    if (key.meta && input === 'd') {
+      update(value.slice(0, cursor) + value.slice(wordForward(value, cursor)), cursor);
+      return;
+    }
 
     if (key.ctrl) {
       if (input === 'a') setCursor(lineStart(value, cursor));
       else if (input === 'e') setCursor(lineEnd(value, cursor));
+      else if (input === 'b') setCursor(Math.max(0, cursor - 1));
+      else if (input === 'f') setCursor(Math.min(value.length, cursor + 1));
+      // Forward delete only: an empty box does not exit, unlike a shell's ctrl-d, since exit is
+      // ctrl-c twice and a stray ctrl-d would end the session with no confirm.
+      else if (input === 'd') update(value.slice(0, cursor) + value.slice(cursor + 1), cursor);
       else if (input === 'u') update(value.slice(cursor), 0);
       else if (input === 'k') update(value.slice(0, cursor), cursor);
       else if (input === 'w') {

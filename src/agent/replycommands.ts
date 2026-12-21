@@ -62,8 +62,19 @@ function skillsText(skills: Skill[]): string {
 // Every command in COMMANDS (ui/commands.ts) has a row here; App.render.test.tsx checks it.
 // The TUI's keys. A front end with other keys hands its own rows to the controller (`helpKeys`).
 export const TUI_HELP_KEYS: readonly string[] = [
-  '  ctrl-v             paste an image; its text is read out and attached (macOS/Windows)',
+  '  enter              send (while a turn runs, queue for after it)',
+  '  ctrl-j             new line (so do shift+enter, where the terminal sends it, and a trailing \\)',
+  '  ↑ / ↓              move between lines; past the first or last, the lines you sent',
+  '  esc                stop the running turn (from an empty box)',
+  '  ctrl-c             stop the turn; clear the box (↑ brings it back); twice when empty to exit',
   '  shift+tab          cycle mode (agent → plan → minimal → vibe → grind → chat → shell)',
+  '  ctrl-v             paste an image; its text is read out and attached (macOS/Windows)',
+  '  ctrl-a / ctrl-e    start / end of the line',
+  '  ctrl-b / ctrl-f    back / forward one character',
+  '  alt-← / alt-→      back / forward one word (alt-b / alt-f too)',
+  '  ctrl-w / alt-d     delete the word before / after the cursor',
+  '  ctrl-u / ctrl-k    delete to the start / end of the box',
+  '  ctrl-d             delete the character under the cursor',
 ];
 
 export function helpText(keys: readonly string[] = TUI_HELP_KEYS): string {
@@ -97,6 +108,8 @@ export function helpText(keys: readonly string[] = TUI_HELP_KEYS): string {
     '  /search <query>    search the web: the model runs one search and answers from the results',
     '  /exit, /quit       exit reika (prints summary)',
     '  @<path>            outside shell mode, inline a file as context',
+    '',
+    'Keys:',
     ...keys,
   ].join('\n');
 }
