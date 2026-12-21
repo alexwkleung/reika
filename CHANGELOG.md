@@ -45,6 +45,14 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A streaming answer in the terminal repaints on an even 30fps grid instead of at up to 20fps, and
+  each frame is timed from the previous one rather than from the chunk that triggered it, so a fast
+  model's reply reads as steady text instead of arriving in visible clumps at an uneven rhythm. Text
+  that arrives after the frame was due shows at once, and the streamed text is joined once per frame
+  rather than once per token, which took the stutter a long answer picked up on a fast engine out of
+  the frame times. `REIKA_DEBUG=1` now logs a `stream-frame` line per painted frame (`gap=`, `cost=`,
+  `lag=`, `chars=`) and `evals/streamframe-report.ts` totals them (#1264).
+
 - Muted grey text — hints, timers, placeholders and the `Worked for …` line — is lighter, so it
   stays readable on the web page's code and control backgrounds and in the user bubble instead of
   only on a pure black terminal. On a 16-color terminal the muted, secondary and tool greys are now

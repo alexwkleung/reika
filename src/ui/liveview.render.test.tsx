@@ -1,4 +1,7 @@
 import React from 'react';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'ink-testing-library';
 import { Text } from 'ink';
@@ -134,21 +137,54 @@ describe('useLiveView', () => {
   beforeEach(() => vi.useFakeTimers({ now: 1_000_000 }));
   afterEach(() => vi.useRealTimers());
 
-  it('publishes streamed text once per flush window, and a live change mid-window without it', async () => {
+  it('publishes streamed text on the frame grid, and a live change between frames without it', async () => {
     const { controller, ev } = liveController();
     const { app, renders, now } = await mount(controller);
     await vi.advanceTimersByTimeAsync(0);
     const before = renders.length;
+    // No frame has been painted yet, so the grid is already elapsed: the first text shows on the
+    // next tick rather than waiting out a window.
     ev().onContentDelta!('a');
     ev().onContentDelta!('b');
-    ev().onSubagent!(true);
     await vi.advanceTimersByTimeAsync(0);
-    expect(now().view).toMatchObject({ subagent: true, content: '' });
+    expect(now().view.content).toBe('ab');
+    // A live change inside the window publishes at once, holding the text the frame is keeping.
     ev().onContentDelta!('c');
+    ev().onSubagent!(true);
+    expect(now().view).toMatchObject({ subagent: true, content: 'ab' });
     await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
     expect(now().view.content).toBe('abc');
-    // The subagent change and one flush.
-    expect(renders.length - before).toBe(2);
+    // The first flush, the subagent change and the second flush.
+    expect(renders.length - before).toBe(3);
+    app.unmount();
+  });
+
+  it('anchors each frame to the last one, so the cadence does not stretch', async () => {
+    const { controller, ev } = liveController();
+    const { app, now } = await mount(controller);
+    ev().onContentDelta!('a');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(now().view.content).toBe('a');
+    // A burst inside the window coalesces into the next grid frame, not into a frame of its own.
+    ev().onContentDelta!('b');
+    await vi.advanceTimersByTimeAsync(10);
+    ev().onContentDelta!('c');
+    expect(now().view.content).toBe('a');
+    await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS - 10);
+    expect(now().view.content).toBe('abc');
+    app.unmount();
+  });
+
+  it('publishes at once when the grid has already elapsed', async () => {
+    const { controller, ev } = liveController();
+    const { app, now } = await mount(controller);
+    ev().onContentDelta!('a');
+    await vi.advanceTimersByTimeAsync(0);
+    // A slow model: the next token lands well after the frame was due, so it draws on that tick.
+    await vi.advanceTimersByTimeAsync(500);
+    ev().onContentDelta!('b');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(now().view.content).toBe('ab');
     app.unmount();
   });
 
@@ -306,5 +342,36 @@ describe('useLiveView', () => {
     expect(now().view.pending).toMatchObject({ name: 'bash', call: 1 });
     controller.answerApproval(true);
     app.unmount();
+  });
+
+  it('logs one stream-frame line per painted frame, with the cadence it achieved', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reika-streamframe-'));
+    const log = join(dir, 'debug.log');
+    process.env.REIKA_DEBUG = '1';
+    process.env.REIKA_DEBUG_FILE = log;
+    try {
+      const { controller, ev } = liveController();
+      const { app } = await mount(controller);
+      // First frame: no earlier frame to measure a gap against.
+      ev().onContentDelta!('a');
+      await vi.advanceTimersByTimeAsync(0);
+      // A burst inside the window is painted on the grid, so it waited the cadence.
+      ev().onContentDelta!('bc');
+      await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
+      const frames = readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(l => l.includes('stream-frame '));
+      expect(frames).toHaveLength(2);
+      expect(frames[0]).toMatch(/stream-frame gap=\? cost=\d+ lag=0 chars=1$/);
+      expect(frames[1]).toMatch(
+        new RegExp(`stream-frame gap=${STREAM_FLUSH_MS} cost=\\d+ lag=${STREAM_FLUSH_MS} chars=2$`),
+      );
+      app.unmount();
+    } finally {
+      delete process.env.REIKA_DEBUG;
+      delete process.env.REIKA_DEBUG_FILE;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

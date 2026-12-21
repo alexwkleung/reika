@@ -3,12 +3,17 @@ import type { Controller, LiveTurn } from '../controller.js';
 import type { LiveUsage } from '../agent/liveusage.js';
 import type { Usage } from '../types.js';
 import { prefillLabel } from '../display/format.js';
+import { debugLog } from '../debug.js';
 
 // The TUI's view of the controller's live turn (#584): the state and its clearing rules are the
 // controller's; what is left here is display timing.
 
-// Streamed text repaints at most this often.
-export const STREAM_FLUSH_MS = 50;
+// Streamed text repaints at most this often: a frame every 33ms while text is arriving, ~30fps.
+// Was 50ms (~20fps), which on a fast engine left 6–8 tokens per frame — the stream arrived in
+// visible clumps. The grid is anchored to the previous frame's start rather than each frame's own
+// arrival (below), so a frame that is expensive to build and paint does not push the next one out:
+// the cadence is even, and what a frame costs is paid out of the interval it opens.
+export const STREAM_FLUSH_MS = 33;
 
 // How long the "Typechecking" indicator lingers after a check settles, so a sub-second warm check
 // still reads. Long enough to perceive, short enough not to imply the check is still running.
@@ -94,6 +99,18 @@ export function crossesTurnEdge(seen: LiveTurn['phase'], next: LiveTurn['phase']
   return (seen === null) !== (next === null);
 }
 
+// Characters the frame actually paints: how much each channel grew past what was on screen, or the
+// whole of a channel that was replaced (a clear, a new round). What the `stream-frame` line counts.
+export function paintedChars(shown: LiveView, next: LiveView): number {
+  const grew = (was: string, now: string): number =>
+    now.startsWith(was) ? now.length - was.length : now.length;
+  return (
+    grew(shown.content, next.content) +
+    grew(shown.reasoning, next.reasoning) +
+    (next.tool ? grew(shown.tool?.output ?? '', next.tool.output) : 0)
+  );
+}
+
 function initialView(controller: Controller): LiveView {
   const { usage: _estimate, ...rest } = controller.live;
   return { ...rest, pending: controller.runningCall };
@@ -105,15 +122,22 @@ export function useLiveView(controller: Controller): LiveViewHandle {
   const shownRef = useRef(view);
   const lastOutputAtRef = useRef(0);
   const flushTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastFlushAtRef = useRef(0);
+  // Measurement only (the `stream-frame` REIKA_DEBUG line): when the last frame was painted, and
+  // the arrival of the oldest text no frame has drawn yet — the two numbers that say whether the
+  // cadence is even and whether anything is being held back.
+  const lastPaintedAtRef = useRef<number | null>(null);
+  const firstPendingAtRef = useRef<number | null>(null);
   const hideTimerRef = useRef<NodeJS.Timeout | null>(null);
   const typecheckShownRef = useRef(view.typechecking);
   const seenRef = useRef<LiveTurn>(controller.live);
 
   useEffect(() => {
-    const publish = (next: LiveView): void => {
-      if (sameView(shownRef.current, next)) return;
+    const publish = (next: LiveView): boolean => {
+      if (sameView(shownRef.current, next)) return false;
       shownRef.current = next;
       setView(next);
+      return true;
     };
     const cancelHide = (): boolean => {
       if (hideTimerRef.current === null) return false;
@@ -123,10 +147,44 @@ export function useLiveView(controller: Controller): LiveViewHandle {
     };
     const scheduleFlush = (): void => {
       if (flushTimerRef.current !== null) return;
+      // Anchored to the previous frame's start, not to this delta's arrival: the frame grid stays
+      // even when a frame is slow to build and paint (the publish runs before the next timer is
+      // armed, and the elapsed time counts toward the interval). A delta arriving after the grid
+      // has already elapsed — a slow model, a stalled stream that just resumed — waits 0ms, so
+      // nothing is ever held back longer than the cadence.
+      const wait = Math.max(0, STREAM_FLUSH_MS - (Date.now() - lastFlushAtRef.current));
       flushTimerRef.current = setTimeout(() => {
         flushTimerRef.current = null;
-        publish(viewForFlush(shownRef.current, controller.live));
-      }, STREAM_FLUSH_MS);
+        const started = Date.now();
+        lastFlushAtRef.current = started;
+        const shown = shownRef.current;
+        const next = viewForFlush(shown, controller.live);
+        const pending = firstPendingAtRef.current;
+        firstPendingAtRef.current = null;
+        const painted = publish(next);
+        // Measurement: the cadence this actually achieved on this terminal — the gap since
+        // the last painted frame, what the frame cost to build and write, how long the oldest text
+        // it drew had been waiting (bounded by the cadence: 0ms on a slow model, ≤STREAM_FLUSH_MS
+        // on a fast one), and how many characters the frame carried. Read it to compare the flush
+        // settings on a real stream rather than trusting the arithmetic; nothing branches on it.
+        if (painted) {
+          const at = Date.now();
+          const was = lastPaintedAtRef.current;
+          debugLog(
+            `stream-frame gap=${was === null ? '?' : started - was} cost=${at - started}` +
+              ` lag=${pending === null ? 0 : started - pending} chars=${paintedChars(shown, next)}`,
+          );
+          lastPaintedAtRef.current = at;
+        }
+      }, wait);
+    };
+    // Output arrived: stamp it (the dialog hold's ease reads this) and note the oldest text no
+    // frame has drawn yet, so the flush can say how long it waited.
+    const noteOutput = (): void => {
+      const at = Date.now();
+      lastOutputAtRef.current = at;
+      if (firstPendingAtRef.current === null) firstPendingAtRef.current = at;
+      scheduleFlush();
     };
     // A check that starts shows at once; one that settles lingers, so a fast check still reads. A
     // new check cancels a pending hide, so back-to-back checks read as continuous.
@@ -144,18 +202,19 @@ export function useLiveView(controller: Controller): LiveViewHandle {
       }, TYPECHECK_LINGER_MS);
     };
     const unsubscribeLive = controller.subscribeLive(change => {
+      // A delta needs nothing read: the text it carried is joined into `live` when the flush reads
+      // it, so a fast stream pays one join per frame instead of one per token (controller.ts holds
+      // the chunks for exactly this). Every field the rules below compare — phase, usage, the tool
+      // block's name, `typechecking`, `promptProgress` — changes through a `live` change, so a
+      // delta could never have moved one and the reference kept here is the one those rules want.
+      if (change.type === 'delta') {
+        noteOutput();
+        return;
+      }
       const seen = seenRef.current;
       const next = controller.live;
       seenRef.current = next;
-      if (change.type === 'delta') {
-        lastOutputAtRef.current = Date.now();
-        scheduleFlush();
-        return;
-      }
-      if (startsToolBlock(seen.tool, next.tool)) {
-        lastOutputAtRef.current = Date.now();
-        scheduleFlush();
-      }
+      if (startsToolBlock(seen.tool, next.tool)) noteOutput();
       if (crossesTurnEdge(seen.phase, next.phase)) {
         // Un-lingered, and the estimate goes too: a request that threw never reported its count.
         cancelHide();
