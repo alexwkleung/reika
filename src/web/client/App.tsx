@@ -203,7 +203,12 @@ export function App({
           {busy && s.live && s.dialogs.length === 0 ? (
             <BusyLine {...busyLabel(s.live)} words={s.session?.workingWords ?? false} />
           ) : null}
-          <Dialogs dialogs={s.dialogs} send={send} onDontSend={() => restoreLine.current()} />
+          <Dialogs
+            dialogs={s.dialogs}
+            send={send}
+            upload={upload}
+            onDontSend={() => restoreLine.current()}
+          />
           <Composer
             send={send}
             upload={upload}

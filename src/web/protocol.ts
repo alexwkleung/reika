@@ -390,8 +390,24 @@ export type ClientMessage =
   | { type: 'sessions'; scope: SessionScope; filter?: string }
   | { type: 'resume'; scope: SessionScope; id: string }
   | { type: 'new' }
-  | { type: 'answer'; id: string; kind: 'approval'; answer: ApprovalAnswer; always?: boolean }
-  | { type: 'answer'; id: string; kind: 'question'; answer: QuestionAnswer | null }
+  | {
+      type: 'answer';
+      id: string;
+      kind: 'approval';
+      answer: ApprovalAnswer;
+      always?: boolean;
+      // Images pasted into the decline reason (#1247): the bridge expands their markers, and a
+      // tab's own `expanded` is never taken.
+      images?: SubmittedImage[];
+    }
+  | {
+      type: 'answer';
+      id: string;
+      kind: 'question';
+      answer: QuestionAnswer | null;
+      // Images pasted into the answer or its note (#1247), as above.
+      images?: SubmittedImage[];
+    }
   | { type: 'answer'; id: string; kind: 'confirm'; choice: number | 'abort' }
   | { type: 'answer'; id: string; kind: 'model'; name: string | null }
   | { type: 'answer'; id: string; kind: 'session'; session: string | null };
@@ -490,6 +506,10 @@ function parseImages(value: unknown): SubmittedImage[] | { error: string } {
   return out;
 }
 
+function parseOptionalImages(value: unknown): SubmittedImage[] | undefined | { error: string } {
+  return value === undefined ? undefined : parseImages(value);
+}
+
 function parseScope(value: unknown): SessionScope | { error: string } {
   return (
     SESSION_SCOPES.find(s => s === value) ?? {
@@ -540,18 +560,23 @@ function parseAnswer(value: Record<string, unknown>): ParseResult {
       if (value.always !== undefined && typeof value.always !== 'boolean') {
         return { error: 'always must be a boolean' };
       }
+      const images = parseOptionalImages(value.images);
+      if (images && !Array.isArray(images)) return images;
       return {
         type: 'answer',
         id,
         kind: 'approval',
         answer,
         ...(value.always !== undefined ? { always: value.always } : {}),
+        ...(images ? { images } : {}),
       };
     }
     case 'question': {
       const answer = parseQuestionAnswer(value.answer);
       if (answer !== null && 'error' in answer) return answer;
-      return { type: 'answer', id, kind: 'question', answer };
+      const images = parseOptionalImages(value.images);
+      if (images && !Array.isArray(images)) return images;
+      return { type: 'answer', id, kind: 'question', answer, ...(images ? { images } : {}) };
     }
     case 'confirm': {
       const choice = value.choice;

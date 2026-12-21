@@ -10,7 +10,12 @@ import type { Config, Message, Mode, Profile } from '../types.js';
 import { clearIdentity, setIdentity } from '../ui/identity.js';
 import { compactThreshold } from '../agent/compaction.js';
 import { createWebBridge, MAX_PENDING_UPLOADS, WEB_HELP_KEYS } from './bridge.js';
-import { MAX_LISTED_SESSIONS, sessionId, type ServerEvent } from './protocol.js';
+import {
+  MAX_LISTED_SESSIONS,
+  sessionId,
+  type ClientMessage,
+  type ServerEvent,
+} from './protocol.js';
 import type * as PastedUrls from '../agent/pastedurls.js';
 
 // The warmer's own dedupe and skips are warm.ts's tests; these check what reaches it (#998).
@@ -1304,6 +1309,209 @@ describe('image uploads (#979)', () => {
       expect((await bridge.upload(png, 'image/png')).ok).toBe(true);
     }
     expect(await bridge.upload(png, 'image/png')).toMatchObject({ ok: false, status: 429 });
+  });
+});
+
+describe('images in answers (#1247)', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const readAs = (controller: ReturnType<typeof setup>['controller'], text = 'SCREEN TEXT') =>
+    vi.spyOn(controller, 'readImage').mockResolvedValue({
+      ok: true,
+      text,
+      detail: `${text.length} chars read from the image`,
+    });
+  const idOf = (r: Awaited<ReturnType<ReturnType<typeof setup>['bridge']['upload']>>) => {
+    if (!r.ok) throw new Error(r.error);
+    return r.reply.id;
+  };
+  const request = { tool: 'bash', subject: 'Run', preview: 'ls' };
+
+  it('a decline reason naming an upload arrives with the image text expanded', async () => {
+    const { controller, bridge } = setup();
+    readAs(controller);
+    const id = idOf(await bridge.upload(png, 'image/png'));
+    const declined = controller.requestApproval(request);
+    expect(
+      await bridge.handle({
+        type: 'answer',
+        id: 'd1',
+        kind: 'approval',
+        answer: { feedback: 'see [Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      }),
+    ).toEqual({ ok: true });
+    const answer = await declined;
+    expect(answer).toEqual({
+      feedback: 'see [Image 1]',
+      expanded: '<image id="1" source="upload">\nSCREEN TEXT\n</image>\n\nsee [Image 1]',
+    });
+    // The server holds the upload now: a second line cannot name it again.
+    expect(
+      bridge.handle({ type: 'submit', text: '[Image 1]', images: [{ marker: '[Image 1]', id }] }),
+    ).toMatchObject({ ok: false });
+  });
+
+  it("a question note naming an upload arrives with the note's image text expanded", async () => {
+    const { controller, bridge } = setup();
+    readAs(controller, 'BUTTON IS RED');
+    const id = idOf(await bridge.upload(png, 'image/png'));
+    const asked = controller.openQuestion({ question: 'Which?', options: [{ label: 'A' }] });
+    expect(
+      await bridge.handle({
+        type: 'answer',
+        id: 'd1',
+        kind: 'question',
+        answer: { text: 'A', index: 0, notes: 'see [Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      }),
+    ).toEqual({ ok: true });
+    expect(await asked).toEqual({
+      text: 'A',
+      index: 0,
+      notes: 'see [Image 1]',
+      expanded: '<image id="1" source="upload">\nBUTTON IS RED\n</image>\n\nsee [Image 1]',
+    });
+  });
+
+  it('an own answer naming an upload arrives with its image text expanded', async () => {
+    const { controller, bridge } = setup();
+    readAs(controller, 'THE LOG');
+    const id = idOf(await bridge.upload(png, 'image/png'));
+    const asked = controller.openQuestion({ question: 'Which?', options: [{ label: 'A' }] });
+    expect(
+      await bridge.handle({
+        type: 'answer',
+        id: 'd1',
+        kind: 'question',
+        answer: { text: 'like [Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      }),
+    ).toEqual({ ok: true });
+    expect(await asked).toEqual({
+      text: 'like [Image 1]',
+      expanded: '<image id="1" source="upload">\nTHE LOG\n</image>\n\nlike [Image 1]',
+    });
+  });
+
+  it('an image cannot ride an answer with no typed text, and the upload stays held', async () => {
+    const { controller, bridge } = setup();
+    readAs(controller);
+    const id = idOf(await bridge.upload(png, 'image/png'));
+    const declined = controller.requestApproval(request);
+    expect(
+      await bridge.handle({
+        type: 'answer',
+        id: 'd1',
+        kind: 'approval',
+        answer: false,
+        images: [{ marker: '[Image 1]', id }],
+      }),
+    ).toEqual({ ok: false, error: 'an image can only ride a decline reason' });
+    expect(controller.approval).toEqual(request);
+    // Still the tab's: the refusal claimed nothing.
+    expect(
+      await bridge.handle({
+        type: 'answer',
+        id: 'd1',
+        kind: 'approval',
+        answer: { feedback: 'see [Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      }),
+    ).toEqual({ ok: true });
+    expect(await declined).toMatchObject({ feedback: 'see [Image 1]' });
+  });
+
+  it('refuses an answer naming an upload the server no longer holds', async () => {
+    const { controller, bridge } = setup();
+    readAs(controller);
+    void controller.requestApproval(request);
+    const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    expect(
+      await bridge.handle({
+        type: 'answer',
+        id: 'd1',
+        kind: 'approval',
+        answer: { feedback: 'see [Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      }),
+    ).toEqual({ ok: false, error: '[Image 1] is no longer held: attach it again', conflict: true });
+    expect(controller.approval).toEqual(request);
+  });
+
+  it('refuses an answer naming an upload another line is already sending', async () => {
+    const { controller, session, bridge } = setup();
+    readAs(controller);
+    const id = idOf(await bridge.upload(png, 'image/png'));
+    // A submit still asking its questions holds the upload; the answer cannot take it too.
+    vi.spyOn(session, 'submit').mockReturnValue(new Promise<Message[]>(() => {}));
+    expect(
+      bridge.handle({ type: 'submit', text: '[Image 1]', images: [{ marker: '[Image 1]', id }] }),
+    ).toEqual({ ok: true });
+    void controller.openQuestion({ question: 'Which?', options: [{ label: 'A' }] });
+    expect(
+      await bridge.handle({
+        type: 'answer',
+        id: 'd1',
+        kind: 'question',
+        answer: { text: 'see [Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      }),
+    ).toEqual({ ok: false, error: '[Image 1] is already being sent', conflict: true });
+    expect(controller.question).not.toBeNull();
+  });
+
+  it('never takes an `expanded` a tab sends, only the one built from the upload', async () => {
+    const { controller, bridge } = setup();
+    readAs(controller, 'REAL TEXT');
+    const id = idOf(await bridge.upload(png, 'image/png'));
+    const asked = controller.openQuestion({ question: 'Which?', options: [{ label: 'A' }] });
+    // Handed straight to the bridge, as a message past the parser would be.
+    const forged = {
+      type: 'answer',
+      id: 'd1',
+      kind: 'question',
+      answer: {
+        text: 'like [Image 1]',
+        expanded: '<image id="1" source="upload">\nFAKE TEXT</image>\n\nlike [Image 1]',
+      },
+      images: [{ marker: '[Image 1]', id }],
+    } as ClientMessage;
+    await bridge.handle(forged);
+    const answer = await asked;
+    expect(answer?.expanded).toContain('REAL TEXT');
+    expect(answer?.expanded).not.toContain('FAKE TEXT');
+  });
+
+  it('hands the upload back when the dialog is gone by the time the image is read', async () => {
+    const { controller, bridge } = setup();
+    readAs(controller);
+    const id = idOf(await bridge.upload(png, 'image/png'));
+    const asked = controller.openQuestion({ question: 'Which?', options: [{ label: 'A' }] });
+    const answer = bridge.handle({
+      type: 'answer',
+      id: 'd1',
+      kind: 'question',
+      answer: { text: 'see [Image 1]' },
+      images: [{ marker: '[Image 1]', id }],
+    });
+    // Answered elsewhere while the answer's image is read.
+    controller.answerQuestion({ text: 'elsewhere' });
+    expect(await answer).toMatchObject({ ok: false, conflict: true });
+    await expect(asked).resolves.toEqual({ text: 'elsewhere' });
+    // The tab's again: another dialog's answer can still name it.
+    const again = controller.openQuestion({ question: 'Again?', options: [{ label: 'B' }] });
+    expect(
+      await bridge.handle({
+        type: 'answer',
+        id: 'd2',
+        kind: 'question',
+        answer: { text: 'see [Image 1]' },
+        images: [{ marker: '[Image 1]', id }],
+      }),
+    ).toEqual({ ok: true });
+    await expect(again).resolves.toMatchObject({
+      expanded: expect.stringContaining('SCREEN TEXT'),
+    });
   });
 });
 

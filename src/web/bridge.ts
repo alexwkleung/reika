@@ -696,11 +696,80 @@ export function createWebBridge(
     return true;
   };
 
-  const answer = (message: Extract<ClientMessage, { type: 'answer' }>): HandleResult => {
-    const entry = dialogs.get(message.id);
-    if (!entry || entry.kind !== message.kind) {
+  type AnswerMessage = Extract<ClientMessage, { type: 'answer' }>;
+  type ImageAnswer = Extract<AnswerMessage, { kind: 'approval' | 'question' }>;
+
+  // The typed part of an answer: the only place an image's marker can ride. A plain approve, or a
+  // picked row with no note, has none.
+  const answerText = (message: AnswerMessage): string | null => {
+    if (message.kind === 'approval') {
+      return typeof message.answer === 'object' ? message.answer.feedback : null;
+    }
+    if (message.kind === 'question') {
+      const answer = message.answer;
+      if (!answer) return null;
+      return answer.index === undefined ? answer.text : (answer.notes ?? null);
+    }
+    return null;
+  };
+
+  // The answer with the typed part expanded (#1241). Built here only, from uploads the server
+  // holds: the parser drops any `expanded` a tab sends, or a tab could put its own text in the
+  // model's context labelled as the user's image.
+  const withExpanded = (message: ImageAnswer, expanded: string): AnswerMessage => {
+    if (message.kind === 'approval' && typeof message.answer === 'object') {
+      return { ...message, answer: { ...message.answer, expanded } };
+    }
+    if (message.kind === 'question' && message.answer !== null) {
+      return { ...message, answer: { ...message.answer, expanded } };
+    }
+    return message;
+  };
+
+  // An answer that names uploads (#1247): claimed before anything awaits, expanded on the server,
+  // and answered with `expanded` once the dialog is still the one asked.
+  const answerWithImages = async (
+    message: ImageAnswer,
+    entry: OpenDialog,
+  ): Promise<HandleResult> => {
+    const typed = answerText(message);
+    if (typed === null || typed === '') {
+      return {
+        ok: false,
+        error:
+          message.kind === 'approval'
+            ? 'an image can only ride a decline reason'
+            : 'an image can only ride a typed answer',
+      };
+    }
+    const taken = claimUploads(message.images ?? []);
+    if ('error' in taken) return { ok: false, error: taken.error, conflict: true };
+    let expanded: string | undefined;
+    try {
+      const read = await controller.expandAnswer(typed, { images: taken.images, pastes });
+      if (read) {
+        for (const n of read.notices) controller.append({ role: 'system', ...n });
+        if (read.expanded !== typed) expanded = read.expanded;
+      }
+    } catch (e) {
+      releaseUploads(taken.ids);
+      return { ok: false, error: (e as Error).message };
+    }
+    // Answered elsewhere, aborted or skipped while its image was read: the uploads are the tab's.
+    if (dialogs.get(message.id) !== entry) {
+      releaseUploads(taken.ids);
       return { ok: false, error: `no open ${message.kind} dialog ${message.id}`, conflict: true };
     }
+    const result = answerNow(
+      expanded === undefined ? message : withExpanded(message, expanded),
+      entry,
+    );
+    if (result.ok) takeUploads(taken.ids);
+    else releaseUploads(taken.ids);
+    return result;
+  };
+
+  const answerNow = (message: AnswerMessage, entry: OpenDialog): HandleResult => {
     switch (message.kind) {
       case 'approval':
         entry.answered = true;
@@ -770,6 +839,20 @@ export function createWebBridge(
         return { ok: true };
       }
     }
+  };
+
+  const answer = (message: AnswerMessage): HandleResult | Promise<HandleResult> => {
+    const entry = dialogs.get(message.id);
+    if (!entry || entry.kind !== message.kind) {
+      return { ok: false, error: `no open ${message.kind} dialog ${message.id}`, conflict: true };
+    }
+    if (
+      (message.kind === 'approval' || message.kind === 'question') &&
+      (message.images?.length ?? 0) > 0
+    ) {
+      return answerWithImages(message, entry);
+    }
+    return answerNow(message, entry);
   };
 
   const unsubscribeController = controller.subscribe(sync);
