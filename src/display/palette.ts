@@ -20,7 +20,10 @@ export const palette = {
   // page takes these, chosen to sit with the pastels.
   info: '#7fd3dc',
   secondary: '#a0a0a0',
-  muted: '#808080',
+  // The quietest grey: metadata, hints, timers, placeholders. Kept clear of secondary (L* 66) so it
+  // still recedes, but bright enough to hold 4.5:1 on the page's code background (#1d1d1d) and the
+  // user bubble (#303030) rather than only on pure black.
+  muted: '#8e8e8e',
   reasoning: '#6495ed', // cornflower blue: thinking-block bar, dimmer than the accent
   // The busy line during a prefill (#912). A warmer, softer cornflower: the family of the reasoning
   // blue it hands over to, tinted by Working to about 10° off it, so the two do not read as one.

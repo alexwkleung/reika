@@ -45,6 +45,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- Muted grey text — hints, timers, placeholders and the `Worked for …` line — is lighter, so it
+  stays readable on the web page's code and control backgrounds and in the user bubble instead of
+  only on a pure black terminal. On a 16-color terminal the muted, secondary and tool greys are now
+  distinct colors rather than collapsing to the same grey.
+
 - The per-message web limits rose from 3 searches and 5 page fetches to 10 of each (`REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`). Three searches ran out in the middle of ordinary research. When a limit is reached, the model is now told that it resets on your next message and to tell you if more would help. Before, it was told to "split into multiple turns", which it cannot do, so it kept searching and getting refused (#1229).
 
 - The default `REIKA_SUBAGENT_MAX_TURNS` rose from 10 to 20. Ten rounds was not enough for a

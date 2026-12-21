@@ -29,6 +29,9 @@ describe('themeForLevel', () => {
     ];
     expect(new Set(modes).size).toBe(modes.length);
     for (const c of modes) expect(c.startsWith('#')).toBe(false);
+    // The neutrals keep their ordering: muted recedes, secondary above it, tool the brightest
+    // (muted/secondary/reply were all `gray` before and collapsed).
+    expect(new Set([t.muted, t.secondary, t.tool]).size).toBe(3);
   });
 });
 

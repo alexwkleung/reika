@@ -21,7 +21,7 @@ describe('shimmerRamp', () => {
     expect(lum[2]).toBeGreaterThan(lum[1]);
     expect(lum[1]).toBeGreaterThan(lum[0]);
     // The tip sits at the peak lightness, whatever channel level that takes for the hue.
-    expect(lightness(ramp[2])).toBeCloseTo(77, 0);
+    expect(lightness(ramp[2])).toBeCloseTo(82, 0);
   });
 
   it('keeps the accent hue: the dominant channel stays dominant', () => {
@@ -49,13 +49,13 @@ describe('shimmerRamp', () => {
 
   it('falls back to neutral grey for an unrecognised accent', () => {
     expect(shimmerRamp('not-a-color')).toEqual([
-      '#a2a2a2',
-      '#b5b5b5',
-      '#bfbfbf',
-      '#b5b5b5',
-      '#a2a2a2',
+      '#b0b0b0',
+      '#c3c3c3',
+      '#cccccc',
+      '#c3c3c3',
+      '#b0b0b0',
     ]);
-    expect(shimmerBase('not-a-color')).toBe('#999999');
+    expect(shimmerBase('not-a-color')).toBe('#a6a6a6');
   });
 
   it('rests every accent at one lightness, a step above muted (#429)', () => {
@@ -64,7 +64,7 @@ describe('shimmerRamp', () => {
     const mutedL = lightness(theme.muted);
     for (const accent of [theme.accent, theme.warning, theme.subagent, 'cyan']) {
       const base = shimmerBase(accent);
-      expect(lightness(base)).toBeCloseTo(63, 0);
+      expect(lightness(base)).toBeCloseTo(68, 0);
       expect(lightness(base)).toBeGreaterThan(mutedL + 8);
       // The band's rim is only a quarter step above the resting color: it feathers down to
       // the base rather than snapping.
