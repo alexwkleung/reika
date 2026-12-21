@@ -15,6 +15,7 @@ export async function expandTypedAnswer(
     images: ImageAttachment[];
     pastes: PastedText[];
     onStage?: (stage: SubmitStage) => void;
+    signal?: AbortSignal;
   },
 ): Promise<{ expanded: string; notices: SubmitNotice[] }> {
   const notices: SubmitNotice[] = [];
@@ -24,7 +25,7 @@ export async function expandTypedAnswer(
     const vision = opts.config.visionModel;
     const read = await readNativeAttachments(live, bytes => {
       if (vision) opts.onStage?.({ kind: 'describe-image', model: vision });
-      return reader(bytes);
+      return reader(bytes, opts.signal);
     });
     live = read.attachments;
     for (const marker of read.failed) {

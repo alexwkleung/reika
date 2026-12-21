@@ -37,6 +37,7 @@ export async function expandMentions(
     // For a PDF's text (tools/_pdfread.ts). `onPdf` fires first: OCR of a scan takes seconds.
     sandbox?: boolean;
     ocrLangs?: string[];
+    signal?: AbortSignal;
     onPdf?: (name: string) => void;
   },
 ): Promise<MentionExpansion> {
@@ -52,7 +53,7 @@ export async function expandMentions(
   for (const written of [...mentions, ...bareImages]) {
     const { mention, full } = await resolveMention(written, cwd);
     if (IMAGE_EXTS.has(extname(full).toLowerCase())) {
-      const block = await expandImageMention(full, mention, opts?.ocr, notices);
+      const block = await expandImageMention(full, mention, opts?.ocr, notices, opts?.signal);
       if (block) {
         blocks.push(block);
         found.push(mention);
@@ -70,6 +71,7 @@ export async function expandMentions(
         const pdf = await readPdfText(full, createHash('sha1').update(bytes).digest('hex'), {
           sandbox: opts?.sandbox,
           langs: opts?.ocrLangs,
+          signal: opts?.signal,
         });
         if (!pdf.ok) {
           notices.push(`Can't attach ${name} — ${pdf.why}`);
@@ -113,6 +115,7 @@ async function expandImageMention(
   mention: string,
   ocr: OcrProvider | undefined,
   notices: string[],
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const label = basename(full);
   // Read before checking for a provider, so nothing that merely *looks* like an image path
@@ -128,7 +131,7 @@ async function expandImageMention(
     notices.push(`Can't attach ${label} — image OCR is unavailable on this platform.`);
     return null;
   }
-  const result = await ocr(bytes);
+  const result = await ocr(bytes, signal);
   if (!result.ok) {
     notices.push(
       result.reason === 'unavailable'

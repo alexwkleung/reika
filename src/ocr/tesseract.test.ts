@@ -10,6 +10,7 @@ import {
   TESSERACT_UNAVAILABLE_DETAIL,
   tesseractArgs,
   tesseractOcr,
+  TESSERACT_TIMEOUT_MS,
 } from './tesseract.js';
 
 const originalPath = process.env.PATH;
@@ -295,11 +296,21 @@ process.exit(1);
     process.env.PATH = `${binDir}:${originalPath ?? ''}`;
 
     const pending = tesseractOcr()(png);
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(TESSERACT_TIMEOUT_MS);
     expect(await pending).toEqual({
       ok: false,
       reason: 'failed',
       detail: 'text recognition timed out',
     });
+  });
+
+  it('kills a running child when the caller cancels', async () => {
+    const binDir = await makeTempDir();
+    await writeFakeTesseract(binDir, `setInterval(() => {}, 1000);`);
+    process.env.PATH = `${binDir}:${originalPath ?? ''}`;
+    const cancel = new AbortController();
+    const pending = tesseractOcr()(png, cancel.signal);
+    cancel.abort();
+    expect(await pending).toEqual({ ok: false, reason: 'failed', detail: 'cancelled' });
   });
 });

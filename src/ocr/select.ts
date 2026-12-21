@@ -41,8 +41,8 @@ export const OCR_TEXT_HEADER =
 // vision failure stays a failure rather than falling back to OCR text: the outcome has no slot for a
 // user notice, and a broken vision server the user is never told about is the worse outcome.
 export function describeWithText(vision: OcrProvider, ocr: OcrProvider): OcrProvider {
-  return async image => {
-    const [described, read] = await Promise.all([vision(image), ocr(image)]);
+  return async (image, signal) => {
+    const [described, read] = await Promise.all([vision(image, signal), ocr(image, signal)]);
     if (!described.ok) return described;
     if (!read.ok || read.text.replace(/\s/g, '').length < MIN_OCR_TEXT_CHARS) return described;
     return { ok: true, text: [described.text, '', OCR_TEXT_HEADER, read.text].join('\n') };

@@ -364,7 +364,14 @@ export async function startWebServer(
     }
     // The bridge reads the body only once it has given this upload the one read slot, so parallel
     // uploads are refused before any of them buffers its bytes.
-    const result = await bridge.upload(() => readBody(req, MAX_IMAGE_BYTES), mediaType);
+    // A tab that closes or drops the image ends the read, which has no time limit of its own.
+    const gone = new AbortController();
+    res.once('close', () => gone.abort());
+    const result = await bridge.upload(
+      () => readBody(req, MAX_IMAGE_BYTES),
+      mediaType,
+      gone.signal,
+    );
     // The tab that sent it is gone and will never name the id: nobody else can.
     if (result.ok && (res.destroyed || req.socket.destroyed)) {
       await bridge.handle({ type: 'discard', ids: [result.reply.id] });

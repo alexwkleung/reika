@@ -30,6 +30,7 @@ export async function readImageAttachment(
   bytes: Uint8Array,
   config: Config | null,
   origin: string,
+  signal?: AbortSignal,
 ): Promise<ImageRead> {
   // Native vision: nothing is read or described, the bytes ride with the turn and
   // NATIVE_IMAGE_NOTE is what history keeps in their place.
@@ -41,7 +42,7 @@ export async function readImageAttachment(
       detail: `sent to ${config.model} as an image`,
     };
   }
-  const result = await (config ? imageReader(config) : systemOcr())(bytes);
+  const result = await (config ? imageReader(config) : systemOcr())(bytes, signal);
   if (!result.ok) {
     return {
       ok: false,

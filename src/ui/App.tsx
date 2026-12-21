@@ -423,10 +423,23 @@ export function App() {
     return () => clearInterval(id);
   }, [status, pending, question, tickLiveUsage]);
 
+  // The image read ctrl-c can end: a ctrl-v paste, or an image in an answer being typed. One in a
+  // prompt being sent is the controller's (`abort`). A vision request has no time limit, so this is
+  // what frees `pasteBusyRef` when the server hangs.
+  const imageReadRef = useRef<AbortController | null>(null);
+  const cancelImageRead = (): boolean => {
+    const read = imageReadRef.current;
+    if (!read || read.signal.aborted) return false;
+    read.abort();
+    return true;
+  };
+
   useInput((input, key) => {
     if (key.ctrl && input === 'c') {
       const hadPending = controller.approval !== null;
       const hadQuestion = controller.question !== null;
+      // An answer being typed whose image is still being read: end the read and keep the text.
+      if ((approvalTypingRef.current || questionTypingRef.current) && cancelImageRead()) return;
       // Typing a decline's reason: back out to the options, as the question's field does (#651).
       // Nothing is decided yet, so neither the approval nor the turn may end here.
       if (hadPending && approvalTypingRef.current) {
@@ -473,6 +486,7 @@ export function App() {
         setResumeSelect(null);
         return;
       }
+      if (cancelImageRead()) return;
       // Idle. A non-empty input clears first — catches the common accidental tap.
       if (inputValueRef.current.length > 0) {
         setInputValue('');
@@ -848,6 +862,8 @@ export function App() {
       setInputValue('');
       setSuggestionState(null);
     },
+    // Back in the box with its images, unless something was typed meanwhile (it is still in history).
+    onCancelled: line => setInputValue(current => (current === '' ? line : current)),
     // Typing the command opened its autocomplete row, and the list only recomputes on an edit: left
     // up, it draws a second `/implement` under the dialog.
     beforeImplementQuestion: () => setSuggestionState(null),
@@ -874,10 +890,13 @@ export function App() {
     // closes over its render's state, so a fast double-press would read a stale `false`.
     if (pasteBusyRef.current) return;
     pasteBusyRef.current = true;
+    const read = new AbortController();
+    imageReadRef.current = read;
     try {
-      await runPaste(notice);
+      await runPaste(notice, read.signal);
     } finally {
       pasteBusyRef.current = false;
+      if (imageReadRef.current === read) imageReadRef.current = null;
       setPasting(null);
     }
   };
@@ -885,9 +904,16 @@ export function App() {
   // The two stages are ~330ms (the pasteboard rendering PNG data) and ~205ms (the recognizer),
   // neither removable — so they're narrated instead. Naming the current stage beats one generic
   // spinner: it tells the user whether the wait is the clipboard or the OCR.
-  const runPaste = async (notice: (content: string, tone: 'info' | 'warn') => void) => {
+  const runPaste = async (
+    notice: (content: string, tone: 'info' | 'warn') => void,
+    signal: AbortSignal,
+  ) => {
     setPasting('Reading image from clipboard');
     const bytes = await readClipboardImage();
+    if (signal.aborted) {
+      notice('Image paste cancelled.', 'info');
+      return;
+    }
     if (!bytes) {
       notice('No image on the clipboard.', 'warn');
       return;
@@ -896,7 +922,11 @@ export function App() {
     // model, or system OCR. The stage label names what is running.
     const label = controller.imageReadLabel();
     if (label) setPasting(label);
-    const read = await controller.readImage(bytes, 'clipboard image');
+    const read = await controller.readImage(bytes, 'clipboard image', signal);
+    if (signal.aborted) {
+      notice('Image paste cancelled.', 'info');
+      return;
+    }
     if (!read.ok) {
       notice(read.notice, 'warn');
       return;
@@ -962,19 +992,24 @@ export function App() {
 
   // A typed answer holds the same markers a prompt does (#1241): expanded here, the images taken
   // like a sent line's. Undefined when there is nothing to expand, which keeps the common answer
-  // synchronous; 'busy' while an earlier Enter is still reading an image.
+  // synchronous; 'busy' while an earlier Enter is still reading an image, or when ctrl-c ended this
+  // one's: either way the field stays open as typed.
   const answerExpandingRef = useRef(false);
   const expandAnswer = async (text: string): Promise<string | undefined | 'busy'> => {
     if (!hasImageMarker(text) && !hasPasteMarker(text)) return undefined;
     if (answerExpandingRef.current) return 'busy';
     answerExpandingRef.current = true;
+    const read = new AbortController();
+    imageReadRef.current = read;
     try {
       const images = imageAttachmentsRef.current;
       const result = await controller.expandAnswer(text, {
         images,
         pastes: pastedTextsRef.current,
         onStage: stage => setExpanding(submitStageLabel(stage)),
+        signal: read.signal,
       });
+      if (read.signal.aborted) return 'busy';
       if (!result) return undefined;
       for (const n of result.notices) controller.append({ role: 'system', ...n });
       imageAttachmentsRef.current = imageAttachmentsRef.current.filter(
@@ -983,6 +1018,7 @@ export function App() {
       return result.expanded === text ? undefined : result.expanded;
     } finally {
       answerExpandingRef.current = false;
+      if (imageReadRef.current === read) imageReadRef.current = null;
       setExpanding(null);
     }
   };
@@ -1271,7 +1307,13 @@ export function App() {
             // resume whose scrollback is still being built is a harness action with a visible
             // wait — it should read like the typecheck gate rather than like the app having
             // stalled.
-            <Working label={pasting ?? expanding ?? resuming ?? undefined} accent={theme.info} />
+            // Keyed apart from the busy spinner, or React hands this one its clock.
+            <Working
+              key="wait"
+              label={pasting ?? expanding ?? resuming ?? undefined}
+              accent={theme.info}
+              cancellable={(pasting ?? expanding) !== null}
+            />
           ) : null}
           <QueuedList queue={queue} />
           {pending ? (

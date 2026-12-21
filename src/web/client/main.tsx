@@ -25,8 +25,8 @@ let token: string | null = null;
 const send = (message: ClientMessage): Promise<SendResult> =>
   token ? sendMessage(token, message, browserFetch) : Promise.resolve({ kind: 'signed-out' });
 
-const upload = (file: Blob): Promise<UploadResult> =>
-  token ? uploadImage(token, file, browserFetch) : Promise.resolve({ kind: 'signed-out' });
+const upload = (file: Blob, signal?: AbortSignal): Promise<UploadResult> =>
+  token ? uploadImage(token, file, browserFetch, signal) : Promise.resolve({ kind: 'signed-out' });
 
 async function start(): Promise<void> {
   const result = await signIn({

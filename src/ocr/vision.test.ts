@@ -158,4 +158,49 @@ describe('visionOcr', () => {
     expect(outcome).toMatchObject({ ok: false, reason: 'failed' });
     expect((outcome as { detail: string }).detail).toContain('non-JSON');
   });
+
+  // Never answers, and rejects on abort the way fetch does.
+  const hangingFetch = () =>
+    vi.fn((url: string, init?: RequestInit) => {
+      if (url.startsWith('data:')) return Promise.resolve(new Response(''));
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+      });
+    });
+
+  it('sets no time limit of its own: a CPU vision model may take longer than any cap', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: 'x' } }] }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await visionOcr(SETTINGS)(PNG);
+    const [, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+    expect(init.signal).toBeUndefined();
+  });
+
+  it('ends a request that never answers when the caller cancels', async () => {
+    const fetchMock = hangingFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const cancel = new AbortController();
+    const pending = visionOcr(SETTINGS)(PNG, cancel.signal);
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/chat/completions'))).toBe(true),
+    );
+    cancel.abort();
+    expect(await pending).toEqual({ ok: false, reason: 'failed', detail: 'cancelled' });
+  });
+
+  it('names the setting when REIKA_REQUEST_TIMEOUT_MS ends the wait', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('data:')) return new Response('');
+        throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_HEADERS_TIMEOUT' } });
+      }),
+    );
+    const outcome = await visionOcr(SETTINGS)(PNG);
+    expect((outcome as { detail: string }).detail).toContain('sent nothing for');
+    expect((outcome as { detail: string }).detail).not.toContain('could not reach');
+  });
 });

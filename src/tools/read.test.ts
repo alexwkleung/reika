@@ -239,4 +239,17 @@ describe('imageReadTool', () => {
     expect(imageReadTool.parameters).toBe(readTool.parameters);
     expect(imageReadTool.description).toBe(`${readTool.description} ${READ_IMAGES_DESCRIPTION}`);
   });
+
+  it('hands the reader the turn’s abort signal, since a vision request has no time limit', async () => {
+    await writeFile(join(cwd, 'shot.png'), PNG);
+    const signal = new AbortController().signal;
+    const seen: (AbortSignal | undefined)[] = [];
+    const reader: OcrProvider = async (_bytes, s) => {
+      seen.push(s);
+      return { ok: true, text: 'x' };
+    };
+    await imageReadTool.run({ path: 'shot.png' }, { ...ctx(), describeImage: reader, signal });
+    await readTool.run({ path: 'shot.png' }, { ...ctx(), ocrImage: reader, signal });
+    expect(seen).toEqual([signal, signal]);
+  });
 });

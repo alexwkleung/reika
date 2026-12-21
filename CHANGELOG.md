@@ -63,6 +63,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A vision model (`REIKA_VISION_MODEL`) running on a CPU no longer fails after five minutes. There
+  is no time limit now, and `REIKA_REQUEST_TIMEOUT_MS` sets one if you want it. To go with that,
+  ctrl-c (Esc or Stop in the web page) now cancels an image that is still being read, whether you
+  pasted it, attached it with `@`, or the model opened it, and a cancelled prompt goes back in the
+  input box. The terminal spinner shows how long the read has taken after five seconds. On Linux, `tesseract`
+  now gets 60 seconds instead of 20 (#1258).
+
 - When you type your own answer to an `ask_user` question instead of picking an option, the model is
   no longer told the question is settled, so it can ask again about anything your answer left open (#1257).
 

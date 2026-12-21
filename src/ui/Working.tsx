@@ -13,7 +13,7 @@ import {
   ticksPerWord,
 } from '../display/workingwords.js';
 import { shimmerBase, shimmerRamp } from '../display/shimmer.js';
-import { formatElapsed } from '../display/format.js';
+import { formatElapsed, TIMER_AFTER_S } from '../display/format.js';
 
 // Lighter braille "dots" spinner — its dot-mass sits nearer the text's x-height,
 // so it reads as vertically aligned with the label (the fuller circular braille
@@ -41,13 +41,18 @@ export function Working({
   accent = theme.accent,
   words,
   elapsed,
+  cancellable = false,
 }: {
   label?: string;
   accent?: string;
   words?: readonly string[];
   // Seconds into the turn, drawn after the label; absent for a wait that is not a turn (a paste).
   elapsed?: number;
+  // A wait that is not a turn but that ctrl-c ends (an image being read): past TIMER_AFTER_S it
+  // shows its own age and the key, since a slow local model and a hung server look the same.
+  cancellable?: boolean;
 }) {
+  const mountedAt = useRef(Date.now());
   const pool = label === undefined && words && words.length > 0 ? words : null;
   const [clock, setClock] = useState<Clock>(() => ({
     tick: 0,
@@ -88,6 +93,8 @@ export function Working({
   cycleRef.current = chars.length + SHIMMER_PAUSE;
   const pos = clock.sweep;
 
+  const waited = cancellable ? Math.floor((Date.now() - mountedAt.current) / 1000) : 0;
+
   return (
     <Box marginTop={1}>
       <Text color={accent}>{FRAMES[frame]}</Text>
@@ -109,6 +116,9 @@ export function Working({
       {/* Outside the shimmer: a number the glow sweeps over reads as flickering. */}
       {elapsed !== undefined ? (
         <Text color={theme.muted}>{` · ${formatElapsed(elapsed)}`}</Text>
+      ) : null}
+      {waited >= TIMER_AFTER_S ? (
+        <Text color={theme.muted}>{` · ${formatElapsed(waited)} (ctrl-c to cancel)`}</Text>
       ) : null}
     </Box>
   );

@@ -74,7 +74,7 @@ type MountOpts = {
   waiting?: boolean;
   locked?: boolean;
   restoreLine?: { current: () => void };
-  upload?: (file: Blob) => Promise<UploadResult>;
+  upload?: (file: Blob, signal?: AbortSignal) => Promise<UploadResult>;
 };
 
 async function mount(opts: MountOpts = {}) {
@@ -276,14 +276,18 @@ describe('Composer', () => {
     const shot = (type = 'image/png') => new File([new Uint8Array(2048)], 'shot.png', { type });
     const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
     const uploading = () => {
-      let answer!: (r: UploadResult) => void;
+      const answers: ((r: UploadResult) => void)[] = [];
       const upload = vi.fn(
-        () =>
+        (_file: Blob, _signal?: AbortSignal) =>
           new Promise<UploadResult>(resolve => {
-            answer = resolve;
+            answers.push(resolve);
           }),
       );
-      return { upload, answer: (r: UploadResult) => act(async () => answer(r)) };
+      // The newest upload unless one is named.
+      return {
+        upload,
+        answer: (r: UploadResult, nth = answers.length - 1) => act(async () => answers[nth](r)),
+      };
     };
 
     it('uploads a pasted image, shows its chip, and sends it with the line', async () => {
@@ -333,6 +337,39 @@ describe('Composer', () => {
       expect(m.sent).toEqual([{ type: 'discard', ids: [id] }]);
       expect(m.box().value).toBe('');
       expect(m.container.querySelector('.composer-images')).toBeNull();
+      await m.unmount();
+    });
+
+    it('removing a chip while its image is read ends the upload, late answer included', async () => {
+      const u = uploading();
+      const m = await mount({ upload: u.upload });
+      await m.paste({ files: [shot()] });
+      const signal = u.upload.mock.calls[0][1]!;
+      expect(signal.aborted).toBe(false);
+      await m.click(m.button('Remove [Image 1]')!);
+      expect(signal.aborted).toBe(true);
+      // The marker is free again: the first upload's late failure must not take the new one's.
+      await m.paste({ files: [shot()] });
+      expect(m.box().value).toBe('[Image 1] ');
+      await u.answer({ kind: 'failed', error: 'aborted' }, 0);
+      expect(m.box().value).toBe('[Image 1] ');
+      expect(m.container.textContent).toContain('Reading…');
+      await m.unmount();
+    });
+
+    it('Escape while a line is prepared stops it and brings the line and its image back', async () => {
+      const u = uploading();
+      const m = await mount({ upload: u.upload });
+      await m.paste({ files: [shot()] });
+      await u.answer({ kind: 'ok', upload: { id, chars: 40 } });
+      await m.press('Enter');
+      await m.render({ session: { preparing: true } });
+      expect(m.box().value).toBe('');
+      await m.press('Escape');
+      expect(m.sent.at(-1)).toEqual({ type: 'abort' });
+      await m.render({ session: { preparing: false } });
+      expect(m.box().value).toBe('[Image 1] ');
+      expect(m.container.querySelector('.composer-image-ready')?.textContent).toContain('40 chars');
       await m.unmount();
     });
 

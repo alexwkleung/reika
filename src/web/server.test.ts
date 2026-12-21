@@ -734,6 +734,32 @@ describe('/upload (#979)', () => {
     expect(fake.uploaded).toEqual([]);
   });
 
+  it('tells the bridge when the sender disconnects mid-read', async () => {
+    const { server, fake } = await start();
+    let signal: AbortSignal | undefined;
+    vi.spyOn(fake.bridge, 'upload').mockImplementation((_body, _type, gone) => {
+      signal = gone;
+      return new Promise(resolve => {
+        gone!.addEventListener('abort', () =>
+          resolve({ ok: false, error: 'the upload was cancelled', status: 409 }),
+        );
+      });
+    });
+    const req = httpRequest({
+      host: '127.0.0.1',
+      port: server.port,
+      method: 'POST',
+      path: '/upload',
+      headers: { ...bearer(server.token), 'Content-Type': 'image/png' },
+    });
+    req.on('error', () => {});
+    req.end(png);
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    expect(signal!.aborted).toBe(false);
+    req.destroy();
+    await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+  });
+
   it('refuses every type but the image types', async () => {
     const { server, fake } = await start();
     for (const type of ['application/json', 'text/plain', 'multipart/form-data', 'image/svg+xml']) {

@@ -136,8 +136,9 @@ window.
   `REIKA_TSCONFIG` under [Diagnostics](#diagnostics) for picking the config
 - **`REIKA_REQUEST_TIMEOUT_MS`** — Unset, Reika waits as long as it takes. llama.cpp can send
   nothing while it prefills, and a model streamed off SSD can be silent for a very long time and
-  still be working (Node's own default would kill the turn at 300s). Esc cancels a server that really
-  is hung. Set a positive value to cap the wait
+  still be working (Node's own default would kill the turn at 300s). ctrl-c (Esc in the web page)
+  cancels a server that really is hung. Set a positive value to cap the wait. It covers the vision
+  model's requests too, where the whole description has to arrive within it
 
 ## Subagents
 
@@ -176,7 +177,9 @@ window.
   `.webp` returns this model's description instead of refusing the file, and the agent prompt tells
   the model to do that rather than inspect pixels with scripts. It is used for nothing else. It is
   session-wide, not per profile: on a router, a model switch is a model load, so pick a vision
-  model you can afford to swap to, or the main model itself if it can see
+  model you can afford to swap to, or the main model itself if it can see. There is no time limit
+  on a description, since a vision model on a CPU can need many minutes: ctrl-c cancels one that is
+  taking too long, and `REIKA_REQUEST_TIMEOUT_MS` sets a cap
 - **`REIKA_VISION_OCR`** — A vision model describes well but can slip a character copying an
   error, a hash or a path, which is exactly what a screenshot is usually for. So system OCR reads
   the same image alongside it (in parallel, about half a second), and when it finds more than a

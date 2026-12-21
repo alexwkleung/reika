@@ -36,6 +36,7 @@ import {
 } from './agent/shellruns.js';
 import {
   buildSubmitInput,
+  type SubmitInput,
   skillToConfirm,
   urlsToConfirm,
   type SubmitNotice,
@@ -157,6 +158,23 @@ export type ControllerStatus = 'loading' | 'idle' | 'busy' | 'error';
 // What `/resume` comes to: sessions to pick from under a heading, or a line saying why not.
 export type ResumeList = { entries: SessionEntry[]; heading: string } | { reply: string };
 
+// Null as soon as `signal` aborts, whatever step the work is on: the user stops waiting then, and a
+// step that does not take the signal (a link's fetch) ends on its own bound.
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  const settled = work.then(
+    value => (signal.aborted ? null : value),
+    (e: unknown) => {
+      if (signal.aborted) return null;
+      throw e;
+    },
+  );
+  const aborted = new Promise<null>(resolve => {
+    if (signal.aborted) resolve(null);
+    else signal.addEventListener('abort', () => resolve(null), { once: true });
+  });
+  return Promise.race([settled, aborted]);
+}
+
 function expandHome(p: string): string {
   if (p === '~') return homedir();
   if (p.startsWith('~/')) return resolve(homedir(), p.slice(2));
@@ -240,6 +258,8 @@ export type SubmitPromptInput = {
   pastes: PastedText[];
   onStage(stage: SubmitStage | null): void;
   onBuilt?(): void;
+  // The user cancelled it while it was being expanded: nothing was sent.
+  onCancelled?(text: string): void;
 };
 
 // What a front end hands `boot`. The loaders are passed in so a test never reads the developer's
@@ -350,6 +370,9 @@ export type InputFrontEnd = Omit<CommandFrontEnd, 'implementMode'> & {
   onStage: SubmitPromptInput['onStage'];
   // The box's attachments went with the line: built into its prompt, or queued with it.
   onImagesTaken?(): void;
+  // A prompt that was taken, then cancelled while an image or a link was still being read (`abort`).
+  // Its attachments were not taken; `line` is for putting back in the box.
+  onCancelled?(line: string): void;
   // The line was taken and the box should clear. `line` goes into input history, and is absent for
   // a queued or an empty line, which is not recalled.
   onTaken(line?: string): void;
@@ -439,7 +462,7 @@ export type Controller = {
   // shell mode; a repeat on the same prefix (a second tab) dedupes in the warmer.
   warm(text: string): void;
   // Image bytes a front end got hold of, read on the active profile's route (#979).
-  readImage(bytes: Uint8Array, origin: string): Promise<ImageRead>;
+  readImage(bytes: Uint8Array, origin: string, signal?: AbortSignal): Promise<ImageRead>;
   // What readImage is about to run, for a front end that narrates the wait; null for native bytes.
   imageReadLabel(): string | null;
   // A typed approval reason or `ask_user` answer with its image and paste markers expanded
@@ -450,6 +473,7 @@ export type Controller = {
       images: ImageAttachment[];
       pastes: PastedText[];
       onStage?: (stage: SubmitStage) => void;
+      signal?: AbortSignal;
     },
   ): Promise<{ expanded: string; notices: SubmitNotice[] } | null>;
   // When this conversation began: launch, or the last `newConversation`.
@@ -501,11 +525,12 @@ export type Controller = {
   runShell(command: string, front: ShellFrontEnd): Promise<void>;
   // A slash-invoked MCP tool (#265), shown as a shell message and never in the model history.
   runMcpCommand(raw: string, command: McpCommand, args: string): Promise<void>;
-  // Stops the turn, shell command or MCP call that is running. False when nothing was.
+  // Stops the turn, shell command or MCP call that is running, or the prompt still being expanded.
+  // False when nothing was.
   abort(): boolean;
   // For a front end shutting down: aborts what runs and refuses every later turn, shell run and
-  // MCP call, a line still asking its questions or fetching its links included, which `abort`
-  // cannot reach because nothing is running yet.
+  // MCP call, a line still asking its questions included, which `abort` cannot reach because
+  // nothing is running yet.
   stop(): void;
   // Bumped by `/new` and a resume: what a front end held for one conversation is not the next's.
   readonly conversation: number;
@@ -606,6 +631,10 @@ export function createController(opts: {
   // The status is still idle while a prompt expands, which can wait on the network for a pasted
   // link, so a second Enter would otherwise start a second turn.
   let submitting = false;
+  // The prompt being expanded. Its own controller: `aborter` belongs to a busy turn, and the status
+  // is still idle here. Without it a vision request, which has no time limit, would hold the
+  // session in `preparing` with every later prompt queued behind it.
+  let expander: AbortController | null = null;
 
   let live: LiveTurn = emptyLive();
   let callsStarted = 0;
@@ -1467,6 +1496,7 @@ export function createController(opts: {
         pastes: front.pastes,
         onStage: front.onStage,
         onBuilt: front.onImagesTaken,
+        onCancelled: front.onCancelled,
       },
       front.turn,
     );
@@ -1651,7 +1681,8 @@ export function createController(opts: {
     get modelPinned() {
       return modelPinned;
     },
-    readImage: (bytes, origin) => readImageAttachment(bytes, session?.config ?? null, origin),
+    readImage: (bytes, origin, signal) =>
+      readImageAttachment(bytes, session?.config ?? null, origin, signal),
     imageReadLabel: () => imageReadLabel(session?.config ?? null),
     expandAnswer: async (text, opts) =>
       session ? expandTypedAnswer(text, { config: session.config, ...opts }) : null,
@@ -1895,10 +1926,12 @@ export function createController(opts: {
       const cfg = config();
       if (!s || !cfg || submitting) return;
       submitting = true;
+      const expanding = new AbortController();
+      expander = expanding;
       let modelText: string;
-      let built: Awaited<ReturnType<typeof buildSubmitInput>>;
+      let built: SubmitInput | null;
       try {
-        built = await buildSubmitInput(text, {
+        const building = buildSubmitInput(text, {
           cwd: s.bundle.cwd,
           skills: s.bundle.skills,
           config: resolveProfile(cfg, s.profile),
@@ -1907,8 +1940,19 @@ export function createController(opts: {
           fetchUrls: input.answers.fetchUrls,
           images: input.images,
           pastes: input.pastes,
-          onStage: input.onStage,
+          // A cancelled expansion can still be finishing a step; its label is no longer true.
+          onStage: stage => {
+            if (!expanding.signal.aborted) input.onStage(stage);
+          },
+          signal: expanding.signal,
         });
+        built = await unlessAborted(building, expanding.signal);
+        if (!built) {
+          if (stopped) return;
+          append({ role: 'system', content: 'Cancelled. The prompt was not sent.', tone: 'info' });
+          input.onCancelled?.(text);
+          return;
+        }
         // Clipboard attachments are consumed by the turn that sends them: the marker stays visible
         // in the bubble, but recalling that text from history later must not silently re-attach an
         // image the user has moved on from.
@@ -1923,6 +1967,7 @@ export function createController(opts: {
         }
       } finally {
         input.onStage(null);
+        expander = null;
         submitting = false;
       }
       await runTurn(
@@ -2010,6 +2055,10 @@ export function createController(opts: {
       }
     },
     abort: () => {
+      if (expander && !expander.signal.aborted) {
+        expander.abort();
+        return true;
+      }
       if (snapshot.status !== 'busy' || !aborter) return false;
       aborter.abort();
       return true;

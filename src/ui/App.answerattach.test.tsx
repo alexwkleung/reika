@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import React from 'react';
 import { render } from 'ink-testing-library';
 import type {
@@ -69,8 +72,18 @@ vi.mock('./clipboard.js', () => ({
   clipboardImageSupported: () => true,
   readClipboardImage: async () => Buffer.from('png'),
 }));
+const ocr = vi.hoisted(() => ({ hang: false, waiting: 0 }));
 vi.mock('../ocr/select.js', () => ({
-  imageReader: () => async () => ({ ok: true, text: 'TEXT READ FROM THE SCREENSHOT' }),
+  imageReader: () => (_image: Uint8Array, signal?: AbortSignal) => {
+    if (!ocr.hang) return Promise.resolve({ ok: true, text: 'TEXT READ FROM THE SCREENSHOT' });
+    ocr.waiting++;
+    return new Promise(resolve => {
+      signal?.addEventListener('abort', () => {
+        ocr.waiting--;
+        resolve({ ok: false, reason: 'failed', detail: 'cancelled' });
+      });
+    });
+  },
   pasteIsNative: () => false,
 }));
 
@@ -189,5 +202,38 @@ describe('a pasted image in a typed answer (#1241)', () => {
     await press(app, '\r');
     expect(await answered()).toEqual({ text: 'cards' });
     app.unmount();
+  });
+
+  // The read never answers on its own, as a hung vision server would not.
+  it('ctrl-c ends a hung paste, and the next paste goes through', async () => {
+    const app = await mountApp();
+    ocr.hang = true;
+    app.stdin.write(CTRL_V);
+    await until(app, 'Extracting text', 'the read spinner');
+    ocr.hang = false;
+    await press(app, '\x03', 'Image paste cancelled.', 'the cancel receipt');
+    await press(app, CTRL_V, 'Attached [Image 1]', 'the attachment receipt');
+    app.unmount();
+  });
+
+  it('ctrl-c ends a prompt whose image is still being read, and puts it back', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-cancel-'));
+    const shot = join(dir, 'shot.png');
+    await writeFile(shot, 'png');
+    const app = await mountApp();
+    ocr.hang = true;
+    try {
+      await send(app, `@${shot}`);
+      for (let i = 0; i < 100 && ocr.waiting === 0; i++) await tick(20);
+      expect(ocr.waiting).toBe(1);
+      expect(plain(app.lastFrame())).not.toContain('shot.png');
+      await press(app, '\x03', 'Cancelled. The prompt was not sent.', 'the cancel receipt');
+      await until(app, 'shot.png', 'the prompt back in the box');
+      expect(runTurn).not.toHaveBeenCalled();
+    } finally {
+      ocr.hang = false;
+      app.unmount();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

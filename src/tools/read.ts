@@ -163,7 +163,7 @@ export const imageReadTool: Tool = {
     const contentHash = createHash('sha1').update(bytes).digest('hex');
     const relToCwd = relative(ctx.cwd, full);
     const rel = relToCwd && !relToCwd.startsWith('..') ? relToCwd : path;
-    const outcome = await ctx.describeImage(bytes);
+    const outcome = await ctx.describeImage(bytes, ctx.signal);
     if (!outcome.ok) {
       const why =
         outcome.reason === 'no-text' ? 'it returned nothing' : (outcome.detail ?? 'it failed');
@@ -211,7 +211,7 @@ async function readImageText(
   const mime = ctx.ocrImage ? sniffKnownImageMime(bytes) : null;
   if (!mime || !ctx.ocrImage) return null;
   if (bytes.length > MAX_OCR_IMAGE_BYTES) return { why: 'It is too large for system OCR.' };
-  const outcome = await ctx.ocrImage(bytes);
+  const outcome = await ctx.ocrImage(bytes, ctx.signal);
   if (!outcome.ok) {
     if (outcome.reason === 'no-text') return { why: 'System OCR found no text in it.' };
     const detail = outcome.detail ? `: ${outcome.detail}` : '';
