@@ -130,7 +130,7 @@ export function statusChips({
   modeTag,
   exitArmed,
 }: StatusProps): Chip[] {
-  const keys = busy ? 'ctrl-c to abort' : 'ctrl-c to exit';
+  const keys = busy ? 'esc to stop' : 'ctrl-c to exit';
   const approx = usage.estimated ? '~' : '';
   const tokens =
     usage.promptTokens > 0 || usage.completionTokens > 0
