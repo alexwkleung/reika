@@ -71,8 +71,11 @@ export function Splash({
         </Box>
       </Box>
       <Box marginTop={1}>
+        {/* Each key a step brighter than its words, so the eye lands on what to press. */}
         <Text color={theme.muted}>
-          /help for commands · shift+tab for modes · @ to attach files
+          <Text color={theme.tool}>/help</Text> for commands ·{' '}
+          <Text color={theme.tool}>shift+tab</Text> for modes · <Text color={theme.tool}>@</Text> to
+          attach files
         </Text>
       </Box>
     </Box>
