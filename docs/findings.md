@@ -3,7 +3,8 @@
 [← README](../README.md)
 
 Reika was designed around small, heavily quantized local models, and this page records what that
-taught: what broke, what was tried, and what held, running 8–35B models at Q2–Q4 on a 16–32k window.
+taught: what broke, what was tried, and what held, running 8–35B models at Q2–Q4 on 16–32k windows,
+with some runs at 64k.
 It measures the harness, not the models. None of it makes a small model smarter. The result that keeps
 recurring is that a harness does little for how often a small model succeeds, and a lot for how much
 its failures cost and how clearly they show.
