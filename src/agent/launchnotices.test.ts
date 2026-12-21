@@ -134,6 +134,12 @@ describe('buildLaunchNotices', () => {
       });
     });
 
+    it('drops the model when the profile is named after it', () => {
+      expect(notices({ model: 'qwen4-35b-a3b' }, { profile: 'qwen4-35b-a3b' })[0]).toMatchObject({
+        content: "Resumed profile 'qwen4-35b-a3b' from the last session.",
+      });
+    });
+
     it('is absent where the env alone would have put the session', () => {
       expect(notices({}, { mode: 'plan', defaultMode: 'plan', profile: 'default' })).toEqual([]);
     });
