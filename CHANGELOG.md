@@ -49,6 +49,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- ctrl-c on a typed line still clears the input box, and the line now goes to input history, so ↑
+  brings back a prompt cleared by accident (#1269).
+
 - A streaming answer in the terminal repaints on an even 30fps grid instead of at up to 20fps, and
   each frame is timed from the previous one rather than from the chunk that triggered it, so a fast
   model's reply reads as steady text instead of arriving in visible clumps at an uneven rhythm. Text

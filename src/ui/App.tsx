@@ -504,8 +504,10 @@ export function App() {
         return;
       }
       if (cancelImageRead()) return;
-      // Idle. A non-empty input clears first — catches the common accidental tap.
+      // Idle. A non-empty input clears first — catches the common accidental tap. The line goes to
+      // history, so ↑ brings it back.
       if (inputValueRef.current.length > 0) {
+        controller.keepDraft(inputValueRef.current);
         setInputValue('');
         setSuggestionState(null);
         disarmExit();
