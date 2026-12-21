@@ -18,6 +18,10 @@ import { OCR_TEXT_HEADER } from '../../src/ocr/select.js';
 // and copied the needed one right in all 11 (4/4 with OCR, 4/5 without, 2026-12-20). In this image
 // it misread the needed one in 3 of 5 direct reads, where macOS OCR reads it right and slips on the
 // other one instead (a slashed zero comes back as `Ø`).
+//
+// Measured 2026-12-20 on this image, same model, 3 runs per arm: 2/3 with OCR, 1/3 without. Too few
+// to rank the arms. Where vision misread the needed hash (one run each), the arm without OCR wrote
+// the bad value, and the arm with it saw the readings disagree, wrote nothing and asked.
 export const CI_PNG = Uint8Array.from(
   Buffer.from(
     [
