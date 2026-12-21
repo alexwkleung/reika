@@ -6,7 +6,18 @@ import stringWidth from 'string-width';
 export type Segment = { text: string; color: string; underline?: boolean };
 
 // A chip is the unit the status line wraps at — a name and its value, never split across lines.
-export type Chip = Segment[];
+// `group` names the chips that belong together (the model and its rate, the context gauge and its
+// cache share): a wrap falls between groups when it can.
+export type Chip = Segment[] & { group?: string };
+
+// A chip in this group belongs to no other (the bar's key hint): it goes at the end of whichever
+// line has room, shortest first, rather than costing a line of its own.
+export const FLOATING_GROUP = 'floating';
+
+// Not enumerable, so a grouped chip still compares and prints as its plain segments.
+export function inGroup(group: string, chip: Segment[]): Chip {
+  return Object.defineProperty(chip, 'group', { value: group, enumerable: false });
+}
 
 // Between two chips on one line. Exported so the row count and the drawn rows pay for it the same.
 export const SEP = ' · ';
@@ -15,11 +26,81 @@ export function chipWidth(chip: Chip): number {
   return chip.reduce((n, seg) => n + stringWidth(seg.text), 0);
 }
 
+// The fewest lines the chips fit on, and where they break. With groups, the break goes between
+// groups, at the split whose longest line is shortest: a first-fit filled the first row and left a
+// stub of one or two chips on the second, and moved that stub chip by chip as the numbers grew.
+// Without groups, or when no split between groups fits in as few lines, it is the first-fit.
+export function packChips(chips: Chip[], width: number): Chip[][] {
+  const lines = firstFit(chips, width);
+  if (lines.length < 2) return lines;
+  const floating = chips.filter(c => c.group === FLOATING_GROUP);
+  if (floating.length > 0) {
+    const placed = withFloating(
+      packChips(
+        chips.filter(c => !floating.includes(c)),
+        width,
+      ),
+      floating,
+      width,
+    );
+    if (placed && placed.length <= lines.length) return placed;
+  }
+  return balancedByGroup(chips, width, lines.length) ?? lines;
+}
+
+function withFloating(lines: Chip[][], floating: Chip[], width: number): Chip[][] | null {
+  const out = lines.map(line => [...line]);
+  for (const chip of floating) {
+    const room = out
+      .filter(line => lineWidth(line) + SEP.length + chipWidth(chip) <= width)
+      .sort((a, b) => lineWidth(a) - lineWidth(b))[0];
+    if (!room) return null;
+    room.push(chip);
+  }
+  return out;
+}
+
+function lineWidth(chips: Chip[]): number {
+  return chips.reduce((n, chip) => n + chipWidth(chip), 0) + SEP.length * (chips.length - 1);
+}
+
+function balancedByGroup(chips: Chip[], width: number, rows: number): Chip[][] | null {
+  const groups: Chip[][] = [];
+  for (const chip of chips) {
+    const last = groups[groups.length - 1];
+    if (last && chip.group !== undefined && last[0]!.group === chip.group) last.push(chip);
+    else groups.push([chip]);
+  }
+  if (groups.length < rows || chips.every(c => c.group === undefined)) return null;
+  let best: Chip[][] | null = null;
+  let bestLongest = Infinity;
+  // Few groups and a handful of rows: every split is cheap to try.
+  const place = (start: number, left: number, acc: Chip[][]): void => {
+    for (let end = start + 1; end <= groups.length - left + 1; end++) {
+      const line = groups.slice(start, end).flat();
+      const w = lineWidth(line);
+      if (w > width) return;
+      if (left > 1) {
+        place(end, left - 1, [...acc, line]);
+        continue;
+      }
+      if (end !== groups.length) continue;
+      const longest = Math.max(w, ...acc.map(lineWidth));
+      if (longest < bestLongest) {
+        bestLongest = longest;
+        best = [...acc, line];
+      }
+    }
+  };
+  place(0, rows, []);
+  return best;
+}
+
 // Greedy first-fit: chips go on the current line while they fit (separator included), and the
 // first one that doesn't starts the next. Chips never split, and the separator never leads or
 // trails a line — a continuation row starts on its chip, like a wrapped list. A chip wider than
 // the whole width still gets a line of its own; the overflow is Ink's to wrap.
-export function packChips(chips: Chip[], width: number): Chip[][] {
+function firstFit(chips: Chip[], width: number): Chip[][] {
   const lines: Chip[][] = [];
   let line: Chip[] = [];
   let used = 0;
@@ -83,12 +164,28 @@ function spreadByOneLine(lines: Chip[][]): Chip[][] | null {
 // after the pushed chip left it alone on a line of its own (`thinking · 10s` outgrowing line one
 // at 82 columns), with room to spare beside it for the whole turn. Null when the chip list changed shape under the breaks (a mode switch, the
 // PR chip appearing, a shed adding its count), where a break from the old bar means nothing.
+//
+// A floating chip is set aside and placed again afterwards: it sits at the end of whichever line had
+// room, out of chip order, so a break counted past it would land one chip early.
 function heldBreaks(chips: Chip[], width: number, prev: StatusPack): Chip[][] | null {
-  const count = prev.lines.reduce((n, line) => n + line.length, 0);
+  const isFloating = (chip: Chip): boolean => chip.group === FLOATING_GROUP;
+  const floating = chips.filter(isFloating);
+  if (floating.length === 0) return heldInOrder(chips, width, prev.lines);
+  const prevLines = prev.lines.map(line => line.filter(c => !isFloating(c))).filter(l => l.length);
+  const held = heldInOrder(
+    chips.filter(c => !isFloating(c)),
+    width,
+    prevLines,
+  );
+  return held && withFloating(held, floating, width);
+}
+
+function heldInOrder(chips: Chip[], width: number, prevLines: Chip[][]): Chip[][] | null {
+  const count = prevLines.reduce((n, line) => n + line.length, 0);
   if (count !== chips.length) return null;
   const starts = new Set<number>();
   let at = 0;
-  for (const line of prev.lines) {
+  for (const line of prevLines) {
     starts.add(at);
     at += line.length;
   }

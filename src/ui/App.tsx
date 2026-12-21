@@ -253,7 +253,6 @@ export function App() {
     usage,
     lastUsage,
     estimatedContext,
-    shrink,
     decodeRate,
     pr,
   } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -773,6 +772,7 @@ export function App() {
         controller.getSnapshot().usage,
         controller.startedAt,
         controller.getSnapshot().approvals,
+        controller.getSnapshot().shrink,
       );
       controller.append({ role: 'system', content: summary, skipAutosave: true });
     }
@@ -1133,8 +1133,6 @@ export function App() {
     contextTokens: lastUsage?.promptTokens ?? estimatedContext,
     contextWindow: statusWindow,
     contextUsable: statusUsable,
-    sheds: shrink.sheds,
-    folds: shrink.folds,
     cachedTokens: lastUsage?.cachedTokens,
     decodeRate: liveUsage?.rate ?? decodeRate,
     pr: pr,

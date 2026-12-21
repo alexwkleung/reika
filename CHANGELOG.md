@@ -39,7 +39,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   refusing the file, and the agent prompt tells it to do that rather than inspect pixels with
   scripts. Before, only an image you pasted or `@`-mentioned was described (#1235).
 
-- A `1 bg task` chip (or `2 bg tasks`) stays in the status bar, and in the web page's strip under
+- A `1 background task` chip (or `2 background tasks`) stays in the status bar, and in the web page's strip under
   the input box, while a turn has a background task running — whether it was started with
   `background_task` or moved there because it ran past 30 seconds. A test or a build running in the
   background was otherwise only mentioned by the row that announced the move, which scrolls away
@@ -52,6 +52,14 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   commits in the user's name. `REIKA_COMMIT_TRAILERS=0` removes the line (#1226).
 
 ### Changed
+
+- The status bar is shorter and grouped: mode and approvals, then the model and its speed, then the
+  context gauge and cache share, then token totals and the PR. When it wraps, it breaks between
+  those groups. The context chip leads with its percent and reads against the shed point only
+  (`79% context (45k/57k)`), the cache
+  chip drops its token count, and the shed and fold counts, the `shift+tab to cycle` hint and the
+  idle `ctrl-c to exit` hint are gone. `auto approve`, the default, is drawn a light grey instead of coral. Shift+tab is on the startup screen, and `/stats` now totals
+  context trims and compactions. The web page's status line follows the same order (#1272).
 
 - Resuming a session puts the prompts and commands typed in it into input history, so ↑ recalls
   them as if they had been typed in this launch (#1270).

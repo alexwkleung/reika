@@ -45,7 +45,7 @@ describe('statusStrip', () => {
     expect(strip(state())).toEqual([]);
   });
 
-  it('a session with usage, a window, sheds and a cache hit, in order, with no mode or model', () => {
+  it('a session with usage, a window and a cache hit, in the TUI order, with no mode or model', () => {
     const items = strip(
       state({
         mode: 'plan',
@@ -60,20 +60,20 @@ describe('statusStrip', () => {
     );
     expect(items.map(label)).toEqual([
       'auto approve',
-      '20k/32k (63%)',
-      '12k ↑ 830 ↓',
       '21 tok/s',
-      '90% cached (18k)',
-      '2 sheds · 1 fold',
+      '20k/32k (63%)',
+      '90% cached',
+      '12k ↑ 830 ↓',
     ]);
-    expect(items[1]).toMatchObject({
+    expect(items[2]).toMatchObject({
       kind: 'meter',
       fill: 0.625,
       title: '20k of a 32k window.',
       warn: false,
     });
-    expect(items[4]).toMatchObject({
-      title: 'Share of the last prompt the provider served from its cache',
+    // The count the chip dropped stays on hover, where it costs no width.
+    expect(items[3]).toMatchObject({
+      title: "18k of the last prompt's 20k tokens came from the provider's cache",
     });
   });
 
@@ -82,16 +82,16 @@ describe('statusStrip', () => {
       strip(state({ contextWindow: 32_000, contextUsable: 23_398, ...over }))[0];
     expect(meter({ lastUsage: { promptTokens: 20_000, completionTokens: 1 } })).toMatchObject({
       kind: 'meter',
-      text: '20k/32k (85% of 23k)',
+      text: '20k/23k (85%)',
       title: '20k of a 32k window. Older history is shed at 23k to leave room for the reply.',
       // 63% of the raw window: the warning that never fired before history was shed.
       warn: true,
     });
-    expect(meter({})).toMatchObject({ text: '0/32k (0% of 23k)' });
+    expect(meter({})).toMatchObject({ text: '0/23k (0%)' });
     // Past the limit the bar holds full; the percent says by how much.
     expect(meter({ lastUsage: { promptTokens: 30_000, completionTokens: 1 } })).toMatchObject({
       fill: 1,
-      text: '30k/32k (128% of 23k)',
+      text: '30k/23k (128%)',
     });
   });
 
@@ -115,7 +115,7 @@ describe('statusStrip', () => {
     expect(strip(state({ estimatedContext: 4200 }))[0]).toMatchObject({
       kind: 'meter',
       fill: null,
-      text: 'ctx 4.2k',
+      text: '4.2k context',
     });
   });
 
@@ -197,10 +197,10 @@ describe('StatusLine', () => {
       contextWindow: 32_000,
       lastUsage: { promptTokens: 1000, completionTokens: 1 },
     });
-    expect(texts(s)).not.toContain('1 bg task');
+    expect(texts(s)).not.toContain('1 background task');
     expect(strip(s, 'open').length).toBe(1);
-    expect(statusStrip(s, 'open', 1).map(label)).toEqual(['1 bg task', '1.0k/32k (3%)']);
-    expect(statusStrip(s, 'open', 2).map(label)[0]).toBe('2 bg tasks');
+    expect(statusStrip(s, 'open', 1).map(label)).toEqual(['1 background task', '1.0k/32k (3%)']);
+    expect(statusStrip(s, 'open', 2).map(label)[0]).toBe('2 background tasks');
   });
 
   it('links the PR number and not its label, as the TUI does', () => {

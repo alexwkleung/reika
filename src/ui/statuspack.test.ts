@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { type Chip, chipWidth, packChips, packStatus, ROW_DWELL_MS } from './statuspack.js';
+import {
+  type Chip,
+  chipWidth,
+  FLOATING_GROUP,
+  inGroup,
+  packChips,
+  packStatus,
+  ROW_DWELL_MS,
+} from './statuspack.js';
 
 const chip = (text: string): Chip => [{ text, color: 'x' }];
 const texts = (lines: Chip[][]): string[][] =>
@@ -43,6 +51,77 @@ describe('packChips', () => {
 
 // #948. The bar is re-packed on every render and its volatile chips change width every second, so
 // what these pin is that the row count it takes does not follow every one of those changes.
+// The bar's chips carry groups (the model and its rate, the gauge and its cache share), and a wrap
+// falls between groups, at the split that leaves the rows closest in length.
+describe('packChips with groups', () => {
+  const g = (group: string, text: string): Chip => inGroup(group, chip(text));
+  const bar = [
+    g('state', 'agent'),
+    g('state', 'auto approve'),
+    g('engine', 'qwen3.8-27b-q4'),
+    g('engine', '21 tok/s'),
+    g('context', 'ctx 45k/57k (79%)'),
+    g('context', '89% cached'),
+    g('totals', '1.3M↑ 34k↓'),
+    g('pr', 'PR #1269'),
+  ];
+
+  it('breaks between groups, not where the first row ran out', () => {
+    // First-fit at 100 left `1.3M↑ 34k↓ · PR #1269` alone on the second row.
+    expect(texts(packChips(bar, 100))).toEqual([
+      ['agent', 'auto approve', 'qwen3.8-27b-q4', '21 tok/s'],
+      ['ctx 45k/57k (79%)', '89% cached', '1.3M↑ 34k↓', 'PR #1269'],
+    ]);
+  });
+
+  it('takes no more rows than first-fit', () => {
+    for (const width of [40, 60, 80, 100, 120]) {
+      const ungrouped = bar.map(c => chip(c[0]!.text));
+      expect(packChips(bar, width).length, String(width)).toBe(packChips(ungrouped, width).length);
+    }
+  });
+
+  it('stays on one row when everything fits', () => {
+    expect(packChips(bar, 200)).toHaveLength(1);
+  });
+
+  it('puts the key hint on the shortest line with room, not on a line of its own', () => {
+    const busy = [...bar, g(FLOATING_GROUP, 'esc to stop')];
+    // As the last group it took a third row at 62, with room for it at the end of the first.
+    expect(texts(packChips(busy, 62))).toEqual([
+      ['agent', 'auto approve', 'qwen3.8-27b-q4', '21 tok/s', 'esc to stop'],
+      ['ctx 45k/57k (79%)', '89% cached', '1.3M↑ 34k↓', 'PR #1269'],
+    ]);
+    // Where no line has room it takes one, as any chip would.
+    expect(packChips(busy, 60)).toHaveLength(3);
+  });
+
+  // The hint sits out of chip order, so the row hold must not count its breaks past it: the frame
+  // after it landed on the first line split the gauge from its cache share (seen in a pty drive).
+  it('holds the breaks around a floating hint without moving the other chips', () => {
+    const busy = [
+      g('state', 'agent'),
+      g('state', 'auto approve'),
+      g('engine', 'test'),
+      g('context', 'ctx 1.2k/57k (2%)'),
+      g('context', '67% cached'),
+      g('totals', '2.4k↑ 40↓'),
+      g(FLOATING_GROUP, 'esc to stop'),
+    ];
+    const first = packStatus(busy, 68);
+    expect(texts(first.lines)).toEqual([
+      ['agent', 'auto approve', 'test', 'esc to stop'],
+      ['ctx 1.2k/57k (2%)', '67% cached', '2.4k↑ 40↓'],
+    ]);
+    expect(texts(packStatus(busy, 68, first).lines)).toEqual(texts(first.lines));
+  });
+
+  it('falls back to first-fit when a group is wider than the pane', () => {
+    const wide = [g('a', 'aaaa'), g('a', 'bbbb'), g('b', 'cc')];
+    expect(texts(packChips(wide, 9))).toEqual([['aaaa'], ['bbbb', 'cc']]);
+  });
+});
+
 describe('packStatus', () => {
   // A bar of a real shape and a real size: 'agent (shift+tab to cycle)' is 27 columns, 'auto
   // approve' 12, the model 28, the keys hint 15.

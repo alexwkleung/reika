@@ -28,26 +28,20 @@ describe('Status', () => {
     expect(lastFrame()).toContain('~5.0k↑ ~900↓');
   });
 
-  it('shows shrink chips after the gauge once something has shrunk', () => {
+  // Sheds and folds each get a scrollback line when they happen and a total in /stats; as a chip
+  // they were the bar's one piece of jargon, and nothing on it a user acts on.
+  it('shows the gauge with the cache share beside it, and no shrink counts', () => {
     const { lastFrame } = render(
       <Status
         {...BASE}
         contextTokens={11_249}
         contextWindow={24_000}
         contextUsable={16_070}
-        sheds={3}
-        folds={1}
+        cachedTokens={9000}
       />,
     );
-    expect(lastFrame()).toContain('ctx 11k/24k (70% of 16k) · 3 sheds · 1 fold');
-  });
-
-  it('shows no chips at zero — a large window never sheds, and "0 sheds" would be a standing question', () => {
-    const { lastFrame } = render(
-      <Status {...BASE} contextTokens={11_249} contextWindow={24_000} sheds={0} folds={0} />,
-    );
-    expect(lastFrame()).not.toContain('shed');
-    expect(lastFrame()).not.toContain('fold');
+    expect(lastFrame()).toContain('70% context (11k/16k) · 80% cached');
+    expect(lastFrame()).not.toMatch(/shed|fold/);
   });
 
   // The approval chip describes a gate; chat mode's tools never ask and shell mode never runs
@@ -82,13 +76,13 @@ describe('Status', () => {
     }
   });
 
-  // Decode throughput (#204) — the last measurable round's rate, next to the token counts it is
-  // derived from. Absent until a round was big enough to measure (see agent/decoderate.ts).
+  // Decode throughput (#204) — the last measurable round's rate, beside the model it describes.
+  // Absent until a round was big enough to measure (see agent/decoderate.ts).
   it('shows the decode rate of the last measurable round', () => {
     const { lastFrame } = render(
       <Status {...BASE} usage={{ promptTokens: 5000, completionTokens: 900 }} decodeRate={21.4} />,
     );
-    expect(lastFrame()).toContain('5.0k↑ 900↓ · 21 tok/s');
+    expect(lastFrame()).toContain('Qwen2.5-Coder · 21 tok/s · 5.0k↑ 900↓');
   });
 
   it('leaves the chip off when no round has been measurable yet', () => {
@@ -108,8 +102,6 @@ describe('Status wrap', () => {
     contextTokens: 11_249,
     contextWindow: 24_000,
     contextUsable: 16_070,
-    sheds: 3,
-    folds: 1,
     cachedTokens: 9000,
     decodeRate: 21.4,
     pr: { number: 99 },
@@ -132,13 +124,10 @@ describe('Status wrap', () => {
   it('wraps at chip boundaries, never inside a chip, and every line fits', () => {
     const rows = withColumns(40, () => lines(render(<Status {...FULL} />).lastFrame()));
     expect(rows).toEqual([
-      'agent (shift+tab to cycle)',
-      'auto approve',
+      'agent · auto approve',
       'qwen3-coder-30b-a3b-instruct',
-      '123k↑ 4.6k↓ · 21 tok/s',
-      'ctx 11k/24k (70% of 16k)',
-      '3 sheds · 1 fold · 80% cached (9.0k)',
-      'PR #99 · ctrl-c to exit',
+      '21 tok/s · 70% context (11k/16k)',
+      '80% cached · 123k↑ 4.6k↓ · PR #99',
     ]);
     // The App's paddingX={1} takes two columns off the terminal's 40.
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(38);
@@ -150,7 +139,7 @@ describe('Status wrap', () => {
     const rows = withColumns(100, () =>
       lines(render(<Status {...BASE} pr={{ number: 99 }} />).lastFrame()),
     );
-    expect(rows).toEqual(['Qwen2.5-Coder · PR #99 · ctrl-c to exit']);
+    expect(rows).toEqual(['Qwen2.5-Coder · PR #99']);
   });
 
   it('draws the packing it is handed, so the frame is budgeted for the rows it takes', () => {
@@ -169,20 +158,20 @@ describe('Status wrap', () => {
     // Left to itself the same bar packs fresh at the live width, which is what a bar rendered on
     // its own (a test, a standalone render) does.
     const own = withColumns(100, () => lines(render(<Status {...BASE} />).lastFrame()));
-    expect(own).toEqual(['Qwen2.5-Coder · ctrl-c to exit']);
+    expect(own).toEqual(['Qwen2.5-Coder']);
   });
 
   // The standing chip while a turn has background tasks running (#1174): on screen from the launch,
   // which the busy label's "waiting" only is once the model has stopped.
   it('stands a running-background chip up in the bar, and drops it when nothing runs', () => {
     expect(render(<Status {...BASE} busy backgroundRunning={1} />).lastFrame()).toContain(
-      '1 bg task',
+      '1 background task',
     );
     expect(render(<Status {...BASE} busy backgroundRunning={2} />).lastFrame()).toContain(
-      '2 bg tasks',
+      '2 background tasks',
     );
     expect(render(<Status {...BASE} busy backgroundRunning={0} />).lastFrame()).not.toContain(
-      'bg task',
+      'background task',
     );
   });
 

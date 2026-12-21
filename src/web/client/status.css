@@ -23,7 +23,11 @@
   gap: 0.25rem 1.125rem;
   min-width: 0;
 }
+/* `auto approve` is the default: no colour, one step of grey above the strip. */
 .status-tag--auto-approve {
+  color: var(--reika-tool);
+}
+.status-tag--unattended {
   color: var(--reika-auto-approve);
 }
 .status-tag--bypass {

@@ -105,9 +105,8 @@ export function contextFill(contextTokens?: number | null, ceiling?: number): nu
   return contextTokens / ceiling;
 }
 
-// `3 sheds · 1 fold` — the status line's shrink chips and the transcript header's `# shrink:`
-// line, from one place so they can't drift. Empty when nothing has shrunk: the chips are absent,
-// not `0 sheds`, because on a large window they never fire and a zero would be a standing question.
+// `3 sheds · 1 fold` — the transcript header's `# shrink:` line. Empty when nothing has shrunk:
+// on a large window they never fire, and a zero would be a standing question.
 export function formatShrink(sheds: number, folds: number): string {
   const parts: string[] = [];
   if (sheds > 0) parts.push(`${sheds} shed${sheds === 1 ? '' : 's'}`);
@@ -269,34 +268,28 @@ export function diffStatRuns(text: string): StatRun[] {
   return runs.filter(r => r.text);
 }
 
-// `ctx 16k/24k (100% of 16k)` when the window and its usable ceiling are known — the ratio is
-// the raw window (what REIKA_CONTEXT_WINDOW was set to, worth a sanity check at a glance) and the
-// percent is of the usable ceiling, which is the number that says how close the next shed is.
-// `ctx 45k/128k (35%)` when only the window is known, `ctx 45k` when only the size is, empty
-// string when there's nothing to show yet.
+// `100% context (16k/16k)` against the usable ceiling when it is known — the number that says how
+// close the next shed is. `35% context (45k/128k)` when only the window is known, `45k context` when
+// only the size is, empty string when there's nothing to show yet.
 export function formatContext(
   contextTokens?: number | null,
   contextWindow?: number,
   contextUsable?: number,
 ): string {
   if (contextTokens == null || contextTokens <= 0) return '';
-  if (!contextWindow) return `ctx ${kFormat(contextTokens)}`;
-  const size = `${kFormat(contextTokens)}/${kFormat(contextWindow)}`;
-  const fill = contextFill(contextTokens, contextUsable ?? contextWindow);
-  const pct = Math.round(fill! * 100);
-  return contextUsable
-    ? `ctx ${size} (${pct}% of ${kFormat(contextUsable)})`
-    : `ctx ${size} (${pct}%)`;
+  if (!contextWindow) return `${kFormat(contextTokens)} context`;
+  const ceiling = contextUsable ?? contextWindow;
+  const pct = Math.round(contextFill(contextTokens, ceiling)! * 100);
+  return `${pct}% context (${kFormat(contextTokens)}/${kFormat(ceiling)})`;
 }
 
-// `89% cached (40k)` — the share of the last prompt the provider served from cache, and how
-// many tokens that was (#360). Empty when unavailable. A cold call is `0% cached` with no count:
-// `(0)` would only repeat the percent. The count stays when it's nonzero but rounds to 0% —
-// `0% cached (200)` is the one place it says something the percent can't.
+// `89% cached` — the share of the last prompt the provider served from cache (#360). Empty when
+// unavailable. No token count: the context chip beside it already gives the prompt's size. A hit
+// too small to round to 1% reads `<1% cached`, so it is not mistaken for a cold call.
 export function formatCache(cachedTokens?: number, contextTokens?: number | null): string {
   if (cachedTokens == null || !contextTokens) return '';
   const pct = Math.round((cachedTokens / contextTokens) * 100);
-  return cachedTokens > 0 ? `${pct}% cached (${kFormat(cachedTokens)})` : `${pct}% cached`;
+  return pct === 0 && cachedTokens > 0 ? '<1% cached' : `${pct}% cached`;
 }
 
 // The busy label while a turn is held for its background tasks (#1174), in both front ends.
@@ -305,9 +298,8 @@ export function backgroundWaitLabel(tasks: number): string {
 }
 
 // The standing chip while the turn still has background tasks running (#1174), in both front ends.
-// Short: it shares the bar with the gauge, and the finished receipt is what names the command.
 export function backgroundRunningLabel(running: number): string {
-  return running === 1 ? '1 bg task' : `${running} bg tasks`;
+  return running === 1 ? '1 background task' : `${running} background tasks`;
 }
 
 // Whether that chip draws: it stands down while the turn is held for those very tasks, since the

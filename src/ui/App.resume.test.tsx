@@ -435,7 +435,7 @@ describe('session auto-save and /resume', () => {
     expect(plain(app.lastFrame())).toContain('2 agent messages');
     // Agent, not the plan mode the session last ran in.
     expect(inputLine(app)).toContain('> ');
-    expect(plain(app.lastFrame())).toMatch(/agent \(shift\+tab/);
+    expect(plain(app.lastFrame())).toMatch(/^\s*agent · /m);
 
     await submit(app, 'keep going');
     await waitFor(() => runTurn.mock.calls.length === 1, 'the turn');
