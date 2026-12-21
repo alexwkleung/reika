@@ -43,6 +43,14 @@ export function sandboxWritePathLines(
   return lines;
 }
 
+// A profile named after its own model — the auto-profiles REIKA_MODEL's extra entries make, where
+// the key is the lowercased model — would otherwise read `profile 'x' (x)`: the name already says
+// the model, so the parenthetical is dropped rather than repeated.
+function profileLabel(profile: string, model: string): string {
+  const same = profile.toLowerCase() === model.toLowerCase();
+  return same ? `profile '${profile}'` : `profile '${profile}' (${model})`;
+}
+
 // The lines a front end prints under the splash, in order. Every one is `skipAutosave`: they
 // describe this launch, and a resume would replay and stack them.
 export function buildLaunchNotices(input: {
@@ -68,7 +76,7 @@ export function buildLaunchNotices(input: {
   // line, not just the status-bar tag.
   const resumed = [
     ...(mode !== defaultMode ? [`${mode} mode`] : []),
-    ...(profile !== 'default' ? [`profile '${profile}' (${facts.model})`] : []),
+    ...(profile !== 'default' ? [profileLabel(profile, facts.model)] : []),
   ];
   if (resumed.length > 0) say(`Resumed ${resumed.join(' and ')} from the last session.`);
   if (facts.limitsNotice) say(facts.limitsNotice);

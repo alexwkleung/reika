@@ -53,6 +53,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The startup line for a resumed profile no longer repeats the model when the profile is named
+  after it: `Resumed profile 'qwen4-35b-a3b' from the last session.` instead of
+  `Resumed profile 'qwen4-35b-a3b' (qwen4-35b-a3b) from the last session.` A profile whose name
+  differs from its model still names both (#1273).
+
 - The status bar is shorter and grouped: mode and approvals, then the model and its speed, then the
   context gauge and cache share, then token totals and the PR. When it wraps, it breaks between
   those groups. The context chip leads with its percent and reads against the shed point only
