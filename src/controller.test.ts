@@ -963,6 +963,12 @@ describe('controller.loadConversation', () => {
     expect(session?.switchSide).toHaveBeenLastCalledWith('agent');
   });
 
+  it('puts what was typed on the side on screen into input history', () => {
+    const { controller } = controllerIn('agent');
+    controller.loadConversation(saved, from);
+    expect(controller.getSnapshot().history).toEqual(['fix the parser']);
+  });
+
   it('stays in the current mode for a session with both sides', () => {
     const { controller, session } = controllerIn('plan');
     controller.loadConversation(saved, from);
