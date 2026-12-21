@@ -2,6 +2,7 @@ import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, resolve } from 'node:path';
 import { imageBlock } from './attachments.js';
+import { binaryKind } from '../tools/_binary.js';
 import type { OcrProvider } from '../ocr/types.js';
 
 const MENTION_RE = /(?:^|\s)@(\S+)/g;
@@ -51,7 +52,13 @@ export async function expandMentions(
       continue;
     }
     try {
-      const raw = await readFile(full, 'utf8');
+      const bytes = await readFile(full);
+      const kind = binaryKind(bytes);
+      if (kind) {
+        notices.push(`Can't attach ${basename(full)} — it is ${kind}, not a text file.`);
+        continue;
+      }
+      const raw = bytes.toString('utf8');
       const truncated =
         raw.length > MAX_MENTION_BYTES
           ? raw.slice(0, MAX_MENTION_BYTES) +

@@ -34,6 +34,18 @@ describe('expandMentions', () => {
     expect(out.found).toEqual(['foo.ts']);
   });
 
+  it.each([
+    ['report.pdf', '%PDF-1.7\nstream', 'a PDF'],
+    ['data.db', 'SQLite format 3\0\u0001\u0002', 'a SQLite database'],
+    ['blob.bin', 'ab\0cd', 'binary data'],
+  ])('reports %s instead of inlining its bytes', async (name, bytes, kind) => {
+    await writeFile(join(cwd, name), bytes, 'latin1');
+    const out = await expandMentions(`summarize @${name}`, cwd);
+    expect(out.augmented).toBe(`summarize @${name}`);
+    expect(out.found).toEqual([]);
+    expect(out.notices).toEqual([`Can't attach ${name} — it is ${kind}, not a text file.`]);
+  });
+
   it('silently skips mentions that do not resolve to a file', async () => {
     const out = await expandMentions('look at @missing.ts', cwd);
     expect(out.augmented).toBe('look at @missing.ts');
