@@ -66,7 +66,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   already tinted theirs: `❯ Sandbox:`, `❯ MCP:`, `❯ Typecheck passed`, `❯ Grounded 2 links`,
   `❯ Plan:`, `❯ Skill /issue applied`, `❯ [Image 1]`, `❯ [Queued]` and the rest. The sandbox
   receipt for a broad working directory now opens `Broad working directory (~) — …` so its label
-  fits the same way, and `Typecheck: …` became `Typecheck failed — …` to match `Typecheck passed`.
+  fits the same way, and `Typecheck: …` became `Typecheck failed — …` to match the pass (#1260).
 
 ### Fixed
 
