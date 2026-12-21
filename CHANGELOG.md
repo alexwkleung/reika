@@ -54,6 +54,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `list` no longer fails when the model names the project folder by its full path (#1252).
+
 - `@`-mentioning a binary file (a PDF, a zip, a database) no longer puts its raw bytes in the
   prompt as up to 50,000 characters of garbage. The file is left out, and a line says why (#1250).
 
