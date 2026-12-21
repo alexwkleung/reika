@@ -14,6 +14,13 @@ export const MAX_OPTIONS = 4;
 // refused separately (an asked question is settled), and a dismissal ends asking for the turn.
 export const MAX_QUESTIONS_PER_TURN = 5;
 
+// A picked option settles the question; a typed answer may not ("can you search for them?"). Told it
+// was settled anyway, a model whose search came up empty argued with itself for rounds over whether
+// it was allowed to ask. Neutral on purpose: most typed answers do settle it.
+export const OWN_ANSWER_DIRECTIVE =
+  'The user answered in their own words instead of picking an option. Do what it says. If that ' +
+  'settles the question, do not ask it again. If it is still open after that, ask about what is left.';
+
 const normalizeQuestion = (q: string) =>
   q
     .toLowerCase()
@@ -124,7 +131,7 @@ function askRefusal(asked: AskedQuestion[], question: string): ToolResult | null
     };
   }
   const key = normalizeQuestion(question);
-  const repeat = asked.find(a => normalizeQuestion(a.question) === key);
+  const repeat = asked.find(a => !a.ownAnswer && normalizeQuestion(a.question) === key);
   if (repeat) {
     return {
       summary: 'ask_user: already asked this question',
@@ -222,7 +229,12 @@ export const askUserTool: Tool = {
     }
 
     const answer = await ctx.requestQuestion({ question, options });
-    ctx.askedQuestions?.push({ question, dismissed: !answer });
+    const own = answer !== null && answer.index === undefined;
+    ctx.askedQuestions?.push({
+      question,
+      dismissed: !answer,
+      ...(own ? { ownAnswer: true } : {}),
+    });
 
     if (!answer) {
       return {
@@ -233,7 +245,6 @@ export const askUserTool: Tool = {
       };
     }
 
-    const own = answer.index === undefined;
     const parts = [
       `You asked: ${question}`,
       `The user answered: ${own ? (answer.expanded ?? answer.text) : answer.text}`,
@@ -243,8 +254,10 @@ export const askUserTool: Tool = {
     // Settles the one point asked, not the turn — see buildQuestionLedger for why "act on it now"
     // was the wrong verb.
     parts.push(
-      'This is settled. Continue what you were doing on that basis — do not re-derive it, re-read ' +
-        'the code to second-guess it, or ask again.',
+      own
+        ? OWN_ANSWER_DIRECTIVE
+        : 'This is settled. Continue what you were doing on that basis — do not re-derive it, re-read ' +
+            'the code to second-guess it, or ask again.',
     );
     const shown = answer.notes ? `${answer.text} (+ note)` : answer.text;
     return {

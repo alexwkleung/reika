@@ -99,6 +99,7 @@ import { isInspectionEscape } from '../tools/_readonly.js';
 import { sandboxExecAvailable } from '../tools/_sandbox.js';
 import type { SandboxWritePath } from '../tools/_sandboxpaths.js';
 import { writeTargets } from '../tools/_writetargets.js';
+import { OWN_ANSWER_DIRECTIVE } from '../tools/ask.js';
 import { imageReadTool, READ_DEFAULT_LIMIT } from '../tools/read.js';
 import { imageReader } from '../ocr/select.js';
 import { systemOcr } from '../ocr/system.js';
@@ -1370,22 +1371,32 @@ export function buildDroppedPayloadLedger(summaries: string[]): string {
   ].join('\n');
 }
 
+type AnsweredQuestion = { question: string; answer: string; own?: boolean };
+
 // The answer settles the one point that was asked, not the turn: ask_user fires mid-discussion as
 // readily as mid-edit (its trigger is "two readings would produce different code"), and the earlier
 // "Build exactly what that answer says" read as a go-ahead to implement whatever was being discussed
 // — observed on an API model that reasoned "the system says build it" into an unrequested refactor.
 // The prohibition half is the anti-relitigation force weak models need and is unchanged.
-export function buildQuestionLedger(answers: { question: string; answer: string }[]): string {
+// Only a picked option gets it: a typed answer may leave the question open (OWN_ANSWER_DIRECTIVE).
+export function buildQuestionLedger(answers: AnsweredQuestion[]): string {
   if (answers.length === 0) return '';
+  const picked = answers.filter(a => !a.own);
+  const own = answers.filter(a => a.own);
   const lines = ['', '--- reika status (auto-generated — not user input) ---'];
-  lines.push('The user has already answered this, and it is settled:');
-  for (const a of answers) {
-    lines.push(`  Q: ${a.question}`, `  A: ${a.answer}`);
+  if (own.length > 0) {
+    lines.push('You asked the user:');
+    for (const a of own) lines.push(`  Q: ${a.question}`, `  A: ${a.answer}`);
+    lines.push(OWN_ANSWER_DIRECTIVE);
   }
-  lines.push(
-    'That settles this one point — continue what you were doing on that basis. Do not re-open it,',
-    'do not weigh the alternatives again, and do not ask about it a second time.',
-  );
+  if (picked.length > 0) {
+    lines.push('The user has already answered this, and it is settled:');
+    for (const a of picked) lines.push(`  Q: ${a.question}`, `  A: ${a.answer}`);
+    lines.push(
+      'That settles this one point — continue what you were doing on that basis. Do not re-open it,',
+      'do not weigh the alternatives again, and do not ask about it a second time.',
+    );
+  }
   return lines.join('\n');
 }
 
@@ -1807,13 +1818,13 @@ async function runTurnRounds(opts: {
   // fetched at most once per turn. Per-turn like resolvedDeps. See tools/_urls.ts.
   const groundedUrls = new Set<string>();
   // Questions put to the user this turn (tools/ask.ts). Per-turn like resolvedDeps, and the ask tool
-  // reads it to enforce its one-per-turn cap.
+  // reads it to enforce its per-turn cap.
   const askedQuestions: AskedQuestion[] = [];
   // Q&A pairs the user has settled this turn. Recorded HERE rather than inside the tool because the
   // answer has to outlive its own tool result: that result ages out under compaction, and a model
   // that loses the answer re-derives the question it was stuck on — which is the spiral the tool was
   // added to end (#198). The ledger below re-pins it into the regenerated suffix every round.
-  const questionAnswers: { question: string; answer: string }[] = [];
+  const questionAnswers: AnsweredQuestion[] = [];
   const requestQuestion = opts.requestQuestion
     ? async (req: QuestionRequest): Promise<QuestionAnswer | null> => {
         const answered = await opts.requestQuestion!(req);
@@ -1821,6 +1832,7 @@ async function runTurnRounds(opts: {
           questionAnswers.push({
             question: req.question,
             answer: answered.notes ? `${answered.text} — ${answered.notes}` : answered.text,
+            ...(answered.index === undefined ? { own: true } : {}),
           });
         }
         return answered;
