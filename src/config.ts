@@ -162,7 +162,7 @@ export function loadConfig(): Config {
     subagentBaseURL: emptyToUndefined(process.env.REIKA_SUBAGENT_BASE_URL),
     subagentApiKey: emptyToUndefined(process.env.REIKA_SUBAGENT_API_KEY),
     // Not a backstop: the last round IS the report round (#340), so this stays tight.
-    subagentMaxTurns: parseInt(process.env.REIKA_SUBAGENT_MAX_TURNS ?? '10', 10),
+    subagentMaxTurns: parseInt(process.env.REIKA_SUBAGENT_MAX_TURNS ?? '20', 10),
     visionModel: emptyToUndefined(process.env.REIKA_VISION_MODEL),
     visionBaseURL,
     visionApiKey: emptyToUndefined(process.env.REIKA_VISION_API_KEY),
