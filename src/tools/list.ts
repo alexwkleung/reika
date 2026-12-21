@@ -49,7 +49,8 @@ export const listTool: Tool = {
     // Entries display relative to cwd for paths inside it (unchanged), and under the path the model
     // gave for anything outside — a `../../..` chain is both unreadable and dangerous to copy back.
     const relToCwd = relative(ctx.cwd, start);
-    const base = relToCwd && !relToCwd.startsWith('..') ? relToCwd : path === '.' ? '' : path;
+    // Empty for cwd however it was named: `ignore` throws on an absolute path.
+    const base = relToCwd.startsWith('..') ? path : relToCwd;
     const state: ListState = { out: [], hidden: 0 };
     await walk(start, base, unfiltered ? undefined : ctx.ignore, depth, state);
     // Name the directory the same way its entries are named, so the summary and the payload

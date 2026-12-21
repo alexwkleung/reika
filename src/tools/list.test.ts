@@ -101,6 +101,13 @@ describe('listTool', () => {
     expect(result.summary).toBe('List failed: path not found: nope');
   });
 
+  it('lists cwd the same way when it is named by its absolute path', async () => {
+    await setupFixture();
+    const byDefault = await listTool.run({}, { cwd, ignore: ig() });
+    expect(await listTool.run({ path: cwd }, { cwd, ignore: ig() })).toEqual(byDefault);
+    expect(await listTool.run({ path: `${cwd}/` }, { cwd, ignore: ig() })).toEqual(byDefault);
+  });
+
   it('lists a directory outside cwd under the path the model gave', async () => {
     const other = await mkdtemp(join(tmpdir(), 'reika-list-other-'));
     await writeFile(join(other, 'notes.md'), '', 'utf8');
