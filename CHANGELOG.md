@@ -49,7 +49,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - The default `REIKA_SUBAGENT_MAX_TURNS` rose from 10 to 20. Ten rounds was not enough for a
   subagent to read its way to a useful report, so the parent got a partial write-up and had to
-  spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself.
+  spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself (#1256).
 
 - A `background_task` refused because two are already running now says the command was not queued
   and not to call the tool for it again until the results arrive, instead of only "keep working":
