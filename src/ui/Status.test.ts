@@ -308,9 +308,9 @@ describe('approval chip colours', () => {
   const chip = (p: StatusProps, text: string) =>
     statusChips(p).find(c => c[0]!.text === text)?.[0]?.color;
 
-  // `safe` is the default, so it reads like the ambient chips; colour is kept for what is unusual.
-  it('draws auto approve muted, bypass red and unattended coral', () => {
-    expect(chip({ ...base, autoApprove: 'safe' }, 'auto approve')).toBe(theme.muted);
+  // `safe` is the default, so it takes no colour, only a step of grey; colour is kept for the unusual.
+  it('draws auto approve grey, bypass red and unattended coral', () => {
+    expect(chip({ ...base, autoApprove: 'safe' }, 'auto approve')).toBe(theme.secondary);
     expect(chip({ ...base, autoApprove: 'bypass' }, 'bypass approvals')).toBe(theme.error);
     expect(chip({ ...base, autoApprove: 'safe', unattended: true }, 'unattended')).toBe(
       theme.autoApprove,

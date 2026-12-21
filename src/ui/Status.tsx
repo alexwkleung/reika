@@ -160,9 +160,9 @@ export function statusChips({
       inGroup('state', [
         {
           text: autoApprove === 'bypass' ? 'bypass approvals' : 'auto approve',
-          // `safe` is the default, so it draws like the ambient chips; only bypass, where nothing
-          // ever asks, takes a colour.
-          color: autoApprove === 'bypass' ? theme.error : theme.muted,
+          // `safe` is the default, so it takes no colour, only a grey one step above the ambient
+          // chips; bypass, where nothing ever asks, is red.
+          color: autoApprove === 'bypass' ? theme.error : theme.secondary,
         },
       ]),
     );

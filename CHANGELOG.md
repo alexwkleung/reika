@@ -58,7 +58,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   those groups. The context chip leads with its percent and reads against the shed point only
   (`79% context (45k/57k)`), the cache
   chip drops its token count, and the shed and fold counts, the `shift+tab to cycle` hint and the
-  idle `ctrl-c to exit` hint are gone. `auto approve`, the default, is drawn grey instead of coral. Shift+tab is on the startup screen, and `/stats` now totals
+  idle `ctrl-c to exit` hint are gone. `auto approve`, the default, is drawn a light grey instead of coral. Shift+tab is on the startup screen, and `/stats` now totals
   context trims and compactions. The web page's status line follows the same order (#1272).
 
 - Resuming a session puts the prompts and commands typed in it into input history, so ↑ recalls
