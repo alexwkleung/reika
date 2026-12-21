@@ -6,7 +6,7 @@ The agent has these tools. Optional ones register only when their config is pres
 
 | Tool                    | What                                                                                | Approval?                    | Optional?                                                             |
 | ----------------------- | ----------------------------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------- |
-| `read`                  | Read lines from a file (line-ranged, default 300 lines)                             | no                           | —                                                                     |
+| `read`                  | Read lines from a file (line-ranged, default 300 lines); a PDF reads as its text    | no                           | —                                                                     |
 | `list`                  | List files in a directory (depth-limited)                                           | no                           | —                                                                     |
 | `grep`                  | JS regex over file contents (cap 100 matches)                                       | no                           | —                                                                     |
 | `glob`                  | Find files by path pattern (e.g. `**/*.ts`); no content reading (cap 200 paths)     | no                           | —                                                                     |

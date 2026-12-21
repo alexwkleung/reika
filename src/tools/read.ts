@@ -4,7 +4,7 @@ import { resolveUserPath, whitespaceSibling } from './_paths.js';
 import { createHash } from 'node:crypto';
 import { binaryKind } from './_binary.js';
 import { gutterLine } from './_lineref.js';
-import { onPath } from '../skills/skills.js';
+import { readPdfText } from './_pdfread.js';
 import { imageBlock } from '../agent/attachments.js';
 import { sniffKnownImageMime } from '../ocr/vision.js';
 import type { Tool, ToolContext, ToolResult } from '../types.js';
@@ -51,16 +51,34 @@ export const readTool: Tool = {
     const full = await resolveReadable(ctx.cwd, path);
     const bytes = await readFile(full);
     const kind = binaryKind(bytes);
-    if (kind) {
+    // A PDF reads as its text, through the same line window as any file; the hash is still the
+    // file's own, so paging it is told apart from a change to it.
+    const pdfHash = kind === 'a PDF' ? createHash('sha1').update(bytes).digest('hex') : null;
+    const pdf = pdfHash
+      ? await readPdfText(full, pdfHash, {
+          sandbox: ctx.sandbox,
+          langs: ctx.ocrLangs,
+          signal: ctx.signal,
+          onProgress: ctx.onProgress,
+          throughLine: offset - 1 + limit,
+        })
+      : null;
+    if (pdf && !pdf.ok) {
+      return {
+        summary: `Read ${path}: not text (a PDF, ${bytes.length} bytes)`,
+        payload: `(${path} is a PDF, not a text file, so read cannot show it. ${pdf.why})`,
+      };
+    }
+    if (kind && !pdf) {
       const image = await readImageText(bytes, path, relative(ctx.cwd, full), ctx);
       if (image?.result) return image.result;
-      return await binaryRefusal(kind, bytes.length, path, full, image?.why);
+      return await binaryRefusal(kind, bytes.length, path, image?.why);
     }
-    const text = bytes.toString('utf8');
+    const text = pdf ? pdf.text : bytes.toString('utf8');
     // Hash the whole file (not the returned slice) so a window-varying re-read of the same
     // region hashes identically; the loop's ReadTrace uses it to tell an unchanged re-read
     // from a refetch after the file changed. Cheap: the bytes are already in memory.
-    const contentHash = createHash('sha1').update(text).digest('hex');
+    const contentHash = pdfHash ?? createHash('sha1').update(text).digest('hex');
     const lines = text.split('\n');
     // A file ending in '\n' yields a trailing '' element; don't count it as a real
     // line, or the continuation marker below claims "1 more line" pointing at nothing.
@@ -73,6 +91,17 @@ export const readTool: Tool = {
 
     // Reading past EOF returns an empty slice with a nonsensical range; say so plainly
     // instead, so a weak model gets a clear correction rather than a blank to retry against.
+    if (offset > total && pdf?.pending) {
+      const { done, total: pages, failed } = pdf.pending;
+      const next = failed
+        ? `OCR of the next pages failed: ${failed}`
+        : `call read with offset=${total + 1} to recognize the next pages`;
+      return {
+        summary: `Read ${rel}: offset ${offset} past the ${total} lines recognized so far`,
+        payload: `(${rel} is a scanned PDF. Pages 1–${done} of ${pages} are recognized so far, ${total} lines — ${next})`,
+        contentHash,
+      };
+    }
     if (offset > total) {
       return {
         summary: `Read ${rel}: offset ${offset} past end of file (${total} lines)`,
@@ -96,10 +125,19 @@ export const readTool: Tool = {
     const more =
       remaining > 0
         ? `\n…(${remaining} more line${remaining === 1 ? '' : 's'} below — call read with offset=${end + 1} to continue)`
-        : '';
+        : pdf?.pending
+          ? `\n…(pages ${pdf.pending.done + 1}–${pdf.pending.total} of this scan are not recognized yet — ` +
+            (pdf.pending.failed
+              ? `OCR failed: ${pdf.pending.failed})`
+              : `call read with offset=${end + 1} to continue)`)
+          : '';
+    // The count of a scan's lines grows as its pages are recognized, so the summary says how far.
+    const scanned = pdf?.pending
+      ? ` (OCR pages 1-${pdf.pending.done} of ${pdf.pending.total})`
+      : '';
     return {
-      summary: `Read ${rel} lines ${offset}-${end} of ${total}`,
-      payload: numbered + more,
+      summary: `Read ${rel} lines ${offset}-${end} of ${total}${scanned}`,
+      payload: (pdf ? `${pdf.note}\n` : '') + numbered + more,
       contentHash,
     };
   },
@@ -202,20 +240,11 @@ async function binaryRefusal(
   kind: string,
   size: number,
   path: string,
-  full: string,
   why?: string,
 ): Promise<ToolResult> {
   const quoted = /^[\w./~+-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`;
   let next = `Inspect it with a shell tool instead, e.g. \`file ${quoted}\`.`;
-  if (kind === 'a PDF') {
-    if (await onPath('pdftotext')) {
-      next = `Extract its text with \`pdftotext ${quoted} -\`.`;
-    } else if (process.platform === 'darwin') {
-      next = `Extract its text with \`osascript -l JavaScript -e 'ObjC.import("PDFKit"); $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(${JSON.stringify(full).replace(/'/g, `'\\''`)})).string.js'\`.`;
-    } else {
-      next = 'No PDF text extractor is on PATH (`pdftotext` comes with poppler).';
-    }
-  } else if (process.platform === 'darwin' && TEXTUTIL_EXTS.test(path)) {
+  if (process.platform === 'darwin' && TEXTUTIL_EXTS.test(path)) {
     next = `Extract its text with \`textutil -convert txt -stdout ${quoted}\`.`;
   }
   return {

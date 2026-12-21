@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, resolve } from 'node:path';
 import { imageBlock } from './attachments.js';
 import { binaryKind } from '../tools/_binary.js';
+import { readPdfText } from '../tools/_pdfread.js';
 import type { OcrProvider } from '../ocr/types.js';
 
 const MENTION_RE = /(?:^|\s)@(\S+)/g;
@@ -30,7 +32,13 @@ export type MentionExpansion = {
 export async function expandMentions(
   input: string,
   cwd: string,
-  opts?: { ocr?: OcrProvider },
+  opts?: {
+    ocr?: OcrProvider;
+    // For a PDF's text (tools/_pdfread.ts). `onPdf` fires first: OCR of a scan takes seconds.
+    sandbox?: boolean;
+    ocrLangs?: string[];
+    onPdf?: (name: string) => void;
+  },
 ): Promise<MentionExpansion> {
   const mentions = collectMentions(input);
   const bareImages = collectBareImagePaths(input).filter(p => !mentions.includes(p));
@@ -54,17 +62,38 @@ export async function expandMentions(
     try {
       const bytes = await readFile(full);
       const kind = binaryKind(bytes);
-      if (kind) {
+      let raw = '';
+      let note = '';
+      if (kind === 'a PDF') {
+        const name = basename(full);
+        opts?.onPdf?.(name);
+        const pdf = await readPdfText(full, createHash('sha1').update(bytes).digest('hex'), {
+          sandbox: opts?.sandbox,
+          langs: opts?.ocrLangs,
+        });
+        if (!pdf.ok) {
+          notices.push(`Can't attach ${name} — ${pdf.why}`);
+          continue;
+        }
+        raw = pdf.text;
+        note = `${pdf.note}\n`;
+        if (pdf.pending) {
+          const pages = `pages 1–${pdf.pending.done} of ${pdf.pending.total}`;
+          note += `(Only ${pages} of this scan are here.)\n`;
+          notices.push(`${name} is a scan — attached only ${pages}.`);
+        }
+      } else if (kind) {
         notices.push(`Can't attach ${basename(full)} — it is ${kind}, not a text file.`);
         continue;
+      } else {
+        raw = bytes.toString('utf8');
       }
-      const raw = bytes.toString('utf8');
       const truncated =
         raw.length > MAX_MENTION_BYTES
           ? raw.slice(0, MAX_MENTION_BYTES) +
             `\n…(truncated, ${raw.length - MAX_MENTION_BYTES} more bytes)`
           : raw;
-      blocks.push(`<file path="${mention}">\n${truncated}\n</file>`);
+      blocks.push(`<file path="${mention}">\n${note}${truncated}\n</file>`);
       found.push(mention);
     } catch {
       // unreadable mention — silently skip; user can correct or notice missing context
