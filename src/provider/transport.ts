@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isStreamTimeout, streamDispatcher, streamTimeoutMessage } from './dispatcher.js';
 import type { ToolParameters } from '../types.js';
 import { API_USER_AGENT } from '../version.js';
-import { errorCode } from '../tools/_net.js';
+import { errorCode, rootMessage } from '../tools/_net.js';
 
 // llama-server's default since llama.cpp v0.7.0 (ggml-org/llama.cpp#30159); it was 8080 before.
 export const DEFAULT_BASE_URL = 'http://localhost:9931/v1';
@@ -244,11 +244,12 @@ async function postWithRetry(
       if (isStreamTimeout(e))
         throw new Error(`chat/completions timed out: ${streamTimeoutMessage()}`);
       lastErr = e;
-      if (attempt < MAX_RETRIES) {
+      // A name that does not resolve now will not resolve half a second from now.
+      if (attempt < MAX_RETRIES && errorCode(e) !== 'ENOTFOUND') {
         await sleep(backoffMs(attempt), signal);
         continue;
       }
-      throw refusedAtDefaultPort(url, e) ?? e;
+      throw refusedAtDefaultPort(url, e) ?? unreachableServer(url, e);
     }
     if (res.ok && res.body) return res;
     if (attempt < MAX_RETRIES && isRetryableStatus(res.status)) {
@@ -337,6 +338,26 @@ function refusedAtDefaultPort(url: string, e: unknown): Error | undefined {
       'e.g. http://localhost:8080/v1.',
     { cause: e },
   );
+}
+
+// undici's own text for every socket failure is "fetch failed", which names neither the server nor
+// the cause. A failure with no socket code is something else, and is passed on as it is.
+const UNREACHABLE_HINTS: Record<string, string> = {
+  ECONNREFUSED: 'nothing is listening there. Is the server running, and is REIKA_BASE_URL right?',
+  ENOTFOUND: 'the host name does not resolve. Check REIKA_BASE_URL.',
+  EAI_AGAIN: 'the host name could not be looked up. Check the network and REIKA_BASE_URL.',
+  ECONNRESET: 'the server closed the connection before answering.',
+  ETIMEDOUT: 'the connection timed out.',
+  EHOSTUNREACH: 'there is no route to that host.',
+  ENETUNREACH: 'the network is unreachable.',
+};
+
+export function unreachableServer(url: string, e: unknown): unknown {
+  const code = errorCode(e);
+  if (!code) return e;
+  const base = url.replace(/\/chat\/completions$/, '');
+  const hint = UNREACHABLE_HINTS[code] ?? `${rootMessage(e)}.`;
+  return new Error(`Could not reach the model server at ${base} (${code}): ${hint}`, { cause: e });
 }
 
 // Stream a chat completion as an async iterable of typed chunks. The caller accumulates
