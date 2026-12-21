@@ -637,6 +637,34 @@ export function createController(opts: {
   let expander: AbortController | null = null;
 
   let live: LiveTurn = emptyLive();
+  // Streamed text, held as the chunks the deltas carried and joined into `live` only when the text
+  // is read. A delta arrives per SSE chunk — hundreds a second on a fast engine — and appending
+  // each one to the string copies the whole reply every time: O(n²) over a long answer, with the
+  // garbage collected mid-stream, which is what the frame times showed as stutter. Reads happen per
+  // painted frame (the live-region flush) and at every place that needs the text as it stands right
+  // now: a loop break's frozen copy, a front end reading `live`. The joined result is the same
+  // string object until another chunk arrives, which is what the live region's row memo compares
+  // on — and nothing here is held back: `live` is always the turn as it stands at the read.
+  let contentChunks: string[] = [];
+  let reasoningChunks: string[] = [];
+  let toolChunks: string[] = [];
+  const foldLiveText = (): void => {
+    if (contentChunks.length) {
+      live = { ...live, content: live.content + contentChunks.join('') };
+      contentChunks = [];
+    }
+    if (reasoningChunks.length) {
+      live = { ...live, reasoning: live.reasoning + reasoningChunks.join('') };
+      reasoningChunks = [];
+    }
+    if (toolChunks.length) {
+      if (live.tool) {
+        const { name, output } = live.tool;
+        live = { ...live, tool: { name, output: output + toolChunks.join('') } };
+      }
+      toolChunks = [];
+    }
+  };
   let callsStarted = 0;
   const liveListeners = new Set<(change: LiveChange) => void>();
   const notifyLive = (change: LiveChange): void => {
@@ -649,6 +677,12 @@ export function createController(opts: {
     }
   };
   const setLive = (next: Partial<LiveTurn>): void => {
+    // A change that overwrites a channel drops that channel's pending chunks instead of joining
+    // them first: a clear after a commit would otherwise build a string it immediately throws away.
+    if ('content' in next) contentChunks = [];
+    if ('reasoning' in next) reasoningChunks = [];
+    if ('tool' in next) toolChunks = [];
+    foldLiveText();
     live = { ...live, ...next };
     notifyLive({ type: 'live' });
   };
@@ -656,7 +690,7 @@ export function createController(opts: {
   // A chunk for another tool than the one streaming starts a block of its own.
   const liveToolProgress = (chunk: string, name: string): void => {
     if (live.tool && live.tool.name === name) {
-      live = { ...live, tool: { name, output: live.tool.output + chunk } };
+      toolChunks.push(chunk);
       notifyLive({ type: 'delta', channel: 'tool', text: chunk });
       return;
     }
@@ -989,12 +1023,12 @@ export function createController(opts: {
       events: {
         ...front.events,
         onContentDelta: delta => {
-          live = { ...live, content: live.content + delta };
+          contentChunks.push(delta);
           notifyLive({ type: 'delta', channel: 'content', text: delta });
           front.events?.onContentDelta?.(delta);
         },
         onReasoningDelta: delta => {
-          live = { ...live, reasoning: live.reasoning + delta };
+          reasoningChunks.push(delta);
           notifyLive({ type: 'delta', channel: 'reasoning', text: delta });
           front.events?.onReasoningDelta?.(delta);
         },
@@ -1057,6 +1091,7 @@ export function createController(opts: {
           // A loop-break recovery (#55): what had streamed is frozen into the scrollback where it
           // stood, so the next round streams into a fresh block. The compaction note round streams
           // as content and commits as a notice, which clears no content, so content goes too.
+          foldLiveText();
           const frozen = frozenStreamMessage({
             content: live.content,
             reasoning: live.reasoning,
@@ -1509,6 +1544,10 @@ export function createController(opts: {
       return () => listeners.delete(listener);
     },
     get live() {
+      // Every read is the turn as it stands: the pending chunks are joined here, never held back
+      // for a frame (a loop break's frozen copy, a front end's own repaint — none of them is on the
+      // display's tick, and none may see text that has already arrived missing).
+      foldLiveText();
       return live.pending && pendingHidden() ? { ...live, pending: null } : live;
     },
     subscribeLive: listener => {

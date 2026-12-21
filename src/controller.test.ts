@@ -2068,6 +2068,29 @@ describe('controller live turn state', () => {
     await turn(opts => opts.events!.onContentDelta!('a'));
     expect(seen).toEqual([]);
   });
+
+  it('joins the streamed chunks when the text is read, and hands back the same string until one arrives', async () => {
+    const { controller, turn } = live();
+    const reads: string[] = [];
+    let stable: boolean[] = [];
+    await turn(opts => {
+      const ev = opts.events!;
+      ev.onContentDelta!('he');
+      ev.onContentDelta!('llo');
+      ev.onReasoningDelta!('think');
+      ev.onReasoningDelta!('ing');
+      ev.onToolProgress!('.', 'bash');
+      ev.onToolProgress!('.', 'bash');
+      const first = controller.live;
+      reads.push(first.content, first.reasoning, first.tool?.output ?? '');
+      const second = controller.live;
+      stable = [first.content === second.content, first.reasoning === second.reasoning];
+      ev.onContentDelta!('!');
+      reads.push(controller.live.content);
+    });
+    expect(reads).toEqual(['hello', 'thinking', '..', 'hello!']);
+    expect(stable).toEqual([true, true]);
+  });
 });
 
 describe('controller measurements', () => {
