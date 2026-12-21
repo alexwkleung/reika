@@ -127,6 +127,9 @@ function nextResumeSliceSize(size: number, tookMs: number): number {
   return Math.min(Math.max(scaled, 1), size * 2);
 }
 
+// Long enough for the rest of a split arrow sequence to arrive, short enough to read as instant.
+const ESC_STOP_DELAY_MS = 80;
+
 export function App() {
   const { exit } = useApp();
   // What the pre-session frame says while bootstrap runs, or undefined for the usual launch where
@@ -311,6 +314,16 @@ export function App() {
   const exitArmedRef = useRef(false);
   exitArmedRef.current = exitArmed;
   const exitTimerRef = useRef<NodeJS.Timeout | null>(null);
+  // Esc stops a running turn, but only once ESC_STOP_DELAY_MS pass with no other key: an arrow key
+  // is ESC `[` A, and a pty under load can deliver the ESC alone first. Its trailing bytes arrive
+  // as the next keypress and cancel the stop, so ↑ pressed mid-turn never ends the turn.
+  const escStopTimerRef = useRef<NodeJS.Timeout | null>(null);
+  useEffect(
+    () => () => {
+      if (escStopTimerRef.current) clearTimeout(escStopTimerRef.current);
+    },
+    [],
+  );
   const disarmExit = (): void => {
     if (exitTimerRef.current) {
       clearTimeout(exitTimerRef.current);
@@ -435,6 +448,10 @@ export function App() {
   };
 
   useInput((input, key) => {
+    if (escStopTimerRef.current) {
+      clearTimeout(escStopTimerRef.current);
+      escStopTimerRef.current = null;
+    }
     if (key.ctrl && input === 'c') {
       const hadPending = controller.approval !== null;
       const hadQuestion = controller.question !== null;
@@ -487,8 +504,10 @@ export function App() {
         return;
       }
       if (cancelImageRead()) return;
-      // Idle. A non-empty input clears first — catches the common accidental tap.
+      // Idle. A non-empty input clears first — catches the common accidental tap. The line goes to
+      // history, so ↑ brings it back.
       if (inputValueRef.current.length > 0) {
+        controller.keepDraft(inputValueRef.current);
         setInputValue('');
         setSuggestionState(null);
         disarmExit();
@@ -693,6 +712,17 @@ export function App() {
         setSuggestionState(null);
         return;
       }
+    }
+    // An empty box only, as in the web page: with a line being typed, Esc is not a request to stop.
+    if (
+      key.escape &&
+      (controller.status === 'busy' || controller.getSnapshot().preparing) &&
+      inputValueRef.current.length === 0
+    ) {
+      escStopTimerRef.current = setTimeout(() => {
+        escStopTimerRef.current = null;
+        controller.abort();
+      }, ESC_STOP_DELAY_MS);
     }
   });
 
@@ -1279,7 +1309,7 @@ export function App() {
                       : recovering
                         ? 'Recovering from a loop'
                         : reasoningSpin
-                          ? 'Thinking — may be looping (ctrl-c to abort)'
+                          ? 'Thinking — may be looping (esc to stop)'
                           : noteLive
                             ? 'Writing compaction note'
                             : subagentLive

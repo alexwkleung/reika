@@ -11,6 +11,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   character under the cursor, and Alt+D deletes the word after it. `/help` now lists every key,
   and [Keys](docs/usage.md#keys) documents them (#1271).
 
+- Esc stops a running turn in the terminal, as it already did in the web page: from an empty input
+  box, so a line being typed is never stopped by accident. The status bar now says `esc to stop`
+  while a turn runs; ctrl-c still works (#1268).
+
 - The model can read a PDF in your project: `read` returns its text, and `@report.pdf` attaches it.
   Before, `read` refused the file and named a command to run. The text comes from `pdftotext` when it
   is installed, or PDFKit on macOS. A scan goes through system OCR on macOS, 20 pages at a time.
@@ -49,6 +53,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- ctrl-c on a typed line still clears the input box, and the line now goes to input history, so ↑
+  brings back a prompt cleared by accident (#1269).
+
 - A streaming answer in the terminal repaints on an even 30fps grid instead of at up to 20fps, and
   each frame is timed from the previous one rather than from the chunk that triggered it, so a fast
   model's reply reads as steady text instead of arriving in visible clumps at an uneven rhythm. Text
@@ -86,6 +93,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   fits the same way, and `Typecheck: …` became `Typecheck failed — …` to match the pass (#1260).
 
 ### Fixed
+
+- When the model server cannot be reached, the error now names its URL and the cause (nothing
+  listening, a host name that does not resolve, a reset connection) instead of a bare
+  `fetch failed`, and a host name that does not resolve fails at once rather than after two retries
+  (#1267).
 
 - A `gh` read no longer loses the sandbox's network — and plan mode no longer refuses the whole call
   — when it shares a command line with a version check such as `node --version` or `python3 -V`.

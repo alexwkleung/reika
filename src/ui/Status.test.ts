@@ -255,7 +255,7 @@ describe('statusRows', () => {
     const busy = text(props);
     const idle = text({ ...props, busy: false });
     expect(busy.slice(0, -1)).toEqual(idle.slice(0, -1));
-    expect(busy.at(-1)).toBe('ctrl-c to abort');
+    expect(busy.at(-1)).toBe('esc to stop');
     expect(idle.at(-1)).toBe('ctrl-c to exit');
   });
 });
