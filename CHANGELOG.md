@@ -7,6 +7,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- New editing keys in the input box: Ctrl+B and Ctrl+F move one character, Ctrl+D deletes the
+  character under the cursor, and Alt+D deletes the word after it. `/help` now lists every key,
+  and [Keys](docs/usage.md#keys) documents them (#PR).
+
 - The model can read a PDF in your project: `read` returns its text, and `@report.pdf` attaches it.
   Before, `read` refused the file and named a command to run. The text comes from `pdftotext` when it
   is installed, or PDFKit on macOS. A scan goes through system OCR on macOS, 20 pages at a time.
