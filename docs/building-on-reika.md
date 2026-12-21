@@ -131,8 +131,8 @@ reimplement them than to extract them.
 
 ## What is tuning, and may not transfer
 
-Every number below was fit to 8–35B models at Q2–Q4, on 16–32k windows, from a handful of model
-families. Treat them as starting points to re-measure, not as constants.
+Every number below was fit to 8–35B models at Q2–Q4, on 16–32k windows, with some runs at 64k, from
+a handful of model families. Treat them as starting points to re-measure, not as constants.
 
 - **Detector thresholds**: crossSim 0.6 over a 2-round streak, the verbatim-abort curve (0.35 down
   to 0.25 between 16k and 28k chars), file overlap depth 4, the 0.7 aging watermark.
