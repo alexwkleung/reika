@@ -36,6 +36,7 @@ import {
   turnTools,
 } from './agent/modes.js';
 import { buildImplementPrompt } from './agent/turncommands.js';
+import { VIBE_IMPLEMENT_DISPLAY } from './store/sessions.js';
 import type {
   Config,
   ContextBundle,
@@ -437,7 +438,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
     const implemented = await runOne(buildImplementPrompt(''), 'agent', 'vibe', {
       ...submitOpts,
       mode: 'agent',
-      display: '/implement (vibe)',
+      display: VIBE_IMPLEMENT_DISPLAY,
       skill: undefined,
       nativeImages: undefined,
     });

@@ -211,6 +211,22 @@ export function countRealTurns(messages: Message[]): number {
   return messages.filter(m => (m.role === 'user' && !m.meta) || m.role === 'shell').length;
 }
 
+// What vibe's implement phase shows for the prompt it sends itself: a user row nobody typed.
+export const VIBE_IMPLEMENT_DISPLAY = '/implement (vibe)';
+
+// The lines the user typed, oldest first, for ↑ recall after a resume: prompts as they were typed
+// (`display` when the sent text was expanded), command and shell echoes. Harness nudges, a
+// subagent's rows and vibe's implement phase were never typed.
+export function typedLines(messages: Message[]): string[] {
+  const lines: string[] = [];
+  for (const m of messages) {
+    if (m.role !== 'user' || m.harness || m.nested) continue;
+    const line = (m.display ?? m.content).trim();
+    if (line && line !== VIBE_IMPLEMENT_DISPLAY) lines.push(line);
+  }
+  return lines;
+}
+
 export function forAutosave(messages: Message[]): Message[] {
   return messages.filter(m => !(m.role === 'system' && m.skipAutosave));
 }

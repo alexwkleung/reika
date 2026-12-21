@@ -75,6 +75,7 @@ import { invokeMcpTool, parseMcpArgs, type McpCommand } from './mcp/tools.js';
 import { createSession as createRealSession, type Session, type SessionEvents } from './session.js';
 import {
   countRealTurns,
+  typedLines,
   forAutosave,
   listSessions,
   modelHistoryFromScrollback,
@@ -190,7 +191,8 @@ export type ControllerSnapshot = {
   // A queued prompt has been handed back and its submit has not settled yet.
   replaying: boolean;
   // Lines sent, oldest first, for ↑/↓ recall in every front end. Kept across /new and a resume, as
-  // a shell keeps its history across `clear`; never saved.
+  // a shell keeps its history across `clear`, and a resume adds the lines typed in that session.
+  // Never saved on its own: a fresh launch starts empty.
   history: string[];
   // A line is past the queue check and has not settled: its questions, its expansions or its run.
   // The status is still idle through the first two, so this is what sends a second line to the
@@ -1450,10 +1452,10 @@ export function createController(opts: {
 
   // Consecutive repeats are one entry, as in a shell. Bounded by count and by size, since one line
   // can be a megabyte and every web tab is sent the whole list when it connects.
-  const recordHistory = (line: string): void => {
-    const prev = snapshot.history;
-    if (prev[prev.length - 1] === line) return;
-    const next = [...prev, line];
+  const recordHistory = (...lines: string[]): void => {
+    const next = [...snapshot.history];
+    for (const line of lines) if (next[next.length - 1] !== line) next.push(line);
+    if (next.length === snapshot.history.length) return;
     let chars = next.reduce((n, l) => n + l.length, 0);
     while (next.length > 1 && (next.length > MAX_HISTORY_ENTRIES || chars > MAX_HISTORY_CHARS)) {
       chars -= next.shift()!.length;
@@ -1844,6 +1846,8 @@ export function createController(opts: {
       const other = sides[offScreen];
       stashed = { [offScreen]: other };
       session?.loadHistory(modelHistoryFromScrollback(active), modelHistoryFromScrollback(other));
+      // ↑ reaches what was typed in the session being continued, after this launch's own lines.
+      recordHistory(...typedLines(active));
       const otherNote = other.length > 0 ? ` (+ ${other.length} on the ${offScreen} side)` : '';
       return [
         ...active,

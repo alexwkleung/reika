@@ -13,6 +13,8 @@ import {
   newSessionPath,
   projectHistoryDir,
   saveHeader,
+  typedLines,
+  VIBE_IMPLEMENT_DISPLAY,
   writeSession,
 } from './sessions.js';
 
@@ -281,5 +283,30 @@ describe('forAutosave', () => {
     ];
     const launch: Message = { role: 'system', content: 'Session summary', skipAutosave: true };
     expect(forAutosave([launch, ...kept])).toEqual(kept);
+  });
+});
+
+describe('typedLines', () => {
+  it('reads what was typed: the display over an expanded prompt, and command and shell echoes', () => {
+    const rows: Message[] = [
+      { role: 'system', content: 'splash' },
+      { role: 'user', content: 'fix it\n<file path="a.ts">…</file>', display: 'fix it @a.ts' },
+      { role: 'assistant', content: 'done' },
+      { role: 'user', content: '/stats', meta: true },
+      { role: 'user', content: 'ls -la', meta: true },
+      { role: 'shell', command: 'ls -la', output: '' } as Message,
+      { role: 'user', content: 'plain prompt' },
+    ];
+    expect(typedLines(rows)).toEqual(['fix it @a.ts', '/stats', 'ls -la', 'plain prompt']);
+  });
+
+  it('leaves out what nobody typed: harness nudges, subagent rows, vibe’s implement phase', () => {
+    const rows: Message[] = [
+      { role: 'user', content: 'build it' },
+      { role: 'user', content: 'execute the plan', display: VIBE_IMPLEMENT_DISPLAY },
+      { role: 'user', content: 'continue from your reasoning', harness: true },
+      { role: 'user', content: 'subagent task', nested: true },
+    ];
+    expect(typedLines(rows)).toEqual(['build it']);
   });
 });
