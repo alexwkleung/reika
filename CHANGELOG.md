@@ -64,6 +64,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - `@`-mentioning a binary file (a zip, a database) no longer puts its raw bytes in the prompt as up
   to 50,000 characters of garbage. The file is left out, and a line says why (#1250).
 
+- An image can now be pasted or dropped into the web page's `ask_user` answer, the note on a picked
+  option, or the reason given when declining an approval. It shows the same chip and `[Image N]`
+  marker as the input box, and the model gets the image's text (#1247).
+
 - An image pasted with ctrl-v, or a large paste, in an `ask_user` answer you type or in the reason
   you give when declining an approval now reaches the model with its text. Before, the model got
   only the `[Image 1]` or `[Pasted text #1 …]` placeholder (#1246).
