@@ -82,23 +82,23 @@ describe('contextFill', () => {
 
 describe('formatContext', () => {
   it('shows tokens, window, and percent when the window is known', () => {
-    expect(formatContext(45_000, 128_000)).toBe('ctx 45k/128k (35%)');
+    expect(formatContext(45_000, 128_000)).toBe('35% context (45k/128k)');
   });
 
   it('measures against the usable ceiling when it is known, with one denominator', () => {
     // 24k window, 6144 reserve: compactThreshold ≈ 16,070. A prompt at that size is at the shed
     // trigger — 100% — even though it fills only 67% of the raw window.
-    expect(formatContext(16_070, 24_000, 16_070)).toBe('ctx 16k/16k (100%)');
+    expect(formatContext(16_070, 24_000, 16_070)).toBe('100% context (16k/16k)');
     // Just after a shed (the 0.7 low watermark) reads 70%, not 47%.
-    expect(formatContext(11_249, 24_000, 16_070)).toBe('ctx 11k/16k (70%)');
+    expect(formatContext(11_249, 24_000, 16_070)).toBe('70% context (11k/16k)');
   });
 
   it('can exceed 100% — the request that trips the shed measured above the ceiling', () => {
-    expect(formatContext(17_000, 24_000, 16_070)).toBe('ctx 17k/16k (106%)');
+    expect(formatContext(17_000, 24_000, 16_070)).toBe('106% context (17k/16k)');
   });
 
   it('shows only the size when the window is unknown', () => {
-    expect(formatContext(45_000)).toBe('ctx 45k');
+    expect(formatContext(45_000)).toBe('45k context');
   });
 
   it('renders nothing before any context exists', () => {
@@ -272,13 +272,15 @@ describe('backgroundRunning chip', () => {
   const texts = (p: StatusProps) => statusChips(p).map(c => c.map(seg => seg.text).join(''));
 
   it('names the count, singular and plural', () => {
-    expect(texts({ ...base, backgroundRunning: 1 })).toContain('1 bg task');
-    expect(texts({ ...base, backgroundRunning: 2 })).toContain('2 bg tasks');
+    expect(texts({ ...base, backgroundRunning: 1 })).toContain('1 background task');
+    expect(texts({ ...base, backgroundRunning: 2 })).toContain('2 background tasks');
   });
 
   it('is absent with nothing running', () => {
-    expect(texts(base)).not.toContain('1 bg task');
-    expect(texts({ ...base, backgroundRunning: 0 }).some(t => t.includes('bg task'))).toBe(false);
+    expect(texts(base)).not.toContain('1 background task');
+    expect(texts({ ...base, backgroundRunning: 0 }).some(t => t.includes('background task'))).toBe(
+      false,
+    );
   });
 
   it('reads up front, ahead of the ambient numbers, in the info colour', () => {
@@ -289,9 +291,9 @@ describe('backgroundRunning chip', () => {
       contextWindow: 24_000,
     });
     const text = chips.map(c => c.map(seg => seg.text).join(''));
-    expect(text.indexOf('1 bg task')).toBeLessThan(text.indexOf('test-model'));
-    expect(chips.find(c => c[0]!.text === '1 bg task')).toEqual([
-      { text: '1 bg task', color: theme.info },
+    expect(text.indexOf('1 background task')).toBeLessThan(text.indexOf('test-model'));
+    expect(chips.find(c => c[0]!.text === '1 background task')).toEqual([
+      { text: '1 background task', color: theme.info },
     ]);
   });
 });

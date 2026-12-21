@@ -134,8 +134,8 @@ target: a lower target means fewer events, but fewer results in front of the mod
 
 ## What you see
 
-The status line's `ctx` chip reads `ctx 16k/20k (81%)`: the current size against the shed point, not
-the window. It turns the warning color at 80%, and at 100% expect a shed. Each shed and fold prints a
+The status line's context chip reads `81% context (16k/20k)`: the current size against the shed
+point, not the window. It turns the warning color at 80%, and at 100% expect a shed. Each shed and fold prints a
 line in the scrollback, and `/stats` totals them as trims and compactions.
 
 A fold prints a line in the scrollback with the size of the recap, and the note appears above it as its

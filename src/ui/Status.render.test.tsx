@@ -40,7 +40,7 @@ describe('Status', () => {
         cachedTokens={9000}
       />,
     );
-    expect(lastFrame()).toContain('ctx 11k/16k (70%) · 80% cached');
+    expect(lastFrame()).toContain('70% context (11k/16k) · 80% cached');
     expect(lastFrame()).not.toMatch(/shed|fold/);
   });
 
@@ -126,7 +126,7 @@ describe('Status wrap', () => {
     expect(rows).toEqual([
       'agent · auto approve',
       'qwen3-coder-30b-a3b-instruct',
-      '21 tok/s · ctx 11k/16k (70%)',
+      '21 tok/s · 70% context (11k/16k)',
       '80% cached · 123k↑ 4.6k↓ · PR #99',
     ]);
     // The App's paddingX={1} takes two columns off the terminal's 40.
@@ -165,13 +165,13 @@ describe('Status wrap', () => {
   // which the busy label's "waiting" only is once the model has stopped.
   it('stands a running-background chip up in the bar, and drops it when nothing runs', () => {
     expect(render(<Status {...BASE} busy backgroundRunning={1} />).lastFrame()).toContain(
-      '1 bg task',
+      '1 background task',
     );
     expect(render(<Status {...BASE} busy backgroundRunning={2} />).lastFrame()).toContain(
-      '2 bg tasks',
+      '2 background tasks',
     );
     expect(render(<Status {...BASE} busy backgroundRunning={0} />).lastFrame()).not.toContain(
-      'bg task',
+      'background task',
     );
   });
 

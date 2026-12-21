@@ -78,7 +78,7 @@ export function statusStrip(
     const ceiling = usable ?? window;
     const fill = contextFill(contextTokens, ceiling) ?? 0;
     const pct = Math.round(fill * 100);
-    // The TUI's own text, `20k/23k (85%)`, less its `ctx`: the bar beside it says that. The raw
+    // The TUI's numbers, `20k/23k (85%)`, without the word `context`: the bar beside it says that. The raw
     // window is in the title.
     items.push({
       kind: 'meter',

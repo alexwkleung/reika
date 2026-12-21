@@ -268,19 +268,19 @@ export function diffStatRuns(text: string): StatRun[] {
   return runs.filter(r => r.text);
 }
 
-// `ctx 16k/16k (100%)` against the usable ceiling when it is known — the number that says how close
-// the next shed is. `ctx 45k/128k (35%)` when only the window is known, `ctx 45k` when only the
-// size is, empty string when there's nothing to show yet.
+// `100% context (16k/16k)` against the usable ceiling when it is known — the number that says how
+// close the next shed is. `35% context (45k/128k)` when only the window is known, `45k context` when
+// only the size is, empty string when there's nothing to show yet.
 export function formatContext(
   contextTokens?: number | null,
   contextWindow?: number,
   contextUsable?: number,
 ): string {
   if (contextTokens == null || contextTokens <= 0) return '';
-  if (!contextWindow) return `ctx ${kFormat(contextTokens)}`;
+  if (!contextWindow) return `${kFormat(contextTokens)} context`;
   const ceiling = contextUsable ?? contextWindow;
   const pct = Math.round(contextFill(contextTokens, ceiling)! * 100);
-  return `ctx ${kFormat(contextTokens)}/${kFormat(ceiling)} (${pct}%)`;
+  return `${pct}% context (${kFormat(contextTokens)}/${kFormat(ceiling)})`;
 }
 
 // `89% cached` — the share of the last prompt the provider served from cache (#360). Empty when
@@ -298,9 +298,8 @@ export function backgroundWaitLabel(tasks: number): string {
 }
 
 // The standing chip while the turn still has background tasks running (#1174), in both front ends.
-// Short: it shares the bar with the gauge, and the finished receipt is what names the command.
 export function backgroundRunningLabel(running: number): string {
-  return running === 1 ? '1 bg task' : `${running} bg tasks`;
+  return running === 1 ? '1 background task' : `${running} background tasks`;
 }
 
 // Whether that chip draws: it stands down while the turn is held for those very tasks, since the

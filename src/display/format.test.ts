@@ -306,8 +306,8 @@ describe('diffStatRuns', () => {
 // but not while the turn is held for those very tasks, where the busy label already names the wait.
 describe('background chips', () => {
   it('names the running count, singular and plural', () => {
-    expect(backgroundRunningLabel(1)).toBe('1 bg task');
-    expect(backgroundRunningLabel(2)).toBe('2 bg tasks');
+    expect(backgroundRunningLabel(1)).toBe('1 background task');
+    expect(backgroundRunningLabel(2)).toBe('2 background tasks');
   });
 
   it('counts the chip from the launch, and stands it down during the hold', () => {

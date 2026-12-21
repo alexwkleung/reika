@@ -115,7 +115,7 @@ describe('statusStrip', () => {
     expect(strip(state({ estimatedContext: 4200 }))[0]).toMatchObject({
       kind: 'meter',
       fill: null,
-      text: 'ctx 4.2k',
+      text: '4.2k context',
     });
   });
 
@@ -197,10 +197,10 @@ describe('StatusLine', () => {
       contextWindow: 32_000,
       lastUsage: { promptTokens: 1000, completionTokens: 1 },
     });
-    expect(texts(s)).not.toContain('1 bg task');
+    expect(texts(s)).not.toContain('1 background task');
     expect(strip(s, 'open').length).toBe(1);
-    expect(statusStrip(s, 'open', 1).map(label)).toEqual(['1 bg task', '1.0k/32k (3%)']);
-    expect(statusStrip(s, 'open', 2).map(label)[0]).toBe('2 bg tasks');
+    expect(statusStrip(s, 'open', 1).map(label)).toEqual(['1 background task', '1.0k/32k (3%)']);
+    expect(statusStrip(s, 'open', 2).map(label)[0]).toBe('2 background tasks');
   });
 
   it('links the PR number and not its label, as the TUI does', () => {
