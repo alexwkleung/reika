@@ -14,7 +14,7 @@ import type { StreamStatus } from './eventstream.js';
 // repeated here; `turn N` was dropped with B. Each item is typed, so the strip can draw a meter.
 
 export type StripItem =
-  | { kind: 'tag'; text: string; tone: 'auto-approve' | 'bypass' }
+  | { kind: 'tag'; text: string; tone: 'auto-approve' | 'unattended' | 'bypass' }
   // `fill` is null with no window known: the count is shown with no bar to fill.
   | { kind: 'meter'; fill: number | null; text: string; title: string; warn: boolean }
   | { kind: 'stat'; text: string; title: string }
@@ -51,7 +51,7 @@ export function statusStrip(
     items.push({ kind: 'tag', text: 'auto approve', tone: 'auto-approve' });
   }
   if (gated && s.unattended && s.autoApprove !== 'bypass') {
-    items.push({ kind: 'tag', text: 'unattended', tone: 'auto-approve' });
+    items.push({ kind: 'tag', text: 'unattended', tone: 'unattended' });
   }
   // The TUI's chip, in the same place: up front, so a build still running is read before the
   // ambient numbers, and present while the model streams, when the busy label cannot say it.

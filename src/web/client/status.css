@@ -23,7 +23,8 @@
   gap: 0.25rem 1.125rem;
   min-width: 0;
 }
-.status-tag--auto-approve {
+/* `auto approve` is the default and takes the strip's own colour; unattended keeps the coral. */
+.status-tag--unattended {
   color: var(--reika-auto-approve);
 }
 .status-tag--bypass {

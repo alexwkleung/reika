@@ -297,3 +297,23 @@ describe('backgroundRunning chip', () => {
     ]);
   });
 });
+
+describe('approval chip colours', () => {
+  const base: StatusProps = {
+    model: 'test-model',
+    usage: { promptTokens: 0, completionTokens: 0 },
+    modeTag: 'agent',
+    busy: false,
+  };
+  const chip = (p: StatusProps, text: string) =>
+    statusChips(p).find(c => c[0]!.text === text)?.[0]?.color;
+
+  // `safe` is the default, so it reads like the ambient chips; colour is kept for what is unusual.
+  it('draws auto approve muted, bypass red and unattended coral', () => {
+    expect(chip({ ...base, autoApprove: 'safe' }, 'auto approve')).toBe(theme.muted);
+    expect(chip({ ...base, autoApprove: 'bypass' }, 'bypass approvals')).toBe(theme.error);
+    expect(chip({ ...base, autoApprove: 'safe', unattended: true }, 'unattended')).toBe(
+      theme.autoApprove,
+    );
+  });
+});
