@@ -268,8 +268,35 @@ describe('refused connection at the default base URL', () => {
     expect(e.message).toMatch(/REIKA_BASE_URL/);
   });
 
-  it('leaves a refusal at any other URL as it was', async () => {
+  it('names the server and the cause for a refusal at any other URL', async () => {
     refuse();
+    const e = await failure('http://localhost:1234/v1');
+    expect(e.message).toMatch(
+      /^Could not reach the model server at http:\/\/localhost:1234\/v1 \(ECONNREFUSED\)/,
+    );
+    expect(e.message).toMatch(/REIKA_BASE_URL/);
+  });
+
+  it('does not retry a host name that does not resolve', async () => {
+    const missing = Object.assign(new Error('getaddrinfo ENOTFOUND nowhere'), {
+      code: 'ENOTFOUND',
+    });
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError('fetch failed', { cause: missing });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const e = await failure('http://nowhere/v1');
+    expect(e.message).toMatch(/nowhere\/v1 \(ENOTFOUND\): the host name does not resolve/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes on a failure with no socket code unchanged', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('fetch failed');
+      }),
+    );
     const e = await failure('http://localhost:1234/v1');
     expect(e.message).toBe('fetch failed');
   });
