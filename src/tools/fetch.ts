@@ -17,7 +17,13 @@ import {
   type SpillRef,
 } from './_spill.js';
 import { recordCapped } from './_spillstats.js';
-import { extractPdfText, MAX_TEXT_BYTES, OCR_PAGE_BATCH, ocrPdfPages } from './_pdftext.js';
+import {
+  extractPdfText,
+  formatOcrPages,
+  MAX_TEXT_BYTES,
+  OCR_PAGE_BATCH,
+  ocrPdfPages,
+} from './_pdftext.js';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
@@ -782,9 +788,7 @@ async function recognizePdfBatch(
   }
   const last = ocr.from + ocr.pages.length;
   const span = last === ocr.from + 1 ? `page ${last}` : `pages ${ocr.from + 1}–${last}`;
-  const batch =
-    ocr.pages.map((text, i) => `--- page ${ocr.from + i + 1} ---\n${text.trim()}`).join('\n\n') +
-    '\n';
+  const batch = formatOcrPages(ocr.from, ocr.pages);
   if (first) {
     scan.text = await spillSibling(scan.pdf, batch);
   } else if (scan.text) {

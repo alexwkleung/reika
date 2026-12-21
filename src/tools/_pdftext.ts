@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { readFile, rm } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { onPath } from '../skills/skills.js';
 import { sandboxPlan } from './_sandbox.js';
 import { systemOcr } from '../ocr/system.js';
@@ -122,7 +122,8 @@ function runConfined(
 
 export async function extractPdfText(
   path: string,
-  opts: { sandbox?: boolean; signal?: AbortSignal } = {},
+  // `workDir` is the dir the confined parser may write to; the PDF's own unless given.
+  opts: { sandbox?: boolean; signal?: AbortSignal; workDir?: string } = {},
 ): Promise<PdfText> {
   const extractor = await chooseExtractor(path);
   if (!extractor) {
@@ -133,7 +134,7 @@ export async function extractPdfText(
     };
   }
   const run = await runConfined(extractor.cmd, extractor.args, {
-    dir: dirname(path),
+    dir: opts.workDir ?? dirname(path),
     sandbox: opts.sandbox,
     timeoutMs: EXTRACT_TIMEOUT_MS,
     signal: opts.signal,
@@ -196,6 +197,9 @@ export async function ocrPdfPages(
     langs?: string[];
     signal?: AbortSignal;
     batch?: number;
+    // Where the page images go while OCR reads them. Beside the PDF unless given, which is right
+    // only for a PDF in reika's own temp dir.
+    workDir?: string;
     // Progress for the live area: the pages rendered, then each page as OCR finishes it.
     onRendered?: (first: number, last: number, total: number) => void;
     onPage?: (page: number) => void;
@@ -204,7 +208,8 @@ export async function ocrPdfPages(
   if (process.platform !== 'darwin') {
     return { ok: false, reason: 'unavailable', detail: 'page rendering needs macOS' };
   }
-  const base = path.replace(/\.pdf$/i, '');
+  const dir = opts.workDir ?? dirname(path);
+  const base = join(dir, basename(path).replace(/\.pdf$/i, ''));
   const run = await runConfined(
     'osascript',
     [
@@ -218,7 +223,7 @@ export async function ocrPdfPages(
       base,
     ],
     {
-      dir: dirname(path),
+      dir,
       sandbox: opts.sandbox,
       timeoutMs: RENDER_TIMEOUT_MS,
       signal: opts.signal,
@@ -256,4 +261,9 @@ export async function ocrPdfPages(
   const end = from + rendered.files.length;
   const total = Number(rendered.total);
   return { ok: true, total, from, pages, next: end < total ? end : null };
+}
+
+// `--- page N ---` before each page's text, the one shape `fetch_url` and `read` show a scan in.
+export function formatOcrPages(from: number, pages: string[]): string {
+  return pages.map((text, i) => `--- page ${from + i + 1} ---\n${text.trim()}`).join('\n\n') + '\n';
 }

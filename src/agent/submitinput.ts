@@ -42,10 +42,12 @@ export function urlsToConfirm(
 // A wait worth narrating: the submit blocks on these, and an unlabelled one reads as a dead Enter.
 export type SubmitStage =
   | { kind: 'describe-image'; model: string }
+  | { kind: 'read-pdf'; name: string }
   | { kind: 'fetch-urls'; count: number };
 
 export function submitStageLabel(stage: SubmitStage): string {
   if (stage.kind === 'describe-image') return `Describing image with ${stage.model}`;
+  if (stage.kind === 'read-pdf') return `Reading ${stage.name}`;
   return `Fetching ${stage.count} pasted link${stage.count > 1 ? 's' : ''}`;
 }
 
@@ -92,7 +94,12 @@ export async function buildSubmitInput(
         return reader(bytes);
       }
     : reader;
-  const expansion = await expandMentions(prompt, opts.cwd, { ocr });
+  const expansion = await expandMentions(prompt, opts.cwd, {
+    ocr,
+    sandbox: opts.config.sandbox,
+    ocrLangs: opts.config.ocrLangs,
+    onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
+  });
   notices.push(...expansion.notices.map(content => ({ content, tone: 'warn' as const })));
   const urls = await expandPastedUrls(prompt, {
     mode: opts.config.pasteFetch,

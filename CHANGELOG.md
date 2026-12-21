@@ -7,6 +7,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- The model can read a PDF in your project: `read` returns its text, and `@report.pdf` attaches it.
+  Before, `read` refused the file and named a command to run. The text comes from `pdftotext` when it
+  is installed, or PDFKit on macOS. A scan goes through system OCR on macOS, 20 pages at a time.
+  Charts and figures are not included (#1251).
+
 - Without a vision model, `read` on an image file now returns the text system OCR finds in it
   instead of refusing the file. It runs on your machine, and the result is labelled as recognized
   text (#1249).

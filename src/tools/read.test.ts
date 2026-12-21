@@ -97,12 +97,12 @@ describe('readTool', () => {
 });
 
 describe('readTool on a binary file', () => {
-  it('refuses a PDF by its magic and names an extractor', async () => {
+  it('refuses a PDF no text can be extracted from, and says why', async () => {
     await writeFile(join(cwd, 'doc.pdf'), '%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n');
     const result = await readTool.run({ path: 'doc.pdf' }, ctx());
     expect(result.summary).toMatch(/^Read doc\.pdf: not text \(a PDF, \d+ bytes\)$/);
     expect(result.payload).toContain('not a text file');
-    expect(result.payload).toMatch(/pdftotext|PDFKit/);
+    expect(result.payload).toMatch(/No text could be extracted: .*(pdftotext|PDFKit)/);
     expect(result.contentHash).toBeUndefined();
   });
 

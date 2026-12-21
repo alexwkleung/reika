@@ -34,7 +34,7 @@ let seq = 0;
 
 const MAX_DIR_ATTEMPTS = 8;
 
-function spillDir(): string {
+export function spillDir(): string {
   if (dir) return dir;
   // NOT `recursive: true`, which succeeds silently on a directory that already exists. A 6-hex
   // name collides far more readily than pid + 8 hex did, and the one outcome that must not happen

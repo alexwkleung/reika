@@ -35,7 +35,6 @@ describe('expandMentions', () => {
   });
 
   it.each([
-    ['report.pdf', '%PDF-1.7\nstream', 'a PDF'],
     ['data.db', 'SQLite format 3\0\u0001\u0002', 'a SQLite database'],
     ['blob.bin', 'ab\0cd', 'binary data'],
   ])('reports %s instead of inlining its bytes', async (name, bytes, kind) => {
