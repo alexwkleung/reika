@@ -2163,7 +2163,12 @@ async function runTurnRounds(opts: {
     const report = stopTypecheckReport(typecheckBaseline, await typecheck());
     debugLog(`[reika:debug] typecheck-at-stop tone=${report.tone ?? 'skipped'}\n`);
     if (report.userNotice) {
-      opts.onMessage({ role: 'system', tone: report.tone ?? 'info', content: report.userNotice });
+      opts.onMessage({
+        role: 'system',
+        tone: report.tone ?? 'info',
+        content: report.userNotice,
+        ...(report.emphasis ? { emphasis: report.emphasis } : {}),
+      });
     }
     return report.addendum ?? '';
   };
@@ -2241,6 +2246,7 @@ async function runTurnRounds(opts: {
       opts.onMessage({
         role: 'system',
         tone: 'info',
+        emphasis: 'lead',
         content:
           done === planSteps.length
             ? `Plan: all ${planSteps.length} steps have observed evidence (checklist complete).`
@@ -2973,6 +2979,7 @@ async function runTurnRounds(opts: {
         opts.onMessage({
           role: 'system',
           tone: 'info',
+          emphasis: 'lead',
           content: '/compact cancelled — nothing was folded.',
         });
       };
@@ -3261,6 +3268,7 @@ async function runTurnRounds(opts: {
         opts.onMessage({
           role: 'system',
           tone: 'info',
+          emphasis: 'lead',
           content: !window
             ? 'Nothing to compact — no context window is known for this model, so there is no keep budget to fold against.'
             : agedThisRound
@@ -4241,6 +4249,9 @@ async function runTurnRounds(opts: {
           opts.onMessage({
             role: 'system',
             tone: 'info',
+            // "Typecheck passed" takes the info color, matching the warn "Typecheck failed — …"
+            // sibling the gate and stop report print.
+            emphasis: 'lead',
             content: 'Typecheck passed — no new type errors from your edits.',
           });
         }
@@ -4870,14 +4881,19 @@ async function runTurnRounds(opts: {
       // no-repo diff coverage) goes out as a standalone system line AFTER its chip — a follow-on to
       // the action, not stuffed in front of it. Also logged so a run is classifiable in REIKA_DEBUG.
       if (toolNotice) {
-        opts.onMessage({ role: 'system', tone: toolNotice.tone, content: toolNotice.content });
+        opts.onMessage({
+          role: 'system',
+          tone: toolNotice.tone,
+          content: toolNotice.content,
+          ...(toolNotice.emphasis ? { emphasis: toolNotice.emphasis } : {}),
+        });
         debugLog(`[reika:debug] round=${i} tool-notice tool=${call.name} ${toolNotice.content}\n`);
       }
       // The plan check-off receipt follows the edit's result line for the same reason: it's a
       // persistent record of a harness side effect of that edit (signal-lifetime rule — the
       // checklist panel is ephemeral, this line is what reconstructs the run afterwards).
       if (planCheckoff) {
-        opts.onMessage({ role: 'system', tone: 'info', content: planCheckoff });
+        opts.onMessage({ role: 'system', tone: 'info', emphasis: 'lead', content: planCheckoff });
       }
     }
     // The user's own words, as a user message rather than inside the declined call's result: in a

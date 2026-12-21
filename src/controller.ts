@@ -1535,7 +1535,14 @@ export function createController(opts: {
         queue: [...snapshot.queue, message],
         messages: [
           ...snapshot.messages,
-          { role: 'system', content: queueReceipt(message), tone: 'info' },
+          {
+            role: 'system',
+            // `[Queued]` is the receipt's label — noticeLead tints the bracketed tag run in the
+            // info color and leaves the queued text muted.
+            content: queueReceipt(message),
+            tone: 'info',
+            emphasis: 'lead',
+          },
         ],
       }),
     takeQueued: blockers => {

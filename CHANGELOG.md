@@ -61,6 +61,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `REIKA_VISION_MODEL` can take a minute, and the row sat on `Reading…` with nothing to say it was
   still going. Shorter reads are unchanged (#1238).
 
+- Scrollback notices that report a routine event now tint their opening label in the info colour
+  instead of leaving the whole line grey with only the `❯` marker coloured, the way warning lines
+  already tinted theirs: `❯ Sandbox:`, `❯ MCP:`, `❯ Typecheck passed`, `❯ Grounded 2 links`,
+  `❯ Plan:`, `❯ Skill /issue applied`, `❯ [Image 1]`, `❯ [Queued]` and the rest. The sandbox
+  receipt for a broad working directory now opens `Broad working directory (~) — …` so its label
+  fits the same way, and `Typecheck: …` became `Typecheck failed — …` to match `Typecheck passed`.
+
 ### Fixed
 
 - A vision model (`REIKA_VISION_MODEL`) running on a CPU no longer fails after five minutes. There

@@ -431,7 +431,7 @@ describe('controller status and queue', () => {
     expect(listener).toHaveBeenCalledTimes(1);
     expect(controller.getSnapshot().queue).toEqual([first]);
     expect(controller.messages).toEqual([
-      { role: 'system', content: '[Queued] fix the tests', tone: 'info' },
+      { role: 'system', content: '[Queued] fix the tests', tone: 'info', emphasis: 'lead' },
     ]);
   });
 
@@ -2518,7 +2518,13 @@ describe('controller.boot', () => {
     expect(onSession).toHaveBeenCalledWith(s, { profile: 'default', own: 'default' });
     expect(controller.messages).toEqual([
       { role: 'system', content: 'no window', tone: 'warn', skipAutosave: true },
-      { role: 'system', content: 'MCP: 1 server, 2 tools', tone: 'info', skipAutosave: true },
+      {
+        role: 'system',
+        content: 'MCP: 1 server, 2 tools',
+        tone: 'info',
+        emphasis: 'lead',
+        skipAutosave: true,
+      },
     ]);
     expect(controller.status).toBe('idle');
     expect(controller.getSnapshot().error).toBeNull();

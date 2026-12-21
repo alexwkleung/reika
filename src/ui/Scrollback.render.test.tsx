@@ -120,6 +120,16 @@ describe('Scrollback system-message tone', () => {
     expect(noticeLead('first row wraps\nbefore: the colon')).toBe('');
   });
 
+  // Receipts labelled with a bracketed tag carry no dash or colon to split on, so the tag run
+  // itself is the lead: `[Queued] fix the tests` tints `[Queued]`, and `[Queued] [image]` both.
+  it('leads with a bare bracketed tag when there is no dash or colon', () => {
+    expect(noticeLead('[Queued] fix the tests')).toBe('[Queued]');
+    expect(noticeLead('[Queued] [image] look')).toBe('[Queued] [image]');
+    expect(noticeLead('[Queued]\nfirst\nsecond')).toBe('[Queued]');
+    expect(noticeLead('[Image 1] — 42 chars read from the image.')).toBe('[Image 1]');
+    expect(noticeLead(`[${'x'.repeat(41)}] text`)).toBe('');
+  });
+
   it('colors a lead phrase or a whole line by emphasis, and leaves the rest muted', () => {
     const prevLevel = chalk.level;
     chalk.level = 3;

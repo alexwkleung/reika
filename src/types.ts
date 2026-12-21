@@ -257,8 +257,10 @@ export type ToolResult = {
   // A user-facing receipt for a harness side effect the tool performed (e.g. URL grounding fetching
   // a link). The loop emits it as a standalone `system` scrollback line AFTER the tool's own chip,
   // so it reads as a follow-on to the action rather than being stuffed in front of it. `warn` for an
-  // outcome worth noticing (a dead link), `info` for a quiet "this ran".
-  notice?: { tone: 'info' | 'warn'; content: string };
+  // outcome worth noticing (a dead link), `info` for a quiet "this ran". `emphasis: 'lead'` tints
+  // the receipt's label ("Grounded 2 links", "Shell commands run sandboxed:") in the tone's color so
+  // an info line can still read as an event rather than one more muted row.
+  notice?: { tone: 'info' | 'warn'; content: string; emphasis?: 'line' | 'lead' };
   // Structured non-apply outcome from `edit`. The tool already computes the closest matching block
   // and the exact divergent line for its summary hint; surfacing it as data lets the agent loop lift
   // that grounding into a persistent, non-aging recovery directive (the summary string rides in the

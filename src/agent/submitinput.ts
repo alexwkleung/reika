@@ -51,7 +51,7 @@ export function submitStageLabel(stage: SubmitStage): string {
   return `Fetching ${stage.count} pasted link${stage.count > 1 ? 's' : ''}`;
 }
 
-export type SubmitNotice = { content: string; tone: 'info' | 'warn' };
+export type SubmitNotice = { content: string; tone: 'info' | 'warn'; emphasis?: 'line' | 'lead' };
 
 export type SubmitInputOptions = {
   cwd: string;
@@ -108,7 +108,13 @@ export async function buildSubmitInput(
     incidental: opts.fetchUrls,
     onStart: count => opts.onStage?.({ kind: 'fetch-urls', count }),
   });
-  notices.push(...urls.notices.map(n => ({ content: n.text, tone: n.tone })));
+  notices.push(
+    ...urls.notices.map(n => ({
+      content: n.text,
+      tone: n.tone,
+      ...(n.emphasis ? { emphasis: n.emphasis } : {}),
+    })),
+  );
 
   opts.signal?.throwIfAborted();
   // An image pasted under a profile that could see, sent on one that cannot, is read first.
@@ -126,7 +132,8 @@ export async function buildSubmitInput(
   let modelText = attachImageBlocks(expansion.augmented, images);
   for (const a of images) {
     if (a.receipt && modelText.includes(a.marker))
-      notices.push({ content: a.receipt, tone: 'info' });
+      // "[Image 1]" takes the info color so the receipt names which attachment it describes.
+      notices.push({ content: a.receipt, tone: 'info', emphasis: 'lead' });
   }
   // attachImageBlocks' liveness rule: a marker the user deleted sends neither text nor bytes.
   const nativeImages = images
@@ -143,6 +150,7 @@ export async function buildSubmitInput(
     notices.push({
       content: `Skill /${match.skill.name} applied — its body was prepended to this prompt (matched: ${match.matched.join(', ')}).`,
       tone: 'info',
+      emphasis: 'lead',
     });
     skill = match.skill.name;
     modelText = `${match.skill.body}\n\n${modelText}`;
@@ -153,6 +161,7 @@ export async function buildSubmitInput(
       notices.push({
         content: `Skill hint: /${match.skill.name} — ${match.skill.description}. Prompt sent unchanged; start with /${match.skill.name} to apply it.`,
         tone: 'info',
+        emphasis: 'lead',
       });
     }
   }

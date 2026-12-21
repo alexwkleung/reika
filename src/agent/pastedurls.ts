@@ -159,7 +159,12 @@ export function planPastedUrls(input: string): PastedUrlPlan {
   };
 }
 
-export type PastedUrlNotice = { text: string; tone: 'info' | 'warn' };
+export type PastedUrlNotice = {
+  text: string;
+  tone: 'info' | 'warn';
+  // 'lead' tints the label before the first ` — ` ("Pasted link not fetched") in the tone's color.
+  emphasis?: 'line' | 'lead';
+};
 
 export type PastedUrlExpansion = {
   // Blocks to prepend to the model-facing text, structurally identical to the `<file>` blocks a
@@ -206,6 +211,8 @@ export async function expandPastedUrls(
     // nobody to ask, so the receipt names the way to get the fetch.
     if (opts.incidental === undefined) {
       notices.push({
+        // "Pasted link not fetched" takes the info color; the explanation stays muted.
+        emphasis: 'lead',
         text: `Pasted link${urls.length > 1 ? 's' : ''} not fetched — the prompt doesn't read as a request to open ${urls.length > 1 ? 'them' : 'it'} (REIKA_PASTE_FETCH=apply fetches anyway).`,
         tone: 'info',
       });

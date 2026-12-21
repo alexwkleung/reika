@@ -428,6 +428,9 @@ export function execStream(
     notice = argv
       ? {
           tone: 'info',
+          // "Shell commands run sandboxed:" and "Broad working directory (~) —" are the labels,
+          // tinted in the info color like the launch "Sandbox:" line.
+          emphasis: 'lead',
           content: isBroadWorkdir(ctx.cwd)
             ? broadWorkdirNotice(ctx.cwd)
             : sandboxNotice(ctx.cwd, sandbox?.writePaths),

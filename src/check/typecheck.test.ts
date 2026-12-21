@@ -170,6 +170,7 @@ describe('stopTypecheckReport (#830)', () => {
     const old = diag();
     expect(stopTypecheckReport([old], { ran: true, diagnostics: [old] })).toEqual({
       tone: 'info',
+      emphasis: 'lead',
       userNotice: 'Typecheck passed — no new type errors from your edits.',
     });
   });

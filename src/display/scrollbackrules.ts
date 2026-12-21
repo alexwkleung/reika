@@ -119,13 +119,19 @@ function multiReadRound(
 // A lead longer than this is a sentence, not a label, and tinting it is the blob again.
 const NOTICE_LEAD_MAX = 40;
 
-// The text before a notice's first ` — ` or `: ` on its first row, colon included. Empty when
-// there is none, or it is too long, or the first row wrapped before reaching it.
+// The text before a notice's first ` — ` or `: ` on its first row, colon included. A notice with
+// neither separator that opens with a bracketed tag (`[Queued] fix the tests`, `[Queued] [image]`)
+// leads with the tag itself: the receipt has no other label, and that bracket is the label. Empty
+// when there is none, or it is too long, or the first row wrapped before reaching it.
 export function noticeLead(wrapped: string): string {
   const firstRow = wrapped.split('\n')[0];
   const m = /^(.+?)(?: — |: )/.exec(firstRow);
-  if (!m) return '';
-  const lead = m[0].endsWith(': ') ? m[1] + ':' : m[1];
+  if (m) {
+    const lead = m[0].endsWith(': ') ? m[1] + ':' : m[1];
+    return lead.length <= NOTICE_LEAD_MAX ? lead : '';
+  }
+  const tags = /^(?:\[[^\]]+\]\s*)+/.exec(firstRow);
+  const lead = tags ? tags[0].trimEnd() : '';
   return lead.length <= NOTICE_LEAD_MAX ? lead : '';
 }
 

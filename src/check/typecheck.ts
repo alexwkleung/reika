@@ -139,12 +139,12 @@ export function decideTypecheckGate(args: {
     return {
       action: 'retry',
       modelMessage: formatIntroduced(introduced),
-      userNotice: `Typecheck: your edits introduced ${n} new type ${word} — sent back to fix.`,
+      userNotice: `Typecheck failed — your edits introduced ${n} new type ${word}, sent back to fix.`,
     };
   }
   return {
     action: 'finish',
-    userNotice: `Typecheck: ${n} type ${word} from this turn still unresolved after ${maxRounds} attempts — finishing anyway.`,
+    userNotice: `Typecheck failed — ${n} type ${word} from this turn still unresolved after ${maxRounds} attempts, finishing anyway.`,
   };
 }
 
@@ -156,6 +156,9 @@ export type StopReport = {
   // Appended to the stop message, which the next turn also reads.
   addendum?: string;
   tone?: 'info' | 'warn';
+  // 'lead' tints the notice's label ("Typecheck passed") in the tone's color; a warn report gets
+  // 'lead' at render anyway, so only the clean pass asks for it.
+  emphasis?: 'line' | 'lead';
   userNotice?: string;
 };
 
@@ -167,7 +170,11 @@ export function stopTypecheckReport(baseline: Diagnostic[], final: CheckOutcome)
   const introduced = introducedDiagnostics(baseline, final.diagnostics);
   const n = introduced.length;
   if (n === 0) {
-    return { tone: 'info', userNotice: 'Typecheck passed — no new type errors from your edits.' };
+    return {
+      tone: 'info',
+      emphasis: 'lead',
+      userNotice: 'Typecheck passed — no new type errors from your edits.',
+    };
   }
   const word = n === 1 ? 'error' : 'errors';
   const shown = introduced
@@ -181,7 +188,7 @@ export function stopTypecheckReport(baseline: Diagnostic[], final: CheckOutcome)
   return {
     addendum: ` The edits also introduced ${n} new type ${word}: ${shown.join(', ')}${more}.`,
     tone: 'warn',
-    userNotice: `Typecheck: the edits introduced ${n} new type ${word}, left unfixed by the stop.`,
+    userNotice: `Typecheck failed — the edits introduced ${n} new type ${word}, left unfixed by the stop.`,
   };
 }
 

@@ -829,9 +829,12 @@ export function isBroadWorkdir(cwd: string, home = homedir()): boolean {
 
 /** Said in the receipt rather than the summary: the model reads the summary, the user reads this. */
 export function broadWorkdirNotice(cwd: string, home = homedir()): string {
+  // Leads with the condition, like the other receipts ("Typecheck passed — …"): the label before
+  // the em dash is what Scrollback tints, and "Shell commands run sandboxed with a broad working
+  // directory (~)" was past NOTICE_LEAD_MAX, so it had no lead to tint.
   return (
-    `Shell commands run sandboxed with a broad working directory (${cwd.replace(home, '~')}): ` +
-    'writes are confined to it, which for this directory is most of your files. Denied outside it: ' +
+    `Broad working directory (${cwd.replace(home, '~')}) — shell commands run sandboxed there, ` +
+    'writes confined to it, which for this directory is most of your files. Denied outside it: ' +
     '/etc, /usr, /Library, /Applications, other volumes and other users. Read the shell command’s ' +
     'output for what a denial actually blocked.'
   );

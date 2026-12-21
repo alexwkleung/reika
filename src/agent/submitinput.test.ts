@@ -88,6 +88,7 @@ describe('buildSubmitInput', () => {
         content:
           'Skill /verify applied — its body was prepended to this prompt (matched: verify the change).',
         tone: 'info',
+        emphasis: 'lead',
       },
     ]);
   });

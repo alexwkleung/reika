@@ -176,7 +176,11 @@ describe('resolveSkillCommand', () => {
       modelText: 'Work the issue.',
       before: [],
       after: [
-        { content: 'Skill /issue applied — its body was sent as this prompt.', tone: 'info' },
+        {
+          content: 'Skill /issue applied — its body was sent as this prompt.',
+          tone: 'info',
+          emphasis: 'lead',
+        },
       ],
       echo: false,
       skill: 'issue',
