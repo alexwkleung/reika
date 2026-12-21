@@ -584,6 +584,9 @@ export type Config = {
   visionModel?: string;
   visionBaseURL?: string;
   visionApiKey?: string;
+  // System OCR's text beside the vision model's description (REIKA_VISION_OCR, default on;
+  // ocr/select.ts `describeWithText`). Optional so a hand-built Config keeps the default.
+  visionWithOcr?: boolean;
   // How pasted images reach the active profile's model (REIKA_VISION, per-profile as
   // REIKA_<NAME>_VISION). Unset means 'describe': read the image into text first. Resolved from
   // the *active profile*, so `/model <vl>` can switch a session over to native image parts and

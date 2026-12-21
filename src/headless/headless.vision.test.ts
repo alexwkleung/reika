@@ -5,7 +5,8 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { Config, ContextBundle } from '../types.js';
 
 // Headless reads an @-mentioned image through the same reader App does (#130): a configured vision
-// model, not system OCR — which on Linux does not exist, so the image was refused outright.
+// model, not system OCR alone — which on Linux may not exist, so the image was refused outright.
+// OCR still runs beside it (REIKA_VISION_OCR); unavailable here, so the description goes alone.
 const visionOcr = vi.fn(() => async () => ({ ok: true as const, text: 'A red error banner.' }));
 const systemOcr = vi.fn(() => async () => ({ ok: false as const, reason: 'unavailable' as const }));
 vi.mock('../ocr/vision.js', () => ({ visionOcr }));
@@ -30,7 +31,7 @@ describe('buildHeadlessInput with a vision model', () => {
   it('describes an @-mentioned image with the vision model', async () => {
     const out = await buildHeadlessInput('what is wrong in @shot.png', config, bundle, 'agent');
     expect(visionOcr).toHaveBeenCalledWith(expect.objectContaining({ model: 'qwen-vl' }));
-    expect(systemOcr).not.toHaveBeenCalled();
     expect(out.modelText).toContain('A red error banner.');
+    expect(out.modelText).not.toContain('system OCR');
   });
 });
