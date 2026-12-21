@@ -7,6 +7,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- Without a vision model, `read` on an image file now returns the text system OCR finds in it
+  instead of refusing the file. It runs on your machine, and the result is labelled as recognized
+  text (#1249).
+
 - With `REIKA_VISION_MODEL` set, system OCR now reads each image alongside the vision model, and
   its text is attached under the description when it finds any, so the model has a second reading
   of an error message, hash or path in a screenshot. `REIKA_VISION_OCR=0` turns it off (#1248).
