@@ -83,6 +83,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- When the model server cannot be reached, the error now names its URL and the cause (nothing
+  listening, a host name that does not resolve, a reset connection) instead of a bare
+  `fetch failed`, and a host name that does not resolve fails at once rather than after two retries
+  (#PR).
+
 - A `gh` read no longer loses the sandbox's network — and plan mode no longer refuses the whole call
   — when it shares a command line with a version check such as `node --version` or `python3 -V`.
   `node -v`, `python3 --version` and `node --version` are the only shapes admitted: an interpreter
