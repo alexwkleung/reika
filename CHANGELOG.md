@@ -83,6 +83,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A `gh` read no longer loses the sandbox's network — and plan mode no longer refuses the whole call
+  — when it shares a command line with a version check such as `node --version` or `python3 -V`.
+  `node -v`, `python3 --version` and `node --version` are the only shapes admitted: an interpreter
+  asked to run anything (`node script.js -v`, `node -e …`, `python3 -c …`) is refused exactly as
+  before (#1266).
+
 - A vision model (`REIKA_VISION_MODEL`) running on a CPU no longer fails after five minutes. There
   is no time limit now, and `REIKA_REQUEST_TIMEOUT_MS` sets one if you want it. To go with that,
   ctrl-c (Esc or Stop in the web page) now cancels an image that is still being read, whether you
