@@ -32,6 +32,22 @@ describe('WORKING_WORDS', () => {
   });
 });
 
+describe('Working on a wait ctrl-c can end', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('shows its age and the key after five seconds, and not before', async () => {
+    const app = render(<Working label="Describing image with vl" cancellable />);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(plain(app.lastFrame())).not.toContain('ctrl-c');
+    await vi.advanceTimersByTimeAsync(8200);
+    expect(plain(app.lastFrame())).toMatch(
+      /Describing image with vl… · 1[12]s \(ctrl-c to cancel\)/,
+    );
+    app.unmount();
+  });
+});
+
 describe('Working words', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());

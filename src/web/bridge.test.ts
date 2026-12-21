@@ -1312,6 +1312,72 @@ describe('image uploads (#979)', () => {
   });
 });
 
+// A vision request has no time limit, so each of these is what ends one on a hung server.
+describe('cancelling an image read', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const hangingRead = (controller: ReturnType<typeof setup>['controller']) =>
+    vi.spyOn(controller, 'readImage').mockImplementation(
+      (_bytes, _origin, signal) =>
+        new Promise(resolve => {
+          signal!.addEventListener('abort', () => resolve({ ok: false, notice: 'cancelled' }));
+        }),
+    );
+
+  it('a sender that goes away frees the read slot and leaves no failure line', async () => {
+    const { controller, bridge } = setup();
+    const spy = hangingRead(controller);
+    const gone = new AbortController();
+    const pending = bridge.upload(png, 'image/png', gone.signal);
+    gone.abort();
+    expect(await pending).toMatchObject({ ok: false, status: 409 });
+    expect(controller.messages).toEqual([]);
+    spy.mockResolvedValue({ ok: true, text: 'x', detail: '1 chars' });
+    expect((await bridge.upload(png, 'image/png')).ok).toBe(true);
+  });
+
+  it('a new conversation ends the read in progress', async () => {
+    const { controller, bridge } = setup();
+    hangingRead(controller);
+    const pending = bridge.upload(png, 'image/png');
+    expect(bridge.handle({ type: 'new' })).toEqual({ ok: true });
+    expect(await pending).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it('abort stops a prompt still being prepared, sends nothing and frees the session', async () => {
+    const { controller, session, bridge } = setup();
+    let release!: () => void;
+    linkFetch.gate = new Promise<void>(r => (release = r));
+    try {
+      expect(bridge.handle({ type: 'submit', text: 'read https://example.com/a' })).toEqual({
+        ok: true,
+      });
+      await vi.waitFor(() =>
+        expect(bridge.connect()).toContainEqual(
+          expect.objectContaining({
+            type: 'state',
+            state: expect.objectContaining({ stage: expect.any(String) }),
+          }),
+        ),
+      );
+      expect(bridge.handle({ type: 'abort' })).toEqual({ ok: true });
+      await vi.waitFor(() => expect(controller.getSnapshot().preparing).toBe(false));
+      expect(session.submit).not.toHaveBeenCalled();
+      expect(controller.messages.at(-1)).toMatchObject({
+        role: 'system',
+        content: 'Cancelled. The prompt was not sent.',
+      });
+    } finally {
+      release();
+      linkFetch.gate = null;
+    }
+    // The link landing late must not run the line, and the next one goes through.
+    await flush();
+    expect(session.submit).not.toHaveBeenCalled();
+    bridge.handle({ type: 'submit', text: 'next' });
+    await vi.waitFor(() => expect(session.submit).toHaveBeenCalledOnce());
+  });
+});
+
 describe('images in answers (#1247)', () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
   const readAs = (controller: ReturnType<typeof setup>['controller'], text = 'SCREEN TEXT') =>
@@ -1391,6 +1457,36 @@ describe('images in answers (#1247)', () => {
       text: 'like [Image 1]',
       expanded: '<image id="1" source="upload">\nTHE LOG\n</image>\n\nlike [Image 1]',
     });
+  });
+
+  it('stops reading an answer’s image when its dialog closes', async () => {
+    const { controller, bridge } = setup();
+    readAs(controller);
+    const r = await bridge.upload(png, 'image/png');
+    if (!r.ok) throw new Error(r.error);
+    let signal: AbortSignal | undefined;
+    vi.spyOn(controller, 'expandAnswer').mockImplementation((_text, opts) => {
+      signal = opts.signal;
+      return new Promise(resolve => {
+        signal!.addEventListener('abort', () =>
+          resolve({ expanded: 'x', notices: [{ content: 'not for the user', tone: 'warn' }] }),
+        );
+      });
+    });
+    void controller.requestApproval({ tool: 'bash', subject: 'ls', preview: 'ls' });
+    const events = bridge.connect();
+    const dialog = events.find(e => e.type === 'dialog') as { id: string };
+    const answered = bridge.handle({
+      type: 'answer',
+      kind: 'approval',
+      id: dialog.id,
+      answer: { feedback: 'see [Image 1]' },
+      images: [{ marker: '[Image 1]', id: r.reply.id }],
+    });
+    expect(bridge.handle({ type: 'abort' })).toEqual({ ok: true });
+    expect(signal!.aborted).toBe(true);
+    expect(await answered).toMatchObject({ ok: false, conflict: true });
+    expect(JSON.stringify(controller.messages)).not.toContain('not for the user');
   });
 
   it('an image cannot ride an answer with no typed text, and the upload stays held', async () => {

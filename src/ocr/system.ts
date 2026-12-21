@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { resetTesseractCache, tesseractOcr } from './tesseract.js';
-import type { OcrOutcome, OcrProvider } from './types.js';
+import { OCR_CANCELLED, type OcrOutcome, type OcrProvider } from './types.js';
 
 // Recognition runs in a throwaway child process, not in ours.
 //
@@ -75,10 +75,11 @@ export function resetSystemOcrCache(): void {
 // a text-only local model handles a pasted screenshot exactly as well as a vision one.
 export function systemOcr(langs?: string[]): OcrProvider {
   if (process.platform === 'linux') return tesseractOcr(langs);
-  return async (image: Uint8Array): Promise<OcrOutcome> => {
+  return async (image: Uint8Array, signal?: AbortSignal): Promise<OcrOutcome> => {
+    if (signal?.aborted) return OCR_CANCELLED;
     const modulePath = resolveOcrModule();
     if (!modulePath) return { ok: false, reason: 'unavailable' };
-    return runRecognizer(modulePath, image, langs);
+    return runRecognizer(modulePath, image, langs, signal);
   };
 }
 
@@ -86,6 +87,7 @@ function runRecognizer(
   modulePath: string,
   image: Uint8Array,
   langs?: string[],
+  signal?: AbortSignal,
 ): Promise<OcrOutcome> {
   return new Promise(resolve => {
     const child = spawn(process.execPath, ['-e', WORKER], {
@@ -105,8 +107,14 @@ function runRecognizer(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
       resolve(outcome);
     };
+    const cancel = (): void => {
+      child.kill('SIGKILL');
+      finish(OCR_CANCELLED);
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
 
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
@@ -118,7 +126,7 @@ function runRecognizer(
     results?.on('data', c => (envelope += c));
     // Spawn failure (no node on PATH, EMFILE) — nothing was ever going to be written.
     child.on('error', e => finish({ ok: false, reason: 'failed', detail: e.message }));
-    child.on('close', (code, signal) => finish(parseWorkerResult(envelope, code, signal)));
+    child.on('close', (code, killedBy) => finish(parseWorkerResult(envelope, code, killedBy)));
 
     // Typed as nullable because some stdio slots are 'ignore'; slot 0 is 'pipe', so this is
     // always present in practice — but a missing pipe means the image can never be delivered.

@@ -136,6 +136,20 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())(
       expect(await ocrPdfPages(scan, 2, { ocr: gone })).toMatchObject({ reason: 'unavailable' });
     });
 
+    // The caller caches what comes back, so a cancelled page must not be kept as a failed one.
+    it('keeps no page when the turn is aborted during its OCR', async () => {
+      const controller = new AbortController();
+      const ocr: OcrProvider = async (_image, signal) => {
+        controller.abort();
+        return { ok: false, reason: 'failed', detail: String(signal?.aborted) };
+      };
+      expect(await ocrPdfPages(scan, 2, { ocr, signal: controller.signal })).toEqual({
+        ok: false,
+        reason: 'failed',
+        detail: 'aborted',
+      });
+    });
+
     it('stops on an aborted turn without rendering', async () => {
       const controller = new AbortController();
       controller.abort();

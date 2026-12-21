@@ -39,7 +39,7 @@ import { composerTokens } from './composertokens.js';
 // opens the server's completion list. A prompt sent while a turn runs is queued by the server.
 
 export type Send = (message: ClientMessage) => Promise<SendResult>;
-export type Upload = (file: Blob) => Promise<UploadResult>;
+export type Upload = (file: Blob, signal?: AbortSignal) => Promise<UploadResult>;
 
 // The line under the box for a send that did not land.
 export function sendFailure(result: SendResult): string | null {
@@ -141,7 +141,9 @@ export function Composer({
   restoreLine?: MutableRefObject<() => void>;
 }) {
   const mode = session?.mode ?? 'agent';
-  const busy = session?.status === 'busy';
+  // A line being prepared stops like a turn: its image may be with a vision model, which has no
+  // time limit.
+  const busy = session?.status === 'busy' || session?.preparing === true;
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [parked, setParked] = useState<PastedText[]>([]);
@@ -186,13 +188,20 @@ export function Composer({
     if (ownLine.current) letGo(ownLine.current.chips);
     ownLine.current = null;
   }, [preparing, letGo]);
+  const putBack = (line: { text: string; chips: ImageChip[] }): void => {
+    if (box.current?.value) {
+      discard(line.chips);
+      letGo(line.chips);
+      return;
+    }
+    setText(line.text);
+    setChips(cs => [...cs, ...line.chips.filter(c => !cs.some(k => k.marker === c.marker))]);
+  };
   if (restoreLine) {
     restoreLine.current = () => {
       const line = ownLine.current;
       ownLine.current = null;
-      if (line === null || box.current?.value) return;
-      setText(line.text);
-      setChips(cs => [...cs, ...line.chips.filter(c => !cs.some(k => k.marker === c.marker))]);
+      if (line) putBack(line);
     };
   }
 
@@ -325,7 +334,17 @@ export function Composer({
     setChips(kept);
     setRecall(notRecalling);
   };
-  const abort = async (): Promise<void> => setError(sendFailure(await send({ type: 'abort' })));
+  const abort = async (): Promise<void> => {
+    // Taken before the abort goes out: the state that says the line is over can arrive first, and
+    // it lets the line's images go.
+    const line = session?.status !== 'busy' && preparing ? ownLine.current : null;
+    if (line) ownLine.current = null;
+    const failure = sendFailure(await send({ type: 'abort' }));
+    setError(failure);
+    if (!line) return;
+    if (failure) ownLine.current = line;
+    else putBack(line);
+  };
 
   // Focus stays on the pill the pick came from (PillMenu hands it back), not the box: a switch is
   // not a request to type.

@@ -14,4 +14,9 @@ export type OcrOutcome =
 
 // Takes encoded image bytes (PNG/JPEG/…), not a decoded bitmap — every source we have
 // (clipboard, file on disk) already hands us an encoded buffer.
-export type OcrProvider = (image: Uint8Array) => Promise<OcrOutcome>;
+// `signal` is the user giving up on the wait: the read ends at once, as 'failed' with
+// `OCR_CANCELLED`. A vision request has no time limit of its own, so a caller the user can cancel
+// must pass it.
+export type OcrProvider = (image: Uint8Array, signal?: AbortSignal) => Promise<OcrOutcome>;
+
+export const OCR_CANCELLED: OcrOutcome = { ok: false, reason: 'failed', detail: 'cancelled' };

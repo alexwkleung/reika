@@ -1,16 +1,11 @@
-import { streamDispatcher } from '../provider/dispatcher.js';
-import type { OcrOutcome, OcrProvider } from './types.js';
+import { isStreamTimeout, streamDispatcher, streamTimeoutMessage } from '../provider/dispatcher.js';
+import { OCR_CANCELLED, type OcrOutcome, type OcrProvider } from './types.js';
 
 // A vision model standing in for system OCR (issue #130). Same contract as `systemOcr`: image
 // bytes in, text out. The model itself never receives the image — the vision model reads it and
 // hands back a text description that rides into the prompt as an <image> block exactly the way
 // OCR text does. That keeps the string-only context pipeline (serialization, aging, compaction)
 // untouched, and the vision model is used for nothing else: it's a reader, not a participant.
-
-// Generous because vision prefill is slow on local hardware: a full-screen capture is a few
-// thousand image tokens on top of the encoder pass, and a model server emits nothing at all
-// until prefill ends — the same silence a hung server produces (see provider/dispatcher.ts).
-export const VISION_TIMEOUT_MS = 300_000;
 
 // One prompt for every image. The consumer is a coding model that cannot see, so exact text
 // (errors, code, logs) matters more than prose, and a preamble would just be a token tax.
@@ -111,8 +106,25 @@ export function parseVisionResponse(body: unknown): OcrOutcome {
 // JSON body is one less decoder in the path. Never throws — the paste handler reports outcomes,
 // it doesn't catch. 'unavailable' is never returned: a configured vision model is by definition
 // available, and a server that can't be reached is a failure the user wants to see.
+//
+// No time limit of its own, for the chat stream's reason (#382): a vision model on a CPU can take
+// longer than any cap we would pick, and its silence looks like a hung server's. The caller's
+// `signal` ends the wait, and REIKA_REQUEST_TIMEOUT_MS caps it for a user who wants a cap.
 export function visionOcr(settings: VisionSettings): OcrProvider {
-  return async (image: Uint8Array): Promise<OcrOutcome> => {
+  return async (image: Uint8Array, signal?: AbortSignal): Promise<OcrOutcome> => {
+    const failure = (e: unknown): OcrOutcome => {
+      if (signal?.aborted) return OCR_CANCELLED;
+      // undici says "fetch failed" and parks the real reason (ECONNREFUSED…) on `cause`.
+      const cause = (e as { cause?: { message?: string } } | null)?.cause?.message;
+      const why = cause ?? (e instanceof Error ? e.message : String(e));
+      return {
+        ok: false,
+        reason: 'failed',
+        detail: isStreamTimeout(e)
+          ? `${settings.model}: ${streamTimeoutMessage()}`
+          : `could not reach ${settings.model} at ${settings.baseURL}: ${why}`,
+      };
+    };
     const url = `${settings.baseURL.replace(/\/+$/, '')}/chat/completions`;
     const dispatcher = await streamDispatcher();
     let res: Response;
@@ -124,21 +136,11 @@ export function visionOcr(settings: VisionSettings): OcrProvider {
           ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
         },
         body: JSON.stringify(visionRequest(settings.model, image)),
-        signal: AbortSignal.timeout(VISION_TIMEOUT_MS),
+        ...(signal ? { signal } : {}),
         ...(dispatcher ? { dispatcher } : {}),
       });
     } catch (e) {
-      const timedOut = e instanceof Error && e.name === 'TimeoutError';
-      // undici says "fetch failed" and parks the real reason (ECONNREFUSED…) on `cause`.
-      const cause = (e as { cause?: { message?: string } } | null)?.cause?.message;
-      const why = cause ?? (e instanceof Error ? e.message : String(e));
-      return {
-        ok: false,
-        reason: 'failed',
-        detail: timedOut
-          ? `${settings.model} did not answer within ${VISION_TIMEOUT_MS / 1000}s`
-          : `could not reach ${settings.model} at ${settings.baseURL}: ${why}`,
-      };
+      return failure(e);
     }
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -151,7 +153,9 @@ export function visionOcr(settings: VisionSettings): OcrProvider {
     let body: unknown;
     try {
       body = await res.json();
-    } catch {
+    } catch (e) {
+      // Only a parse error is about the body: a cancel or a timeout can land mid-body too.
+      if (!(e instanceof SyntaxError)) return failure(e);
       return { ok: false, reason: 'failed', detail: `${settings.model} returned a non-JSON body` };
     }
     return parseVisionResponse(body);

@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process';
-import type { OcrOutcome, OcrProvider } from './types.js';
+import { OCR_CANCELLED, type OcrOutcome, type OcrProvider } from './types.js';
 
 // Native Tesseract CLI OCR for Linux (#713), where @napi-rs/system-ocr ships no prebuilt binary.
 // Invoking the system `tesseract` binary directly adds no npm dependency, keeps recognition out of
 // process like system.ts, and streams bytes over stdin/stdout so no image temp file hits disk.
 
-const TESSERACT_TIMEOUT_MS = 20_000;
+// Longer than system.ts's 20s: tesseract runs on the CPU alone, once per REIKA_OCR_LANGS language,
+// so a full-screen capture on a slow machine can honestly take a while. Still bounded, because a
+// local process that writes nothing for a minute is stuck; the user can cancel sooner.
+export const TESSERACT_TIMEOUT_MS = 60_000;
 const MAX_STDERR_CHARS = 8 * 1024;
 const MAX_DETAIL_CHARS = 240;
 
@@ -156,7 +159,8 @@ function formatStderrDetail(stderr: string): string {
 }
 
 export function tesseractOcr(langs?: string[]): OcrProvider {
-  return async (image: Uint8Array): Promise<OcrOutcome> => {
+  return async (image: Uint8Array, signal?: AbortSignal): Promise<OcrOutcome> => {
+    if (signal?.aborted) return OCR_CANCELLED;
     if (binaryUnavailable) {
       return { ok: false, reason: 'unavailable', detail: TESSERACT_UNAVAILABLE_DETAIL };
     }
@@ -168,11 +172,15 @@ export function tesseractOcr(langs?: string[]): OcrProvider {
         detail: `unsupported OCR language tag${resolved.unknown.length > 1 ? 's' : ''} for tesseract: ${resolved.unknown.join(', ')}`,
       };
     }
-    return runTesseract(image, resolved.langs);
+    return runTesseract(image, resolved.langs, signal);
   };
 }
 
-function runTesseract(image: Uint8Array, langs: string[]): Promise<OcrOutcome> {
+function runTesseract(
+  image: Uint8Array,
+  langs: string[],
+  signal?: AbortSignal,
+): Promise<OcrOutcome> {
   return new Promise(resolve => {
     const child = spawn('tesseract', tesseractArgs(langs), {
       env: process.env,
@@ -186,8 +194,14 @@ function runTesseract(image: Uint8Array, langs: string[]): Promise<OcrOutcome> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
       resolve(outcome);
     };
+    const cancel = (): void => {
+      child.kill('SIGKILL');
+      finish(OCR_CANCELLED);
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
 
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
@@ -214,7 +228,9 @@ function runTesseract(image: Uint8Array, langs: string[]): Promise<OcrOutcome> {
       }
       finish({ ok: false, reason: 'failed', detail: err.message });
     });
-    child.on('close', (code, signal) => finish(parseTesseractResult(stdout, stderr, code, signal)));
+    child.on('close', (code, killedBy) =>
+      finish(parseTesseractResult(stdout, stderr, code, killedBy)),
+    );
 
     if (!child.stdin) {
       child.kill('SIGKILL');

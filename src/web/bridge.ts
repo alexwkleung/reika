@@ -76,7 +76,8 @@ export type WebBridge = {
   handle(message: ClientMessage): HandleResult | Promise<HandleResult>;
   // An image's raw bytes, from `POST /upload`: read now, held until a submit names it (#979). The
   // server hands a reader, called only once this upload holds the read slot.
-  upload(body: UploadBody, contentType: string): Promise<UploadResult>;
+  // `signal` is the sender giving up on it: the tab went away, or its chip was removed.
+  upload(body: UploadBody, contentType: string, signal?: AbortSignal): Promise<UploadResult>;
   close(): void;
 };
 
@@ -235,6 +236,9 @@ export function createWebBridge(
   // One read at a time: a vision model or the OCR child is the slow part, and a second tab's
   // paste waits for its own answer rather than racing it.
   let reading = false;
+  // Ends the read in progress. A vision request has no time limit, so without this a hung server
+  // would hold the one slot, and refuse every upload, for the rest of the session.
+  let uploadRead: AbortController | null = null;
   // Bumped by a new conversation and a resume: a read that finishes after one belongs to the
   // conversation it was pasted into, which is gone.
   let uploadGeneration = 0;
@@ -250,6 +254,7 @@ export function createWebBridge(
   const clearUploads = (): void => {
     uploads.clear();
     uploadGeneration++;
+    uploadRead?.abort();
   };
 
   type UploadRefusal = Extract<UploadResult, { ok: false }>;
@@ -271,12 +276,19 @@ export function createWebBridge(
     return null;
   };
 
-  const readUpload = async (body: UploadBody, contentType: string): Promise<UploadResult> => {
+  const readUpload = async (
+    body: UploadBody,
+    contentType: string,
+    gone?: AbortSignal,
+  ): Promise<UploadResult> => {
     // The slot is taken before the body is read, so parallel uploads are refused unbuffered.
     const refused = uploadRefusal();
     if (refused) return refused;
     reading = true;
     const generation = uploadGeneration;
+    const own = new AbortController();
+    uploadRead = own;
+    const signal = gone ? AbortSignal.any([own.signal, gone]) : own.signal;
     try {
       const bytes = typeof body === 'function' ? await body() : body;
       if (bytes === 'too-large') return { ok: false, error: 'payload too large', status: 413 };
@@ -289,12 +301,8 @@ export function createWebBridge(
       if (heldBytes() + bytes.length > MAX_PENDING_UPLOAD_BYTES) {
         return { ok: false, error: 'the images waiting to be sent are too large', status: 413 };
       }
-      const read = await controller.readImage(bytes, 'image');
-      if (!read.ok) {
-        // Persistent, for every tab: the chip goes when it is removed, and the failure must not.
-        controller.append({ role: 'system', content: read.notice, tone: 'warn' });
-        return { ok: false, error: read.notice, status: 422 };
-      }
+      const read = await controller.readImage(bytes, 'image', signal);
+      // First, so a read ended by any of these is not reported as an image that failed.
       if (closed) return { ok: false, error: 'closed', status: 409 };
       if (generation !== uploadGeneration) {
         return {
@@ -302,6 +310,12 @@ export function createWebBridge(
           error: 'the conversation changed while the image was read',
           status: 409,
         };
+      }
+      if (signal.aborted) return { ok: false, error: 'the upload was cancelled', status: 409 };
+      if (!read.ok) {
+        // Persistent, for every tab: the chip goes when it is removed, and the failure must not.
+        controller.append({ role: 'system', content: read.notice, tone: 'warn' });
+        return { ok: false, error: read.notice, status: 422 };
       }
       const id = randomUUID();
       uploads.set(id, {
@@ -316,12 +330,17 @@ export function createWebBridge(
     } catch (e) {
       return { ok: false, error: (e as Error).message, status: 422 };
     } finally {
+      uploadRead = null;
       reading = false;
     }
   };
   // A refusal can quote what the OCR child or a vision server said, a path included (#990).
-  const upload = async (body: UploadBody, contentType: string): Promise<UploadResult> => {
-    const result = await readUpload(body, contentType);
+  const upload = async (
+    body: UploadBody,
+    contentType: string,
+    gone?: AbortSignal,
+  ): Promise<UploadResult> => {
+    const result = await readUpload(body, contentType, gone);
     return result.ok ? result : { ...result, error: scrubError(result.error, cwd()) };
   };
 
@@ -389,8 +408,13 @@ export function createWebBridge(
     dialogs.set(entry.id, entry);
     commit(seq => dialogEvent(seq, entry.id, scrubbedDialog(entry.dialog)));
   };
+  // Ends the image reads of answers to a dialog that is gone (answered elsewhere, or its turn
+  // stopped), or a hung vision server would hold their uploads.
+  const answerReads = new Map<string, AbortController>();
   const closeDialog = (entry: OpenDialog): void => {
     if (!dialogs.delete(entry.id)) return;
+    answerReads.get(entry.id)?.abort();
+    answerReads.delete(entry.id);
     commit(seq => resolvedEvent(seq, entry.id, entry.answered ? 'answered' : 'cancelled'));
   };
   const nextId = (): string => `d${++dialogCounter}`;
@@ -745,9 +769,16 @@ export function createWebBridge(
     const taken = claimUploads(message.images ?? []);
     if ('error' in taken) return { ok: false, error: taken.error, conflict: true };
     let expanded: string | undefined;
+    // One per dialog: two tabs answering it both stop when it closes.
+    const reads = answerReads.get(entry.id) ?? new AbortController();
+    answerReads.set(entry.id, reads);
     try {
-      const read = await controller.expandAnswer(typed, { images: taken.images, pastes });
-      if (read) {
+      const read = await controller.expandAnswer(typed, {
+        images: taken.images,
+        pastes,
+        signal: reads.signal,
+      });
+      if (read && !reads.signal.aborted) {
         for (const n of read.notices) controller.append({ role: 'system', ...n });
         if (read.expanded !== typed) expanded = read.expanded;
       }

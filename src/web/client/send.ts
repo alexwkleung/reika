@@ -58,6 +58,7 @@ export async function uploadImage(
   token: string,
   file: Blob,
   fetchFn: typeof fetch = (input, init) => globalThis.fetch(input, init),
+  signal?: AbortSignal,
 ): Promise<UploadResult> {
   let res: Response;
   try {
@@ -65,6 +66,7 @@ export async function uploadImage(
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': file.type },
       body: file,
+      ...(signal ? { signal } : {}),
     });
   } catch (e) {
     return { kind: 'failed', error: (e as Error).message };

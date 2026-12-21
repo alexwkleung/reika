@@ -242,7 +242,9 @@ export async function ocrPdfPages(
   try {
     for (const file of rendered.files) {
       if (opts.signal?.aborted) return { ok: false, reason: 'failed', detail: 'aborted' };
-      const outcome = await ocr(await readFile(file));
+      const outcome = await ocr(await readFile(file), opts.signal);
+      // Before the page is kept: the caller caches it, and a cancelled page would stay failed.
+      if (opts.signal?.aborted) return { ok: false, reason: 'failed', detail: 'aborted' };
       if (!outcome.ok && outcome.reason === 'unavailable') {
         return { ok: false, reason: 'unavailable', detail: 'system OCR is not available' };
       }

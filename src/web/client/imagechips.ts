@@ -78,6 +78,9 @@ export function useImageChips({
   latest.current = chips;
   // The field is still on the page: an upload landing after it went is the server's to discard.
   const alive = useRef(true);
+  // Uploads still going, by marker: a chip removed while its image is read ends the read, which
+  // has no time limit on the server.
+  const uploading = useRef(new Map<string, AbortController>());
   const letGo = useCallback((gone: ImageChip[]): void => {
     for (const c of gone) {
       if (c.preview && previews.current.delete(c.preview)) URL.revokeObjectURL(c.preview);
@@ -90,10 +93,13 @@ export function useImageChips({
   useEffect(() => {
     alive.current = true;
     const urls = previews.current;
+    const going = uploading.current;
     return () => {
       alive.current = false;
       for (const url of urls) URL.revokeObjectURL(url);
       urls.clear();
+      for (const up of going.values()) up.abort();
+      going.clear();
       // Ids the server already took are gone; a discard for one is a no-op.
       if (!releaseOnUnmount) return;
       const ids = latest.current.flatMap(c => (c.state.kind === 'ready' ? [c.state.id] : []));
@@ -114,6 +120,8 @@ export function useImageChips({
   const removeChip = (marker: string, field: ImageFieldText): void => {
     const chip = chips.find(c => c.marker === marker);
     if (chip) {
+      uploading.current.get(marker)?.abort();
+      uploading.current.delete(marker);
       discard([chip]);
       letGo([chip]);
     }
@@ -151,7 +159,16 @@ export function useImageChips({
         preview,
         state: { kind: 'reading' },
       });
-      void upload(file).then(result => {
+      const going = new AbortController();
+      uploading.current.set(marker, going);
+      void upload(file, going.signal).then(result => {
+        if (going.signal.aborted) {
+          // The marker may name another image by now, so nothing here may touch the field. One the
+          // server finished first is still held there.
+          if (result.kind === 'ok') void send({ type: 'discard', ids: [result.upload.id] });
+          return;
+        }
+        uploading.current.delete(marker);
         const state: ImageChip['state'] =
           result.kind === 'ok'
             ? { kind: 'ready', id: result.upload.id, chars: result.upload.chars }

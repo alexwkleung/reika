@@ -67,6 +67,8 @@ export type SubmitInputOptions = {
   images?: ImageAttachment[];
   pastes?: PastedText[];
   onStage?: (stage: SubmitStage) => void;
+  // The user cancelled the line. Rejects before the next step, so no link is fetched for it.
+  signal?: AbortSignal;
 };
 
 export type SubmitInput = {
@@ -88,18 +90,18 @@ export async function buildSubmitInput(
   const notices: SubmitNotice[] = [];
   const reader = imageReader(opts.config);
   const vision = opts.config.visionModel;
-  const ocr: typeof reader = vision
-    ? bytes => {
-        opts.onStage?.({ kind: 'describe-image', model: vision });
-        return reader(bytes);
-      }
-    : reader;
+  const ocr: typeof reader = bytes => {
+    if (vision) opts.onStage?.({ kind: 'describe-image', model: vision });
+    return reader(bytes, opts.signal);
+  };
   const expansion = await expandMentions(prompt, opts.cwd, {
     ocr,
     sandbox: opts.config.sandbox,
     ocrLangs: opts.config.ocrLangs,
+    signal: opts.signal,
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
   });
+  opts.signal?.throwIfAborted();
   notices.push(...expansion.notices.map(content => ({ content, tone: 'warn' as const })));
   const urls = await expandPastedUrls(prompt, {
     mode: opts.config.pasteFetch,
@@ -108,6 +110,7 @@ export async function buildSubmitInput(
   });
   notices.push(...urls.notices.map(n => ({ content: n.text, tone: n.tone })));
 
+  opts.signal?.throwIfAborted();
   // An image pasted under a profile that could see, sent on one that cannot, is read first.
   let images = opts.images ?? [];
   if (!pasteIsNative(opts.config) && images.some(a => a.native)) {
