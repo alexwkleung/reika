@@ -9,7 +9,7 @@ describe('vision-ocr-text fixture', () => {
 
   it('counts wrong characters, and a length mismatch as all wrong', () => {
     expect(wrongChars(ACTUAL, ACTUAL)).toBe(0);
-    expect(wrongChars(ACTUAL, ACTUAL.replace('7145', '7l45'))).toBe(1);
+    expect(wrongChars(ACTUAL, ACTUAL.replace('71d4', '7ld4'))).toBe(1);
     expect(wrongChars(ACTUAL, ACTUAL.slice(1))).toBe(40);
   });
 });

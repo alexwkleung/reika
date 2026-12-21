@@ -5,7 +5,7 @@ import { visionOcr } from './vision.js';
 
 // Which reader a pasted or dragged-in image goes through. A configured vision model
 // (REIKA_VISION_MODEL) leads — it's an opt-in, and the reason to set it is that OCR's text-only
-// extraction loses whatever the screenshot shows that isn't text — with OCR's exact text beside it
+// extraction loses whatever the screenshot shows that isn't text — with OCR's text beside it
 // (`describeWithText`). Connection settings
 // fall back to the main server the same way subagent settings do, so a vision model served by the
 // same router needs one variable, not three. Callers pass the config resolved onto the active
@@ -28,14 +28,14 @@ export function imageReader(config: Config): OcrProvider {
 // a stray glyph on a photo. The description already covers those.
 export const MIN_OCR_TEXT_CHARS = 20;
 
-// Measured on a terminal screenshot: every letter and digit exact, but `checksums.json` came back as
-// `checksums•json` and `db:verify` as `db: verify`. The header says which half to trust.
+// Not "exact": on terminal screenshots macOS OCR got 40-char hashes right that the vision model
+// misread, but returned `checksums.json` as `checksums•json` and a slashed zero as `Ø`.
 export const OCR_TEXT_HEADER =
-  'Text read by system OCR (exact letters and digits; punctuation and layout may be garbled):';
+  'Text read by system OCR (a second reading, usually closer on letters and digits; can garble punctuation, layout or a slashed zero):';
 
 // The vision model and system OCR together (REIKA_VISION_OCR, default on; `0` is the baseline arm).
 // A vision model paraphrases and misreads characters in exactly what people screenshot — errors,
-// hashes, paths, code — where OCR reads the bytes at full resolution in about half a second. A
+// hashes, paths, code — where OCR is usually closer and takes about half a second. A
 // separate OCR tool was the option not taken: the model would have to forecast which images need
 // exact text, the trigger shape #273 measured 0/2 on. Both run in parallel, so OCR adds no wait. A
 // vision failure stays a failure rather than falling back to OCR text: the outcome has no slot for a

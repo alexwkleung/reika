@@ -180,7 +180,8 @@ window.
 - **`REIKA_VISION_OCR`** — A vision model describes well but can slip a character copying an
   error, a hash or a path, which is exactly what a screenshot is usually for. So system OCR reads
   the same image alongside it (in parallel, about half a second), and when it finds more than a
-  few characters its text is added under the description, labelled as OCR output. On Linux this
+  few characters its text is added under the description, labelled as OCR output. It is a second reading, not a perfect
+  one: it can garble punctuation or a slashed zero. On Linux this
   needs `tesseract`; without it the description is sent alone. A failed vision read is still
   reported as a failure, not replaced by the OCR text
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
