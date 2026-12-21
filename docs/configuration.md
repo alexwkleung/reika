@@ -136,7 +136,7 @@ window.
   `REIKA_TSCONFIG` under [Diagnostics](#diagnostics) for picking the config
 - **`REIKA_REQUEST_TIMEOUT_MS`** — Unset, Reika waits as long as it takes. llama.cpp can send
   nothing while it prefills, and a model streamed off SSD can be silent for a very long time and
-  still be working (Node's own default would kill the turn at 300s). ctrl-c (Esc in the web page)
+  still be working (Node's own default would kill the turn at 300s). Esc or ctrl-c
   cancels a server that really is hung. Set a positive value to cap the wait. It covers the vision
   model's requests too, where the whole description has to arrive within it
 
