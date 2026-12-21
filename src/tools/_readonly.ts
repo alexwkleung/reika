@@ -132,6 +132,30 @@ function ghApiIsGet(args: string[]): boolean {
   return !!endpoint && endpoint !== 'graphql';
 }
 
+// An interpreter's verb is unbounded — `node -e 'fetch(…)'`, `node script.js`, `python3 -c …`, a bare
+// `node` reading a program off stdin — and BOTH readers here refuse it for that reason: plan mode
+// because the verb can write, the sandbox because it can reach the network. Its VERSION flag is
+// neither: `node --version` prints one line and exits before it reads a script, an `--eval` program
+// or a `NODE_OPTIONS` preload (measured, node 26: `node -v -e 'console.log(1)'`,
+// `node -r ./x.js -v` and `NODE_OPTIONS=--require=./x.js node -v` all print the version and run
+// nothing; python3 the same). So a version check chained onto a read — `gh label list && node
+// --version`, which models write constantly — cost the read its network in the sandbox and the whole
+// call its admission in plan mode, for a segment that touches nothing. The grammar is the tightest
+// one that admits that shape: the segment is the verb plus its ONE version flag and nothing else.
+// `node script.js -v` RUNS the script (measured), so "the flag appears somewhere" is not the test, and
+// a program cannot ride along as a second word. ONE table, read by both gates: a name only one of
+// them knows is a refusal on one side and a hole on the other.
+export const INERT_VERSION_SEGMENTS: Record<string, readonly string[]> = {
+  node: ['-v', '--version'],
+  python3: ['-V', '--version'],
+  python: ['-V', '--version'],
+};
+
+// Plan mode's half of it: the version flag alone, no operand and no second flag.
+export function inertVersionArgs(name: string, args: string[]): boolean {
+  return args.length === 1 && (INERT_VERSION_SEGMENTS[name]?.includes(args[0]) ?? false);
+}
+
 // Substitution runs a nested command the allowlist would never see. `$(…)` and a backtick execute
 // inside DOUBLE quotes as well as bare, so those stay tested; inside single quotes every character is
 // literal, and blanking that region first is what stops `grep -c '```'` and `grep -n '$(dirname' src/`
@@ -431,6 +455,9 @@ function segmentIsReadOnly(segment: string, recognized: Set<string>, planReads: 
   const [name, ...args] = dropCarriers(words(segment));
   if (name === 'gh' && planReads) return ghSegmentIsReadOnly(args);
   if (name === 'sed' && planReads) return sedSegmentIsReadOnly(args);
+  // Plan mode only: the ladder keeps its over-detection polarity, and a withdrawn model re-running a
+  // version check is circling rather than inspecting — `planReads` is what separates the two readers.
+  if (name && planReads && INERT_VERSION_SEGMENTS[name]) return inertVersionArgs(name, args);
   if (!name || !recognized.has(name)) return false;
   const writeFlag = WRITE_FLAGS[name];
   if (writeFlag && args.some(a => writeFlag.test(a))) return false;

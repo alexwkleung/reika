@@ -13,6 +13,7 @@ import {
   splitSegments,
   words,
   INSPECTION_COMMANDS,
+  inertVersionArgs,
 } from './_readonly.js';
 
 // Kernel-enforced confinement for model-chosen shell commands (#163). Seatbelt (`sandbox-exec`)
@@ -224,6 +225,9 @@ const NET_VERBS = new Set(['gh', 'git', 'glab', 'hf']);
 // the allowlist's own rule, and the model's remedy — gh's built-in `--jq`, or running the read alone —
 // is one call away.
 const NET_PIPE_COMMANDS = new Set([...INSPECTION_COMMANDS, 'sleep'].filter(c => c !== 'awk'));
+// `INERT_VERSION_SEGMENTS` (`_readonly.ts`) is the table both gates read: an interpreter's version
+// flag prints one line and exits, so `&& node --version` chained onto a `gh` read no longer costs it
+// the network. The table's comment carries the measurements and why the grammar is the whole segment.
 // `find`'s exec family runs an arbitrary command per match. `git -c <key>=<value>` can name one
 // through more keys than are worth enumerating — `alias.x='!cmd'`, `core.sshCommand`, `core.pager`,
 // `credential.helper`, `diff.external`, `core.hooksPath` — so `-c` (and `--config-env`) is refused
@@ -572,6 +576,17 @@ function effectiveWords(segment: string): { ws: string[]; viaXargs: boolean } {
 }
 
 /**
+ * Whether a segment is one of the version-only interpreter calls in `INERT_VERSION_SEGMENTS`:
+ * nothing else in the segment, no `xargs` (what it appends comes from stdin), and no env prefix that
+ * could name a program (`NODE_OPTIONS=--require=…`), the same test the `NET_VERBS` branch applies.
+ * The flag-alone part is `_readonly.ts`'s, so plan mode and this reader cannot disagree about it.
+ */
+function inertVersionSegment(seg: string, eff: { ws: string[]; viaXargs: boolean }): boolean {
+  if (eff.viaXargs || !inertVersionArgs(eff.ws[0] ?? '', eff.ws.slice(1))) return false;
+  return envPrefixHarmless(seg);
+}
+
+/**
  * Whether `command` may run sandboxed WITH network: every segment is a `NET_VERBS` command or one
  * of the read-only inspection commands a model pages their output through (`| sed -n '1,300p'`,
  * `| wc -l`, `| xargs gh …`). The writes half of the profile is unchanged either way — this only
@@ -609,7 +624,8 @@ export function networkDecision(command: string): { allowed: boolean; blockedBy?
   let net = false;
   let blockedBy: string | undefined;
   for (const seg of segments) {
-    const { ws, viaXargs } = effectiveWords(seg);
+    const eff = effectiveWords(seg);
+    const { ws, viaXargs } = eff;
     const verb = ws[0];
     if (!verb) return { allowed: false };
     const args = ws.slice(1);
@@ -626,7 +642,8 @@ export function networkDecision(command: string): { allowed: boolean; blockedBy?
       }
       net = true;
     } else if (!NET_PIPE_COMMANDS.has(verb)) {
-      blockedBy ??= verb;
+      // `node --version` beside a `gh` read is inert; the table's comment says what makes it provable.
+      if (!inertVersionSegment(seg, eff)) blockedBy ??= verb;
     } else if (verb === 'find' && args.some(a => FIND_EXEC_RE.test(a))) {
       return { allowed: false };
     }

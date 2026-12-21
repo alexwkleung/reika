@@ -398,6 +398,38 @@ describe('networkAllowedFor', () => {
     expect(networkAllowedFor('gh api /user; node -e "fetch(\'https://x.example\')"')).toBe(false);
   });
 
+  // An interpreter's verb stays out (above); its VERSION flag prints one line and exits before it
+  // reads a script, an `--eval` program or a `NODE_OPTIONS` preload (measured, node 26). Chaining
+  // `&& node --version` onto a read is a shape models write constantly, and it used to cost the read
+  // its network. The grammar is the whole segment — the verb plus its one flag — because
+  // `node script.js -v` RUNS the script (measured).
+  it('keeps the allow through a version-only interpreter segment', () => {
+    expect(
+      networkAllowedFor(
+        'cd ~/repo && echo "--- labels:" && gh label list --limit 40 2>&1 | head -40 && node --version',
+      ),
+    ).toBe(true);
+    expect(networkAllowedFor('gh label list --limit 40 && node -v')).toBe(true);
+    expect(networkAllowedFor('node -v && git ls-remote origin')).toBe(true);
+    expect(networkAllowedFor('git fetch origin && python3 --version')).toBe(true);
+    expect(networkAllowedFor('python3 -V && gh pr view 5')).toBe(true);
+    // Only that shape. A script or program argument, a second flag, xargs' stdin words and an env
+    // prefix that can name a program all keep the deny.
+    expect(networkAllowedFor('gh label list && node script.js -v')).toBe(false);
+    expect(networkAllowedFor('gh label list && node -v -e "fetch(1)"')).toBe(false);
+    expect(networkAllowedFor('gh label list && node -v /tmp/x.js')).toBe(false);
+    expect(networkAllowedFor('gh label list && node -V')).toBe(false);
+    expect(networkAllowedFor('gh label list && python3 --version -c "import os"')).toBe(false);
+    expect(networkAllowedFor('echo x | xargs node -v && gh pr view 5')).toBe(false);
+    expect(networkAllowedFor('NODE_OPTIONS=--require=./x.js node -v && gh pr view 5')).toBe(false);
+    // It lends nothing of its own: a version check is not a read, and it grants no network by itself.
+    expect(networkAllowedFor('node --version')).toBe(false);
+    expect(networkDecision('gh label list && npm --version')).toEqual({
+      allowed: false,
+      blockedBy: 'npm',
+    });
+  });
+
   it('denies the commands the deny exists for', () => {
     expect(networkAllowedFor('curl -s https://example.com')).toBe(false);
     expect(networkAllowedFor('ssh host "ps aux"')).toBe(false);
