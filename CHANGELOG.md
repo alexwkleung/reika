@@ -64,7 +64,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 ### Fixed
 
 - When you type your own answer to an `ask_user` question instead of picking an option, the model is
-  no longer told the question is settled, so it can ask again about anything your answer left open.
+  no longer told the question is settled, so it can ask again about anything your answer left open (#1257).
 
 - `list` no longer fails when the model names the project folder by its full path (#1252).
 
