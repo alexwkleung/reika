@@ -66,7 +66,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - An image can now be pasted or dropped into the web page's `ask_user` answer, the note on a picked
   option, or the reason given when declining an approval. It shows the same chip and `[Image N]`
-  marker as the input box, and the model gets the image's text (#1247).
+  marker as the input box, and the model gets the image's text (#1254).
 
 - An image pasted with ctrl-v, or a large paste, in an `ask_user` answer you type or in the reason
   you give when declining an approval now reaches the model with its text. Before, the model got
