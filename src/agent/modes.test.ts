@@ -81,6 +81,14 @@ describe('resolveModeCommand', () => {
     expect(MODE_BANNERS.plan).toContain('/implement');
   });
 
+  it('says what the mode is for, agent included', () => {
+    // Not a bare "Agent mode.": the banner is where a switch is explained, and the default mode
+    // has as much to say as the rest.
+    for (const mode of MODE_CYCLE) {
+      expect(MODE_BANNERS[mode], mode).toMatch(new RegExp(`^${mode} mode — \\S`, 'i'));
+    }
+  });
+
   it('says so when the session is already in that mode, busy or not', () => {
     for (const busy of [false, true]) {
       expect(resolveModeCommand('plan', { mode: 'plan', busy })).toEqual({

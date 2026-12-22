@@ -78,17 +78,20 @@ export function modeSide(mode: Mode): 'agent' | 'chat' {
   return mode === 'chat' ? 'chat' : 'agent';
 }
 
-// The line a mode command prints once the switch is made.
+// The line a mode command prints once the switch is made. Unlike the web menu's MODE_DETAILS
+// (web/protocol.ts) it has room for a sentence, and it carries the way back — the banner is the
+// only thing that confirms the switch — but it opens in the same words, so a mode described in one
+// front end reads the same in the other.
 export const MODE_BANNERS: Record<Mode, string> = {
-  agent: 'Agent mode.',
-  shell: 'Shell mode. Commands run directly in cwd. /agent to return.',
-  chat: 'Chat mode. Filesystem and shell tools disabled. Conversation isolated from agent. /agent to return.',
-  plan: 'Plan mode — read-only exploration; will end with a written plan. Send another message to refine that plan, or /implement (agent, minimal or grind) to execute it.',
-  vibe: 'Vibe mode — each prompt is planned first (read-only), then the plan is implemented automatically. Approvals apply as usual. /agent to return.',
+  agent: 'Agent mode — reads, edits and runs commands.',
+  shell: 'Shell mode — commands run in your folder. /agent to return.',
+  chat: 'Chat mode — no file or shell tools, its own history. /agent to return.',
+  plan: 'Plan mode — read-only, ends in a plan. Send another message to refine it, or /implement (agent, minimal or grind) to run it.',
+  vibe: 'Vibe mode — plans first, then implements the plan automatically. Approvals apply as usual. /agent to return.',
   minimal:
-    'Minimal mode — shell only, and no repo map, project summary, or AGENTS.md in the prompt. The model works from what commands show it. /agent to return.',
+    'Minimal mode — shell only, no repo context in the prompt (no repo map, project summary or AGENTS.md); the model works from what commands show it. /agent to return.',
   grind:
-    'Grind mode — the model works through a fixed procedure: pin down the task, explore, choose, change, prove it by running checks, review the diff, report what was verified. Tools: bash, read, edit. /agent to return.',
+    'Grind mode — slow, and checks its own work: pin down the task, explore, change, prove it by running checks, review the diff, report what was verified. Tools: bash, read, edit. /agent to return.',
 };
 
 export type ModeCommand =

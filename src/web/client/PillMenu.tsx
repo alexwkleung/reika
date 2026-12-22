@@ -15,7 +15,10 @@ import { tip } from './Tooltip.js';
 export type PillOption = {
   value: string;
   label: string;
+  // A short qualifier read in the same breath as the label (a model's id).
   detail?: string | null;
+  // A phrase explaining the option, on a line of its own under the label (what a mode is for).
+  hint?: string | null;
   // A CSS color for the dot before the label (the mode's own color).
   dot?: string;
   checked: boolean;
@@ -182,11 +185,19 @@ export function PillMenu({
               {o.dot ? (
                 <span className="pill-dot" style={{ background: o.dot }} aria-hidden="true" />
               ) : null}
-              <span className="pill-option-label">{o.label}</span>
-              {o.detail ? <span className="pill-option-detail">{o.detail}</span> : null}
+              <span className="pill-option-text">
+                <span className="pill-option-line">
+                  <span className="pill-option-label">{o.label}</span>
+                  {o.detail ? <span className="pill-option-detail">{o.detail}</span> : null}
+                </span>
+                {o.hint ? <span className="pill-option-hint">{o.hint}</span> : null}
+              </span>
               {o.checked ? (
+                // The tick is the dialog check's path moved down by 0.75 of the 12-unit box: its ink
+                // ran y 1.5–9, so the glyph sat high of the box's centre and read as off-centre in
+                // a row whose text is now two lines tall. This one spans 2.25–9.75, centred.
                 <svg className="pill-check" viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="m2.5 6.5 2.5 2.5 4.5-5" />
+                  <path d="m2.5 7.25 2.5 2.5 4.5-5" />
                 </svg>
               ) : null}
             </button>
