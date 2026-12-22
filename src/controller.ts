@@ -1986,6 +1986,7 @@ export function createController(opts: {
       try {
         const building = buildSubmitInput(text, {
           cwd: s.bundle.cwd,
+          mode: snapshot.mode,
           skills: s.bundle.skills,
           config: resolveProfile(cfg, s.profile),
           skillRoute: input.answers.skill,

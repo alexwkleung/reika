@@ -361,8 +361,9 @@ export type ExtractOptions = {
   // grounding check never writes a file whose locator nobody sees. Peak memory is the same either
   // way — the full extraction is in memory before the cap is applied.
   untruncated?: boolean;
-  // Hand back a PDF's bytes instead of refusing it. Only the fetch_url tool sets it, and only while
-  // spilling is on, since a PDF is only useful as a file the model can extract from (#1201).
+  // Hand back a PDF's bytes instead of refusing it. Set by the fetch_url tool and the pasted-link
+  // fetch, whose bytes go to `savePdf`, and only while spilling is on, since a PDF is only useful
+  // as a file the model can extract from (#1201).
   keepPdf?: boolean;
   // Live progress for a long PDF download (#1207); the tool passes its `ctx.onProgress`.
   onProgress?: (chunk: string) => void;
@@ -708,7 +709,7 @@ function presentSaved(
 // any saved page and never decodes the PDF itself. The text file is what the URL is cached under,
 // so a second fetch of the URL is served from it; a PDF with no text is not cached, since what
 // the model needs next is the PDF's path, which the result below carries.
-async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): Promise<ToolResult> {
+export async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): Promise<ToolResult> {
   const size = `${Math.round(pdf.byteLength / 1024)}KB`;
   const ref = await spillBytes('fetch', pdf, 'pdf');
   if (!ref) return { summary: `Fetch failed: ${url} (a PDF, and it could not be saved)` };

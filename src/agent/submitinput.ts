@@ -55,6 +55,7 @@ export type SubmitNotice = { content: string; tone: 'info' | 'warn'; emphasis?: 
 
 export type SubmitInputOptions = {
   cwd: string;
+  mode: Mode;
   skills: Skill[];
   // Resolved onto the active profile: it picks the image reader and says whether the model sees.
   config: Config;
@@ -107,6 +108,12 @@ export async function buildSubmitInput(
     mode: opts.config.pasteFetch,
     incidental: opts.fetchUrls,
     onStart: count => opts.onStage?.({ kind: 'fetch-urls', count }),
+    onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
+    signal: opts.signal,
+    cwd: opts.cwd,
+    sandbox: opts.config.sandbox,
+    ocrLangs: opts.config.ocrLangs,
+    canOpenFiles: opts.mode !== 'chat',
   });
   notices.push(
     ...urls.notices.map(n => ({
