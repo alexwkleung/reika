@@ -6,7 +6,7 @@ import type { SearchResultLink, Tool } from '../types.js';
 // other; what stays is its summary, which quotes the query verbatim — the cheapest handle there is
 // on a result set, and the one a model actually reuses: it copies the string back into `search`.
 // Serve that repeat from here rather than upstream. A search is a browser round trip (and a bot
-// check risk) on the CDP provider and a spent slot of a 3-per-turn budget on all of them, and the
+// check risk) on the CDP provider and a spent slot of the per-turn budget on all of them, and the
 // model asking again wants what it had, not a fresh ranking. Keyed on the query as the model wrote
 // it, trimmed, because that is what the summary shows and what gets copied. Not an eviction
 // exemption: the result bytes leave the window on schedule (an exemption would shrink the pool

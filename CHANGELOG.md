@@ -53,6 +53,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The default `REIKA_MAX_SEARCHES_PER_TURN` and `REIKA_MAX_FETCHES_PER_TURN` rose from 10 to 30
+  each. Ten searches and ten page fetches ran out in the middle of an ordinary research turn, and
+  the model had to wait for the next message to finish; both stay configurable if you want a
+  tighter ceiling (#1294).
+
 - The default `REIKA_SUBAGENT_MAX_TURNS` rose from 20 to 30. Twenty rounds was not always enough
   for a subagent to read its way to a useful report, so the parent got a partial write-up and had
   to spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself (#1293).
