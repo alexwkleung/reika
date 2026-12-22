@@ -2,6 +2,8 @@
 
 > 本页是[英文页面](../architecture.md)的简体中文译文。英文为准，译文可能滞后。
 
+<!-- translated-from: 8ae9e0d -->
+
 [← README](../../README.md)
 
 ## 一轮交互如何组织

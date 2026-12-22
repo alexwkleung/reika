@@ -2,6 +2,8 @@
 
 > 本页是[英文页面](../platforms.md)的简体中文译文。英文为准，译文可能滞后。
 
+<!-- translated-from: 82650dd -->
+
 [← README](../../README.md)
 
 ## 要求
