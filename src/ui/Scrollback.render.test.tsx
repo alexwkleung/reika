@@ -2695,3 +2695,131 @@ describe('a long streamed reply in the live region', () => {
     }
   });
 });
+
+// The sources were one grey string of comma-chained addresses: they read as ordinary body text, a
+// long URL wrapped mid-address inside the run, and none of them opened. Now the label is bold over
+// one row per page, the bullet in the label's grey, each URL in `theme.link` (renderLink's hue)
+// hanging under its own start — and, where the terminal takes OSC 8 hyperlinks, the escape wraps
+// the URL alone, so the underline it carries says "this clicks" without running under the bullet.
+describe('Scrollback sources block', () => {
+  const withLinks = (links: boolean, msg: Message): string => {
+    const prevLevel = chalk.level;
+    const prevEnv = process.env.FORCE_HYPERLINK;
+    chalk.level = 3;
+    process.env.FORCE_HYPERLINK = links ? '1' : '0';
+    try {
+      return frameFor(msg);
+    } finally {
+      chalk.level = prevLevel;
+      if (prevEnv === undefined) delete process.env.FORCE_HYPERLINK;
+      else process.env.FORCE_HYPERLINK = prevEnv;
+    }
+  };
+  // Painted at level 3 whatever the runner's level: the frame above was, and `chalk.hex` drops the
+  // sequence at 0.
+  const paint = (hex: string, s: string): string => {
+    const prevLevel = chalk.level;
+    chalk.level = 3;
+    try {
+      return chalk.hex(hex)(s);
+    } finally {
+      chalk.level = prevLevel;
+    }
+  };
+  const msg: Message = {
+    role: 'assistant',
+    content: 'From the docs.',
+    sources: ['https://example.com/a', 'https://example.com/b'],
+  };
+
+  it('labels the block bold and draws each address on a row of its own as a link', () => {
+    const frame = withLinks(true, msg);
+    const rows = stripAnsi(frame).split('\n');
+    expect(rows).toContain('Sources:');
+    expect(rows).toContain('  • https://example.com/a');
+    expect(rows).toContain('  • https://example.com/b');
+    // The label is bold; each address sits on its own row, bulletted, inside an OSC 8 escape and
+    // underlined (the underline belongs to the address, so it opens after the bullet, not over it).
+    const raw = frame.split('\n');
+    expect(raw.some(r => r.includes('\u001b[1m') && r.includes('Sources:'))).toBe(true);
+    const linkHue = paint(theme.link, 'x').split('x')[0];
+    const rowA = raw.find(r => r.includes('https://example.com/a')) ?? '';
+    expect(rowA).toContain('  • ');
+    expect(rowA).toContain(`${linkHue}\u001b[4mhttps://example.com/a\u001b[24m`);
+    expect(rowA).toContain('\u001b]8;;https://example.com/a\u0007');
+    expect(rowA.indexOf('  • ')).toBeLessThan(rowA.indexOf('\u001b]8;;'));
+    // The escape closes before the row ends, so nothing after it inherits the click.
+    expect(rowA.trimEnd().endsWith('\u001b]8;;\u0007')).toBe(true);
+  });
+
+  it('keeps the link hue but drops the escape and underline with no hyperlinks', () => {
+    const frame = withLinks(false, msg);
+    expect(frame).not.toContain('\u001b]8;');
+    expect(frame).not.toContain('\u001b[4m');
+    expect(frame).toContain(paint(theme.link, 'https://example.com/a'));
+  });
+
+  // One row each is what buys the wrap: a long address hangs under its own start rather than under
+  // the bullet, and no row of the block runs past the pane.
+  it('hangs a wrapped address under itself, inside the pane', () => {
+    const cols = 40;
+    const prev = process.stdout.columns;
+    Object.defineProperty(process.stdout, 'columns', { value: cols, configurable: true });
+    try {
+      const frame = stripAnsi(
+        withLinks(false, {
+          role: 'assistant',
+          content: 'From the docs.',
+          sources: [
+            'https://example.com/a/very/long/path/that/keeps/going/and/going/onwards/forever',
+          ],
+        }),
+      );
+      const rows = frame.split('\n');
+      const first = rows.findIndex(r => r.includes('  • https://example.com'));
+      expect(first).toBeGreaterThan(-1);
+      const tail = rows.slice(first).filter(r => r.trim());
+      expect(tail.length).toBeGreaterThan(1);
+      // Every continuation row starts at the address's own column, not at the bullet's, and keeps
+      // the link hue, the underline and the escape — a wrapped run painted through wrap-ansi loses
+      // the color on the rows it breaks onto, which is why each row is painted whole here.
+      const rawRows = withLinks(true, {
+        role: 'assistant',
+        content: 'From the docs.',
+        sources: [
+          'https://example.com/a/very/long/path/that/keeps/going/and/going/onwards/forever',
+        ],
+      }).split('\n');
+      const rawUrlRows = rawRows.filter(r => r.includes('example.com/a'));
+      expect(rawUrlRows.length).toBeGreaterThan(1);
+      for (const r of rawUrlRows.slice(1)) {
+        expect(r).toContain(`${paint(theme.link, 'x').split('x')[0]}\u001b[4m`);
+        expect(r.startsWith(`    \u001b]8;;https://example.com/a`)).toBe(true);
+      }
+      for (const r of rows) expect(stringWidth(r)).toBeLessThanOrEqual(cols);
+      // The whole address is still on screen, in order, across the rows it wrapped onto.
+      expect(tail.map(r => r.trim()).join('')).toBe(
+        '• https://example.com/a/very/long/path/that/keeps/going/and/going/onwards/forever',
+      );
+    } finally {
+      Object.defineProperty(process.stdout, 'columns', { value: prev, configurable: true });
+    }
+  });
+
+  // The href rides in an escape the screen does not draw, so it has to be the scrubbed address and
+  // never the raw one — /anon would otherwise leak through the click target.
+  it('scrubs the URL before it becomes the href', () => {
+    setIdentity({ names: ['octocat'], emails: [] });
+    try {
+      const frame = withLinks(true, {
+        role: 'assistant',
+        content: 'From the issue.',
+        sources: ['https://github.com/octocat/reika/issues/1'],
+      });
+      expect(frame).not.toContain('octocat');
+      expect(frame).toContain('\u001b]8;;https://github.com/<user>/reika/issues/1\u0007');
+    } finally {
+      clearIdentity();
+    }
+  });
+});

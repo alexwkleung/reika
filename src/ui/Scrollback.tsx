@@ -3,6 +3,7 @@ import { useMemo, useRef } from 'react';
 import { Box, Static, Text } from 'ink';
 import chalk from 'chalk';
 import stringWidth from 'string-width';
+import { supportsHyperlink } from 'supports-hyperlinks';
 import type { Message, PlanChecks } from '../types.js';
 import {
   hideDanglingMarkers,
@@ -843,6 +844,46 @@ export function markProse(rendered: string, withMarker = true): string {
 // marginLeft on a tool result's command/output block; it pays for that out of the row's width.
 const COMMAND_MARGIN = 4;
 
+// A turn's fetched pages, one row each: a bullet two columns in, the address hanging under its own
+// start so a URL that wraps keeps its continuation rows out of the bullet's column. One address per
+// row rather than a comma-run of them, because a long URL wraps mid-address and two of those on one
+// line read as one string.
+//
+// Painted strings through `themeChalk`, not Ink's color props: the rows are wrapped here
+// (`hangingWrap`), and a run handed to wrap-ansi loses the opening code of its color on the row it
+// breaks onto (the underline survives, the hue does not) — so the address is wrapped as plain text
+// and each row is painted whole, escapes and all. The hue and the underline are `renderLink`'s
+// (markdown.ts): the underline says "this clicks" and appears only where the terminal takes OSC 8
+// hyperlinks, around the address alone so it never runs under the bullet, which stays in the
+// label's grey.
+const SOURCE_BULLET = '  • ';
+const SOURCE_HANG = stringWidth(SOURCE_BULLET);
+
+// Scrubbed per URL before anything is built from it: the href rides in an escape the screen does
+// not draw, so it has to be the address on screen and never the raw one behind it.
+export function sourceRows(sources: string[], links: boolean, width: number): string {
+  const paint = themeChalk(theme.link);
+  const bullet = themeChalk(theme.tool)(SOURCE_BULLET);
+  return sources
+    .flatMap(source => {
+      const url = scrubDisplay(source);
+      // The bullet's width is the hang, so the first row and every continuation row are budgeted
+      // the same. `hangingWrap` returns the continuation rows padded; the pad is split back off so
+      // it stays plain spaces instead of joining the underlined run.
+      return hangingWrap(url, width, SOURCE_HANG)
+        .split('\n')
+        .map((row, i) => {
+          const head = i === 0 ? bullet : ' '.repeat(SOURCE_HANG);
+          const chunk = i === 0 ? row : row.slice(SOURCE_HANG);
+          const shown = links
+            ? `\x1b]8;;${url}\x07${paint.underline(chunk)}\x1b]8;;\x07`
+            : paint(chunk);
+          return head + shown;
+        });
+    })
+    .join('\n');
+}
+
 // Nested in the row's own Text, so the counts override its color and the rest inherits it.
 function StatText({ text, stat }: { text: string; stat: boolean }) {
   if (!stat) return <>{text}</>;
@@ -1028,6 +1069,9 @@ function renderMessage(
       ? folded.content.slice(0, msg.planChecks.at)
       : displayProse(folded.content, msg.interrupted);
     const hasContent = !!prose?.trim();
+    // The OSC 8 gate for the sources line: the same function-form check `prChip`
+    // (ui/Status.tsx) and `renderLink` (ui/markdown.ts) make, so FORCE_HYPERLINK reaches it.
+    const links = supportsHyperlink(process.stdout);
     // An abort before any output leaves nothing above the closing line, which says it.
     if (msg.interrupted && !folded.reasoning && !hasContent && !ctx.nested) return null;
     return (
@@ -1079,11 +1123,14 @@ function renderMessage(
           </Box>
         ) : null}
         {msg.sources && msg.sources.length > 0 ? (
-          <Box marginTop={1}>
+          <Box flexDirection="column" marginTop={1}>
             {/* Fetched URLs are usually public, but this was the one render site running
                 neither scrubber — and a `file://` source or a self-hosted URL carrying the
                 account slug leaks the same way any other line would. */}
-            <Text color={theme.tool}>{scrubDisplay(`Sources: ${msg.sources.join(', ')}`)}</Text>
+            <Text bold color={theme.tool}>
+              {'Sources:'}
+            </Text>
+            <Text>{sourceRows(msg.sources, links, contentWidth(indent))}</Text>
           </Box>
         ) : null}
         {/* A top-level turn's line is its own log entry (useScrollbackLog); only a subagent's

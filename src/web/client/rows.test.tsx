@@ -67,7 +67,32 @@ describe('assistant rows', () => {
     expect(t).not.toContain('old_string');
     // A tool with no literal of its own keeps its arguments, muted.
     expect(html).toContain('<span class="tool-detail">question=&quot;ok?&quot;</span>');
-    expect(t.indexOf('Editb.ts')).toBeLessThan(t.indexOf('Sources: https://example.com/a'));
+    expect(t.indexOf('Editb.ts')).toBeLessThan(t.indexOf('Sources:https://example.com/a'));
+  });
+
+  // The label anchors the block and each address an actual link on a row of its own, as the TUI's
+  // sources block draws them (ui/Scrollback.tsx): bold `Sources:`, bulletted rows, `--reika-link`
+  // underlines. A row per page, because a long URL wraps mid-address.
+  it('draws sources as a labelled list of real links', () => {
+    const html = row({
+      role: 'assistant',
+      content: 'From the docs.',
+      sources: ['https://example.com/a', 'https://example.com/b'],
+    });
+    expect(html).toContain(
+      '<div class="sources"><div class="sources-label">Sources:</div><ul class="sources-list">' +
+        '<li><a href="https://example.com/a" target="_blank" rel="noopener noreferrer">https://example.com/a</a></li>' +
+        '<li><a href="https://example.com/b" target="_blank" rel="noopener noreferrer">https://example.com/b</a></li>' +
+        '</ul></div>',
+    );
+    // A scheme the page will not open stays text, as it does in prose (Markdown.tsx's safeHref).
+    const plain = row({
+      role: 'assistant',
+      content: 'From disk.',
+      sources: ['file:///tmp/page.html'],
+    });
+    expect(plain).not.toContain('<a ');
+    expect(text(plain)).toContain('Sources:file:///tmp/page.html');
   });
 
   it('shows long reasoning in its window, the whole of it behind a details element', () => {
