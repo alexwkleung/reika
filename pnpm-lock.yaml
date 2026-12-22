@@ -162,6 +162,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  string-width@7.2.0: 29b7af261e90a0a9529cc3ec7a83bab347fb5c6b9b8a4678e7007f4eb3e18b55
+
 importers:
 
   .:
@@ -237,7 +240,7 @@ importers:
         version: 18.3.1(react@18.3.1)
       string-width:
         specifier: ^7.2.0
-        version: 7.2.0
+        version: 7.2.0(patch_hash=29b7af261e90a0a9529cc3ec7a83bab347fb5c6b9b8a4678e7007f4eb3e18b55)
       strip-ansi:
         specifier: ^7.1.0
         version: 7.2.0
@@ -3301,7 +3304,7 @@ snapshots:
   cli-truncate@4.0.0:
     dependencies:
       slice-ansi: 5.0.0
-      string-width: 7.2.0
+      string-width: 7.2.0(patch_hash=29b7af261e90a0a9529cc3ec7a83bab347fb5c6b9b8a4678e7007f4eb3e18b55)
 
   code-excerpt@4.0.0:
     dependencies:
@@ -3608,7 +3611,7 @@ snapshots:
       signal-exit: 3.0.7
       slice-ansi: 7.1.2
       stack-utils: 2.0.6
-      string-width: 7.2.0
+      string-width: 7.2.0(patch_hash=29b7af261e90a0a9529cc3ec7a83bab347fb5c6b9b8a4678e7007f4eb3e18b55)
       type-fest: 4.41.0
       widest-line: 5.0.0
       wrap-ansi: 9.0.2
@@ -3945,7 +3948,7 @@ snapshots:
 
   std-env@3.10.0: {}
 
-  string-width@7.2.0:
+  string-width@7.2.0(patch_hash=29b7af261e90a0a9529cc3ec7a83bab347fb5c6b9b8a4678e7007f4eb3e18b55):
     dependencies:
       emoji-regex: 10.6.0
       get-east-asian-width: 1.7.0
@@ -4252,12 +4255,12 @@ snapshots:
 
   widest-line@5.0.0:
     dependencies:
-      string-width: 7.2.0
+      string-width: 7.2.0(patch_hash=29b7af261e90a0a9529cc3ec7a83bab347fb5c6b9b8a4678e7007f4eb3e18b55)
 
   wrap-ansi@9.0.2:
     dependencies:
       ansi-styles: 6.2.3
-      string-width: 7.2.0
+      string-width: 7.2.0(patch_hash=29b7af261e90a0a9529cc3ec7a83bab347fb5c6b9b8a4678e7007f4eb3e18b55)
       strip-ansi: 7.2.0
 
   ws@8.22.0: {}
