@@ -797,13 +797,13 @@ function PlanChecksBlock({ checks, width }: { checks: PlanChecks; width: number 
   );
 }
 
-// Subagent messages render indented under the parent turn. Blocks that size
-// themselves off process.stdout.columns (the user bubble's padded background
-// rows, the reasoning bar, the diff view) must subtract that indent too —
-// otherwise each row is laid out 4 columns wider than its box and Ink wraps the
-// overflow onto a stray continuation row, breaking the bubble's background into
-// fragments with no bar.
-const NESTED_INDENT = 4;
+// Subagent messages render indented under the parent turn, at the column the parent's own rows
+// hang from — the 2 columns a call's marker spends and a wrapped prose row hangs by. Blocks that
+// size themselves off process.stdout.columns (the user bubble's padded background rows, the
+// reasoning bar, the diff view) must subtract that indent too — otherwise each row is laid out
+// 2 columns wider than its box and Ink wraps the overflow onto a stray continuation row, breaking
+// the bubble's background into fragments with no bar.
+const NESTED_INDENT = 2;
 
 // Line markers, and the hanging indent each one buys: a wrapped row lands under the text the
 // marker introduces, not under the marker and not at column 0. Kept as constants because the
@@ -1455,7 +1455,7 @@ function diffViewWidth(indent = 0): number {
   // in: Ink re-wrapped every full row, the space between the gutter and the code came off the
   // boundary (`11+ const`), the rows went ragged, and Ink counted a row count the live region
   // budget does not know about. Above the floor the two numbers are equal, so this only bites on a
-  // terminal narrow enough to reach it (26 columns; 30 for a block nested under a subagent).
+  // terminal narrow enough to reach it (26 columns; 28 for a block nested under a subagent).
   return Math.max(
     1,
     Math.min(contentWidth(DIFF_MARGIN + indent), contentWidth(indent) - DIFF_MARGIN),

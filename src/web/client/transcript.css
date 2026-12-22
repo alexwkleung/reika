@@ -22,11 +22,14 @@
   margin-top: 0.9em;
 }
 
-/* A subagent's rows: one level in, as the TUI indents them, and nothing else. Transcript groups a
-   run of them into one block so the rows inside keep their ordinary spacing. */
+/* A subagent's rows: one level in, at the column the turn's own prose and call names start in —
+   the same step the TUI indents them by, which is its marker's drawn width (2 columns). Here that
+   column is `.prose-marker`/`.call-marker`: 1.4em of the mono face at 0.88em, and the product is
+   carried rather than rounded so the two agree exactly. Transcript groups a run of them into one
+   block so the rows inside keep their ordinary spacing. */
 .nest {
   margin-top: 0.4em;
-  padding-left: 1.6em;
+  padding-left: calc(1.4em * 0.88);
 }
 .transcript .nest > .row:first-child {
   margin-top: 0;
