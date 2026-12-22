@@ -2,7 +2,14 @@ import chalk from 'chalk';
 import hljs from 'highlight.js/lib/common';
 import stripAnsi from 'strip-ansi';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { highlightCode, ScopeEmitter, type ScopeNode } from './highlight.js';
+import {
+  highlightCode,
+  highlightLines,
+  highlightShellLines,
+  ScopeEmitter,
+  splitScopeRows,
+  type ScopeNode,
+} from './highlight.js';
 import { renderMarkdown } from './markdown.js';
 
 // Colors are off under vitest (non-TTY), and highlighting is skipped entirely there.
@@ -181,5 +188,92 @@ describe('fenced code in markdown', () => {
   it('draws the code flush with the prose, without fence lines', () => {
     const out = stripAnsi(renderMarkdown('before\n\n```ts\nconst x = 1;\n```\n\nafter'));
     expect(out).toBe('before\n\nconst x = 1;\n\nafter');
+  });
+});
+
+describe('splitScopeRows', () => {
+  it('repeats each scope on every row it spans and drops what a row leaves empty', () => {
+    const root: ScopeNode = {
+      children: [
+        { scope: 'comment', children: ['/* a\n', { scope: 'doctag', children: ['@b'] }, '\nc */'] },
+        '\nx',
+      ],
+    };
+    expect(splitScopeRows(root)).toEqual([
+      { children: [{ scope: 'comment', children: ['/* a'] }] },
+      { children: [{ scope: 'comment', children: [{ scope: 'doctag', children: ['@b'] }] }] },
+      { children: [{ scope: 'comment', children: ['c */'] }] },
+      { children: ['x'] },
+    ]);
+  });
+});
+
+describe('highlightLines', () => {
+  it('returns one self-contained row per line with the text unchanged', () => {
+    const lines = ['/* a', '   b */', 'const s = `x', 'y`;', ''];
+    const rows = highlightLines(lines, 'ts');
+    expect(rows.map(stripAnsi)).toEqual(lines);
+    // Every style a row opens is closed on that row.
+    for (const row of rows) {
+      const open = new Set<string>();
+      for (const [, code] of row.matchAll(/\x1b\[([0-9;]*)m/g)) {
+        if (code.startsWith('38;')) open.add('fg');
+        else if (code === '39') open.delete('fg');
+        else if (code === '3') open.add('italic');
+        else if (code === '23') open.delete('italic');
+      }
+      expect([...open]).toEqual([]);
+    }
+    expect(rows[1]).toContain('\x1b[3m'); // the comment's italic, re-opened on its second row
+  });
+
+  it('leaves the lines alone without colour or a known language', () => {
+    const lines = ['const a = 1;'];
+    expect(highlightLines(lines, 'astro')).toEqual(lines);
+    chalk.level = 0;
+    expect(highlightLines(lines, 'ts')).toEqual(lines);
+  });
+});
+
+describe('highlightShellLines', () => {
+  const STRING_OPEN = () => highlightCode('"x"', 'bash').split('"')[0];
+  const plainOf = (rows: string[]) => rows.map(stripAnsi);
+
+  it('keeps every line, in order, through several heredocs', () => {
+    const lines = [
+      "cat <<'A' > a.py; cat <<'B' > b.sh",
+      "it's a",
+      'b = 1',
+      'A',
+      "echo 'b'",
+      'B',
+      'echo done',
+    ];
+    const rows = highlightShellLines(lines);
+    expect(plainOf(rows)).toEqual(lines);
+    // The first body is Python: its stray apostrophe stops at its own line.
+    expect(rows[2]).not.toContain(STRING_OPEN());
+    expect(rows[2]).toContain(highlightCode('1', 'python'));
+    expect(rows[4]).toContain(STRING_OPEN()); // the second body is bash
+    expect(rows[6]).toContain(highlightCode('echo', 'bash'));
+  });
+
+  it('reads an unterminated body to the end of the command, as the shell does', () => {
+    const lines = ["cat <<'EOF'", "it's", 'echo never run'];
+    const rows = highlightShellLines(lines);
+    expect(plainOf(rows)).toEqual(lines);
+    expect(rows[2]).toBe('echo never run');
+  });
+
+  it('ends a `<<-` body at a tab-indented terminator', () => {
+    const lines = ["cat <<-'EOF'", "\tit's", '\tEOF', 'echo done'];
+    const rows = highlightShellLines(lines);
+    expect(plainOf(rows)).toEqual(lines);
+    expect(rows[3]).toContain(highlightCode('echo', 'bash'));
+  });
+
+  it('handles a heredoc inside a command substitution', () => {
+    const lines = ["msg=$(cat <<'EOF'", "it's", 'EOF', ')', 'echo "$msg"'];
+    expect(plainOf(highlightShellLines(lines))).toEqual(lines);
   });
 });

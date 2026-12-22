@@ -136,6 +136,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Diffs and approval previews highlight code across lines: the second row of a block comment, a
+  template literal or a multi-line string keeps its colour, and a paired line keeps the colours of
+  its unchanged text. A command's heredoc body is highlighted in the language of the file it writes
+  or the interpreter reading it, and an apostrophe in it no longer paints the commands after it as a
+  string. Both the terminal and the web page (#1279).
+
 - When a sandboxed command ran without the network because its line held a `$(…)` or a backtick,
   the note under the failure now says that, and says to run the `gh`/`git` read as its own call and
   do the substitution in a second one. Before, it blamed DNS or credentials and told the model to

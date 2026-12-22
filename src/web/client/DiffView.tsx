@@ -1,7 +1,8 @@
 import { memo, type ReactNode } from 'react';
 import { assignLineNumbers, parseDiffBlocks, type RenderRow } from '../../display/diffrows.js';
 import { detectLanguage, intraLineParts } from '../../display/intraline.js';
-import { highlightNodes, sliceNodes, toReact } from './highlight.js';
+import { highlightDiffRows } from '../../display/coderuns.js';
+import { highlightLineNodes, sliceNodes, toReact, type HljsNode } from './highlight.js';
 import './diff.css';
 
 // An edit's or a hunk's `+ `/`- `/`  ` lines, numbered by the TUI's rules (display/diffrows.ts): a
@@ -9,8 +10,8 @@ import './diff.css';
 // without a start line, as in the TUI. Every row is syntax-coloured from the path, and a paired
 // line marks its changed words when the TUI would (display/intraline.ts).
 
-function rowContent(row: RenderRow, language: string): ReactNode[] {
-  const nodes = highlightNodes(row.text, language);
+// `nodes` is the row as its version of the file highlighted it (#642, display/coderuns.ts).
+function rowContent(row: RenderRow, nodes: HljsNode[]): ReactNode[] {
   if (row.kind !== 'paired') return toReact(nodes);
   const [oldText, newText] = row.side === 'removed' ? [row.text, row.other] : [row.other, row.text];
   const parts = intraLineParts(oldText, newText);
@@ -50,6 +51,7 @@ export const DiffView = memo(function DiffView({
 }) {
   const { lines } = assignLineNumbers(parseDiffBlocks(diff.split('\n')), startLine, oldStartLine);
   const language = detectLanguage(path);
+  const painted = highlightDiffRows(lines, run => highlightLineNodes(run, language));
   const gutter = startLine !== undefined;
   return (
     <div className="diff" role="group" aria-label="diff">
@@ -63,7 +65,7 @@ export const DiffView = memo(function DiffView({
               <span className="diff-marker" aria-hidden={side === 'context'}>
                 {marker}
               </span>
-              <span className="diff-text">{rowContent(row, language)}</span>
+              <span className="diff-text">{rowContent(row, painted[i]!)}</span>
             </div>
           );
         })}

@@ -1,6 +1,14 @@
 import hljs from 'highlight.js/lib/common';
 import openscad from 'highlight.js/lib/languages/openscad';
 import type { ReactNode } from 'react';
+import {
+  rowOfOffset,
+  runEndCut,
+  tokenizeRuns,
+  type EndMode,
+  type RunTokens,
+  type ScopeTree,
+} from '../../display/coderuns.js';
 
 // The TUI registers it too (`ui/highlight.ts`), so a scad fence reads the same in both.
 hljs.registerLanguage('openscad', openscad);
@@ -80,10 +88,15 @@ export function toReact(nodes: HljsNode[], key = ''): ReactNode[] {
   );
 }
 
+function knownLanguage(language: string | undefined): string | undefined {
+  const lang = language?.split(/\s/)[0]?.toLowerCase();
+  return lang && hljs.getLanguage(lang) ? lang : undefined;
+}
+
 // Plain text for a language highlight.js does not know, as the TUI does.
 export function highlightNodes(code: string, language: string | undefined): HljsNode[] {
-  const lang = language?.split(/\s/)[0]?.toLowerCase();
-  if (!lang || !hljs.getLanguage(lang)) return [code];
+  const lang = knownLanguage(language);
+  if (!lang) return [code];
   try {
     return parseHljsHtml(hljs.highlight(code, { language: lang, ignoreIllegals: true }).value);
   } catch {
@@ -118,4 +131,53 @@ export function sliceNodes(nodes: HljsNode[], start: number, end: number): HljsN
   };
   walk(nodes, out);
   return out;
+}
+
+// Consecutive lines of one file highlighted as a single run, one node list per line, so a scope
+// opened on one line keeps its spans on the lines after it (#642) — the TUI's `highlightLines`,
+// by the same rules (display/coderuns.ts).
+export function highlightLineNodes(lines: string[], language: string | undefined): HljsNode[][] {
+  const lang = knownLanguage(language);
+  if (!lang) return lines.map(line => [line]);
+  return tokenizeRuns(
+    lines,
+    run => tokenizeRunNodes(run, lang),
+    line => highlightNodes(line, lang),
+  );
+}
+
+function tokenizeRunNodes(run: string[], lang: string): RunTokens<HljsNode[]> | null {
+  const code = run.join('\n');
+  try {
+    // Strict, as the TUI's: a refusal is where the run's reading broke (`tokenizeRuns`).
+    const result = hljs.highlight(code, { language: lang, ignoreIllegals: false });
+    if (result.illegal) return { brokeAt: rowOfOffset(code, result._illegalBy?.index ?? 0) };
+    // The default emitter's tree, which keeps each piece of text as highlight.js handed it over;
+    // the rows themselves come from the HTML, through the span-only parser, like every fence.
+    const root = (result._emitter as unknown as { rootNode: ScopeTree }).rootNode;
+    const cut = runEndCut(result._top as unknown as EndMode | undefined, root, code);
+    if (cut.brokeAt !== undefined) return { brokeAt: cut.brokeAt };
+    return { rows: splitNodeRows(parseHljsHtml(result.value)), unsafeOpenAt: cut.unsafeOpenAt };
+  } catch {
+    return null;
+  }
+}
+
+// Nodes split at their line breaks into one list per line, each span that crosses a break
+// repeated on every line it covers, so a line renders on its own with every span around it.
+// Exported for unit tests.
+export function splitNodeRows(nodes: HljsNode[]): HljsNode[][] {
+  const rows: HljsNode[][] = [[]];
+  const add = (node: HljsNode, row: number): void => {
+    if (row > 0) rows.push([]);
+    if (typeof node === 'string' ? node : node.children.length > 0) rows.at(-1)!.push(node);
+  };
+  for (const node of nodes) {
+    if (typeof node === 'string') node.split('\n').forEach(add);
+    else
+      splitNodeRows(node.children).forEach((children, row) =>
+        add({ className: node.className, children }, row),
+      );
+  }
+  return rows;
 }

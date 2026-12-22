@@ -13,6 +13,7 @@ import {
   layoutApproval,
 } from './Approval.js';
 import { APPROVAL_OPTIONS } from './dialogspecs.js';
+import { highlightCode } from './highlight.js';
 import { contentWidth } from './layout.js';
 import { restoreTextPresentation } from './syncframe.js';
 import type { ApprovalRequest } from '../types.js';
@@ -316,5 +317,77 @@ describe('Approval dialog — fetch_url', () => {
     expect(urlRow).toBeDefined();
     expect(urlRow!.trimStart().startsWith(url)).toBe(true);
     expect(rows.some(r => r.includes('▲ Possible data in URL'))).toBe(true);
+  });
+});
+
+// #642: the command preview is highlighted as one command, not line by line, with each heredoc
+// body taken out of the bash run. Colours are read off `highlightCode` once the level is set.
+describe('Approval command preview highlighting (#642)', () => {
+  let level: typeof chalk.level;
+  beforeAll(() => {
+    level = chalk.level;
+    chalk.level = 3;
+  });
+  afterAll(() => {
+    chalk.level = level;
+  });
+
+  const rawRows = (command: string): string[] => {
+    const { lastFrame } = render(
+      <Approval
+        request={{ tool: 'bash', subject: '~/repo', preview: command } as ApprovalRequest}
+        selectedIndex={0}
+      />,
+    );
+    return (lastFrame() ?? '').split('\n');
+  };
+  // The foreground in force at plain-text index `index` of a painted row.
+  const fgAtStart = (row: string, index: number): string | undefined => {
+    let fg: string | undefined;
+    let plain = 0;
+    for (const m of row.matchAll(/\x1b\[([0-9;]*)m|([^\x1b])/gu)) {
+      if (m[2] !== undefined) {
+        if (plain++ === index) return fg;
+        continue;
+      }
+      if (m[1].startsWith('38;')) fg = m[1];
+      else if (m[1] === '39' || m[1] === '0') fg = undefined;
+    }
+    return undefined;
+  };
+  // The foreground at the start of `text` on the first row whose text matches `match`.
+  const fgAt = (rows: string[], text: string, match = (plain: string) => plain.includes(text)) => {
+    const row = rows.find(r => match(stripAnsi(r)));
+    if (row === undefined) throw new Error(`no row with ${text}`);
+    return fgAtStart(row, stripAnsi(row).indexOf(text));
+  };
+  const fgOf = (painted: string): string | undefined => fgAtStart(painted, 0);
+
+  it('keeps a string that spans lines on its continuation rows', () => {
+    const STRING = fgOf(highlightCode('"x"', 'bash'));
+    const rows = rawRows('git commit -m "first line\nsecond line of the message"');
+    expect(fgAt(rows, 'second line')).toBe(STRING);
+  });
+
+  it('does not let an apostrophe in a quoted heredoc body paint the commands after it', () => {
+    const BUILT_IN = fgOf(highlightCode('echo', 'bash'));
+    const STRING = fgOf(highlightCode('"x"', 'bash'));
+    const rows = rawRows("cat > notes.txt <<'EOF'\nit's here\nEOF\necho done");
+    expect(fgAt(rows, 'echo done')).toBe(BUILT_IN);
+    expect(fgAt(rows, "it's here")).toBeUndefined();
+    // The terminator line, not the operator's quoted word.
+    expect(fgAt(rows, 'EOF', plain => plain.replace(/[│\s]/g, '') === 'EOF')).toBe(STRING);
+  });
+
+  it('highlights a heredoc body in the language of the file it writes', () => {
+    const KEYWORD = fgOf(highlightCode('import', 'python'));
+    const rows = rawRows("cat > tool.py <<'PY'\nimport os\nPY");
+    expect(fgAt(rows, 'import os')).toBe(KEYWORD);
+  });
+
+  it('highlights a heredoc body in the language of the interpreter reading it', () => {
+    const KEYWORD = fgOf(highlightCode('const', 'javascript'));
+    const rows = rawRows("node - <<'JS'\nconst a = 1;\nJS");
+    expect(fgAt(rows, 'const a')).toBe(KEYWORD);
   });
 });
