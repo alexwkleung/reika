@@ -60,6 +60,10 @@ const ISO_639_1_TO_TESSERACT: Record<string, string> = {
 const TRADITIONAL_CHINESE_SUBTAGS = new Set(['hant', 'tw', 'hk', 'mo']);
 const SIMPLIFIED_CHINESE_SUBTAGS = new Set(['hans', 'cn', 'sg', 'my']);
 
+// Tesseract ships no `zho` model even though it is a valid ISO 639-3 code; `zh` already
+// resolves to simplified Chinese, so the macro code does too.
+const TESSERACT_CODE_ALIASES: Record<string, string> = { zho: 'chi_sim' };
+
 // Matches Tesseract traineddata names like `eng`, `jpn_vert`, `chi_sim`, `chi_tra_vert`, and
 // rejects anything that could be parsed as a CLI option or path traversal.
 const TESSERACT_CODE_RE = /^[a-z]{3}(?:_[a-z]+)*$/;
@@ -72,13 +76,15 @@ export function resetTesseractCache(): void {
   binaryUnavailable = false;
 }
 
-export const TESSERACT_UNAVAILABLE_DETAIL = 'install tesseract-ocr, or set REIKA_VISION_MODEL';
+export const TESSERACT_UNAVAILABLE_DETAIL =
+  'install tesseract-ocr, then restart reika, or set REIKA_VISION_MODEL';
 
 // Converts a single BCP-47 tag (or an existing Tesseract traineddata name) into the code passed
 // to `tesseract -l`. Returns null for unsupported or unsafe values.
 export function mapOcrLangToTesseract(raw: string): string | null {
   const normalized = raw.trim().toLowerCase();
   if (!normalized) return null;
+  if (TESSERACT_CODE_ALIASES[normalized]) return TESSERACT_CODE_ALIASES[normalized];
   if (TESSERACT_CODE_RE.test(normalized)) return normalized;
   const parts = normalized.replaceAll('_', '-').split('-').filter(Boolean);
   const primary = parts[0];
@@ -91,6 +97,10 @@ export function mapOcrLangToTesseract(raw: string): string | null {
     if (rest.some(p => SIMPLIFIED_CHINESE_SUBTAGS.has(p))) return 'chi_sim';
     return 'chi_sim';
   }
+  if (TESSERACT_CODE_ALIASES[primary]) return TESSERACT_CODE_ALIASES[primary];
+  // A three-letter primary subtag is already a Tesseract code: keep it, drop the region.
+  // Only with a region left: a bare '-psm' must stay rejected as a CLI option.
+  if (parts.length > 1 && TESSERACT_CODE_RE.test(primary)) return primary;
   return ISO_639_1_TO_TESSERACT[primary] ?? null;
 }
 

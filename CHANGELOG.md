@@ -175,6 +175,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- OCR language tags now accept a three-letter Tesseract code with a region (`eng-US`) and
+  map `zho` to simplified Chinese. The message for a missing tesseract now says to restart
+  reika after installing it, since the miss is remembered for the session (#1302).
+
 - Searching for the same pattern in a second folder, or with another `include` filter, no longer
   tells the model it repeated the first search when both found the same number of matches (#1300).
 
