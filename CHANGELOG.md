@@ -175,6 +175,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A git worktree kept inside the project (`worktrees/feat/`) no longer shows up as a second copy of
+  every file in searches, the repo map and `@` completion. Naming its path still searches it (#1298).
+
 - The square on the "Worked for" and "Interrupted after" lines in the terminal now lines up with the
   text beside it. In Menlo and fonts based on it, it sat slightly low (#1296).
 

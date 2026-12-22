@@ -2,6 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { globTool } from '../tools/glob.js';
+import { grepTool } from '../tools/grep.js';
+import type { ToolContext } from '../types.js';
+import { buildFileIndex } from './files.js';
 import { loadGitignore, scopeGitignore } from './gitignore.js';
 
 let cwd: string;
@@ -29,6 +33,86 @@ describe('scopeGitignore', () => {
 
   it('keeps negation, drops comments and blanks, trims unescaped trailing spaces', () => {
     expect(scopeGitignore('pkg', '# c\n\n!keep.log  \n  \r\n')).toEqual(['!pkg/**/keep.log']);
+  });
+});
+
+// Laid out by hand rather than by `git worktree add`, which the sandbox refuses.
+async function registerWorktree(gitDir: string, name: string, path: string): Promise<void> {
+  const entry = join(gitDir, 'worktrees', name);
+  await mkdir(entry, { recursive: true });
+  await mkdir(path, { recursive: true });
+  await writeFile(join(entry, 'gitdir'), `${join(path, '.git')}\n`, 'utf8');
+  await writeFile(join(entry, 'commondir'), '../..\n', 'utf8');
+  await writeFile(join(entry, 'index'), '', 'utf8');
+  await writeFile(join(path, '.git'), `gitdir: ${entry}\n`, 'utf8');
+}
+
+describe('loadGitignore with worktrees inside the project', () => {
+  const git = () => join(cwd, '.git');
+
+  beforeEach(async () => {
+    await mkdir(git());
+    await writeFile(join(git(), 'index'), '', 'utf8');
+  });
+
+  it('hides the worktree and nothing beside it', async () => {
+    await registerWorktree(git(), 'feat', join(cwd, 'worktrees/feat'));
+    const ig = await loadGitignore(cwd);
+    expect(ig.ignores('worktrees/feat/')).toBe(true);
+    expect(ig.ignores('worktrees/feat/src/a.ts')).toBe(true);
+    expect(ig.ignores('worktrees/notes.md')).toBe(false);
+    expect(ig.ignores('src/worktrees/feat/a.ts')).toBe(false);
+  });
+
+  it('takes pattern characters in the folder name literally', async () => {
+    await registerWorktree(git(), 'x', join(cwd, 'wt [a] !b'));
+    const ig = await loadGitignore(cwd);
+    expect(ig.ignores('wt [a] !b/a.ts')).toBe(true);
+    expect(ig.ignores('wt a !b/a.ts')).toBe(false);
+  });
+
+  it('keeps a submodule searchable', async () => {
+    await mkdir(join(git(), 'modules/lib'), { recursive: true });
+    await mkdir(join(cwd, 'lib'));
+    await writeFile(join(cwd, 'lib/.git'), 'gitdir: ../.git/modules/lib\n', 'utf8');
+    expect((await loadGitignore(cwd)).ignores('lib/a.ts')).toBe(false);
+  });
+
+  it('keeps an ordinary folder where a deleted worktree used to be', async () => {
+    await registerWorktree(git(), 'feat', join(cwd, 'feat'));
+    await rm(join(cwd, 'feat/.git'));
+    expect((await loadGitignore(cwd)).ignores('feat/a.ts')).toBe(false);
+  });
+
+  it('hides nothing in a bare repo whose worktrees are its subfolders', async () => {
+    await rm(join(git(), 'index'));
+    await registerWorktree(git(), 'main', join(cwd, 'main'));
+    expect((await loadGitignore(cwd)).ignores('main/a.ts')).toBe(false);
+  });
+
+  it('does not hide the worktree the session runs in, only one inside it', async () => {
+    const here = join(cwd, 'feat');
+    await registerWorktree(git(), 'feat', here);
+    await registerWorktree(git(), 'inner', join(here, 'inner'));
+    const ig = await loadGitignore(here);
+    expect(ig.ignores('a.ts')).toBe(false);
+    expect(ig.ignores('inner/a.ts')).toBe(true);
+  });
+
+  it('leaves the walkers one copy of a file, and both when the worktree is named', async () => {
+    await registerWorktree(git(), 'feat', join(cwd, 'worktrees/feat'));
+    for (const dir of [cwd, join(cwd, 'worktrees/feat')]) {
+      await writeFile(join(dir, 'a.ts'), 'export function findMe() {}\n', 'utf8');
+    }
+    const ig = await loadGitignore(cwd);
+    const ctx = { cwd, ignore: ig } as ToolContext;
+    expect(await buildFileIndex(cwd, ig)).toEqual(['a.ts']);
+    const grep = await grepTool.run({ pattern: 'findMe' }, ctx);
+    expect(grep.payload).toContain('a.ts');
+    expect(grep.payload).not.toContain('worktrees');
+    expect((await globTool.run({ pattern: '**/*.ts' }, ctx)).payload).not.toContain('worktrees');
+    const named = await grepTool.run({ pattern: 'findMe', path: 'worktrees/feat' }, ctx);
+    expect(named.payload).toContain('worktrees/feat/a.ts');
   });
 });
 

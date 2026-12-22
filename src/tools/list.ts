@@ -64,7 +64,7 @@ export const listTool: Tool = {
         summary: `Listed 0 entries in ${rel}${hiddenNote}`,
         payload:
           state.hidden > 0
-            ? `(no listable entries in ${rel} — ${state.hidden} were hidden by .gitignore or build-dir rules; call list on one of those paths directly to see inside it)`
+            ? `(no listable entries in ${rel} — ${state.hidden} were hidden by .gitignore, build-dir or git-worktree rules; call list on one of those paths directly to see inside it)`
             : `(${rel} is an empty directory)`,
       };
     }

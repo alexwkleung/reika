@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import ignore, { type Ignore } from 'ignore';
-import { commonGitDirAt } from './gitdir.js';
+import { commonGitDirAt, worktreesInside } from './gitdir.js';
 import { shouldSkipDir } from '../tools/_walk.js';
 
 // One matcher for the whole tree, so list/glob/grep and the file index all agree on what is
@@ -26,8 +26,15 @@ export async function loadGitignore(
       // missing file is fine
     }
   }
+  // A worktree inside the project is a second copy of every file. Hidden here, not in each walker,
+  // so naming its path still searches it, like any ignored directory (isFilteredTarget).
+  for (const path of await worktreesInside(cwd)) ig.add(`/${escapePattern(path)}/`);
   await addNested(cwd, ig, limits);
   return ig;
+}
+
+function escapePattern(path: string): string {
+  return path.replace(/[\\*?[\]! ]/g, '\\$&');
 }
 
 // Bounded so a huge or pathological tree can't turn bootstrap into a full crawl. The depth and
