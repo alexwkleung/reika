@@ -804,6 +804,33 @@ describe('networkAllowedFor', () => {
     expect(networkDecision('npm test')).toEqual({ allowed: false });
   });
 
+  // The substitution branch returns before the segment walk, so the verdict reports the reason
+  // there too: the model's own construct, named whatever the line's verb — the generic arm blames
+  // DNS/credentials instead, which is wrong for `echo "$(date)"` as much as for a `gh` read. Only
+  // the footer's remedy differs by verb (`namesNetVerb`).
+  it('reports a command substitution that cost a line its allow', () => {
+    expect(networkDecision('gh pr view 1 --json body | sed -n "$(cat n)"')).toEqual({
+      allowed: false,
+      substitution: true,
+    });
+    expect(
+      networkDecision('gh issue view 1276 --json body --jq .body; echo "$(wc -l < f) lines"'),
+    ).toEqual({ allowed: false, substitution: true });
+    expect(networkDecision('git apply - <<EOF\n$(python3 -c "x")\nEOF')).toEqual({
+      allowed: false,
+      substitution: true,
+    });
+    // No git/gh/hf verb: same cause, different remedy.
+    expect(networkDecision('echo "$(date)"')).toEqual({ allowed: false, substitution: true });
+    // A `gh` in an argument does not make it a verb the footer can point at.
+    expect(networkDecision("grep -rn 'gh' src/ | head -5; echo $(date)")).toEqual({
+      allowed: false,
+      substitution: true,
+    });
+    // Nothing to name on an empty command.
+    expect(networkDecision('')).toEqual({ allowed: false });
+  });
+
   it('sees through env assignments and wrappers to the verb', () => {
     expect(networkAllowedFor('GH_PAGER= gh pr view 1')).toBe(true);
     expect(networkAllowedFor('GIT_TERMINAL_PROMPT=0 git fetch --all')).toBe(true);
@@ -1239,6 +1266,29 @@ describe('sandboxFooter', () => {
     expect(footer).toContain('`npm`');
     expect(footer).toContain('own bash call');
     expect(footer).not.toContain('ask the user');
+  });
+
+  // The substitution denial used to fall into the generic arm, whose remedy is "ask the user" —
+  // wrong for a cause the model can remove itself, and it points at credentials/DNS besides.
+  it('names a command substitution that cost a line its network, with the remedy', () => {
+    const gh = sandboxFooter(
+      'gh issue view 1276 --json body; echo "$(wc -l < f) lines"',
+      1,
+      curlConnect,
+      denied,
+    );
+    expect(gh).toContain('command substitution');
+    expect(gh).toContain('own bash call');
+    expect(gh).not.toContain('ask the user');
+    expect(gh).not.toContain('credential');
+
+    // No git/gh/hf verb to run on its own, so the remedy is to drop the substitution and, if the
+    // command genuinely needs the network, ask — the cause is still named, not DNS/credentials.
+    const plain = sandboxFooter('echo "$(date)"', 1, curlConnect, denied);
+    expect(plain).toContain('command substitution');
+    expect(plain).toContain('ask the user');
+    expect(plain).not.toContain('credential');
+    expect(plain).not.toContain('own bash call');
   });
 
   it('does not mistake ps in an argument for the ps command', () => {
