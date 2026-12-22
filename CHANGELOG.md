@@ -108,6 +108,26 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   receipt for a broad working directory now opens `Broad working directory (~) — …` so its label
   fits the same way, and `Typecheck: …` became `Typecheck failed — …` to match the pass (#1260).
 
+- A streaming answer that holds a code block repaints about four times faster. Every 33ms flush
+  re-wrapped the whole block — `wrap-ansi` measures each word of each styled line with string-width
+  — and the same lines came back byte-identical flush after flush. The wrap is now memoized per line
+  and width, so a flush pays only for the lines it added: streaming a 400-line fence at 100 columns
+  measured 59ms per flush before (p90 98ms) and 13ms after (p90 22ms), under the flush interval
+  that was previously being overrun.
+
+- Startup is about 30% faster in the one place it waited on the filesystem: the repo map, which
+  every session builds before it can answer. Ranking the map only ever asks whether a file mentions
+  a name it already knows, so the crawl now collects those names as hashes instead of strings — this
+  repo's 5 MB of source held 3.2 M identifier strings that never needed to exist. The crawl went
+  from 120ms to 85ms, and for the same ranking: 16.9k distinct identifiers across the repo hash
+  without a single collision.
+
+- A block of highlighted code that re-renders without its text changing is no longer re-highlighted
+  from scratch: the colouring is memoized per block, language and terminal colour level, in a cache
+  capped by the bytes it holds. An unchanged 16KB fence went from 27ms to 1.2ms a repaint, which is
+  what the approval dialog's diff was paying on every keystroke and on each of the hold-ease frames
+  behind it.
+
 ### Fixed
 
 - When the model server cannot be reached, the error now names its URL and the cause (nothing
