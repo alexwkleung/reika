@@ -23,24 +23,33 @@ Reika 只与兼容 OpenAI 的接口通信，因此模型不必在运行 Reika �
 - 同一网络中性能更强机器上的模型服务器（llama.cpp、Ollama、vLLM、LM Studio，或任何提供 `/v1/chat/completions` 的服务）
 - 托管 API
 
-将 `REIKA_BASE_URL` 指向该服务（见[配置](../configuration.md)）。Reika 在本地进行的所有操作，包括读写文件、运行命令和管理上下文，都留在你正在使用的机器上，只有请求会通过网络传输。
+将 `REIKA_BASE_URL` 指向该服务（见[配置](../configuration.md)）。Reika 在本地进行的所有操作，包括读写文件、运行命令和管理上下文，都留在你正在使用的机器上，只有模型请求会通过网络传输。
+
+**Ollama。** 可以使用，但 Reika 无法从它读取上下文窗口，因此请将 `REIKA_CONTEXT_WINDOW` 设置为模型实际运行时的 `num_ctx`。没有窗口时，Reika 不会压缩或截断任何内容。Ollama 自身的默认上下文较小，会在不报错的情况下截掉过长的提示词，因此会话可能丢失较早的轮次，而屏幕上没有任何提示。Reika 打破循环时最后使用的 logit bias 在那里也不起作用。llama.cpp 和 vLLM 会报告窗口，因此都不需要这样设置。
+
+**Ollama、MLX 和部分模板上的思考模型。** 已知上下文窗口后，Reika 会把每轮的说明放在每个请求末尾的一条短消息中，以保持提示词缓存有效。许多思考模型的聊天模板会把此类消息之前的所有推理隐藏起来，模型因此看不到自己之前的思考，只能反复重新推导。Reika 会请求模板保留它（`preserve_thinking`），这在你自己机器或网络上的 llama.cpp、vLLM 和 SGLang 上有效，前提是模板支持该开关，例如 LFM2.5 和 Qwen3.6。如果不起作用，即引擎忽略该请求（mlx-vlm，很可能还有 Ollama），或模板没有该开关（Mellum2.1 Thinking、Ornith 1.5、Gemma 4 E4B），Reika 会把说明移到最后一个工具结果上，在那里不会隐藏任何内容。它会在第一轮之前向本地服务器发送几个很小的请求来判断属于哪种情况，记住结果一周，并在会话中持续检查。`REIKA_NOTE_SLOT=tool` 或 `user` 可覆盖判断。
 
 ## 平台之间有哪些差异
 
 下表之外的功能在各平台上的行为一致。
 
-| 功能                            | macOS                  | Linux                                                | Windows（WSL）                                       |
-| ------------------------------- | ---------------------- | ---------------------------------------------------- | ---------------------------------------------------- |
-| 命令沙箱（`REIKA_SANDBOX`）     | 默认开启               | 不可用，命令在无沙箱约束的环境中运行                 | 不可用，命令在无沙箱约束的环境中运行                 |
-| 通过 Chrome 进行网页搜索        | 检测到 Chrome 时开启   | 默认关闭，使用 `REIKA_CDP_SEARCH=1` 开启             | 默认关闭，使用 `REIKA_CDP_SEARCH=1` 开启             |
-| 从剪贴板粘贴图像（ctrl-v）      | 支持                   | 不支持                                               | 不支持                                               |
-| 通过路径附加图像（`@shot.png`） | 支持，默认使用系统 OCR | 需设置 `REIKA_VISION_MODEL` 或 `REIKA_VISION=native` | 需设置 `REIKA_VISION_MODEL` 或 `REIKA_VISION=native` |
+| 功能                                           | macOS                         | Linux                                                                      | Windows（WSL）                                                             |
+| ---------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| 命令沙箱（`REIKA_SANDBOX`）                    | 默认开启                      | 不可用，命令在无沙箱约束的环境中运行                                       | 不可用，命令在无沙箱约束的环境中运行                                       |
+| 通过 Chrome 进行网页搜索                       | 检测到 Chrome 时开启          | 默认关闭，使用 `REIKA_CDP_SEARCH=1` 开启                                   | 默认关闭，使用 `REIKA_CDP_SEARCH=1` 开启                                   |
+| 从剪贴板粘贴图像（ctrl-v）                     | 支持                          | 不支持                                                                     | 不支持                                                                     |
+| 通过路径附加图像（`@shot.png`）                | 支持，默认使用系统 OCR        | 需安装 `tesseract-ocr`，或设置 `REIKA_VISION_MODEL`、`REIKA_VISION=native` | 需安装 `tesseract-ocr`，或设置 `REIKA_VISION_MODEL`、`REIKA_VISION=native` |
+| `read` 读取图像文件                            | 支持，默认使用系统 OCR        | 需安装 `tesseract-ocr` 或设置 `REIKA_VISION_MODEL`                         | 需安装 `tesseract-ocr` 或设置 `REIKA_VISION_MODEL`                         |
+| PDF 文字（`read`、`@report.pdf`、`fetch_url`） | 支持（PDFKit 或 `pdftotext`） | 需安装 `pdftotext`（poppler-utils）                                        | 需安装 `pdftotext`（poppler-utils）                                        |
+| 扫描版 PDF（无文字层）                         | 支持（系统 OCR）              | 不支持                                                                     | 不支持                                                                     |
 
 **沙箱。** 使用 macOS 自带的 `sandbox-exec`。在 Linux 上，承担同样任务的工具无法让沙箱中的命令连接同一机器上的模型服务器，因此目前没有沙箱。审批提示在所有平台上的行为一致：默认 `REIKA_AUTO_APPROVE=safe` 下，危险命令仍会先询问。参见[配置](../configuration.md)中的 `REIKA_SANDBOX`。
 
 **Chrome 搜索。** 在 macOS 以外的平台，启动 Chrome 会打开可见窗口并夺取焦点，因此需要你主动开启。Reika 会在常见安装路径中查找 Chrome 或 Chromium；`REIKA_CHROME_PATH` 可指向其他二进制文件。
 
-**图像。** Reika 自行读取剪贴板，目前仅支持 macOS 和 Windows 的剪贴板读取；WSL 按 Linux 处理。只要有组件能够读取图像，通过路径附加图像就能在各平台工作：在这里列出的平台中，内置 OCR 仅随 macOS 版本提供；Linux 上需要 `REIKA_VISION_MODEL`（由视觉模型将图像描述为文本）或 `REIKA_VISION=native`（主模型本身能看图）。参见[配置](../configuration.md)。
+**图像。** Reika 自行读取剪贴板，目前仅支持 macOS 和 Windows 的剪贴板读取；WSL 按 Linux 处理。只要有组件能够读取图像，通过路径附加（或在网页端上传）图像就能在各平台工作。在 macOS 和 Windows 上，Reika 使用 `@napi-rs/system-ocr`；在 Linux（及 WSL）上，如已安装则使用本地 `tesseract` 命令（可选语言包如 `tesseract-ocr-jpn`、`tesseract-ocr-chi-sim`、`tesseract-ocr-chi-tra` 或 `tesseract-ocr-kor`）。如果没有安装 `tesseract`，或者你需要超出文字提取的描述，可设置 `REIKA_VISION_MODEL`（由视觉模型将图像描述为文本）或 `REIKA_VISION=native`（主模型本身能看图）。参见[配置](../configuration.md)。
+
+**PDF。** Reika 在 `PATH` 中有 `pdftotext` 时用它读取 PDF 文字，否则使用 macOS 自带的 PDFKit。因此在 Linux 上请安装 poppler（Debian 和 Ubuntu 上为 `poppler-utils`），`read`、`@` 引用和 `fetch_url` 才能返回 PDF 的文字。扫描版 PDF 没有可提取的文字：在 macOS 上由系统 OCR 每次读取 20 页，在其他平台上读取会说明该 PDF 没有文字层且 OCR 无法读取。
 
 ## Windows
 

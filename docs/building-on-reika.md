@@ -9,8 +9,8 @@ assumed. Reika is Apache-2.0, so lifting code is fine as long as you keep the li
 [NOTICE](../NOTICE).
 
 The short version: **individual modules lift out easily, and the agent loop doesn't.** `src/` is
-about 54k lines across 227 files, one concept per file, so most subsystems are a file or two with
-few local imports. The exception is [`src/agent/loop.ts`](../src/agent/loop.ts) (~4,900 lines), where
+about 60k lines across 242 files, one concept per file, so most subsystems are a file or two with
+few local imports. The exception is [`src/agent/loop.ts`](../src/agent/loop.ts) (~5,200 lines), where
 context management, loop breaking, the plan gates and the provider latches all meet. Fork the
 pieces, not the loop.
 
@@ -31,15 +31,15 @@ local imports and a colocated test usually lifts out too; check its imports befo
 
 ### Shell safety
 
-| Module                                            | What it does                                                                                                                                                                                      | Local imports                     |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| [`tools/_heredoc.ts`](../src/tools/_heredoc.ts)   | A small shell lexer: which `<<` is an operator, where a heredoc body ends, which text is quoted. Reports what it cannot read exactly as uncertain so callers can fail closed                      | none                              |
-| [`tools/_carriers.ts`](../src/tools/_carriers.ts) | A table of command wrappers (`sudo`, `env`, `timeout`, `nice`, …): their value-taking flags, and whether they change what the command means                                                       | none                              |
-| [`tools/_readonly.ts`](../src/tools/_readonly.ts) | Two predicates: "provably read-only" (an allowlist that must under-allow) and "inspection escape" (catches a looping model reading through the shell). Why there are two is explained in the file | `_heredoc`, `_carriers`           |
-| [`tools/_danger.ts`](../src/tools/_danger.ts)     | Which bash commands need a human: destructive commands, publishing, package installs at any scope, network verbs in command position                                                              | the three above, `_markdown`      |
-| [`tools/_sandbox.ts`](../src/tools/_sandbox.ts)   | A macOS Seatbelt profile generator plus a per-command network classifier, with no proxy layer                                                                                                     | `_heredoc`, `_readonly`           |
-| [`tools/_treediff.ts`](../src/tools/_treediff.ts) | Diffs for files a shell command changed, with git as the change detector instead of parsing the command                                                                                           | `_diff`, `_writetargets`, `limit` |
-| [`tools/_spill.ts`](../src/tools/_spill.ts)       | Writes a capped tool result in full to a session temp file, and gives the model a short path it can page with `read`                                                                              | none                              |
+| Module                                            | What it does                                                                                                                                                                                      | Local imports                                      |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| [`tools/_heredoc.ts`](../src/tools/_heredoc.ts)   | A small shell lexer: which `<<` is an operator, where a heredoc body ends, which text is quoted. Reports what it cannot read exactly as uncertain so callers can fail closed                      | none                                               |
+| [`tools/_carriers.ts`](../src/tools/_carriers.ts) | A table of command wrappers (`sudo`, `env`, `timeout`, `nice`, …): their value-taking flags, and whether they change what the command means                                                       | none                                               |
+| [`tools/_readonly.ts`](../src/tools/_readonly.ts) | Two predicates: "provably read-only" (an allowlist that must under-allow) and "inspection escape" (catches a looping model reading through the shell). Why there are two is explained in the file | `_heredoc`, `_carriers`                            |
+| [`tools/_danger.ts`](../src/tools/_danger.ts)     | Which bash commands need a human: destructive commands, publishing, package installs at any scope, network verbs in command position                                                              | the three above, `_markdown`                       |
+| [`tools/_sandbox.ts`](../src/tools/_sandbox.ts)   | A macOS Seatbelt profile generator plus a per-command network classifier, with no proxy layer                                                                                                     | `_heredoc`, `_readonly`                            |
+| [`tools/_treediff.ts`](../src/tools/_treediff.ts) | Diffs for files a shell command changed, with git as the change detector instead of parsing the command                                                                                           | `_diff`, `_writetargets`, `_sandboxpaths`, `limit` |
+| [`tools/_spill.ts`](../src/tools/_spill.ts)       | Writes a capped tool result in full to a session temp file, and gives the model a short path it can page with `read`                                                                              | none                                               |
 
 ### Network and engine
 
@@ -56,12 +56,12 @@ local imports and a colocated test usually lifts out too; check its imports befo
 
 ### Context and repo
 
-| Module                                                | What it does                                                                                                                   | Local imports |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------- |
-| [`context/repomap.ts`](../src/context/repomap.ts)     | A repo map from a per-language regex table, with no parser dependency                                                          | `limit`       |
-| [`context/gitignore.ts`](../src/context/gitignore.ts) | Loads nested `.gitignore` files re-rooted to their own directory, plus `.git/info/exclude`, into one matcher                   | `_walk`       |
-| [`tools/_deps.ts`](../src/tools/_deps.ts)             | Checks the packages an edit imports against what is installed, so a hallucinated dependency surfaces at edit time (JS/TS only) | types only    |
-| [`check/typecheck.ts`](../src/check/typecheck.ts)     | Runs `tsc --noEmit` before and after a turn's edits and reports only the errors the edits introduced; fails open               | `_sandbox`    |
+| Module                                                | What it does                                                                                                                   | Local imports    |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| [`context/repomap.ts`](../src/context/repomap.ts)     | A repo map from a per-language regex table, with no parser dependency                                                          | `limit`, `_walk` |
+| [`context/gitignore.ts`](../src/context/gitignore.ts) | Loads nested `.gitignore` files re-rooted to their own directory, plus `.git/info/exclude`, into one matcher                   | `_walk`          |
+| [`tools/_deps.ts`](../src/tools/_deps.ts)             | Checks the packages an edit imports against what is installed, so a hallucinated dependency surfaces at edit time (JS/TS only) | types only       |
+| [`check/typecheck.ts`](../src/check/typecheck.ts)     | Runs `tsc --noEmit` before and after a turn's edits and reports only the errors the edits introduced; fails open               | `_sandbox`       |
 
 ### Loop instrumentation
 
@@ -78,12 +78,12 @@ local imports and a colocated test usually lifts out too; check its imports befo
 
 ### Terminal UI
 
-| Module                                        | What it does                                                                                                                    | Local imports |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| [`ui/syncframe.ts`](../src/ui/syncframe.ts)   | Coalesces Ink's writes into one DEC 2026 synchronized frame, which stops flicker under memory pressure                          | `framedrops`  |
-| [`ui/termtext.ts`](../src/ui/termtext.ts)     | Pads to the width a terminal actually draws, where `string-width` counts a text-presentation pictograph as two columns          | none          |
-| [`ui/statuspack.ts`](../src/ui/statuspack.ts) | Packs status chips into rows and holds the previous frame's breaks, so a ticking timer does not move the row count every second | none          |
-| [`ocr/system.ts`](../src/ocr/system.ts)       | Native OCR for pasted images in a child process, so a fault in the OS recognizer cannot kill the UI                             | types only    |
+| Module                                        | What it does                                                                                                                     | Local imports |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| [`ui/syncframe.ts`](../src/ui/syncframe.ts)   | Coalesces Ink's writes into one DEC 2026 synchronized frame, which stops flicker under memory pressure                           | `framedrops`  |
+| [`ui/termtext.ts`](../src/ui/termtext.ts)     | Pads to the width a terminal actually draws, where `string-width` counts a text-presentation pictograph as two columns           | none          |
+| [`ui/statuspack.ts`](../src/ui/statuspack.ts) | Packs status chips into rows and holds the previous frame's breaks, so a ticking timer does not move the row count every second  | none          |
+| [`ocr/system.ts`](../src/ocr/system.ts)       | Local OCR for images: the OS recognizer in a child process, so a fault in it cannot kill the UI, or the `tesseract` CLI on Linux | `tesseract`   |
 
 One function worth taking on its own: `extractToolCallsFromContent` in
 [`provider/client.ts`](../src/provider/client.ts) parses tool calls a model wrote as text
