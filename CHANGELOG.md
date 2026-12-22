@@ -7,6 +7,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- Pasting an image with ctrl-v now works on Linux and WSL: the clipboard is read with
+  `wl-paste` on Wayland or `xclip` on X11, and through PowerShell in WSL. When the tool
+  is missing, the notice names the package to install (#1304).
+
 - New editing keys in the input box: Ctrl+B and Ctrl+F move one character, Ctrl+D deletes the
   character under the cursor, and Alt+D deletes the word after it. `/help` now lists every key,
   and [Keys](docs/usage.md#keys) documents them (#1271).

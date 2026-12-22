@@ -907,7 +907,12 @@ export function App() {
       controller.append({ role: 'system', content, tone });
     };
     if (!clipboardImageSupported()) {
-      notice('Image paste reads the system clipboard — macOS and Windows only.', 'warn');
+      notice(
+        process.platform === 'linux'
+          ? 'Image paste needs wl-clipboard (Wayland) or xclip (X11).'
+          : 'Image paste reads the system clipboard — macOS and Windows only.',
+        'warn',
+      );
       return;
     }
     // Shell mode submits the buffer to bash, which would try to run `[Image 1]` as a command —
@@ -945,7 +950,12 @@ export function App() {
       return;
     }
     if (!bytes) {
-      notice('No image on the clipboard.', 'warn');
+      notice(
+        process.platform === 'linux'
+          ? 'No image on the clipboard (Linux reads it with wl-clipboard on Wayland or xclip on X11).'
+          : 'No image on the clipboard.',
+        'warn',
+      );
       return;
     }
     // The active profile's route (REIKA_<NAME>_VISION is per profile): native bytes, the vision

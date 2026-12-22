@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { clipboardWriters, osc52Sequence, parseAppleScriptData } from './clipboard.js';
+import {
+  clipboardImageSupported,
+  clipboardWriters,
+  linuxClipboardImageReader,
+  osc52Sequence,
+  parseAppleScriptData,
+} from './clipboard.js';
 
 describe('parseAppleScriptData', () => {
   it('decodes the «data PNGf…» literal osascript prints', () => {
@@ -22,6 +28,39 @@ describe('parseAppleScriptData', () => {
 
   it('returns null for an empty payload rather than a zero-length image', () => {
     expect(parseAppleScriptData('«data PNGf»')).toBeNull();
+  });
+});
+
+describe('linuxClipboardImageReader', () => {
+  it('picks the tool the display server provides, Wayland first', () => {
+    expect(linuxClipboardImageReader({ WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' })).toEqual({
+      cmd: 'wl-paste',
+      args: ['--no-newline', '--type', 'image/png'],
+    });
+    expect(linuxClipboardImageReader({ DISPLAY: ':0' })).toEqual({
+      cmd: 'xclip',
+      args: ['-selection', 'clipboard', '-t', 'image/png', '-o'],
+    });
+  });
+
+  it('reads the Windows clipboard through PowerShell in WSL', () => {
+    const reader = linuxClipboardImageReader({ WSL_DISTRO_NAME: 'Ubuntu', DISPLAY: ':0' });
+    expect(reader?.cmd).toBe('powershell.exe');
+    expect(reader?.encoding).toBe('base64');
+  });
+
+  it('has no reader without a display', () => {
+    expect(linuxClipboardImageReader({})).toBeNull();
+  });
+});
+
+describe('clipboardImageSupported', () => {
+  it('is true where a reader exists, and false on a headless Linux', () => {
+    expect(clipboardImageSupported('darwin', {})).toBe(true);
+    expect(clipboardImageSupported('win32', {})).toBe(true);
+    expect(clipboardImageSupported('linux', { WAYLAND_DISPLAY: 'wayland-0' })).toBe(true);
+    expect(clipboardImageSupported('linux', {})).toBe(false);
+    expect(clipboardImageSupported('freebsd', {})).toBe(false);
   });
 });
 

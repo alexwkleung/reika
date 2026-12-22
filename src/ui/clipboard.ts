@@ -13,8 +13,12 @@ const MAX_BUFFER = 128 * 1024 * 1024;
 // The terminal never hands us image bytes — a paste is always text — so reading the system
 // clipboard ourselves is the only way in. Platform-gated rather than dependency-backed:
 // every OS ships something that can do this, and none of them are worth an npm package.
-export function clipboardImageSupported(): boolean {
-  return process.platform === 'darwin' || process.platform === 'win32';
+export function clipboardImageSupported(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (platform === 'darwin' || platform === 'win32') return true;
+  return platform === 'linux' && linuxClipboardImageReader(env) !== null;
 }
 
 // Encoded PNG bytes from the clipboard, or null when it holds no image (text, files, empty).
@@ -22,6 +26,7 @@ export function clipboardImageSupported(): boolean {
 export async function readClipboardImage(): Promise<Buffer | null> {
   if (process.platform === 'darwin') return readDarwin();
   if (process.platform === 'win32') return readWin32();
+  if (process.platform === 'linux') return readLinux();
   return null;
 }
 
@@ -67,6 +72,62 @@ async function readWin32(): Promise<Buffer | null> {
     return null;
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// Linux and WSL (#1244): the terminal only carries text, so read the display server's clipboard
+// with the tool that owns it. WSL's clipboard is Windows', reached through its PowerShell.
+export type ClipboardImageCommand = { cmd: string; args: string[]; encoding?: 'base64' };
+
+const WSL_POWERSHELL_ARGS = [
+  '-NoProfile',
+  '-NonInteractive',
+  '-STA',
+  '-Command',
+  'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; ' +
+    '$img = [System.Windows.Forms.Clipboard]::GetImage(); ' +
+    'if ($null -eq $img) { exit 3 }; ' +
+    '$ms = New-Object System.IO.MemoryStream; ' +
+    '$img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); ' +
+    '[Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))',
+];
+
+export function isWsl(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.WSL_DISTRO_NAME || env.WSL_INTEROP);
+}
+
+// The reader for this environment, in the order the display server decides it: WSL has no
+// clipboard of its own, Wayland owns wl-copy/wl-paste, and X11 has xclip. Exported for tests:
+// the command choice is the decision, and the binary itself needs a desktop to answer.
+export function linuxClipboardImageReader(env: NodeJS.ProcessEnv): ClipboardImageCommand | null {
+  if (isWsl(env)) return { cmd: 'powershell.exe', args: WSL_POWERSHELL_ARGS, encoding: 'base64' };
+  if (env.WAYLAND_DISPLAY) {
+    return { cmd: 'wl-paste', args: ['--no-newline', '--type', 'image/png'] };
+  }
+  if (env.DISPLAY) {
+    return { cmd: 'xclip', args: ['-selection', 'clipboard', '-t', 'image/png', '-o'] };
+  }
+  return null;
+}
+
+async function readLinux(): Promise<Buffer | null> {
+  const reader = linuxClipboardImageReader(process.env);
+  if (!reader) return null;
+  try {
+    // Raw bytes: a PNG read as utf8 would be corrupted, so stdout is kept as a buffer.
+    const { stdout } = await run(reader.cmd, reader.args, {
+      maxBuffer: MAX_BUFFER,
+      encoding: 'buffer',
+    });
+    const out = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
+    if (reader.encoding === 'base64') {
+      const encoded = out.toString('utf8').trim();
+      return encoded ? Buffer.from(encoded, 'base64') : null;
+    }
+    return out.length > 0 ? out : null;
+  } catch {
+    // Missing tool, a text-only clipboard, or no display: all read as "no image".
+    return null;
   }
 }
 
