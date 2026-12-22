@@ -95,7 +95,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   lighter greys above: the tool grey is now `#d4d4d4`, and on the web page the prose and input-box
   text is `#ececec` with control text at `#d8d8d8`. A reply's `⏺` moves up with them, keeping its
   faint orchid tint and its step under the tool-call dot. In the terminal, prose and typed text stay
-  your terminal's own foreground color.
+  your terminal's own foreground color (#1281).
 
 - The per-message web limits rose from 3 searches and 5 page fetches to 10 of each (`REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`). Three searches ran out in the middle of ordinary research. When a limit is reached, the model is now told that it resets on your next message and to tell you if more would help. Before, it was told to "split into multiple turns", which it cannot do, so it kept searching and getting refused (#1229).
 
