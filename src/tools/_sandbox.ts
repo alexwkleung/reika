@@ -586,6 +586,18 @@ function inertVersionSegment(seg: string, eff: { ws: string[]; viaXargs: boolean
   return envPrefixHarmless(seg);
 }
 
+// Whether any segment's verb is one of `NET_VERBS`. Read only to pick the substitution denial's
+// remedy in the footer ("run the git/gh/hf read on its own" vs "ask the user"), since the
+// substitution branch returns before the segment walk and has no `blockedBy` to offer. Same masked
+// split the walk uses, so a `gh` sitting in an argument (`grep -rn gh src/`) does not count as a
+// read the model can be sent to run on its own.
+function namesNetVerb(c: string): boolean {
+  const masked = maskQuoted(c).replace(REDIRECT_AMP_RE, m => ' '.repeat(m.length));
+  return splitSegments(c, masked).some(seg =>
+    NET_VERBS.has(effectiveWords(seg.trim()).ws[0] ?? ''),
+  );
+}
+
 /**
  * Whether `command` may run sandboxed WITH network: every segment is a `NET_VERBS` command or one
  * of the read-only inspection commands a model pages their output through (`| sed -n '1,300p'`,
@@ -601,9 +613,15 @@ export function networkAllowedFor(command: string): boolean {
 /**
  * The classifier's verdict with, when denied, the segment that cost a `gh`/`git` pipeline its
  * allow — `git fetch && npm test` is denied because of `npm`, and the footer can say so instead of
- * "ask the user", since the model's own remedy is to run the git half by itself.
+ * "ask the user", since the model's own remedy is to run the git half by itself. A line denied for
+ * a command substitution reports `substitution` on the same footing, whatever its verb: the cause
+ * is the model's own construct, and the footer names it rather than blaming DNS/credentials.
  */
-export function networkDecision(command: string): { allowed: boolean; blockedBy?: string } {
+export function networkDecision(command: string): {
+  allowed: boolean;
+  blockedBy?: string;
+  substitution?: boolean;
+} {
   // A heredoc body is data: its lines would otherwise split into segments whose "verb" is prose,
   // and `gh issue comment 1 --body-file - <<'EOF' …` — the standard way a model writes a multi-line
   // comment — would be denied every time. That is true of the VERB question only, though: a body
@@ -612,8 +630,13 @@ export function networkDecision(command: string): { allowed: boolean; blockedBy?
   // bodies answer the verb question and are then re-read for the substitution one.
   const c = stripHeredocs(command).trim();
   const expanding = expandingHeredocBodies(command);
-  if (!c || hasExecutableSubstitution(c) || expanding.some(hasRawSubstitution)) {
-    return { allowed: false };
+  if (!c) return { allowed: false };
+  // Reported so the footer can name the substitution: it is the model's own construct, and the
+  // generic arm blames DNS/credentials instead — wrong whatever the line's verb, so this is not
+  // gated on a git/gh/hf verb. Whether the remedy the footer offers is "split the call" or "ask
+  // the user" depends on that, and is the footer's question (`namesNetVerb`).
+  if (hasExecutableSubstitution(c) || expanding.some(hasRawSubstitution)) {
+    return { allowed: false, substitution: true };
   }
   const masked = maskQuoted(c).replace(REDIRECT_AMP_RE, m => ' '.repeat(m.length));
   const segments = splitSegments(c, masked)
@@ -1197,13 +1220,26 @@ export function sandboxFooter(
   }
   const curlDenied = CURL_RE.test(command) && (code === 6 || code === 7);
   if (failed && !opts.network && (NET_DENIAL_RE.test(output) || curlDenied)) {
-    // A gh/git/hf pipeline denied because of a sibling command has a remedy the model can apply
-    // itself, and "ask the user" would be the wrong one.
-    const { blockedBy } = networkDecision(command);
+    // A gh/git/hf pipeline denied because of a sibling command — or any line denied because it
+    // carries a command substitution — gets its cause named. Where the model can fix it itself the
+    // remedy says what to do ("ask the user" there would be the wrong one); where it has no
+    // git/gh/hf read to run alone, splitting the call is still the first move, and asking the user
+    // is the honest fallback. Nothing here says "not your fault": a substitution is the model's own
+    // construct.
+    const { blockedBy, substitution } = networkDecision(command);
+    const subBase =
+      'Network access is denied — this line ran without network because it contains a command ' +
+      'substitution (`$(…)` or backticks), which can run any command. ';
     lines.push(
-      blockedBy
-        ? `Network access is denied — this pipeline ran without it because it also contained \`${blockedBy}\`; git, gh and hf keep the network only when run on their own (pipes into grep/head/sed/wc, a \`timeout N\` wrapper, a \`sleep N &&\` wait and a \`for …; do …; done\` loop all keep it). Run the git/gh/hf command as its own bash call.`
-        : 'Network access is denied — a DNS or host error, a silent empty result, or an auth/proxy ' +
+      substitution
+        ? subBase +
+            (namesNetVerb(stripHeredocs(command).trim())
+              ? 'Run the git/gh/hf read as its own bash call, and do the `$(…)` step in a second call.'
+              : 'Re-run it without the `$(…)` (do that step in a second call); if it genuinely ' +
+                'needs the network, say so and ask the user to run it.')
+        : blockedBy
+          ? `Network access is denied — this pipeline ran without it because it also contained \`${blockedBy}\`; git, gh and hf keep the network only when run on their own (pipes into grep/head/sed/wc, a \`timeout N\` wrapper, a \`sleep N &&\` wait and a \`for …; do …; done\` loop all keep it). Run the git/gh/hf command as its own bash call.`
+          : 'Network access is denied — a DNS or host error, a silent empty result, or an auth/proxy ' +
             'complaint from curl/git/npm is most likely the sandbox, not a wrong URL or a missing ' +
             'credential. ' +
             webRoute(opts.toolNames) +
