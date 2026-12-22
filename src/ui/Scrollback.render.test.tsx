@@ -204,14 +204,14 @@ describe('Scrollback shell-mode scrubbing', () => {
   });
 });
 
-// Regression: subagent messages render under `marginLeft={4}`, but the blocks that
+// Regression: subagent messages render under `marginLeft={2}`, but the blocks that
 // size themselves off `process.stdout.columns` (user bubble, reasoning bar, diff)
-// ignored that indent, so every row was laid out 4 columns wider than its box. Ink
+// ignored that indent, so every row was laid out 2 columns wider than its box. Ink
 // wrapped the overflow onto a continuation row — visible as the user's prompt broken
 // into fragments, some rows carrying the grey background with no accent bar.
 describe('Scrollback nested (subagent) messages', () => {
   const COLS = 60;
-  const INDENT = 4;
+  const INDENT = 2;
   // The command chip's marginLeft, which the committed output sits behind.
   const CHIP = 4;
   // Prose hangs under the `⏺︎ ` marker (#497): drawn 2 columns, budgeted as the 3 Ink measures.
@@ -1450,10 +1450,10 @@ describe('Scrollback diff view width', () => {
   // box the diff sits in stop agreeing, so the block was laid out wider than its own container and
   // Ink re-wrapped every full row: the space between the gutter and the code came off the boundary
   // (`11+ const`) and the rows ran to whatever length the wrap left them. Clamped, the block is a
-  // rectangle again. 28 columns is the width where the top-level case still has room and the nested
+  // rectangle again. 26 columns is the width where the top-level case still has room and the nested
   // one does not, so it is the nested block that pins this.
   it('keeps a nested diff inside its box below the 20-column floor', () => {
-    const COLS = 28;
+    const COLS = 26;
     const prev = process.stdout.columns;
     Object.defineProperty(process.stdout, 'columns', { value: COLS, configurable: true });
     try {
@@ -1471,8 +1471,8 @@ describe('Scrollback diff view width', () => {
       // One block: every row of the wrapped line draws to the same column — and that column is
       // where the box the diff sits in ends (the subagent indent, the diff's own marginLeft={4},
       // and the width that leaves), not two columns past it as the unclamped floor had it.
-      const content = contentWidth(4) - 4;
-      expect(new Set(tinted)).toEqual(new Set([4 + 4 + content]));
+      const content = contentWidth(2) - 4;
+      expect(new Set(tinted)).toEqual(new Set([2 + 4 + content]));
       // And the pad did not tear off onto a row of its own under it.
       expect(rows.filter(r => stripAnsi(r) !== '' && stripAnsi(r).trim() === '')).toEqual([]);
       for (const row of rows) expect(drawnWidth(stripAnsi(row))).toBeLessThanOrEqual(COLS);
