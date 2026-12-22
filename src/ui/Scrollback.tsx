@@ -904,7 +904,7 @@ function WorkedRow({ durationMs, interrupted }: { durationMs: number; interrupte
       {/* Filled square doubles as a "turn complete" marker (the universal
           stop/done glyph) and an anchor of color on an otherwise inert line. */}
       <Text>
-        <Text color={interrupted ? theme.warning : theme.accent}>{'■ '}</Text>
+        <Text color={interrupted ? theme.warning : theme.accent}>{`${glyphs.done} `}</Text>
         <Text color={theme.muted}>{turnEndLabel(durationMs, interrupted)}</Text>
       </Text>
     </Box>

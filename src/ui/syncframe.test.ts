@@ -83,6 +83,7 @@ describe('restoreTextPresentation', () => {
   // The scrollback marker already carries VS15, and an explicit VS16 is someone asking for the
   // emoji — neither gets a second selector.
   it('leaves an existing variation selector alone', () => {
+    expect(restoreTextPresentation('\u25FC Worked')).toBe('\u25FC\uFE0E Worked');
     expect(restoreTextPresentation('\u23FA\uFE0E a \u23FA\uFE0F b')).toBe(
       '\u23FA\uFE0E a \u23FA\uFE0F b',
     );

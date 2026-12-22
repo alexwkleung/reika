@@ -32,7 +32,7 @@ describe('basic glyph set', () => {
   const basic = glyphsFor(true);
 
   // WGL4 is what Linux console fonts carry; a glyph outside it draws as a replacement diamond.
-  const WGL4_USED = new Set(['●', '└', '│', '›', '√', '►']);
+  const WGL4_USED = new Set(['■', '●', '└', '│', '›', '√', '►']);
 
   it('uses only ASCII and WGL4 glyphs', () => {
     const { spinner, border: _border, ...marks } = basic;
