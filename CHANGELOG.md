@@ -56,7 +56,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A subagent's block in the terminal is indented two columns instead of four, so its rows line up
   with the parent turn's own body: the task, its calls and their results no longer sit two columns
   right of the content they answer to. The live rows it streams into follow the same indent, and so
-  does the web page, whose block now starts at its own prose marker's column.
+  does the web page, whose block now starts at its own prose marker's column (#1284).
 
 - The `Sources:` block under an answer that fetched pages now lists one address per row under a
   bold label, instead of a comma-run of them: a long URL wrapped mid-address inside the run and
