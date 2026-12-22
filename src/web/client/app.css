@@ -6,7 +6,7 @@
   /* Page-only values. --reika-code-bg is the darkest text surface a muted-grey label sits on:
      the palette's muted #8e8e8e clears 4.5:1 there (5.0:1 on #1d1d1d) and 5.5:1 on the page. */
   --reika-page-bg: #141414;
-  --reika-text: #e4e4e4;
+  --reika-text: #ececec;
   --reika-code-bg: #1d1d1d;
   --reika-rule: #3a3a3a;
   /* Controls in the input box: pills, menus, the placeholder. */
@@ -16,7 +16,7 @@
   /* A menu's highlighted item (composer.css). */
   --reika-menu-active: color-mix(in oklab, var(--reika-text) 10%, var(--reika-code-bg));
   --reika-control-border: #333333;
-  --reika-control-fg: #d0d0d0;
+  --reika-control-fg: #d8d8d8;
   --reika-placeholder: #8c8c8c;
   --reika-banner-bg: #2a2418;
   --reika-diff-added-bg: #0f5a2c;
