@@ -94,6 +94,7 @@ import {
 import { withDeclineFeedback } from '../approval.js';
 import { collectSourcedUrls } from '../tools/_exfil.js';
 import { groundUrlsForPlan } from '../tools/_urls.js';
+import { resolveUserPath } from '../tools/_paths.js';
 import { referencesSpill } from '../tools/_spill.js';
 import { isInspectionEscape } from '../tools/_readonly.js';
 import { sandboxExecAvailable } from '../tools/_sandbox.js';
@@ -301,9 +302,21 @@ export function didMutate(name: string, changes: ToolResult['changes']): boolean
 // model that re-reads from the same position with a different window — read(path, limit=100)
 // then limit=300 then limit=80, all starting at line 1 — is looping even though each summary
 // differs. Other tracked tools key on their result summary, which encodes their semantic
-// identity (grep pattern, list/glob dir+pattern, bash command + byte count).
-function repeatKey(name: string, args: Record<string, unknown>, summary: string): string {
+// identity (list dir, bash command + byte count) — except grep and glob, whose summaries name the
+// pattern but not where it was searched, so the scope is added: the same count in another folder is
+// a different result (#1299). Resolved, so `src`, `./src` and the absolute path stay one search.
+function repeatKey(
+  name: string,
+  args: Record<string, unknown>,
+  summary: string,
+  cwd: string,
+): string {
   if (name === 'read') return `read\0${String(args.path ?? '')}\0${Number(args.offset ?? 1)}`;
+  if (name === 'grep' || name === 'glob') {
+    const scope = resolveUserPath(cwd, String(args.path ?? '.'));
+    const include = name === 'grep' && args.include ? String(args.include) : '';
+    return `${name}\0${scope}\0${include}\0${summary}`;
+  }
   return `${name}\0${summary}`;
 }
 
@@ -325,13 +338,14 @@ export function flagRepeatedCall(
   args: Record<string, unknown>,
   summary: string,
   payload: string | undefined,
+  cwd: string,
 ): string | undefined {
   if (MUTATING_TOOLS.has(name)) {
     seen.clear();
     return payload;
   }
   if (!TRACKED_TOOLS.has(name)) return payload;
-  const key = repeatKey(name, args, summary);
+  const key = repeatKey(name, args, summary, cwd);
   const prior = seen.get(key);
   // Resolved exactly as the read tool resolves it, so a default-window read followed by an explicit
   // narrower one compares as narrowing rather than as a repeat.
@@ -4706,7 +4720,14 @@ async function runTurnRounds(opts: {
       // the omission marker's own remedy); mutating tools reset the memory so a read-after-edit
       // isn't flagged. Skipped for unknown tools (nothing produced).
       if (tool && !refused && !bouncedBlindEdit && !heldForSubagent && !refusedArgEcho)
-        payload = flagRepeatedCall(seenReadOnly, call.name, call.args, summary, payload);
+        payload = flagRepeatedCall(
+          seenReadOnly,
+          call.name,
+          call.args,
+          summary,
+          payload,
+          opts.bundle.cwd,
+        );
       // A refusal (budget, offline, latch) carries no payload, so it is never novelty.
       if (tool && !refused && payload && WEB_LOOKUP_ARG[call.name]) {
         seenWebLookups.add(`${call.name}\0${String(call.args[WEB_LOOKUP_ARG[call.name]] ?? '')}`);

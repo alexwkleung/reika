@@ -34,13 +34,23 @@ const AGENT_TOOLS: ReadonlySet<string> = new Set([
 const MINIMAL_TOOLS: ReadonlySet<string> = new Set(['bash']);
 const CHAT_TOOLS: ReadonlySet<string> = new Set(['fetch_url', 'search']);
 
+const CWD = '/repo';
+
 // Convenience: read calls keyed on path+offset.
 const read = (
   seen: Map<string, RepeatEntry>,
   args: Record<string, unknown>,
   summary: string,
   payload: string | undefined = 'body',
-) => flagRepeatedCall(seen, 'read', args, summary, payload);
+) => flagRepeatedCall(seen, 'read', args, summary, payload, CWD);
+
+// A search as grep/glob report it: the summary names the pattern and the count, never the scope.
+const search = (
+  seen: Map<string, RepeatEntry>,
+  name: 'grep' | 'glob',
+  args: Record<string, unknown>,
+  summary = 'Found 1 matches for /findMe/',
+) => flagRepeatedCall(seen, name, { pattern: 'findMe', ...args }, summary, 'body', CWD);
 
 describe('flagRepeatedCall', () => {
   it('leaves the first call untouched', () => {
@@ -130,13 +140,21 @@ describe('flagRepeatedCall', () => {
   it('tracks bash repeats keyed on summary (incl. byte count)', () => {
     const seen = new Map<string, RepeatEntry>();
     const s = 'Ran: grep -n blendAlbums src/server/index.ts (140 bytes output)';
-    flagRepeatedCall(seen, 'bash', { command: 'grep -n blendAlbums src/server/index.ts' }, s, 'o');
+    flagRepeatedCall(
+      seen,
+      'bash',
+      { command: 'grep -n blendAlbums src/server/index.ts' },
+      s,
+      'o',
+      CWD,
+    );
     const again = flagRepeatedCall(
       seen,
       'bash',
       { command: 'grep -n blendAlbums src/server/index.ts' },
       s,
       'o',
+      CWD,
     );
     expect(again).toContain('2 times');
   });
@@ -149,6 +167,7 @@ describe('flagRepeatedCall', () => {
       { command: 'npm test' },
       'Ran: npm test (1200 bytes output)',
       'o',
+      CWD,
     );
     const again = flagRepeatedCall(
       seen,
@@ -156,6 +175,7 @@ describe('flagRepeatedCall', () => {
       { command: 'npm test' },
       'Ran: npm test (1500 bytes output)',
       'o',
+      CWD,
     );
     expect(again).toBe('o'); // different byte count -> different summary -> not a repeat
   });
@@ -169,6 +189,7 @@ describe('flagRepeatedCall', () => {
       { command: 'grep -n x a.ts' },
       'Ran: grep -n x a.ts (10 bytes output)',
       'o',
+      CWD,
     );
     const second = read(seen, { path: 'a.ts', limit: 300 }, 'Read a.ts lines 1-300 of 800');
     expect(second).toContain('2 times'); // read memory survived the bash call
@@ -177,7 +198,7 @@ describe('flagRepeatedCall', () => {
   it('edit/write resets memory so a later identical read is not flagged', () => {
     const seen = new Map<string, RepeatEntry>();
     read(seen, { path: 'a.ts' }, 'Read a.ts lines 1-200 of 800');
-    flagRepeatedCall(seen, 'edit', { path: 'a.ts' }, 'Edited a.ts', undefined);
+    flagRepeatedCall(seen, 'edit', { path: 'a.ts' }, 'Edited a.ts', undefined, CWD);
     const after = read(seen, { path: 'a.ts' }, 'Read a.ts lines 1-200 of 800');
     expect(after).toBe('body');
   });
@@ -185,7 +206,7 @@ describe('flagRepeatedCall', () => {
   it('passes untracked tools (fetch/search) through without flagging or clearing', () => {
     const seen = new Map<string, RepeatEntry>();
     read(seen, { path: 'a.ts' }, 'Read a.ts lines 1-200 of 800');
-    const fetched = flagRepeatedCall(seen, 'fetch_url', { url: 'x' }, 'Fetched x', 'page');
+    const fetched = flagRepeatedCall(seen, 'fetch_url', { url: 'x' }, 'Fetched x', 'page', CWD);
     expect(fetched).toBe('page');
     // read memory not cleared by the untracked tool:
     const second = read(seen, { path: 'a.ts' }, 'Read a.ts lines 1-200 of 800');
@@ -195,9 +216,42 @@ describe('flagRepeatedCall', () => {
   it('escalates the grep count across identical-pattern repeats', () => {
     const seen = new Map<string, RepeatEntry>();
     const s = 'Found 0 matches for /discover/';
-    flagRepeatedCall(seen, 'grep', { pattern: 'discover' }, s, '');
-    flagRepeatedCall(seen, 'grep', { pattern: 'discover' }, s, '');
-    expect(flagRepeatedCall(seen, 'grep', { pattern: 'discover' }, s, '')).toContain('3 times');
+    flagRepeatedCall(seen, 'grep', { pattern: 'discover' }, s, '', CWD);
+    flagRepeatedCall(seen, 'grep', { pattern: 'discover' }, s, '', CWD);
+    expect(flagRepeatedCall(seen, 'grep', { pattern: 'discover' }, s, '', CWD)).toContain(
+      '3 times',
+    );
+  });
+
+  it.each(['grep', 'glob'] as const)(
+    'does not flag a %s of another folder with the same count (#1299)',
+    name => {
+      const seen = new Map<string, RepeatEntry>();
+      search(seen, name, { path: 'src/a' });
+      expect(search(seen, name, { path: 'src/b' })).toBe('body');
+      expect(search(seen, name, {})).toBe('body');
+    },
+  );
+
+  it.each(['grep', 'glob'] as const)(
+    'flags a repeated %s however its path is spelled (#1299)',
+    name => {
+      const seen = new Map<string, RepeatEntry>();
+      search(seen, name, { path: 'src' });
+      expect(search(seen, name, { path: './src/' })).toContain('2 times');
+      expect(search(seen, name, { path: `${CWD}/src` })).toContain('3 times');
+      const atRoot = new Map<string, RepeatEntry>();
+      search(atRoot, name, {});
+      expect(search(atRoot, name, { path: '.' })).toContain('2 times');
+    },
+  );
+
+  it('keys a grep on its include filter too (#1299)', () => {
+    const seen = new Map<string, RepeatEntry>();
+    search(seen, 'grep', { include: '*.ts' });
+    expect(search(seen, 'grep', { include: '*.md' })).toBe('body');
+    expect(search(seen, 'grep', {})).toBe('body');
+    expect(search(seen, 'grep', { include: '*.ts' })).toContain('2 times');
   });
 
   it('handles an undefined payload on a repeat without crashing', () => {
