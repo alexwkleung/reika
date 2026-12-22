@@ -53,6 +53,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The web page's mode menu now says what each mode is for under its name, and the terminal's mode
+  banners open in the same words. `Agent mode.` was the whole of agent's banner; it now says reads,
+  edits and runs commands, like the rest (#1297).
+
 - The default `REIKA_MAX_SEARCHES_PER_TURN` and `REIKA_MAX_FETCHES_PER_TURN` rose from 10 to 30
   each. Ten searches and ten page fetches ran out in the middle of an ordinary research turn, and
   the model had to wait for the next message to finish; both stay configurable if you want a
