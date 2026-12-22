@@ -22,7 +22,8 @@ allowBuilds:
 # install instead of warning, so adding a dependency with one is a decision.
 strictDepBuilds: true
 
-# string-width 7 measures printable ASCII one grapheme and one emoji-regex build at a time;
+# string-width 7 measures every string one grapheme and one emoji-regex build at a time; the patch
+# sums ASCII and standalone punctuation and symbols per character instead.
 # Ink, wrap-ansi and reika all go through it, and it was most of a long /resume (#1276).
 patchedDependencies:
   string-width@7.2.0: patches/string-width@7.2.0.patch
