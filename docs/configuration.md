@@ -104,7 +104,8 @@ window.
   commit. Deleting them is still allowed, so removing a nested repo works, except for the project's
   own `.git`. The cost is that `git init`, `git clone`, `git submodule add` and `git worktree add`
   all write these files, so creating a repo is a command you run yourself, and a test suite that
-  creates repos in a temp dir fails under the sandbox. A sandboxed command runs with
+  creates repos in a temp dir fails under the sandbox. `git worktree add` is the exception: it prompts,
+  and runs outside the sandbox once you approve it (under `bypass`, with no prompt, it still fails). A sandboxed command runs with
   `REIKA_SANDBOXED=1` set, so a suite can skip those tests itself, as Reika's own does. Electron and Chromium can't start their own
   sandbox inside this one, so a model launching one passes `--no-sandbox` (the GPU still works) and a
   temp `--user-data-dir`; Reika tells it so when a launch fails. Building a DMG writes into the

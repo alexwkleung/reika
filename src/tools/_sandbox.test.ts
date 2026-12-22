@@ -1321,6 +1321,10 @@ describe('sandboxFooter — a refused git metadata write', () => {
       "fatal: cannot copy '/opt/git/templates/hooks/commit-msg.sample' to '/repo/.git/hooks/commit-msg.sample': Operation not permitted\n",
     ],
     ['rm of the pointer', 'rm: .git: Operation not permitted\n'],
+    [
+      'git worktree add',
+      "Preparing worktree (new branch 'x')\nfatal: could not open '.git/worktrees/x/gitdir' for writing: Operation not permitted\n",
+    ],
   ])('names it for %s', (_, out) => {
     const footer = sandboxFooter('pnpm test', 1, out, denied);
     expect(footer).toContain(note);

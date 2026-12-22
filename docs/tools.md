@@ -149,7 +149,7 @@ exits, each server's stdin is closed and it gets two seconds to exit on its own 
 ## `.gitignore` is respected
 
 The file index, the repo map, `list`, `glob` and `grep` all skip paths matched by your project's
-`.gitignore` (plus `.git/info/exclude` and any nested `.gitignore` files, scoped to their own directory
+`.gitignore` (plus `.git/info/exclude`, which worktrees share, and any nested `.gitignore` files, scoped to their own directory
 as git does). Hardcoded skip dirs (`node_modules`, `dist`, `build`, `target`, `coverage`, `out`) apply
 on top, so even projects without a `.gitignore` get sensible exclusions. A `glob` pattern that names
 one of those directories (`.github/**/*.yml`, `dist/**`) looks inside it, the same as setting `path`

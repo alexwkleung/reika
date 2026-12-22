@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readlink, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { resolveUserPath } from './_paths.js';
 import type { Ignore } from 'ignore';
@@ -109,6 +109,30 @@ async function walk(
         continue;
       }
       state.out.push(relEntry);
+    } else if (entry.isSymbolicLink()) {
+      await listLink(join(dir, entry.name), entry.name, relEntry, ig, state);
     }
   }
+}
+
+// A link is named with its target and never entered: it can point back up the tree. Dropping it
+// instead told the model the path does not exist.
+async function listLink(
+  full: string,
+  name: string,
+  relEntry: string,
+  ig: Ignore | undefined,
+  state: ListState,
+): Promise<void> {
+  const [target, st] = await Promise.all([
+    readlink(full).catch(() => '?'),
+    stat(full).catch(() => null),
+  ]);
+  const isDir = st?.isDirectory() ?? false;
+  // Asked without a trailing slash even for a directory: git matches a link as a file.
+  if ((isDir && shouldSkipDir(name)) || ig?.ignores(relEntry)) {
+    state.hidden++;
+    return;
+  }
+  state.out.push(`${relEntry}${isDir ? '/' : ''} -> ${target}${st ? '' : ' (broken link)'}`);
 }

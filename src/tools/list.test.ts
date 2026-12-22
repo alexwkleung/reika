@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -119,5 +119,32 @@ describe('listTool', () => {
     } finally {
       await rm(other, { recursive: true, force: true });
     }
+  });
+
+  it('names a symlink with its target instead of dropping it, and does not enter it', async () => {
+    await mkdir(join(cwd, 'src'));
+    await writeFile(join(cwd, 'src/a.ts'), '', 'utf8');
+    await symlink('src', join(cwd, 'lib'));
+    await symlink('src/a.ts', join(cwd, 'main.ts'));
+    await symlink('gone.ts', join(cwd, 'old.ts'));
+    await symlink('.', join(cwd, 'loop'));
+    const result = await listTool.run({ depth: 3 }, { cwd, ignore: ig() });
+    expect((result.payload ?? '').split('\n').sort()).toEqual([
+      'lib/ -> src',
+      'loop/ -> .',
+      'main.ts -> src/a.ts',
+      'old.ts -> gone.ts (broken link)',
+      'src/',
+      'src/a.ts',
+    ]);
+  });
+
+  it('hides a symlink the ignore or build-dir rules cover, and counts it', async () => {
+    await mkdir(join(cwd, 'deps'));
+    await symlink('deps', join(cwd, 'node_modules'));
+    await symlink('deps', join(cwd, 'secret'));
+    const result = await listTool.run({}, { cwd, ignore: ignore().add('secret') });
+    expect(result.payload).toBe('deps/');
+    expect(result.summary).toMatch(/2 hidden/);
   });
 });

@@ -1257,7 +1257,23 @@ describe('detectDangerousPatterns — branch and worktree force verbs', () => {
   it('leaves the ordinary forms alone', () => {
     expect(detectDangerousPatterns("git branch --format='%(refname)'")).toEqual([]);
     expect(detectDangerousPatterns('git worktree remove /tmp/wt')).toEqual([]);
-    expect(detectDangerousPatterns('git worktree add /tmp/wt -b x')).toEqual([]);
+    expect(detectDangerousPatterns('git worktree list')).toEqual([]);
+  });
+
+  // Flagged is what lets an approved one run unsandboxed; the sandbox refuses the metadata it writes.
+  it('flags a worktree add, in verb position only', () => {
+    const label = 'Git worktree add (creates a checkout, may run a git hook)';
+    for (const command of [
+      'git worktree add ../wt -b x',
+      'cd app && git worktree add ../wt',
+      'git -C /repo worktree add ../wt',
+      'git -C "/my repo" worktree add ../wt',
+      'git --no-pager -c a.b=c worktree add ../wt',
+    ]) {
+      expect(detectDangerousPatterns(command), command).toEqual([label]);
+    }
+    expect(detectDangerousPatterns('grep -rn "git worktree add" docs')).toEqual([]);
+    expect(detectDangerousPatterns('git log --grep worktree add')).toEqual([]);
   });
 });
 

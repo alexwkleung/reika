@@ -33,6 +33,18 @@ describe('scopeGitignore', () => {
 });
 
 describe('loadGitignore', () => {
+  it('reads info/exclude from the shared git dir in a worktree', async () => {
+    const common = join(cwd, 'main/.git');
+    const wt = join(cwd, 'wt');
+    await mkdir(join(common, 'worktrees/wt'), { recursive: true });
+    await mkdir(join(common, 'info'));
+    await mkdir(wt);
+    await writeFile(join(common, 'info/exclude'), 'local.ts\n', 'utf8');
+    await writeFile(join(common, 'worktrees/wt/commondir'), '../..\n', 'utf8');
+    await writeFile(join(wt, '.git'), `gitdir: ${join(common, 'worktrees/wt')}\n`, 'utf8');
+    expect((await loadGitignore(wt)).ignores('local.ts')).toBe(true);
+  });
+
   it('applies a nested .gitignore only inside its own directory', async () => {
     await mkdir(join(cwd, 'pkg', 'deep'), { recursive: true });
     await writeFile(join(cwd, 'pkg', '.gitignore'), '*.gen\n', 'utf8');
