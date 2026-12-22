@@ -92,7 +92,7 @@ import {
   shouldSuppressGrounding,
 } from './groundcheck.js';
 import { withDeclineFeedback } from '../approval.js';
-import { collectSourcedUrls } from '../tools/_exfil.js';
+import { collectSourcedUrls, normalizeUrl } from '../tools/_exfil.js';
 import { groundUrlsForPlan } from '../tools/_urls.js';
 import { resolveUserPath } from '../tools/_paths.js';
 import { referencesSpill } from '../tools/_spill.js';
@@ -1618,6 +1618,9 @@ async function runTurnRounds(opts: {
   // re-prefill. The caller owns the lifetime: it clears its attachment ref the moment the turn
   // sends, so the next turn passes nothing and the image is gone.
   nativeImages?: NativeImage[];
+  // Pasted links the user declined in the confirm dialog (#1307): handed to fetch_url so a "no"
+  // covers the model's own fetch of them for the rest of this turn. Absent when nothing was declined.
+  declinedUrls?: readonly string[];
   onMessage: (msg: Message) => void;
   onContentDelta?: (text: string) => void;
   onReasoningDelta?: (text: string) => void;
@@ -1824,6 +1827,9 @@ async function runTurnRounds(opts: {
   // Track URLs successfully fetched this turn. Stamped onto the final assistant
   // message as `sources` for deterministic citation rendering (no model recall).
   const fetchedUrls = new Set<string>();
+  // Canonicalised links the user declined in the pasted-link confirm (#1307). Per-turn like
+  // fetchedUrls: a later prompt asking for the link is a fresh answer and fetches normally.
+  const declinedUrls = new Set((opts.declinedUrls ?? []).map(normalizeUrl));
   // Dependencies whose installed type surface has been injected this turn, so each imported
   // dep is grounded at most once per turn (tools/_deps.ts). Per-turn like fetchedUrls: a
   // fresh turn may have lost the surface to compaction, so re-grounding then is fine.
@@ -4568,6 +4574,7 @@ async function runTurnRounds(opts: {
             resolvedDeps,
             groundedUrls,
             sourcedUrls: () => collectSourcedUrls(opts.history),
+            declinedUrls,
             askedQuestions,
             requestApproval:
               opts.requestApproval &&
@@ -5176,6 +5183,9 @@ function makeSpawnSubagent(
         tools: subTools,
         payloads: parent.payloads,
         signal: parent.signal,
+        // A "no" in the pasted-link dialog covers every fetch_url in the turn, the subagent's too
+        // (#1307), so the answer follows the call down.
+        declinedUrls: parent.declinedUrls,
         requestApproval: parent.requestApproval,
         isUnattended: parent.isUnattended,
         onUsage: parent.onUsage,

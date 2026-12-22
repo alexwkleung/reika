@@ -197,15 +197,15 @@ window.
 
 ## Web tools
 
-| Key                           | Default | What                                                                                                              |
-| ----------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
-| `REIKA_SEARXNG_URL`           | _unset_ | SearXNG instance URL (self-hosted, local-first); enables the `search` tool when CDP search is not in use.         |
-| `REIKA_CDP_SEARCH`            | _auto_  | Drive a real Chrome over CDP for `search`.                                                                        |
-| `REIKA_CDP_PORT`              | `9222`  | Chrome remote-debugging port for the above.                                                                       |
-| `REIKA_CHROME_PATH`           | _unset_ | The Chrome/Chromium binary for CDP search and `reika web --window`, instead of a search of the usual paths        |
-| `REIKA_PASTE_FETCH`           | `ask`   | Fetch `http(s)` URLs pasted into a prompt before the turn runs (up to 2, 8k chars each): `ask`, `apply` or `off`. |
-| `REIKA_MAX_SEARCHES_PER_TURN` | `30`    | Cap `search` calls per user turn (prevents runaway / quota burn)                                                  |
-| `REIKA_MAX_FETCHES_PER_TURN`  | `30`    | Cap `fetch_url` calls per user turn                                                                               |
+| Key                           | Default | What                                                                                                                        |
+| ----------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_SEARXNG_URL`           | _unset_ | SearXNG instance URL (self-hosted, local-first); enables the `search` tool when CDP search is not in use.                   |
+| `REIKA_CDP_SEARCH`            | _auto_  | Drive a real Chrome over CDP for `search`.                                                                                  |
+| `REIKA_CDP_PORT`              | `9222`  | Chrome remote-debugging port for the above.                                                                                 |
+| `REIKA_CHROME_PATH`           | _unset_ | The Chrome/Chromium binary for CDP search and `reika web --window`, instead of a search of the usual paths                  |
+| `REIKA_PASTE_FETCH`           | `ask`   | Fetch `http(s)` URLs pasted into a prompt before the turn runs (up to 2, 8k chars each): `ask`, `apply`, `always` or `off`. |
+| `REIKA_MAX_SEARCHES_PER_TURN` | `30`    | Cap `search` calls per user turn (prevents runaway / quota burn)                                                            |
+| `REIKA_MAX_FETCHES_PER_TURN`  | `30`    | Cap `fetch_url` calls per user turn                                                                                         |
 
 - **`REIKA_SEARXNG_URL`** — `fetch_url` is registered either way
 - **`REIKA_CDP_SEARCH`** — Drives a real Chrome over CDP for `search`; unset means **auto**. Three
@@ -223,7 +223,7 @@ window.
     profile is what gets challenged), and it is reused across searches and shuts down after 10 idle
     minutes
 - **`REIKA_CDP_PORT`** — An instance already listening here is reused rather than relaunched
-- **`REIKA_PASTE_FETCH`** — A link that is the whole request is fetched without asking; any other link gets a confirm first. `ask` (the default) asks in the TUI and leaves the link alone in headless runs. `apply` (also `1` or `true`) still asks in the TUI but fetches without asking in headless runs. `off` never fetches, and any value Reika doesn't recognize, `0` included, counts as `off`, since each pasted link is an outbound request. See [Pasted URLs](skills.md#pasted-urls)
+- **`REIKA_PASTE_FETCH`** — A link the prompt reads as a request for (the prompt is nothing but the link(s), or a read verb opens it, e.g. "summarize https://…"; the verb list is English-only) is fetched without asking; any other link gets a confirm first. `ask` (the default) asks in the TUI and leaves the link alone in headless runs. `apply` (also `1` or `true`) still asks in the TUI but fetches without asking in headless runs. `always` asks about every link, a bare one included (headless leaves them all). `off` never fetches, and any value Reika doesn't recognize, `0` included, counts as `off`, since each pasted link is an outbound request. A "no" in the dialog also covers the model's own `fetch_url` on that link for the rest of the turn. See [Pasted URLs](skills.md#pasted-urls)
 
 ## Skills and prompts
 

@@ -441,9 +441,10 @@ function parseVision(raw: string | undefined): VisionRoute | undefined {
   }
 }
 
-// REIKA_PASTE_FETCH, the same shape as REIKA_SKILL_AUTO (#448). '1'/'true' map to 'apply' because
-// before the shape gate they meant "fetch every pasted URL", which is what 'apply' still does
-// headless. Anything unrecognized is 'off': a typo should cost a fetch, not cause one.
+// REIKA_PASTE_FETCH, the same shape as REIKA_SKILL_AUTO (#448), plus 'always' (#1307): ask about
+// every pasted link, a bare one included. '1'/'true' map to 'apply' because before the shape gate
+// they meant "fetch every pasted URL", which is what 'apply' still does headless. Anything
+// unrecognized is 'off': a typo should cost a fetch, not cause one.
 function parsePasteFetch(raw: string | undefined): PasteFetchMode {
   switch ((raw ?? '').trim().toLowerCase()) {
     case '':
@@ -453,6 +454,8 @@ function parsePasteFetch(raw: string | undefined): PasteFetchMode {
     case '1':
     case 'true':
       return 'apply';
+    case 'always':
+      return 'always';
     default:
       return 'off';
   }

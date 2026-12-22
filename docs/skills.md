@@ -153,12 +153,17 @@ until Reika exits, so you can ask for a copy in your project. Every fetch leaves
 and a dead link is reported as one rather than silently dropped.
 
 A link is fetched without asking only when it is what the prompt is about: the link on its own, or a
-short request like "read this link" or "summarize https://…". A link that just happens to be in the
-prompt, such as one in a pasted error or log, gets a confirm dialog first, since opening some links
-(an unsubscribe or confirm link) already does something. `REIKA_PASTE_FETCH` sets this: `ask` (the
-default) asks in the TUI and leaves the link alone in headless runs, `apply` still asks in the TUI
-but fetches without asking in headless runs, and `off` never fetches, which is worth setting on an airgapped machine. A URL with credentials
-in it (`https://user:pass@host`) is never fetched.
+request like "read this link" or "summarize https://…" — the verb has to open the message, and the
+list is English-only, so a prompt in another language asks first. A link that merely appears in the
+prompt — inside a pasted error or log, or one that only starts or ends a short sentence — gets a
+confirm dialog first, since opening some links (an unsubscribe or confirm link) already does
+something.
+Declining that dialog also stops the model from fetching the same link with `fetch_url` for the rest
+of the turn. `REIKA_PASTE_FETCH` sets this: `ask` (the default) asks in the TUI and leaves the link
+alone in headless runs, `apply` still asks in the TUI but fetches without asking in headless runs,
+`always` asks about every link including a bare one (headless leaves them all), and `off` never
+fetches, which is worth setting on an airgapped machine. A URL with credentials in it
+(`https://user:pass@host`) is never fetched.
 
 Only URLs _you_ type are fetched. Links inside an `@`-mentioned file are file content, and links the
 model writes are handled separately by URL grounding (`REIKA_URL_GROUNDING`).

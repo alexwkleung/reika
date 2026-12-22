@@ -69,7 +69,7 @@ export function collectSourcedUrls(history: readonly Message[]): Set<string> {
   const urls = new Set<string>();
   const add = (text: string | undefined) => {
     if (!text) return;
-    for (const url of extractUrls(text)) urls.add(normalize(url));
+    for (const url of extractUrls(text)) urls.add(normalizeUrl(url));
   };
   for (const m of history) {
     if (m.role === 'user' && !m.meta) add(m.content);
@@ -83,7 +83,7 @@ export function collectSourcedUrls(history: readonly Message[]): Set<string> {
 
 // The URL parser's canonical form, so `HTTPS://Example.com/a` and `https://example.com/a` match. An
 // unparseable URL is compared as written.
-function normalize(url: string): string {
+export function normalizeUrl(url: string): string {
   try {
     return new URL(url).href;
   } catch {
@@ -100,7 +100,7 @@ export function exfiltrationRisk(
 ): string | undefined {
   const payload = urlCarriesData(url);
   if (!payload) return undefined;
-  if (sourced?.has(normalize(url))) return undefined;
+  if (sourced?.has(normalizeUrl(url))) return undefined;
   return `${payload}, and the URL is not a link from your prompt or any tool result — it may be sending data out`;
 }
 
@@ -156,7 +156,7 @@ export function remoteUrlRisk(
     if (h) hosts.add(h);
   }
   for (const url of urls) {
-    if (sourced?.has(normalize(url))) continue;
+    if (sourced?.has(normalizeUrl(url))) continue;
     const host = hostOf(url);
     if (!host) continue;
     if (!hosts.has(host)) {
