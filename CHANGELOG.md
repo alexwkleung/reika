@@ -234,6 +234,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   from. Before, it was reported as having nothing to extract, and the model had to fetch it again
   (#1308).
 
+- Tesseract OCR now refuses bytes that are not a recognized image before running
+  tesseract. A text file attached under an image extension could otherwise be read as
+  a list of paths and OCR other files on the machine (#1301).
+
 - Searching for the same pattern in a second folder, or with another `include` filter, no longer
   tells the model it repeated the first search when both found the same number of matches (#1300).
 

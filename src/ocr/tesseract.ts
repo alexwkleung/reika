@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { OCR_CANCELLED, type OcrOutcome, type OcrProvider } from './types.js';
+import { sniffKnownImageMime } from './vision.js';
 
 // Native Tesseract CLI OCR for Linux (#713), where @napi-rs/system-ocr ships no prebuilt binary.
 // Invoking the system `tesseract` binary directly adds no npm dependency, keeps recognition out of
@@ -73,6 +74,11 @@ export function resetTesseractCache(): void {
 }
 
 export const TESSERACT_UNAVAILABLE_DETAIL = 'install tesseract-ocr, or set REIKA_VISION_MODEL';
+
+// Tesseract reads stdin that is not an image as a list of file paths, so bytes smuggled in
+// under an image extension could OCR other files on the machine. Only formats the vision
+// sniffer knows are handed over.
+export const TESSERACT_NOT_AN_IMAGE_DETAIL = 'not a PNG, JPEG, GIF, WebP, BMP or TIFF image';
 
 // Converts a single BCP-47 tag (or an existing Tesseract traineddata name) into the code passed
 // to `tesseract -l`. Returns null for unsupported or unsafe values.
@@ -161,6 +167,9 @@ function formatStderrDetail(stderr: string): string {
 export function tesseractOcr(langs?: string[]): OcrProvider {
   return async (image: Uint8Array, signal?: AbortSignal): Promise<OcrOutcome> => {
     if (signal?.aborted) return OCR_CANCELLED;
+    if (!sniffKnownImageMime(image)) {
+      return { ok: false, reason: 'failed', detail: TESSERACT_NOT_AN_IMAGE_DETAIL };
+    }
     if (binaryUnavailable) {
       return { ok: false, reason: 'unavailable', detail: TESSERACT_UNAVAILABLE_DETAIL };
     }

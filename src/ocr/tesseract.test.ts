@@ -7,6 +7,7 @@ import {
   parseTesseractResult,
   resetTesseractCache,
   resolveTesseractLangs,
+  TESSERACT_NOT_AN_IMAGE_DETAIL,
   TESSERACT_UNAVAILABLE_DETAIL,
   tesseractArgs,
   tesseractOcr,
@@ -215,6 +216,25 @@ process.stdin.on('end', () => {
     const recorded = JSON.parse(await readFile(record, 'utf8'));
     expect(recorded.argv).toEqual(['stdin', 'stdout', '-l', 'eng+jpn']);
     expect(recorded.bytes).toEqual(Array.from(png));
+  });
+
+  it('refuses bytes that are not a known image before invoking tesseract', async () => {
+    const binDir = await makeTempDir();
+    const marker = join(binDir, 'ran');
+    await writeFakeTesseract(
+      binDir,
+      `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'yes');`,
+    );
+    process.env.PATH = `${binDir}:${originalPath ?? ''}`;
+
+    // Tesseract reads stdin that is not an image as a list of file paths to OCR.
+    const text = new TextEncoder().encode(`${join(binDir, 'listpaths.png')}\n`);
+    expect(await tesseractOcr()(text)).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail: TESSERACT_NOT_AN_IMAGE_DETAIL,
+    });
+    await expect(readFile(marker, 'utf8')).rejects.toThrow();
   });
 
   it('maps empty output and non-zero exit statuses from the process', async () => {
