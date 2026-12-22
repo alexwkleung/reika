@@ -130,6 +130,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- When a sandboxed command ran without the network because its line held a `$(…)` or a backtick,
+  the note under the failure now says that, and says to run the `gh`/`git` read as its own call and
+  do the substitution in a second one. Before, it blamed DNS or credentials and told the model to
+  ask you (#1277).
+
 - When the model server cannot be reached, the error now names its URL and the cause (nothing
   listening, a host name that does not resolve, a reset connection) instead of a bare
   `fetch failed`, and a host name that does not resolve fails at once rather than after two retries
