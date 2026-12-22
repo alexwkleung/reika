@@ -1,6 +1,13 @@
 import { parseHTML } from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
-import type { ClientMessage, WireCatalog, WireCompletion, WireState } from '../protocol.js';
+import {
+  MODE_DETAILS,
+  WIRE_MODES,
+  type ClientMessage,
+  type WireCatalog,
+  type WireCompletion,
+  type WireState,
+} from '../protocol.js';
 import { PASTE_LINE_THRESHOLD as n } from '../../display/pastes.js';
 import type { SendResult, UploadResult } from './send.js';
 
@@ -533,9 +540,15 @@ describe('Composer', () => {
   it('the mode pill switches through the server, and is off while a prompt runs', async () => {
     const m = await mount();
     await m.click(m.button('Mode: agent')!);
-    const plan = [...m.container.querySelectorAll('[role="menuitemradio"]')].find(
-      o => o.textContent === 'plan',
-    )!;
+    const items = [...m.container.querySelectorAll('[role="menuitemradio"]')];
+    // Each mode carries what it is for, since the page shows no banner line for a switch.
+    expect(items.map(i => i.querySelector('.pill-option-label')?.textContent)).toEqual([
+      ...WIRE_MODES,
+    ]);
+    expect(items.map(i => i.querySelector('.pill-option-hint')?.textContent)).toEqual(
+      WIRE_MODES.map(mode => MODE_DETAILS[mode]),
+    );
+    const plan = items.find(o => o.querySelector('.pill-option-label')?.textContent === 'plan')!;
     await m.click(plan);
     expect(m.sent).toEqual([{ type: 'mode', mode: 'plan' }]);
     for (const over of [

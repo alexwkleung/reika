@@ -15,6 +15,7 @@ import {
   MAX_SUBMIT_IMAGES,
   MAX_SESSION_FILTER_CHARS,
   MAX_SUBMIT_PASTES,
+  MODE_DETAILS,
   parseClientMessage,
   WIRE_MODES,
   PROTOCOL_VERSION,
@@ -396,6 +397,21 @@ describe('dialog builders', () => {
 describe('WIRE_MODES', () => {
   it('is the mode cycle', () => {
     expect([...WIRE_MODES]).toEqual(MODE_CYCLE);
+  });
+});
+
+describe('MODE_DETAILS', () => {
+  it('describes every mode the menu can show, in a phrase', () => {
+    expect(Object.keys(MODE_DETAILS).sort()).toEqual([...MODE_CYCLE].sort());
+    for (const mode of WIRE_MODES) {
+      const detail = MODE_DETAILS[mode];
+      expect(detail.length, detail).toBeGreaterThan(0);
+      // A few words under the label, not the TUI's banner paragraph: the longest one sets the
+      // menu's width, so a long phrase widens every row.
+      expect(detail.length, detail).toBeLessThanOrEqual(32);
+      expect(detail, detail).not.toContain('/');
+      expect(detail, detail).not.toMatch(/\.$/);
+    }
   });
 });
 

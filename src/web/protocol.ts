@@ -40,6 +40,21 @@ export const WIRE_MODES = [
   'shell',
 ] as const satisfies readonly Mode[];
 
+// What each mode is for, in the menu: the page shows no banner, so without this a name like `grind`
+// means nothing until a turn has been spent in it. A phrase, not the TUI's banner line — no jargon,
+// no `/agent to return` advice — and kept to a few words, because the menu's width IS the longest
+// phrase's width on one line, and a long one makes every row a wide box of empty space (a test
+// holds the length).
+export const MODE_DETAILS: Record<Mode, string> = {
+  agent: 'reads, edits, runs commands',
+  plan: 'read-only, ends in a plan',
+  minimal: 'shell only, no repo context',
+  vibe: 'plans first, then implements',
+  grind: 'slow, checks its own work',
+  chat: 'no file or shell tools',
+  shell: 'commands run in your folder',
+};
+
 // Bounds on what a tab may send. A completion is asked per keystroke, and `@word` matching runs on
 // the server's main thread; a tab past the cap sends only the trailing `@word`.
 export const MAX_COMPLETE_CHARS = 2000;

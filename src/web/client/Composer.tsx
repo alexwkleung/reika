@@ -8,7 +8,13 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
 } from 'react';
-import { WIRE_MODES, type ClientMessage, type WireCatalog, type WireState } from '../protocol.js';
+import {
+  MODE_DETAILS,
+  WIRE_MODES,
+  type ClientMessage,
+  type WireCatalog,
+  type WireState,
+} from '../protocol.js';
 import { isLargePaste, type PastedText } from '../../display/pastes.js';
 import { isTypingEdge } from './typingedge.js';
 import type { Mode } from '../../types.js';
@@ -480,6 +486,7 @@ export function Composer({
   const modeOptions: PillOption[] = WIRE_MODES.map(m => ({
     value: m,
     label: m,
+    hint: MODE_DETAILS[m],
     dot: modeColor(m),
     checked: m === mode,
   }));
