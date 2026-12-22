@@ -49,11 +49,14 @@ describe('bundle boundaries', () => {
     const imports = Object.values(result.metafile.inputs).flatMap(f => f.imports.map(i => i.path));
     expect(imports.filter(p => p.startsWith('node:'))).toEqual([]);
     // Outside the client, the page reaches only src/display/ (the display rules both front ends
-    // draw by; display.test.ts keeps that directory Ink-, chalk- and Node-free) and these two.
+    // draw by; display.test.ts keeps that directory Ink-, chalk- and Node-free) and these three.
     const outside = inputs.filter(f => f.startsWith('src/') && !f.startsWith('src/web/client/'));
     const BESIDE_DISPLAY = [
       'src/mcp/toolprefix.ts', // the MCP name prefix toolLabel reads
       'src/web/protocol.ts', // PROTOCOL_VERSION; its one value import is display/pastes.ts
+      // The shell's heredoc lexer, which display/shellsegments.ts splits a command by (#1280). It
+      // stays beside the danger and sandbox readers it was written for, and it imports nothing.
+      'src/tools/_heredoc.ts',
     ];
     expect(
       outside.filter(f => !f.startsWith('src/display/') && !BESIDE_DISPLAY.includes(f)),
@@ -62,6 +65,7 @@ describe('bundle boundaries', () => {
       'src/display/pastes.ts',
     ]);
     expect(result.metafile.inputs['src/display/pastes.ts']!.imports).toEqual([]);
+    expect(result.metafile.inputs['src/tools/_heredoc.ts']!.imports).toEqual([]);
     const imported = outside.flatMap(f => result.metafile.inputs[f]!.imports.map(i => i.path));
     expect(
       imported.filter(

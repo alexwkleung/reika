@@ -9,6 +9,7 @@ import {
   type RunTokens,
   type ScopeTree,
 } from '../../display/coderuns.js';
+import { shellSegments } from '../../display/shellsegments.js';
 
 // The TUI registers it too (`ui/highlight.ts`), so a scad fence reads the same in both.
 hljs.registerLanguage('openscad', openscad);
@@ -144,6 +145,18 @@ export function highlightLineNodes(lines: string[], language: string | undefined
     run => tokenizeRunNodes(run, lang),
     line => highlightNodes(line, lang),
   );
+}
+
+// A shell command's lines by the TUI's `highlightShellLines` rules (#1280): bash runs, each heredoc
+// body in the language it holds (plain when none), and the terminator as a string.
+export function highlightShellLineNodes(lines: string[]): HljsNode[][] {
+  if (!lines.some(l => l.trim())) return lines.map(line => [line]);
+  return shellSegments(lines, knownLanguage).flatMap(segment => {
+    if (segment.kind === 'terminator')
+      return [[{ className: 'hljs-string', children: [segment.line] }]];
+    if (segment.kind === 'bash') return highlightLineNodes(segment.lines, 'bash');
+    return highlightLineNodes(segment.lines, segment.language);
+  });
 }
 
 function tokenizeRunNodes(run: string[], lang: string): RunTokens<HljsNode[]> | null {

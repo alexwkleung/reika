@@ -12,8 +12,7 @@ import {
   type EndMode,
   type RunTokens,
 } from '../display/coderuns.js';
-import { detectLanguage } from '../display/intraline.js';
-import { scanHeredocs } from '../tools/_heredoc.js';
+import { shellSegments } from '../display/shellsegments.js';
 
 // Outside the common set; 2KB, so registering it costs nothing measurable at startup.
 hljs.registerLanguage('openscad', openscad);
@@ -315,87 +314,18 @@ export function highlightLines(lines: string[], language: string): string[] {
   return rows;
 }
 
-// A shell command's lines, highlighted with its heredoc bodies taken out of the bash run (#642).
-// highlight.js reads `<<EOF` but not `<<'EOF'`, the form a model writes most: there the body is
-// read as commands, and one apostrophe in it (`it's`) opens a string that ran to the end of the
-// command — every line after the terminator painted green. The shell's own lexer (`_heredoc.ts`)
-// knows where each body starts and ends, so the command text around the bodies is highlighted as
-// bash and each body as what it holds: the language of the file it is written to, or of the
-// interpreter reading it, and otherwise not at all, since a body is data.
+// A shell command's lines, highlighted with its heredoc bodies taken out of the bash run (#642):
+// the split is `display/shellsegments.ts`, shared with the web approval dialog (#1280).
 export function highlightShellLines(lines: string[]): string[] {
   if (chalk.level === 0 || !lines.some(l => l.trim())) return lines;
-  const command = lines.join('\n');
-  const scan = scanHeredocs(command);
-  if (scan.uncertain || scan.heredocs.length === 0) return highlightLines(lines, 'bash');
-  const lineAt = lineStarts(command);
-  const out: string[] = [];
-  let next = 0;
-  const bash = (end: number): void => {
-    if (end > next) out.push(...highlightLines(lines.slice(next, end), 'bash'));
-    next = Math.max(next, end);
-  };
-  for (const doc of [...scan.heredocs].sort((a, b) => a.bodyStart - b.bodyStart)) {
-    const bodyFrom = lineAt(doc.bodyStart);
-    // An unterminated body runs to the end of the command, as the shell reads it.
-    const bodyTo = doc.bodyEnd >= command.length ? lines.length : lineAt(doc.bodyEnd);
-    if (bodyFrom < next) continue;
-    bash(bodyFrom);
-    const body = lines.slice(bodyFrom, bodyTo);
-    const language = heredocLanguage(lines[lineAt(doc.opAt)] ?? '');
-    out.push(...(language ? highlightLines(body, language) : body));
-    next = bodyTo;
-    if (bodyTo < lines.length) {
-      const terminator = lines[bodyTo];
-      out.push(
-        terminator.trim() === doc.delimiter
-          ? codeTheme().string(terminator)
-          : highlightCode(terminator, 'bash'),
-      );
-      next = bodyTo + 1;
-    }
-  }
-  bash(lines.length);
-  return out;
+  return shellSegments(lines, knownLanguage).flatMap(segment => {
+    if (segment.kind === 'terminator') return [codeTheme().string(segment.line)];
+    if (segment.kind === 'bash') return highlightLines(segment.lines, 'bash');
+    return segment.language ? highlightLines(segment.lines, segment.language) : segment.lines;
+  });
 }
 
-// Maps a character offset to its line index.
-function lineStarts(text: string): (offset: number) => number {
-  const starts = [0];
-  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
-  return offset => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid] <= offset) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
-  };
-}
-
-const INTERPRETERS: Record<string, string> = {
-  python: 'python',
-  python3: 'python',
-  node: 'javascript',
-  ruby: 'ruby',
-  perl: 'perl',
-  bash: 'bash',
-  sh: 'bash',
-  zsh: 'bash',
-};
-
-// What a heredoc body holds, read off its operator's line: the file a redirect or `tee` writes it
-// to, or the interpreter reading it. Undefined when the line says neither.
-function heredocLanguage(line: string): string | undefined {
-  const target = /(?:>>?|\btee(?:\s+-a)?)\s*["']?([^\s"'<>;&|]+\.[A-Za-z0-9]+)/.exec(line);
-  if (target) {
-    const language = resolveLanguage(detectLanguage(target[1]));
-    if (language !== 'plaintext') return language;
-  }
-  for (const word of line.split(/[\s;&|()]+/)) {
-    const name = word.slice(word.lastIndexOf('/') + 1);
-    if (INTERPRETERS[name]) return INTERPRETERS[name];
-  }
-  return undefined;
+function knownLanguage(language: string): string | undefined {
+  const lang = resolveLanguage(language);
+  return lang === 'plaintext' ? undefined : lang;
 }

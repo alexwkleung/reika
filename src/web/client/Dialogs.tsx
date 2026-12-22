@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ClientMessage, WireDialog } from '../protocol.js';
 import { approvalHeading, diffStat, savedAgo } from './dialogtext.js';
 import { shortenMiddle } from './statuschips.js';
 
 const WHERE_MAX_CHARS = 48;
 import { DiffView } from './DiffView.js';
+import { highlightShellLineNodes, toReact } from './highlight.js';
 import { digitPick } from './keys.js';
 import type { Send, Upload } from './Composer.js';
 import { useDialogField } from './dialogfield.js';
@@ -279,11 +280,24 @@ function Quiet({
   );
 }
 
+function CommandPreview({ command }: { command: string }) {
+  const rows = useMemo(() => highlightShellLineNodes(command.split('\n')), [command]);
+  return (
+    <pre className="dialog-preview">
+      {rows.map((row, i) => (
+        <Fragment key={i}>
+          {i > 0 && '\n'}
+          {toReact(row, `${i}.`)}
+        </Fragment>
+      ))}
+    </pre>
+  );
+}
+
 // The TUI draws a bash command as a command, a fetch as a URL, and anything else as the diff it is.
 function Preview({ d }: { d: Of<'approval'> }) {
-  if (d.tool === 'bash' || d.tool === 'fetch_url') {
-    return <pre className="dialog-preview">{d.preview}</pre>;
-  }
+  if (d.tool === 'fetch_url') return <pre className="dialog-preview">{d.preview}</pre>;
+  if (d.tool === 'bash') return <CommandPreview command={d.preview} />;
   return (
     <div className="dialog-preview-diff">
       <DiffView diff={d.preview} path={d.subject} startLine={d.startLine} />
