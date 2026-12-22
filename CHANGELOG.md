@@ -143,7 +143,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 ### Fixed
 
 - Headless Chrome launched inside the sandbox now gets the same `--no-sandbox` advice as a windowed
-  launch. It prints its sandbox failure differently, so the advice never appeared (#PR).
+  launch. It prints its sandbox failure differently, so the advice never appeared (#1285).
 
 - Diffs and approval previews highlight code across lines: the second row of a block comment, a
   template literal or a multi-line string keeps its colour, and a paired line keeps the colours of
