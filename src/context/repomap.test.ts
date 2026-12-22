@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import ignore from 'ignore';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildRepoMap, extractSymbols, packRepoMap, repoMapBudgetFor } from './repomap.js';
+import {
+  buildRepoMap,
+  extractSymbols,
+  hashIdentifier,
+  identifierHashes,
+  packRepoMap,
+  repoMapBudgetFor,
+} from './repomap.js';
 
 describe('extractSymbols', () => {
   it('ts/js: exported declarations only, plus CommonJS exports', () => {
@@ -236,6 +243,45 @@ describe('extractSymbols', () => {
 
   it('unknown extension yields nothing', () => {
     expect(extractSymbols('export function x() {}', '.md')).toEqual([]);
+  });
+});
+
+// The crawl hashes identifiers instead of holding them as strings — the ranking only asks whether
+// a file mentions a name it already knows. The hash has to read a file the way the regex it
+// replaced did, or a mention is lost from the map.
+describe('identifierHashes', () => {
+  const WORD = /[A-Za-z_]\w*/g;
+
+  it('finds every whole word a file holds, and nothing else', () => {
+    const src = 'const a1 = load_config(b);\n// _private, and a trailing ünïcode\n';
+    const words = new Set(src.match(WORD));
+    const hashes = identifierHashes(src);
+    expect(hashes.size).toBe(words.size);
+    for (const w of words) expect(hashes.has(hashIdentifier(w))).toBe(true);
+  });
+
+  it('reads `1abc` as `abc`, the way the regex did', () => {
+    // `\w` continues a word but cannot start one, so the digits are not part of the name.
+    const hashes = identifierHashes('1abc 42 7x');
+    expect([...hashes].sort()).toEqual([hashIdentifier('abc'), hashIdentifier('x')].sort());
+  });
+
+  it('is the same function on both sides of the ranking', () => {
+    // A symbol's name is hashed by `hashIdentifier`; the file that mentions it, by the scan.
+    expect(identifierHashes('call SomeName()').has(hashIdentifier('SomeName'))).toBe(true);
+  });
+
+  it('keeps the ranking: a name is credited to the file that defines it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-repomap-hash-'));
+    try {
+      await writeFile(join(dir, 'core.py'), 'def load_config():\n    pass\n');
+      await writeFile(join(dir, 'leaf.py'), 'def unused_helper():\n    pass\n');
+      await writeFile(join(dir, 'a.py'), 'from core import load_config\nload_config()\n');
+      const map = await buildRepoMap(dir, ignore());
+      expect(map.split('\n')[0]).toBe('core.py: load_config');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
