@@ -21,6 +21,7 @@ import {
   reasoningText,
 } from './blocks.js';
 import { DiffView } from './DiffView.js';
+import { safeHref } from './Markdown.js';
 import { OutputLines } from './OutputLines.js';
 import { callParts, summaryParts, type Part } from './toolparts.js';
 import { tip } from './Tooltip.js';
@@ -79,6 +80,35 @@ function ToolCalls({ calls }: { calls: NonNullable<Of<'assistant'>['toolCalls']>
   );
 }
 
+// Fetched pages behind a turn's answer, one row each: a bold `Sources:` label over a list of the
+// addresses — the TUI's block (ui/Scrollback.tsx) drawn as the page can draw it. A row per page
+// rather than a comma-run, because a long URL wraps mid-address and two of those on one line read
+// as one string. `safeHref` gates the anchor as it does in prose (Markdown.tsx), so a `file://`
+// source stays text and nothing clickable leaves the page.
+function Sources({ sources }: { sources: string[] }) {
+  return (
+    <div className="sources">
+      <div className="sources-label">Sources:</div>
+      <ul className="sources-list">
+        {sources.map((url, i) => {
+          const safe = safeHref(url);
+          return (
+            <li key={i}>
+              {safe ? (
+                <a href={safe} target="_blank" rel="noopener noreferrer">
+                  {url}
+                </a>
+              ) : (
+                url
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 // The frozen stream of a discarded round, muted: it was drawn live and then set aside.
 function FrozenRow({ m }: { m: Of<'assistant'> }) {
   if (m.discarded === 'note') {
@@ -122,9 +152,7 @@ function AssistantRow({ m }: { m: Of<'assistant'> }) {
       {prose.trim() ? <Prose text={prose} /> : null}
       {m.planChecks ? <PlanChecksBlock checks={m.planChecks} /> : null}
       {m.toolCalls && m.toolCalls.length > 0 ? <ToolCalls calls={m.toolCalls} /> : null}
-      {m.sources && m.sources.length > 0 ? (
-        <div className="sources">{`Sources: ${m.sources.join(', ')}`}</div>
-      ) : null}
+      {m.sources && m.sources.length > 0 ? <Sources sources={m.sources} /> : null}
       {/* A top-level turn's line is the transcript's; a subagent's closes its nested block here. */}
       {m.durationMs !== undefined && m.nested ? (
         <WorkedRow durationMs={m.durationMs} interrupted={m.interrupted} />

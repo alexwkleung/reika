@@ -53,6 +53,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The `Sources:` block under an answer that fetched pages now lists one address per row under a
+  bold label, instead of a comma-run of them: a long URL wrapped mid-address inside the run and
+  read as part of the one beside it. Each address is underlined and opens in the terminal where it
+  can, and is a real link on the web page; a long URL wraps under its own start rather than under
+  the bullet. The saved `.txt` transcript still writes the one-line form (#PR).
+
 - The startup line for a resumed profile no longer repeats the model when the profile is named
   after it: `Resumed profile 'qwen4-35b-a3b' from the last session.` instead of
   `Resumed profile 'qwen4-35b-a3b' (qwen4-35b-a3b) from the last session.` A profile whose name
