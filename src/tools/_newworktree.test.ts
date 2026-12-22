@@ -57,7 +57,7 @@ describe.skipIf(runningSandboxed() || realpathSync(tmpdir()) === '/tmp')(
       const wt = join(base, 'wt');
       expect(result.notice).toEqual({
         tone: 'info',
-        content: `Worktree created at ${wt}. Type \`/cd ${wt}\` to work in it.`,
+        content: `Worktree created at ${wt}. To have the model work there, type \`/cd ${wt}\`, then send your next message.`,
       });
       expect(result.payload).toMatch(/^out\n\n\(reika: the new worktree /);
       expect(result.payload).toContain('Only the user can move the session');

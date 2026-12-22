@@ -26,7 +26,7 @@ export async function withNewWorktreeNote(
   if (outside.length === 0) return result;
   const lines = outside.map(p => {
     const shown = homeRelative(p);
-    return `Worktree created at ${shown}. Type \`/cd ${shown}\` to work in it.`;
+    return `Worktree created at ${shown}. To have the model work there, type \`/cd ${shown}\`, then send your next message.`;
   });
   return {
     ...result,
