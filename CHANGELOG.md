@@ -175,6 +175,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Searching for the same pattern in a second folder, or with another `include` filter, no longer
+  tells the model it repeated the first search when both found the same number of matches (#1300).
+
 - A git worktree kept inside the project (`worktrees/feat/`) no longer shows up as a second copy of
   every file in searches, the repo map and `@` completion. Naming its path still searches it (#1298).
 
