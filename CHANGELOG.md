@@ -56,6 +56,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - `/resume` of a long session draws about twice as fast: a 290-message session went from 0.77s
   to 0.40s, a 473-message one from 1.9s to 1.0s. What is printed is unchanged (#1287).
 
+- `/resume` of a long session draws faster again: a 473-message session went from 1.0s to 0.85s.
+  What is printed is unchanged (#1288).
+
 - The web page's approval dialog highlights a shell command the way the terminal's does: each
   heredoc body in the language of the file it writes or the program that reads it, and the rest
   of the command as bash. Before, the command was plain text (#1286).
