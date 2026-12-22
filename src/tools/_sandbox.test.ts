@@ -1031,9 +1031,15 @@ describe('sandboxFooter', () => {
       "[71209:1210/215426.703986:FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc:417] GPU process isn't usable. Goodbye.\n";
     const direct =
       'Failed to initialize sandbox.sandbox initialization failed: Operation not permitted\n';
+    // Chrome 155 `--headless=new` under the profile: prefixed, and no period.
+    const headless =
+      'sandbox initialization failed: Operation not permitted\n' +
+      'aperitif: Failed to initialize sandbox\n' +
+      'aperitif: Failed to initialize sandbox\n';
     for (const [code, out] of [
       [0, piped],
       [1, direct],
+      [0, headless],
     ] as const) {
       const footer = sandboxFooter(
         'node_modules/.bin/electron tmp 2>&1 | tail -3',

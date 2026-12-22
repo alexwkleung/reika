@@ -1096,7 +1096,9 @@ function withoutPsDenials(output: string): string {
 // Chromium's own line when its GPU, renderer or network process cannot apply its Seatbelt profile:
 // macOS refuses a sandbox inside one, and every sandboxed command already runs in ours (#1172). At a
 // line start only, so a grep hit or a test title quoting it is not one.
-const CHROMIUM_NESTED_SANDBOX_RE = /^\s*Failed to initialize sandbox\./m;
+// Headless Chrome prefixes its helper's name and drops the period (`aperitif: Failed to initialize
+// sandbox`); one bare word only, so a grep hit (`src/a.ts:3: // …`) is still not a launch.
+const CHROMIUM_NESTED_SANDBOX_RE = /^\s*(?:[A-Za-z][\w-]*: )?Failed to initialize sandbox\b/m;
 
 // `curl -s` prints nothing on a denial and exits 6 (could not resolve) or 7 (could not connect) —
 // the one shape the output gate cannot see, so the exit status has to carry it.
