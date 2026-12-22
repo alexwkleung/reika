@@ -11,11 +11,16 @@ export const palette = {
   // Unbolded on purpose: code recurs several times a line, and bold stacked on the hue (and
   // brightened by some terminals) made it outweigh the prose it sits in.
   inlineCode: '#d5afee',
-  tool: '#c8c8c8',
+  // Tool activity: the call's `⏺`, its name, a result's `↳`, the paths in a change list. The
+  // brightest grey, a clear step above secondary (L* 66) — the greys under it moved up when muted
+  // was lightened, so it steps up with them to keep the ladder's top apart from the middle.
+  tool: '#d4d4d4',
   // The `⏺` on a reply: a grey with a hint of orchid. Brightness alone (secondary against a call's
   // tool grey) left the two marks indistinguishable on some themes; a tint this faint claims no
-  // meaning, so the cyan background call stays the one coloured exception.
-  reply: '#b8a8b8',
+  // meaning, so the cyan background call stays the one coloured exception. It sits ~10 L* under
+  // tool (the step it kept when tool was #c8c8c8) so the marker still reads on a dark page while
+  // staying clear of the call's dot, and well above secondary.
+  reply: '#c4b4c4',
   // Named terminal colours in the TUI (theme.ts), so the user's terminal theme picks them; the
   // page takes these, chosen to sit with the pastels.
   info: '#7fd3dc',
