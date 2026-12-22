@@ -176,6 +176,22 @@ describe('approval', () => {
     await bash.unmount();
   });
 
+  it('highlights a bash preview by the TUI rules: each heredoc body as what it holds (#1280)', async () => {
+    const preview = ["cat > a.py <<'EOF'", "# it's a comment", 'x = 1', 'EOF', 'echo done'].join(
+      '\n',
+    );
+    const m = await mount({ ...approval, preview });
+    const pre = m.container.querySelector('pre.dialog-preview')!;
+    expect(pre.textContent).toBe(preview);
+    expect(pre.querySelector('.hljs-comment')!.textContent).toBe("# it's a comment");
+    expect(pre.querySelector('.hljs-number')!.textContent).toBe('1');
+    const strings = [...pre.querySelectorAll('.hljs-string')].map(s => s.textContent);
+    expect(strings).toContain('EOF');
+    expect(strings.some(s => s!.includes('done'))).toBe(false);
+    expect([...pre.querySelectorAll('.hljs-built_in')].at(-1)!.textContent).toBe('echo');
+    await m.unmount();
+  });
+
   it('says what will happen: the command and where, or the file with its +/- count', async () => {
     const bash = await mount(approval);
     expect(bash.container.querySelector('.dialog-title')!.textContent).toBe(

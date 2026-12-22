@@ -53,6 +53,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The web page's approval dialog highlights a shell command the way the terminal's does: each
+  heredoc body in the language of the file it writes or the program that reads it, and the rest
+  of the command as bash. Before, the command was plain text (#1286).
+
 - A subagent's block in the terminal is indented two columns instead of four, so its rows line up
   with the parent turn's own body: the task, its calls and their results no longer sit two columns
   right of the content they answer to. The live rows it streams into follow the same indent, and so
