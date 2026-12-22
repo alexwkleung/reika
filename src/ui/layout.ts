@@ -58,10 +58,37 @@ export function wrapLines(text: string, width: number, trim = false): string {
   const lines = text.split('\n');
   if (lines.every(line => fitsUnwrapped(line, width, trim))) return text;
   return lines
-    .map(line =>
-      fitsUnwrapped(line, width, trim) ? line : wrapAnsi(line, width, { trim, hard: true }),
-    )
+    .map(line => (fitsUnwrapped(line, width, trim) ? line : wrapSlowLine(line, width, trim)))
     .join('\n');
+}
+
+// The wrapper's slow path, memoized. `wrapAnsi` measures every word of a styled line with
+// string-width (~0.2ms for a 500-char highlighted code line), and the live region pays it for every
+// line of a streaming block on every flush: a 400-line fence redrawn at 100 columns measured 88ms
+// of wrap-ansi, the same lines wrapped again and again because the text grew by one line. The
+// wrap is a pure function of (line, width, trim), so a flush only pays for the lines it added.
+//
+// Bounded by the bytes it holds and evicted oldest-first: this is a streaming aid, not a cache of
+// the session, and a resumed 2MB session must not leave its rows pinned here.
+const WRAP_CACHE_MAX_CHARS = 400_000;
+const WRAP_CACHE_MAX_ENTRIES = 4096;
+const wrapCache = new Map<string, string>();
+let wrapCacheChars = 0;
+
+function wrapSlowLine(line: string, width: number, trim: boolean): string {
+  const key = `${width}:${trim ? 1 : 0}:${line}`;
+  const hit = wrapCache.get(key);
+  if (hit !== undefined) return hit;
+  const wrapped = wrapAnsi(line, width, { trim, hard: true });
+  wrapCache.set(key, wrapped);
+  wrapCacheChars += key.length + wrapped.length;
+  for (const oldest of wrapCache.keys()) {
+    if (wrapCacheChars <= WRAP_CACHE_MAX_CHARS && wrapCache.size <= WRAP_CACHE_MAX_ENTRIES) break;
+    const value = wrapCache.get(oldest)!;
+    wrapCache.delete(oldest);
+    wrapCacheChars -= oldest.length + value.length;
+  }
+  return wrapped;
 }
 
 // Display rows `text` takes at `width` columns — the unit Ink measures a frame in when it decides
@@ -82,11 +109,16 @@ export function wrappedRows(text: string, width: number): number {
 // that wraps prose itself (markdown), where wrap-ansi's default drops the space a break lands on.
 export function wrapStyledRows(text: string, width: number, trim = false): string[] {
   const rows = wrapLines(text, Math.max(1, width), trim).split('\n');
-  let open = new Map<SgrSlot, string>();
+  // One map, mutated row by row: the state is read as `lead` before the row's own codes are
+  // applied and as `close` after, so no row needs a copy of it. A highlighted 120-line fence is
+  // 120 rows through here on every live-region render, and this pass measured 14% of it.
+  const open = new Map<SgrSlot, string>();
   return rows.map(row => {
-    const lead = [...open.values()].join('');
-    open = sgrStateAfter(row, open);
-    const close = [...open.keys()].map(slot => SGR_CLOSE[slot]).join('');
+    let lead = '';
+    for (const code of open.values()) lead += code;
+    applySgrState(row, open);
+    let close = '';
+    for (const slot of open.keys()) close += SGR_CLOSE[slot];
     return lead + row + close;
   });
 }
@@ -156,16 +188,65 @@ const SIMPLE_SLOTS: Record<number, [SgrSlot, boolean]> = {
 // re-opens it; a compound sequence (`38;2;r;g;b`) is split into its own per-slot sequence.
 function sgrStateAfter(row: string, before: Map<SgrSlot, string>): Map<SgrSlot, string> {
   const state = new Map(before);
-  for (const match of row.matchAll(/\x1b\[([0-9;]*)m/g)) {
-    const params = match[1] === '' ? [0] : match[1].split(';').map(Number);
-    for (let i = 0; i < params.length; i++) {
+  applySgrState(row, state);
+  return state;
+}
+
+const SGR_CODE = /\x1b\[([0-9;]*)m/g;
+// A sequence's parameters, read into one reused buffer: every row of a highlighted block carries
+// several, and `split(';').map(Number)` allocated three arrays per code. Longest sequence reika
+// writes is a truecolor `38;2;r;g;b` at five, but a longer one from a command's own output (an
+// underline colour plus a truecolor pair runs past sixteen) falls back to the allocating read
+// rather than losing its tail.
+const sgrParams = new Int32Array(16);
+let sgrParamCount = 0;
+let sgrOverflow: number[] | null = null;
+
+function readSgrParams(body: string): void {
+  if (body.length === 0) {
+    sgrParams[0] = 0; // a bare `\x1b[m` is a full reset
+    sgrParamCount = 1;
+    return;
+  }
+  let n = 0;
+  let value = 0;
+  for (let i = 0; i <= body.length; i++) {
+    const c = i < body.length ? body.charCodeAt(i) : 59; // ';' closes the last parameter too
+    if (c !== 59) {
+      value = value * 10 + (c - 48);
+      continue;
+    }
+    if (n === sgrParams.length) {
+      sgrOverflow = body.split(';').map(Number);
+      sgrParamCount = sgrOverflow.length;
+      return;
+    }
+    sgrParams[n++] = value;
+    value = 0;
+  }
+  sgrParamCount = n;
+}
+
+// Apply every SGR code in `row` to `state`, in place.
+function applySgrState(row: string, state: Map<SgrSlot, string>): void {
+  if (!row.includes('\x1b[')) return;
+  SGR_CODE.lastIndex = 0;
+  for (let match = SGR_CODE.exec(row); match; match = SGR_CODE.exec(row)) {
+    sgrOverflow = null;
+    readSgrParams(match[1]);
+    const params: ArrayLike<number> = sgrOverflow ?? sgrParams;
+    for (let i = 0; i < sgrParamCount; i++) {
       const p = params[i];
       if (p === 0) {
         state.clear();
       } else if (p === 38 || p === 48) {
         // 38;5;n and 38;2;r;g;b carry their color in the params that follow.
-        const span = params[i + 1] === 5 ? 2 : params[i + 1] === 2 ? 4 : 0;
-        const code = params.slice(i, i + 1 + span).join(';');
+        const next = i + 1 < sgrParamCount ? params[i + 1] : -1;
+        const span = next === 5 ? 2 : next === 2 ? 4 : 0;
+        let code = '';
+        for (let j = 0; j <= span && i + j < sgrParamCount; j++) {
+          code += j === 0 ? `${params[i]}` : `;${params[i + j]}`;
+        }
         state.set(p === 38 ? 'fg' : 'bg', `\x1b[${code}m`);
         i += span;
       } else if ((p >= 30 && p <= 37) || (p >= 90 && p <= 97)) {
@@ -179,7 +260,6 @@ function sgrStateAfter(row: string, before: Map<SgrSlot, string>): Map<SgrSlot, 
       }
     }
   }
-  return state;
 }
 
 // `hangingWrap`'s row count for the same text at the same width.

@@ -196,17 +196,50 @@ export function resolveLanguage(language: string | undefined): string {
   return language && hljs.getLanguage(language) ? language : 'plaintext';
 }
 
+// A block's colouring is a pure function of its text, its language and the terminal's colour level,
+// and the same block is asked for more than once: the approval dialog's diff repaints on every
+// keystroke and on each of the hold-ease frames (32ms), and a live block re-renders with the rest
+// of the live region whenever anything else about the frame moves — an unchanged fence behind a
+// streaming paragraph is re-highlighted each time. A 16KB fence measures ~4ms of highlight.js, so
+// the repeats are worth a cache. Bounded by the bytes it holds and evicted oldest-first, so a long
+// session cannot pin its scrollback's code here.
+const HIGHLIGHT_CACHE_MAX_CHARS = 256_000;
+const HIGHLIGHT_CACHE_MAX_ENTRIES = 64;
+const highlightCache = new Map<string, string>();
+let highlightCacheChars = 0;
+
+function cacheHighlight(key: string, value: string): string {
+  highlightCache.set(key, value);
+  highlightCacheChars += key.length + value.length;
+  for (const oldest of highlightCache.keys()) {
+    if (
+      highlightCacheChars <= HIGHLIGHT_CACHE_MAX_CHARS &&
+      highlightCache.size <= HIGHLIGHT_CACHE_MAX_ENTRIES
+    )
+      break;
+    const stale = highlightCache.get(oldest)!;
+    highlightCache.delete(oldest);
+    highlightCacheChars -= oldest.length + stale.length;
+  }
+  return value;
+}
+
 // Single entry point for syntax highlighting across the UI (diffs, approvals,
 // markdown code fences). Returns the input unchanged on empty/illegal input so
 // callers never have to guard.
 export function highlightCode(code: string, language: string): string {
   const lang = resolveLanguage(language);
   if (!code.trim() || chalk.level === 0 || lang === 'plaintext') return code;
+  // `chalk.level` is in the key: the theme paints through chalk, so the same block is a different
+  // string on a 16-colour terminal than on a truecolor one (and tests move the level under it).
+  const key = `${chalk.level}\u0000${lang}\u0000${code}`;
+  const hit = highlightCache.get(key);
+  if (hit !== undefined) return hit;
   try {
     const result = hljs.highlight(code, { language: lang, ignoreIllegals: true });
     // A scan that fails does not throw: highlight.js returns the HTML-escaped source in `value`
     // instead of the emitter's output, so hand back the source rather than its escapes.
-    return result.illegal || result.errorRaised ? code : result.value;
+    return cacheHighlight(key, result.illegal || result.errorRaised ? code : result.value);
   } catch {
     return code;
   }

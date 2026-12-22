@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import hljs from 'highlight.js/lib/common';
 import stripAnsi from 'strip-ansi';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { highlightCode, ScopeEmitter, type ScopeNode } from './highlight.js';
 import { renderMarkdown } from './markdown.js';
 
@@ -62,6 +62,33 @@ describe('highlightCode', () => {
   it('leaves code alone with colors off', () => {
     chalk.level = 0;
     expect(highlightCode('const x = 1;', 'ts')).toBe('const x = 1;');
+  });
+
+  // The approval dialog's diff repaints on every keystroke and on each hold-ease frame, and a live
+  // block re-renders with the whole live region — the same fence, asked for again and again.
+  it('highlights an unchanged block once, however often the frame asks for it', () => {
+    const spy = vi.spyOn(hljs, 'highlight');
+    try {
+      const code = 'const memo = "unchanged";';
+      const first = highlightCode(code, 'ts');
+      expect(highlightCode(code, 'ts')).toBe(first);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('tells two fences apart by language and by the terminal it was painted for', () => {
+    const spy = vi.spyOn(hljs, 'highlight');
+    try {
+      highlightCode('class Unseen {}', 'ts');
+      highlightCode('class Unseen {}', 'py');
+      chalk.level = 1; // the same block on a 16-color terminal is a different string
+      highlightCode('class Unseen {}', 'ts');
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
