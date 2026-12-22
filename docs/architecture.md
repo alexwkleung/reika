@@ -57,7 +57,8 @@ Quality depends on the model, and three rules keep a weak one useful:
 
 ## Terminal
 
-Cmd+←/→ depends on terminal configuration; Ctrl+A/E always works.
+Cmd+←/→ depends on terminal configuration; Ctrl+A/E always works. The full key list is in
+[Keys](usage.md#keys).
 
 ## Images
 
@@ -84,8 +85,11 @@ Two ways to do better than OCR:
 - **`REIKA_VISION_MODEL`** routes the image through a vision model, which transcribes the text first
   and then describes what is shown. The description is attached the same way, so the main model still
   never sees pixels and a UI mockup becomes usable. `REIKA_VISION_BASE_URL` and `REIKA_VISION_API_KEY`
-  fall back to the main server. The same reader backs `read` on an image file, so a screenshot the
-  model finds mid-turn is described too, not only one you attach.
+  fall back to the main server. System OCR still reads the same image alongside it, and any text it
+  finds is attached under the description as a second reading, since a vision model can slip a
+  character copying a hash or a path (`REIKA_VISION_OCR=0` sends the description alone). The same
+  reader backs `read` on an image file, so a screenshot the model finds mid-turn is described too,
+  not only one you attach.
 - **`REIKA_VISION=native`** skips the reading step entirely for a model that can see: the pasted bytes
   are sent as an OpenAI multimodal image part, for the turn they were pasted in. It is per-profile too
   (`REIKA_<NAME>_VISION`), so a text-only default can stay on `describe` while `/model <vl>` switches

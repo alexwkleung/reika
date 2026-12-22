@@ -174,8 +174,8 @@ window.
 - **`REIKA_VISION_MODEL`** — When set, this model describes images instead of system OCR. The
   description reaches the main model as text, so the main model can stay text-only. It also lets
   the model look at an image file it finds while working: `read` on a `.png`, `.jpg`, `.gif` or
-  `.webp` returns this model's description instead of refusing the file, and the agent prompt tells
-  the model to do that rather than inspect pixels with scripts. It is used for nothing else. It is
+  `.webp` returns this model's description instead of the text system OCR finds in it, and the agent
+  prompt tells the model to do that rather than inspect pixels with scripts. It is used for nothing else. It is
   session-wide, not per profile: on a router, a model switch is a model load, so pick a vision
   model you can afford to swap to, or the main model itself if it can see. There is no time limit
   on a description, since a vision model on a CPU can need many minutes: ctrl-c cancels one that is

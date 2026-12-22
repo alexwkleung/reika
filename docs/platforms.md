@@ -52,12 +52,15 @@ first turn, remembers the answer for a week, and keeps checking during the sessi
 
 Everything outside this table works the same everywhere.
 
-| Feature                                      | macOS                       | Linux                                                                | Windows (WSL)                                                        |
-| -------------------------------------------- | --------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Command sandbox (`REIKA_SANDBOX`)            | on by default               | not available — commands run unconfined                              | not available — commands run unconfined                              |
-| Web search through Chrome                    | on when Chrome is found     | off by default, `REIKA_CDP_SEARCH=1`                                 | off by default, `REIKA_CDP_SEARCH=1`                                 |
-| Pasting an image from the clipboard (ctrl-v) | yes                         | no                                                                   | no                                                                   |
-| Images attached by path (`@shot.png`)        | yes (system OCR by default) | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` |
+| Feature                                       | macOS                        | Linux                                                                | Windows (WSL)                                                        |
+| --------------------------------------------- | ---------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Command sandbox (`REIKA_SANDBOX`)             | on by default                | not available — commands run unconfined                              | not available — commands run unconfined                              |
+| Web search through Chrome                     | on when Chrome is found      | off by default, `REIKA_CDP_SEARCH=1`                                 | off by default, `REIKA_CDP_SEARCH=1`                                 |
+| Pasting an image from the clipboard (ctrl-v)  | yes                          | no                                                                   | no                                                                   |
+| Images attached by path (`@shot.png`)         | yes (system OCR by default)  | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` |
+| `read` on an image file                       | yes (system OCR by default)  | with `tesseract-ocr` or `REIKA_VISION_MODEL`                         | with `tesseract-ocr` or `REIKA_VISION_MODEL`                         |
+| PDF text (`read`, `@report.pdf`, `fetch_url`) | yes (PDFKit, or `pdftotext`) | with `pdftotext` (poppler-utils)                                     | with `pdftotext` (poppler-utils)                                     |
+| Scanned PDFs (no text layer)                  | yes (system OCR)             | no                                                                   | no                                                                   |
 
 **Sandbox.** It uses macOS's own `sandbox-exec`. On Linux, the tool that would do the same job can't let
 a sandboxed command reach a model server on the same machine, so there's no sandbox there yet.
@@ -76,6 +79,11 @@ as `tesseract-ocr-jpn`, `tesseract-ocr-chi-sim`, `tesseract-ocr-chi-tra`, or `te
 If `tesseract` is not installed, or when you want descriptions beyond extracted text, set
 `REIKA_VISION_MODEL` (a vision model describes it as text) or `REIKA_VISION=native` (for a main
 model that can see images). See [Configuration](configuration.md).
+
+**PDFs.** Reika reads a PDF's text with `pdftotext` when it is on `PATH`, and otherwise with
+macOS's own PDFKit, so on Linux install poppler (`poppler-utils` on Debian and Ubuntu) for `read`,
+`@`-mentions and `fetch_url` to return a PDF's text. A scanned PDF has no text to extract; on macOS
+system OCR reads its pages, 20 at a time, and elsewhere the read says the PDF has no text layer and OCR could not read it.
 
 ## Windows
 

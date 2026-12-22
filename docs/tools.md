@@ -4,21 +4,21 @@
 
 The agent has these tools. Optional ones register only when their config is present:
 
-| Tool                    | What                                                                                | Approval?                    | Optional?                                                             |
-| ----------------------- | ----------------------------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------- |
-| `read`                  | Read lines from a file (line-ranged, default 300 lines); a PDF reads as its text    | no                           | —                                                                     |
-| `list`                  | List files in a directory (depth-limited)                                           | no                           | —                                                                     |
-| `grep`                  | JS regex over file contents (cap 100 matches)                                       | no                           | —                                                                     |
-| `glob`                  | Find files by path pattern (e.g. `**/*.ts`); no content reading (cap 200 paths)     | no                           | —                                                                     |
-| `edit`                  | Strict find-and-replace of one exact match; fails if none or several                | yes                          | —                                                                     |
-| `write`                 | Create a new file; refuses to overwrite                                             | yes                          | —                                                                     |
-| `bash`                  | Run a shell command (streamed output, danger-pattern warnings)                      | yes                          | —                                                                     |
-| `background_task`       | Run a shell command in the background; its output arrives when it finishes          | yes (same gate as `bash`)    | agent mode (`REIKA_BACKGROUND_TASK=0` drops it)                       |
-| `subagent`              | Spawn an isolated subagent for focused exploration                                  | no (its own tools may)       | —                                                                     |
-| `search`                | Web search (returns title + URL + snippet, up to 8)                                 | no                           | Chrome on macOS (auto), or `REIKA_CDP_SEARCH=1` / `REIKA_SEARXNG_URL` |
-| `fetch_url`             | Fetch a URL: a page's main content as markdown, a raw text file as is, a PDF's text | only a new URL carrying data | always registered while online                                        |
-| `mcp__<server>__<tool>` | A tool offered by a configured MCP server (one row per tool; see below)             | yes                          | `REIKA_MCP_SERVERS`                                                   |
-| `ask_user`              | Ask you a multiple-choice question mid-turn and wait for the answer                 | no (it _is_ the prompt)      | `REIKA_ASK=0` removes it                                              |
+| Tool                    | What                                                                                                                                                     | Approval?                    | Optional?                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------- |
+| `read`                  | Read lines from a file (line-ranged, default 300 lines); a PDF reads as its text, an image as its OCR text (or a description, with `REIKA_VISION_MODEL`) | no                           | —                                                                     |
+| `list`                  | List files in a directory (depth-limited)                                                                                                                | no                           | —                                                                     |
+| `grep`                  | JS regex over file contents (cap 100 matches)                                                                                                            | no                           | —                                                                     |
+| `glob`                  | Find files by path pattern (e.g. `**/*.ts`); no content reading (cap 200 paths)                                                                          | no                           | —                                                                     |
+| `edit`                  | Strict find-and-replace of one exact match; fails if none or several                                                                                     | yes                          | —                                                                     |
+| `write`                 | Create a new file; refuses to overwrite                                                                                                                  | yes                          | —                                                                     |
+| `bash`                  | Run a shell command (streamed output, danger-pattern warnings)                                                                                           | yes                          | —                                                                     |
+| `background_task`       | Run a shell command in the background; its output arrives when it finishes                                                                               | yes (same gate as `bash`)    | agent mode (`REIKA_BACKGROUND_TASK=0` drops it)                       |
+| `subagent`              | Spawn an isolated subagent for focused exploration                                                                                                       | no (its own tools may)       | —                                                                     |
+| `search`                | Web search (returns title + URL + snippet, up to 8)                                                                                                      | no                           | Chrome on macOS (auto), or `REIKA_CDP_SEARCH=1` / `REIKA_SEARXNG_URL` |
+| `fetch_url`             | Fetch a URL: a page's main content as markdown, a raw text file as is, a PDF's text                                                                      | only a new URL carrying data | always registered while online                                        |
+| `mcp__<server>__<tool>` | A tool offered by a configured MCP server (one row per tool; see below)                                                                                  | yes                          | `REIKA_MCP_SERVERS`                                                   |
+| `ask_user`              | Ask you a multiple-choice question mid-turn and wait for the answer                                                                                      | no (it _is_ the prompt)      | `REIKA_ASK=0` removes it                                              |
 
 `edit` has an experimental positional form, off by default (`REIKA_EDIT_POSITION=1`, see
 [configuration](configuration.md)): instead of `old_string` it takes `insert_after` or
@@ -26,6 +26,14 @@ The agent has these tools. Optional ones register only when their config is pres
 `N:hash` from `read`'s gutter, which then carries a short hash per line. A range whose hashes no
 longer match is refused with the current lines shown, and a range replace returns the lines it
 removed.
+
+`read` on a `.png`, `.jpg`, `.gif` or `.webp` returns what is in the image rather than its bytes. With
+`REIKA_VISION_MODEL` set, that is the vision model's description, with any text system OCR finds added under it.
+Without one, it is the text system OCR finds, run on your machine and labelled as recognized text; an
+image with no text in it, or one OCR can't read, is refused with the reason. A PDF returns its text
+layer, from `pdftotext` when it is installed or PDFKit on macOS; a scanned PDF goes through system OCR
+on macOS, 20 pages at a time. Charts and figures are not included. See
+[Platforms](platforms.md#what-differs-by-platform) for what each needs off macOS.
 
 ## Approvals
 

@@ -31,5 +31,5 @@ Reika 以 [Apache 2.0 许可证](../../LICENSE)免费开源，由一位独立开
 
 - **Bug：** [GitHub Issues](https://github.com/alexwkleung/reika/issues)。
 - **疑问、想法和模型报告：** [GitHub Discussions](https://github.com/alexwkleung/reika/discussions)，在这里提问，答案也能帮到后面的人。
-- **安全问题：** 请按 [SECURITY.md](../../SECURITY.md) 所述私下报告，不要发邮件，也不要开公开 issue。
+- **安全问题：** 请按 [SECURITY.md](../../SECURITY.md) 所述私下报告，不要发邮件，也不要开公开 issue。修复会在[更新日志](../../CHANGELOG.md)的 **Security** 部分和已发布的[安全公告](https://github.com/alexwkleung/reika/security/advisories)中公布。
 - **其他事项：** [hello@reikacode.com](mailto:hello@reikacode.com)。
