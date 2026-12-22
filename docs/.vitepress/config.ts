@@ -261,15 +261,16 @@ export default defineConfigWithTheme<TranslationTheme>({
     if (pageData.isNotFound) return [];
     const relativePath = pageData.relativePath;
     const pair = translatedPair(relativePath);
-    const lang = relativePath.startsWith('zh/') ? 'zh-CN' : 'en';
+    // A zh page that only includes the English text canonicalises to the English page, so it is not
+    // a page of its own and carries no entity of its own either; it reads as English in the head too,
+    // so `og:locale` does not contradict the canonical it points at.
+    const standalone = englishPath(relativePath) === relativePath;
+    const lang = standalone && relativePath.startsWith('zh/') ? 'zh-CN' : 'en';
     const post = relativePath.startsWith('blog/') ? postMeta(pageData) : null;
     const modified = gitLastmod(relativePath);
     // Only a page in the sidebar is a guide page: the landing pages have their own graph, a post is
     // a BlogPosting, and the blog index is a list rather than an article.
     const section = sections.get(relativePath);
-    // A zh page that only includes the English text canonicalises to the English page, so it is not
-    // a page of its own and carries no entity of its own either.
-    const standalone = englishPath(relativePath) === relativePath;
     return [
       ...fontPreloads(assets),
       ...socialHead({ ...pageData, relativePath: englishPath(relativePath) }, title, description, {
