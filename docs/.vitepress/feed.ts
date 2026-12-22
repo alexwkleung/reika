@@ -1,8 +1,6 @@
 import type { Post } from '../blog/posts.data';
 import { SITE_URL } from './seo';
 
-const RAW_DOCS = 'https://raw.githubusercontent.com/alexwkleung/reika/main/docs';
-
 function escapeXml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -45,20 +43,4 @@ export function buildAtomFeed(posts: Post[]): string {
     '</feed>',
     '',
   ].join('\n');
-}
-
-// The spec reads `## Optional` as the part a model may skip, so the blog goes in ahead of it.
-export function withBlogSection(llms: string, posts: Post[]): string {
-  if (posts.length === 0) return llms;
-  const section = [
-    '## Blog',
-    '',
-    ...posts.map(post => `- [${post.title}](${RAW_DOCS}${post.url}.md): ${post.summary}`),
-    '',
-    '',
-  ].join('\n');
-  const optional = llms.indexOf('## Optional');
-  return optional === -1
-    ? `${llms.trimEnd()}\n\n${section}`
-    : llms.slice(0, optional) + section + llms.slice(optional);
 }

@@ -1,11 +1,24 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfigWithTheme, type HeadConfig } from 'vitepress';
 import { reikaCodeTheme } from './codetheme';
-import { buildAtomFeed, withBlogSection } from './feed';
+import { buildAtomFeed } from './feed';
 import { brokenLinks, githubLinks, githubSlugify, untranslatedSource } from './links';
-import { SITE_URL, languageAlternates, pageDescriptions, siteNameHead, socialHead } from './seo';
+import { buildLlmsFull, withBlogSection } from './llms';
+import {
+  SITE_DESCRIPTION,
+  SITE_URL,
+  blogPostHead,
+  homeHead,
+  languageAlternates,
+  pageDescriptions,
+  pageHead,
+  sitemapAlternates,
+  socialHead,
+  urlToRelativePath,
+} from './seo';
 import type { TranslationTheme } from './theme/translations';
 import { zhDrift } from './zhdrift';
 
@@ -13,6 +26,10 @@ import { zhDrift } from './zhdrift';
 const isBuild = process.argv.includes('build');
 const DOCS_DIR = fileURLToPath(new URL('../', import.meta.url));
 const zhFile = (url: string) => `${DOCS_DIR}${url.replace(/^\/|\/$/g, '') || 'index'}.md`;
+// The version the software entity reports; the docs site has no version of its own, the package is
+// the one people install.
+const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+  .version as string;
 // An untranslated zh page canonicalizes to, and borrows the description of, the English page it shows.
 const englishPath = (relativePath: string) =>
   untranslatedSource(`${DOCS_DIR}${relativePath}`)
@@ -27,6 +44,114 @@ const translatedPair = (relativePath: string) => {
 const zhPages = readdirSync(`${DOCS_DIR}zh`, { withFileTypes: true })
   .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
   .map(entry => entry.name);
+
+// Git's last commit to a page is the only honest "modified" date a page has: a fresh checkout gives
+// every file the same mtime. A shallow clone (CI) has no history for files it did not touch, so a
+// page without one gets no date at all rather than a made-up one.
+const lastmods = new Map<string, string | undefined>();
+function gitLastmod(relativePath: string): string | undefined {
+  if (lastmods.has(relativePath)) return lastmods.get(relativePath);
+  let date: string | undefined;
+  try {
+    date =
+      execFileSync('git', ['log', '-1', '--format=%cI', '--', relativePath], {
+        cwd: DOCS_DIR,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim() || undefined;
+  } catch {
+    date = undefined;
+  }
+  lastmods.set(relativePath, date);
+  return date;
+}
+
+// A blog post's own metadata, from the frontmatter its page is built from. `date: 2026-10-19`
+// arrives as a Date when YAML does not quote it, so both shapes are read.
+function postMeta(pageData: { frontmatter: Record<string, unknown> }) {
+  const { title, date, summary } = pageData.frontmatter;
+  if (typeof date !== 'string' && !(date instanceof Date)) return null;
+  return {
+    title: String(title ?? ''),
+    date: (date instanceof Date ? date.toISOString() : date).slice(0, 10),
+    summary: String(summary ?? ''),
+  };
+}
+
+// The sidebars, defined once: the theme renders them, and a page's TechArticle reads which group it
+// sits in. Same order as the pages a reader walks through.
+interface SidebarGroup {
+  text: string;
+  items: { text: string; link: string }[];
+}
+const zhSidebar: SidebarGroup[] = [
+  {
+    text: '指南',
+    items: [
+      { text: '安装（英文）', link: '/zh/getting-started' },
+      { text: '使用（英文）', link: '/zh/usage' },
+      { text: '网页界面（英文）', link: '/zh/web' },
+      { text: '配置（英文）', link: '/zh/configuration' },
+      { text: '工具（英文）', link: '/zh/tools' },
+      { text: '指令与技能（英文）', link: '/zh/skills' },
+      { text: '模型', link: '/zh/models' },
+      { text: '平台', link: '/zh/platforms' },
+      { text: '局限（英文）', link: '/zh/limitations' },
+      { text: '架构', link: '/zh/architecture' },
+      { text: '上下文管理（英文）', link: '/zh/context' },
+      { text: '基于 Reika 构建（英文）', link: '/zh/building-on-reika' },
+      { text: '研究结果（英文）', link: '/zh/findings' },
+      { text: '默认值的决定方式（英文）', link: '/zh/defaults' },
+    ],
+  },
+  {
+    text: '项目',
+    items: [
+      { text: '支持项目（英文）', link: '/zh/support' },
+      { text: '隐私与数据（英文）', link: '/zh/privacy' },
+      { text: '贡献者', link: '/zh/contributors' },
+    ],
+  },
+];
+const sidebar: SidebarGroup[] = [
+  {
+    text: 'Guide',
+    items: [
+      { text: 'Install', link: '/getting-started' },
+      { text: 'Usage', link: '/usage' },
+      { text: 'Web front end', link: '/web' },
+      { text: 'Configuration', link: '/configuration' },
+      { text: 'Tools', link: '/tools' },
+      { text: 'Instructions and skills', link: '/skills' },
+      { text: 'Models', link: '/models' },
+      { text: 'Platforms', link: '/platforms' },
+      { text: 'Limitations', link: '/limitations' },
+      { text: 'Architecture', link: '/architecture' },
+      { text: 'Context management', link: '/context' },
+      { text: 'Building on Reika', link: '/building-on-reika' },
+      { text: 'Findings', link: '/findings' },
+      { text: 'How defaults are decided', link: '/defaults' },
+    ],
+  },
+  {
+    text: 'Project',
+    items: [
+      { text: 'Support', link: '/support' },
+      { text: 'Privacy and data', link: '/privacy' },
+      { text: 'Contributors', link: '/contributors' },
+    ],
+  },
+];
+
+// The page a sidebar entry links to (`usage.md`) → the group that entry sits in.
+const sections = new Map<string, string>();
+for (const group of [...sidebar, ...zhSidebar]) {
+  for (const item of group.items) sections.set(`${item.link.slice(1)}.md`, group.text);
+}
+
+// The document title carries the site's `titleTemplate` suffix; a headline in structured data is
+// the page's own title, so the suffix comes back off.
+const pageTitle = (title: string) => title.replace(/ \| Reika$/, '');
 
 // The Latin faces are otherwise found only once the stylesheet is parsed, after the first paint, so the
 // page drew in the fallback and reflowed when Geist arrived. The fontless theme entry dropped the
@@ -45,8 +170,7 @@ export default defineConfigWithTheme<TranslationTheme>({
   // Docs pages read "Page title | Reika" in the tab; the landing page opts out with
   // its own `titleTemplate: false` in index.md so it keeps the full site title.
   titleTemplate: ':title | Reika',
-  description:
-    "Reika is an open-source coding agent CLI for local and hosted models, built for small local models first: careful with context, and says when it's stuck.",
+  description: SITE_DESCRIPTION,
   cleanUrls: true,
   appearance: 'force-dark',
   vite: {
@@ -80,35 +204,7 @@ export default defineConfigWithTheme<TranslationTheme>({
             link: 'https://github.com/alexwkleung/reika/blob/main/CHANGELOG.md',
           },
         ],
-        sidebar: [
-          {
-            text: '指南',
-            items: [
-              { text: '安装（英文）', link: '/zh/getting-started' },
-              { text: '使用（英文）', link: '/zh/usage' },
-              { text: '网页界面（英文）', link: '/zh/web' },
-              { text: '配置（英文）', link: '/zh/configuration' },
-              { text: '工具（英文）', link: '/zh/tools' },
-              { text: '指令与技能（英文）', link: '/zh/skills' },
-              { text: '模型', link: '/zh/models' },
-              { text: '平台', link: '/zh/platforms' },
-              { text: '局限（英文）', link: '/zh/limitations' },
-              { text: '架构', link: '/zh/architecture' },
-              { text: '上下文管理（英文）', link: '/zh/context' },
-              { text: '基于 Reika 构建（英文）', link: '/zh/building-on-reika' },
-              { text: '研究结果（英文）', link: '/zh/findings' },
-              { text: '默认值的决定方式（英文）', link: '/zh/defaults' },
-            ],
-          },
-          {
-            text: '项目',
-            items: [
-              { text: '支持项目（英文）', link: '/zh/support' },
-              { text: '隐私与数据（英文）', link: '/zh/privacy' },
-              { text: '贡献者', link: '/zh/contributors' },
-            ],
-          },
-        ],
+        sidebar: zhSidebar,
         outline: { label: '本页目录' },
         docFooter: { prev: '← 上一篇', next: '下一篇 →' },
         langMenuLabel: '切换语言',
@@ -125,17 +221,28 @@ export default defineConfigWithTheme<TranslationTheme>({
   srcExclude: ['demo/**', 'node_modules/**', ...(isBuild ? ['blog/drafts/**'] : [])],
   sitemap: {
     hostname: SITE_URL,
-    // A zh page that only includes the English text is the English page's duplicate, not its own.
-    transformItems: items => items.filter(item => !untranslatedSource(zhFile(item.url))),
+    transformItems: items =>
+      // A zh page that only includes the English text is the English page's duplicate, not its own.
+      sitemapAlternates(
+        items.filter(item => !untranslatedSource(zhFile(item.url))),
+        english => translatedPair(english) !== null,
+      ).map(item => {
+        const lastmod = gitLastmod(urlToRelativePath(item.url));
+        return lastmod ? { ...item, lastmod } : item;
+      }),
   },
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
     ['link', { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' }],
     ['meta', { name: 'theme-color', content: '#17151a' }],
+    // Google only shows the large image in a result or a Discover card when the page says it may.
+    ['meta', { name: 'robots', content: 'max-image-preview:large' }],
     [
       'link',
       { rel: 'alternate', type: 'application/atom+xml', title: 'Reika blog', href: '/feed.xml' },
     ],
+    // The index for the crawlers that read llms.txt; `llms-full.txt` is the same guide inlined.
+    ['link', { rel: 'alternate', type: 'text/plain', title: 'llms.txt', href: '/llms.txt' }],
   ],
   transformPageData(pageData) {
     const description = pageDescriptions[englishPath(pageData.relativePath)];
@@ -152,16 +259,39 @@ export default defineConfigWithTheme<TranslationTheme>({
   },
   transformHead({ pageData, title, description, assets }) {
     if (pageData.isNotFound) return [];
-    const pair = translatedPair(pageData.relativePath);
+    const relativePath = pageData.relativePath;
+    const pair = translatedPair(relativePath);
+    // A zh page that only includes the English text canonicalises to the English page, so it is not
+    // a page of its own and carries no entity of its own either; it reads as English in the head too,
+    // so `og:locale` does not contradict the canonical it points at.
+    const standalone = englishPath(relativePath) === relativePath;
+    const lang = standalone && relativePath.startsWith('zh/') ? 'zh-CN' : 'en';
+    const post = relativePath.startsWith('blog/') ? postMeta(pageData) : null;
+    const modified = gitLastmod(relativePath);
+    // Only a page in the sidebar is a guide page: the landing pages have their own graph, a post is
+    // a BlogPosting, and the blog index is a list rather than an article.
+    const section = sections.get(relativePath);
     return [
       ...fontPreloads(assets),
-      ...socialHead(
-        { ...pageData, relativePath: englishPath(pageData.relativePath) },
-        title,
-        description,
-      ),
+      ...socialHead({ ...pageData, relativePath: englishPath(relativePath) }, title, description, {
+        type: post ? 'article' : 'website',
+        published: post?.date,
+        modified,
+        locale: lang,
+        alternates: pair ? [lang === 'en' ? 'zh-CN' : 'en'] : [],
+      }),
+      ...(post ? blogPostHead(relativePath, { ...post, modified }) : []),
+      ...(standalone && section
+        ? pageHead(relativePath, {
+            title: pageTitle(title),
+            description,
+            lang,
+            section,
+            modified,
+          })
+        : []),
       ...(pair ? languageAlternates(pair) : []),
-      ...siteNameHead(pageData.relativePath),
+      ...homeHead(relativePath, VERSION, description),
     ];
   },
   markdown: {
@@ -222,35 +352,7 @@ export default defineConfigWithTheme<TranslationTheme>({
         link: 'https://github.com/alexwkleung/reika/blob/main/CHANGELOG.md',
       },
     ],
-    sidebar: [
-      {
-        text: 'Guide',
-        items: [
-          { text: 'Install', link: '/getting-started' },
-          { text: 'Usage', link: '/usage' },
-          { text: 'Web front end', link: '/web' },
-          { text: 'Configuration', link: '/configuration' },
-          { text: 'Tools', link: '/tools' },
-          { text: 'Instructions and skills', link: '/skills' },
-          { text: 'Models', link: '/models' },
-          { text: 'Platforms', link: '/platforms' },
-          { text: 'Limitations', link: '/limitations' },
-          { text: 'Architecture', link: '/architecture' },
-          { text: 'Context management', link: '/context' },
-          { text: 'Building on Reika', link: '/building-on-reika' },
-          { text: 'Findings', link: '/findings' },
-          { text: 'How defaults are decided', link: '/defaults' },
-        ],
-      },
-      {
-        text: 'Project',
-        items: [
-          { text: 'Support', link: '/support' },
-          { text: 'Privacy and data', link: '/privacy' },
-          { text: 'Contributors', link: '/contributors' },
-        ],
-      },
-    ],
+    sidebar,
     socialLinks: [{ icon: 'github', link: 'https://github.com/alexwkleung/reika' }],
     footer: {
       message:
@@ -296,5 +398,14 @@ export default defineConfigWithTheme<TranslationTheme>({
     const posts = await postsLoader.load();
     writeFileSync(join(siteConfig.outDir, 'feed.xml'), buildAtomFeed(posts));
     writeFileSync(join(siteConfig.outDir, 'llms.txt'), withBlogSection(llms, posts));
+    // `llms-full.txt` inlines the source of every page llms.txt lists, read from the repo — the
+    // README lives at the root, the rest under docs/.
+    const readSource = (repoPath: string): string | null => {
+      const file = repoPath.startsWith('docs/')
+        ? join(DOCS_DIR, repoPath.slice('docs/'.length))
+        : join(DOCS_DIR, '..', repoPath);
+      return existsSync(file) ? readFileSync(file, 'utf8') : null;
+    };
+    writeFileSync(join(siteConfig.outDir, 'llms-full.txt'), buildLlmsFull(llms, posts, readSource));
   },
 });
