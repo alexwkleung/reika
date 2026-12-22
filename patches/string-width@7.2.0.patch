@@ -1,0 +1,26 @@
+diff --git a/index.js b/index.js
+index 8a24115cedc830107314135eac2d070089beed48..6851483e7397e5d543d7f6746b6f00f31b1d8be7 100644
+--- a/index.js
++++ b/index.js
+@@ -6,6 +6,8 @@ const segmenter = new Intl.Segmenter();
+ 
+ const defaultIgnorableCodePointRegex = /^\p{Default_Ignorable_Code_Point}$/u;
+ 
++const printableAsciiRegex = /^[\x20-\x7E]*$/;
++
+ export default function stringWidth(string, options = {}) {
+ 	if (typeof string !== 'string' || string.length === 0) {
+ 		return 0;
+@@ -24,6 +26,12 @@ export default function stringWidth(string, options = {}) {
+ 		return 0;
+ 	}
+ 
++	// reika patch: printable ASCII is one column per character, which is what the loop below
++	// computes for it one grapheme and one emoji-regex build at a time.
++	if (printableAsciiRegex.test(string)) {
++		return string.length;
++	}
++
+ 	let width = 0;
+ 	const eastAsianWidthOptions = {ambiguousAsWide: !ambiguousIsNarrow};
+ 
