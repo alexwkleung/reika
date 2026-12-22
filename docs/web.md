@@ -39,7 +39,8 @@ points it at another. Without any of those it opens a tab in your default browse
 
 - **The transcript** draws the turn as the terminal does: tool calls and their results, diffs,
   command output, Thinking blocks (the end of the thought in view, the rest behind the `· N lines`
-  toggle), the plan checklist, and the busy line with its spinner.
+  toggle), the plan checklist, and the busy line with its spinner. The pages a turn fetched are
+  listed under its answer as links.
 - **The input box** works like the terminal's: `/` for commands and `@` for files, both with
   completion, and ↑ and ↓ for the lines you sent. Shift+Enter, or a line ending in `\`, starts a new
   line instead of sending. A large paste is parked behind a marker, as in the terminal. While a turn
@@ -52,12 +53,15 @@ points it at another. Without any of those it opens a tab in your default browse
   image could not be read. Click its thumbnail to see the image full size, or × to remove it.
   Enter waits until every image is read. Once sent, a line under your prompt says what was read
   from each image.
+  An image can also go into your answer to a question, the note on a picked option, or the reason
+  you give when declining an approval, the same way.
 - **Two pills in the input box** switch the mode and the model. They are disabled while a prompt runs or
   waits, since switching then would change what the waiting line was typed for. The project
   folder's name sits beside Send, with its full path on hover; on a narrow screen it gives way to
   the pills.
-- **The status line** shows the approval mode, how full the context is, the token counts, decode
-  speed, cache hits and the branch's PR.
+- **The status line** follows the terminal's order: the mode and approvals, then the model and its
+  decode speed, then how full the context is and the cache share, then the token counts and the
+  branch's PR. While a background task runs, a `1 background task` chip sits there too.
 - **Approvals and questions** open as a card above the input. A number key moves to that option
   and Enter answers, so a stray key never answers for you. On an approval, `y` and `n` move to Yes
   and No. The arrow keys and the pointer also step through the options. An approval can take a
