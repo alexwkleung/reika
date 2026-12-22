@@ -4,7 +4,7 @@ import type { ExtractOptions, UrlExtraction } from '../tools/fetch.js';
 const extractUrl = vi.hoisted(() =>
   vi.fn<(url: string, opts?: ExtractOptions) => Promise<UrlExtraction>>(),
 );
-vi.mock('../tools/fetch.js', () => ({ extractUrl }));
+vi.mock('../tools/fetch.js', () => ({ extractUrl, savePdf: vi.fn(), parseSavedPage: vi.fn() }));
 
 const { expandPastedUrls, isUrlTheRequest, planPastedUrls } = await import('./pastedurls.js');
 
@@ -17,11 +17,11 @@ beforeEach(() => {
   extractUrl.mockImplementation(async (url: string) => ok(`content of ${url}`));
 });
 
-const ask = { mode: 'ask' as const };
+const ask = { mode: 'ask' as const, cwd: '/tmp' };
 
 describe('expandPastedUrls', () => {
   it('is a strict no-op when off', async () => {
-    const r = await expandPastedUrls('see https://example.com/docs', { mode: 'off' });
+    const r = await expandPastedUrls('see https://example.com/docs', { mode: 'off', cwd: '/tmp' });
     expect(r.blocks).toEqual([]);
     expect(r.notices).toEqual([]);
     expect(extractUrl).not.toHaveBeenCalled();
@@ -65,7 +65,7 @@ describe('expandPastedUrls', () => {
   it('does not report a start when there is nothing to fetch', async () => {
     const onStart = vi.fn();
     await expandPastedUrls('no links here', { ...ask, onStart });
-    await expandPastedUrls('https://a.com', { mode: 'off', onStart });
+    await expandPastedUrls('https://a.com', { mode: 'off', cwd: '/tmp', onStart });
     expect(onStart).not.toHaveBeenCalled();
   });
 
@@ -186,10 +186,11 @@ describe('expandPastedUrls — incidental links (#448)', () => {
   });
 
   it("under 'apply' with nobody asked, fetches it — with the host policy kept", async () => {
-    const r = await expandPastedUrls(incidental, { mode: 'apply' });
-    expect(extractUrl).toHaveBeenCalledWith('https://api.example.com/v1/users', {
-      allowPrivate: false,
-    });
+    const r = await expandPastedUrls(incidental, { mode: 'apply', cwd: '/tmp' });
+    expect(extractUrl).toHaveBeenCalledWith(
+      'https://api.example.com/v1/users',
+      expect.objectContaining({ allowPrivate: false }),
+    );
     expect(r.fetched).toEqual(['https://api.example.com/v1/users']);
   });
 
@@ -204,12 +205,18 @@ describe('expandPastedUrls — incidental links (#448)', () => {
       ...ask,
       incidental: true,
     });
-    expect(extractUrl).toHaveBeenCalledWith('http://localhost:3000/api', { allowPrivate: true });
+    expect(extractUrl).toHaveBeenCalledWith(
+      'http://localhost:3000/api',
+      expect.objectContaining({ allowPrivate: true }),
+    );
   });
 
   it('a request-shaped prompt opens the host policy on its own', async () => {
     await expandPastedUrls('read http://localhost:3000/api', ask);
-    expect(extractUrl).toHaveBeenCalledWith('http://localhost:3000/api', { allowPrivate: true });
+    expect(extractUrl).toHaveBeenCalledWith(
+      'http://localhost:3000/api',
+      expect.objectContaining({ allowPrivate: true }),
+    );
   });
 
   it('refuses a credentialed URL in every mode, with a receipt that does not echo the secret', async () => {
@@ -217,6 +224,7 @@ describe('expandPastedUrls — incidental links (#448)', () => {
       extractUrl.mockClear();
       const r = await expandPastedUrls('read https://user:hunter2@example.com/private', {
         mode,
+        cwd: '/tmp',
         incidental: true,
       });
       expect(extractUrl).not.toHaveBeenCalled();

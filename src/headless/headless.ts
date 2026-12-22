@@ -112,6 +112,7 @@ export async function buildHeadlessInput(
     shouldAutoInject(match, config.contextWindow);
   const built = await buildSubmitInput(prompt, {
     cwd: bundle.cwd,
+    mode,
     skills: bundle.skills,
     config,
     skillRoute: match && (asked ?? auto) ? match.skill.name : undefined,

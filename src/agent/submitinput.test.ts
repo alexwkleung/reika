@@ -22,6 +22,7 @@ const config = { pasteFetch: 'off', skillAuto: 'ask', model: 'test-model' } as u
 
 const opts = (over: Partial<SubmitInputOptions> = {}): SubmitInputOptions => ({
   cwd: process.cwd(),
+  mode: 'agent',
   skills: [verify],
   config,
   ...over,

@@ -148,8 +148,9 @@ It is on by default because a wrong pick now costs one keystroke rather than a t
 Paste an `http(s)` link into a prompt and Reika can fetch it before the turn starts, prepending the
 extracted content as a `<url href="…">` block. It works like an `@file` mention, so the model reads
 the page instead of guessing at it. Up to 2 URLs per prompt, truncated to 8k characters each
-(`fetch_url` gets the rest). Every fetch leaves a scrollback line, and a dead link is reported as one
-rather than silently dropped.
+(`fetch_url` gets the rest). A link to a PDF gives its text, and the PDF itself is kept in a temp file
+until Reika exits, so you can ask for a copy in your project. Every fetch leaves a scrollback line,
+and a dead link is reported as one rather than silently dropped.
 
 A link is fetched without asking only when it is what the prompt is about: the link on its own, or a
 short request like "read this link" or "summarize https://…". A link that just happens to be in the

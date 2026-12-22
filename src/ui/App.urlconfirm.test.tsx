@@ -144,7 +144,10 @@ describe('pasted-link confirm (#448)', () => {
     await submit(app, 'read https://example.com/docs');
     await waitFor(app, /Fetched https:\/\/example\.com\/docs/);
     expect(plain(app.lastFrame())).not.toMatch(DIALOG);
-    expect(extractUrl).toHaveBeenCalledWith('https://example.com/docs', { allowPrivate: true });
+    expect(extractUrl).toHaveBeenCalledWith(
+      'https://example.com/docs',
+      expect.objectContaining({ allowPrivate: true }),
+    );
     expect(turnInput(0)).toContain('<url href="https://example.com/docs">');
     app.unmount();
   });
@@ -178,9 +181,10 @@ describe('pasted-link confirm (#448)', () => {
     expect(extractUrl).not.toHaveBeenCalled();
     app.stdin.write('\r');
     await waitFor(app, /Fetched https:\/\/api\.example\.com\/v1\/users/);
-    expect(extractUrl).toHaveBeenCalledWith('https://api.example.com/v1/users', {
-      allowPrivate: true,
-    });
+    expect(extractUrl).toHaveBeenCalledWith(
+      'https://api.example.com/v1/users',
+      expect.objectContaining({ allowPrivate: true }),
+    );
     expect(turnInput(0)).toContain('<url href="https://api.example.com/v1/users">');
     expect(turnInput(0)).toContain(INCIDENTAL);
     app.unmount();

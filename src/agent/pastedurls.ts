@@ -15,7 +15,8 @@
 // the case the feature exists for and fetches unprompted; anything else is asked about first
 // (the TUI's confirm dialog, cf. the skill confirm #425) or, headless, left alone.
 import type { PasteFetchMode } from '../types.js';
-import { extractUrl } from '../tools/fetch.js';
+import { extractUrl, parseSavedPage, savePdf } from '../tools/fetch.js';
+import { spillEnabled } from '../tools/_spill.js';
 import { extractUrls } from '../tools/_urls.js';
 
 // Two per prompt, matching the grounder's cap — a pasted wall of links must not fan out a wall of
@@ -176,6 +177,19 @@ export type PastedUrlExpansion = {
   fetched: string[];
 };
 
+function pdfName(url: string): string {
+  return new URL(url).pathname.split('/').pop() || url;
+}
+
+// The summary leads the block because it names the saved files, and the cut below drops the footer
+// that repeats them.
+function pdfBlock(url: string, summary: string, payload: string): string {
+  const textPath = parseSavedPage(summary)?.path;
+  const rest = textPath ? `the full text is in ${textPath}` : 'call fetch_url for the full text';
+  const cut = payload.length > MAX_PASTED_URL_CHARS ? `\n…(truncated — ${rest})` : '';
+  return `<url href="${url}">\n${summary}\n\n${payload.slice(0, MAX_PASTED_URL_CHARS)}${cut}\n</url>`;
+}
+
 const EMPTY: PastedUrlExpansion = { blocks: [], notices: [], fetched: [] };
 
 export async function expandPastedUrls(
@@ -190,6 +204,14 @@ export async function expandPastedUrls(
     // submit blocks on a network round trip here, and an unnarrated wait reads as a frozen TUI.
     // Reports the count only; the caller owns the wording.
     onStart?: (count: number) => void;
+    // Fired before a PDF's text is extracted: a scan goes through OCR, which takes seconds.
+    onPdf?: (name: string) => void;
+    signal?: AbortSignal;
+    cwd: string;
+    sandbox?: boolean;
+    ocrLangs?: string[];
+    // False in chat, which has no tool to open a saved file with, so no path is named (#377).
+    canOpenFiles?: boolean;
   },
 ): Promise<PastedUrlExpansion> {
   if (opts.mode === 'off') return EMPTY;
@@ -227,7 +249,10 @@ export async function expandPastedUrls(
   // otherwise break for no gain — but the provenance of a link inside a pasted log line is the
   // log, so an incidental URL keeps the policy unless a human confirmed the fetch.
   const allowPrivate = plan.request || confirmed;
-  const results = await Promise.all(urls.map(url => extractUrl(url, { allowPrivate })));
+  const keepPdf = spillEnabled();
+  const results = await Promise.all(
+    urls.map(url => extractUrl(url, { allowPrivate, keepPdf, signal: opts.signal })),
+  );
 
   const blocks: string[] = [];
   const fetched: string[] = [];
@@ -243,6 +268,25 @@ export async function expandPastedUrls(
           : `Couldn't reach ${url} — ${res.error}`,
         tone: 'warn',
       });
+      continue;
+    }
+    if (res.pdf) {
+      if (opts.signal?.aborted) break;
+      opts.onPdf?.(pdfName(url));
+      const saved = await savePdf(url, res.pdf, {
+        cwd: opts.cwd,
+        sandbox: opts.sandbox,
+        ocrLangs: opts.ocrLangs,
+        signal: opts.signal,
+        ...(opts.canOpenFiles === false ? { toolNames: new Set<string>() } : {}),
+      });
+      if (saved.payload === undefined) {
+        notices.push({ text: saved.summary, tone: 'warn' });
+        continue;
+      }
+      blocks.push(pdfBlock(url, saved.summary, saved.payload));
+      fetched.push(url);
+      notices.push({ text: saved.summary, tone: 'info' });
       continue;
     }
     const content = res.content.slice(0, MAX_PASTED_URL_CHARS);

@@ -175,6 +175,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Pasting a link to a PDF now attaches its text and keeps the PDF in a temp file the model can copy
+  from. Before, it was reported as having nothing to extract, and the model had to fetch it again
+  (#1308).
+
 - Searching for the same pattern in a second folder, or with another `include` filter, no longer
   tells the model it repeated the first search when both found the same number of matches (#1300).
 
