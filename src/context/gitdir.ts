@@ -1,5 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 // The git dir of a checkout rooted exactly at `dir`: its `.git` directory, or where a worktree's or
 // submodule's `.git` file points. Null when `dir` is not a checkout's root.
@@ -37,4 +37,35 @@ export async function findCommonGitDir(start: string): Promise<string | null> {
     if (found) return found;
     if (dirname(dir) === dir) return null;
   }
+}
+
+// Worktrees of the repo checked out at `root` that sit inside it, as `/`-separated relative paths.
+// Read from git's own registry, so a submodule (also a `.git` file) is never one of them.
+export async function worktreesInside(root: string): Promise<string[]> {
+  const gitDir = await gitDirAt(root);
+  // No index means nothing is checked out at `root`: a bare repo with its worktrees as subfolders,
+  // where they are the only copy of the files and not a second one.
+  if (!gitDir || !(await isFile(join(gitDir, 'index')))) return [];
+  const registry = join(await commonDirOf(gitDir), 'worktrees');
+  const names = await readdir(registry).catch(() => [] as string[]);
+  const realRoot = await realpath(root).catch(() => root);
+  const found = await Promise.all(names.map(n => worktreePathIn(join(registry, n), realRoot)));
+  return found.filter(path => path !== null).sort();
+}
+
+async function worktreePathIn(entry: string, realRoot: string): Promise<string | null> {
+  try {
+    const dotGit = resolve(entry, (await readFile(join(entry, 'gitdir'), 'utf8')).trim());
+    // Git keeps the entry after the folder is deleted, and an ordinary one may have taken its place.
+    if (!(await isFile(dotGit))) return null;
+    const rel = relative(realRoot, await realpath(dirname(dotGit)));
+    if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+    return rel.split(sep).join('/');
+  } catch {
+    return null;
+  }
+}
+
+async function isFile(path: string): Promise<boolean> {
+  return (await stat(path).catch(() => null))?.isFile() ?? false;
 }

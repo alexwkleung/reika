@@ -154,3 +154,7 @@ as git does). Hardcoded skip dirs (`node_modules`, `dist`, `build`, `target`, `c
 on top, so even projects without a `.gitignore` get sensible exclusions. A `glob` pattern that names
 one of those directories (`.github/**/*.yml`, `dist/**`) looks inside it, the same as setting `path`
 to it, and a `grep` or `glob` that finds nothing lists the skipped directories it did not enter.
+
+A git worktree of the project kept inside it (`worktrees/feat/`) is skipped too, since it holds a
+second copy of every file. Set `path` to it to search it. One added while Reika is running is
+skipped from the next start or `/cd`. Submodules are searched as usual.

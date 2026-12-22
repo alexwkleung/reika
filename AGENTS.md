@@ -956,7 +956,7 @@ on paid APIs — hence off by default. Same experimental discipline: constants a
 
 ## .gitignore is honored
 
-Bootstrap loads `.gitignore` (and `info/exclude` from the common git dir, `context/gitdir.ts`, since a worktree's `.git` is a file, plus nested `.gitignore` files re-rooted to their directory — see `scopeGitignore`) into one `Ignore` instance on `bundle.ignore`. Any walker that touches the filesystem MUST consult it: `buildFileIndex` (fdir exclude+filter), `buildRepoMap` (manual walk), `list` / `grep` / `glob` tools (via `ctx.ignore`). New walkers added to tools or context modules MUST do the same — otherwise the agent burns exploration on build outputs.
+Bootstrap loads `.gitignore` (and `info/exclude` from the common git dir, `context/gitdir.ts`, since a worktree's `.git` is a file, plus nested `.gitignore` files re-rooted to their directory — see `scopeGitignore`) into one `Ignore` instance on `bundle.ignore`. The repo's own worktrees kept inside the project are added to it too (`worktreesInside`, #1291), read from git's registry so a submodule stays searchable; not when the root has no `index`, since in a bare repo with worktrees as subfolders they are the only copy. Any walker that touches the filesystem MUST consult it: `buildFileIndex` (fdir exclude+filter), `buildRepoMap` (manual walk), `list` / `grep` / `glob` tools (via `ctx.ignore`). New walkers added to tools or context modules MUST do the same — otherwise the agent burns exploration on build outputs.
 
 ## Config sources
 
