@@ -53,6 +53,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- `git worktree add` now asks for approval and runs outside the sandbox once you approve it. Before,
+  the sandbox refused it after git had already created the branch. Under `bypass` it still fails
+  (#1290).
+
 - `/resume` of a long session draws about twice as fast: a 290-message session went from 0.77s
   to 0.40s, a 473-message one from 1.9s to 1.0s. What is printed is unchanged (#1287).
 
@@ -156,6 +160,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   repaint (#1274).
 
 ### Fixed
+
+- `list` shows symlinks with their target (`lib/ -> src`) and marks broken ones. Before, it left them
+  out, so the model took the path as missing (#1290).
+
+- In a git worktree, files excluded through `.git/info/exclude` are now left out of the file index,
+  the repo map and searches, as they are in the main checkout (#1290).
 
 - Headless Chrome launched inside the sandbox now gets the same `--no-sandbox` advice as a windowed
   launch. It prints its sandbox failure differently, so the advice never appeared (#1285).
