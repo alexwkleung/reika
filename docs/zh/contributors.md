@@ -2,6 +2,8 @@
 
 > 本页是[英文页面](../contributors.md)的简体中文译文。英文为准，译文可能滞后。
 
+<!-- translated-from: 1ac0513 -->
+
 [← README](../../README.md)
 
 Reika 由一位开发者构建和维护，也有不少人帮助它变得更好。衷心感谢这里的每一位，以及每一位在本地 AI 工作流中使用 Reika 的人。

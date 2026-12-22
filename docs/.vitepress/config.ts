@@ -7,6 +7,7 @@ import { buildAtomFeed, withBlogSection } from './feed';
 import { brokenLinks, githubLinks, githubSlugify, untranslatedSource } from './links';
 import { SITE_URL, languageAlternates, pageDescriptions, siteNameHead, socialHead } from './seo';
 import type { TranslationTheme } from './theme/translations';
+import { zhDrift } from './zhdrift';
 
 // Drafts render under `docs:dev` so a post can be previewed in place, and never reach the built site.
 const isBuild = process.argv.includes('build');
@@ -258,6 +259,9 @@ export default defineConfigWithTheme<TranslationTheme>({
     },
   },
   async buildEnd(siteConfig) {
+    // A warning, not a failure: an English edit must not wait on a translator.
+    const drift = zhDrift(DOCS_DIR);
+    if (drift.length > 0) console.warn(`zh translations behind English:\n  ${drift.join('\n  ')}`);
     if (brokenLinks.size > 0) {
       throw new Error(`Broken links:\n  ${[...brokenLinks].join('\n  ')}`);
     }
