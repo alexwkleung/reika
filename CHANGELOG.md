@@ -53,6 +53,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 20 to 30. Twenty rounds was not always enough
+  for a subagent to read its way to a useful report, so the parent got a partial write-up and had
+  to spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself.
+
 - `git worktree add` now asks for approval and runs outside the sandbox once you approve it. Before,
   the sandbox refused it after git had already created the branch. Under `bypass` it still fails.
   When the new worktree is outside the project, a line gives you the `/cd` command that moves the
