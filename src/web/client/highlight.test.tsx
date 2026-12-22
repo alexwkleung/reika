@@ -1,6 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { highlightCode, highlightNodes, parseHljsHtml, sliceNodes } from './highlight.js';
+import {
+  highlightCode,
+  highlightLineNodes,
+  highlightNodes,
+  parseHljsHtml,
+  sliceNodes,
+  splitNodeRows,
+  type HljsNode,
+} from './highlight.js';
 
 const markup = (code: string, lang?: string) =>
   renderToStaticMarkup(<code>{highlightCode(code, lang)}</code>);
@@ -106,5 +114,64 @@ describe('sliceNodes', () => {
     const line = 'const a = 1; // keep this';
     const cut = sliceNodes(highlightNodes(line, 'typescript'), line.indexOf('keep'), line.length);
     expect(cut).toEqual([{ className: 'hljs-comment', children: ['keep this'] }]);
+  });
+});
+
+// #642: the page reads a hunk by the TUI's rules (display/coderuns.ts).
+describe('highlightLineNodes', () => {
+  const classesOf = (row: HljsNode[]): string[] =>
+    row.flatMap(n => (typeof n === 'string' ? [] : [n.className, ...classesOf(n.children)]));
+  const textOf = (row: HljsNode[]): string =>
+    row.map(n => (typeof n === 'string' ? n : textOf(n.children))).join('');
+
+  it('keeps a block comment on its continuation rows, with its nested tag', () => {
+    const rows = highlightLineNodes(['/**', ' * @param x the thing', ' */', 'const a = 1;'], 'ts');
+    expect(rows.map(textOf)).toEqual(['/**', ' * @param x the thing', ' */', 'const a = 1;']);
+    expect(rows[1]).toEqual([
+      {
+        className: 'hljs-comment',
+        children: [' * ', { className: 'hljs-doctag', children: ['@param'] }, ' x the thing'],
+      },
+    ]);
+    expect(classesOf(rows[3])).toContain('hljs-keyword');
+  });
+
+  it('keeps a run that starts inside a string from painting the code after it', () => {
+    const rows = highlightLineNodes(['still inside', '`;', 'const x = 1;'], 'ts');
+    expect(classesOf(rows[2])).toEqual(['hljs-keyword', 'hljs-number']);
+  });
+
+  it('does not pair apostrophes across rows', () => {
+    const rows = highlightLineNodes(["it's prose", 'in between', "that's all"], 'ts');
+    expect(classesOf(rows[1])).not.toContain('hljs-string');
+  });
+
+  it('colours the tags of a JSX element the run ends inside', () => {
+    const rows = highlightLineNodes(
+      ['return (', '  <Box>', '    <Text wrap="wrap">', '      <Text color={c}>x</Text>'],
+      'tsx',
+    );
+    expect(classesOf(rows[3]).some(c => c.includes('name') || c.includes('title'))).toBe(true);
+  });
+
+  it('leaves an unknown language as plain lines', () => {
+    expect(highlightLineNodes(['a', 'b'], 'astro')).toEqual([['a'], ['b']]);
+  });
+});
+
+describe('splitNodeRows', () => {
+  it('repeats a span on every line it covers', () => {
+    expect(
+      splitNodeRows([
+        'a ',
+        { className: 'hljs-string', children: ['`x\ny`'] },
+        '\n',
+        { className: 'hljs-keyword', children: ['const'] },
+      ]),
+    ).toEqual([
+      ['a ', { className: 'hljs-string', children: ['`x'] }],
+      [{ className: 'hljs-string', children: ['y`'] }],
+      [{ className: 'hljs-keyword', children: ['const'] }],
+    ]);
   });
 });

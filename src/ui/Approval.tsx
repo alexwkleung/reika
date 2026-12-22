@@ -1,4 +1,6 @@
 import { Box, Text } from 'ink';
+import chalk from 'chalk';
+import { useMemo } from 'react';
 import { scrubApproval } from './scrubdialogs.js';
 import wrapAnsi from 'wrap-ansi';
 import type { ApprovalRequest } from '../types.js';
@@ -6,7 +8,7 @@ import { APPROVAL_OPTIONS } from './dialogspecs.js';
 import { glyphs } from './glyphs.js';
 import { theme } from './theme.js';
 import { DiffView } from './DiffView.js';
-import { highlightCode } from './highlight.js';
+import { highlightShellLines } from './highlight.js';
 import { sanitizeTerminalText } from './termtext.js';
 import {
   hangingRows,
@@ -249,6 +251,13 @@ function CommandPreview({
   // the dialog actually draws.
   const textWidth = Math.max(1, width - MARKER_WIDTH);
   const { lines, hidden } = fitCommandLines(all, maxRows, textWidth);
+  // Highlighted whole, so a heredoc or a `\` continuation keeps its scope on the rows after the
+  // first (#642), and only then cut to the lines that fit. Fitting measured the plain lines, which
+  // the paint does not change. Held for the mount, as DiffView holds its hunk: the dialog repaints
+  // on every keystroke, and a command past the highlight cache's size would be tokenized each time.
+  const level = chalk.level;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const painted = useMemo(() => highlightShellLines(all), [command, level]);
   // Each logical line is pre-wrapped to the dialog width the way DiffView's WrappedRow does it
   // (#489): the `$`/`  ` marker and the text are adjacent siblings in a row Box, and when the row
   // is long enough to wrap, Ink drops the character at that sibling boundary — the space of `$ `,
@@ -257,8 +266,8 @@ function CommandPreview({
   // space survives; short commands were the only ones that kept their space before this.
   return (
     <>
-      {lines.flatMap((line, i) => {
-        const rows = wrapStyledRows(highlightCode(line, 'bash'), textWidth);
+      {painted.slice(0, lines.length).flatMap((line, i) => {
+        const rows = wrapStyledRows(line, textWidth);
         return rows.map((row, j) => (
           <Box key={`${i}:${j}`}>
             <Text color={theme.success}>

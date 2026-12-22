@@ -1,13 +1,15 @@
 import { Box, Text } from 'ink';
+import { useMemo } from 'react';
 import stringWidth from 'string-width';
 import chalk from 'chalk';
 import { theme, themeChalk } from './theme.js';
-import { highlightCode } from './highlight.js';
+import { highlightLines } from './highlight.js';
 import { drawnWidth, sanitizeTerminalText } from './termtext.js';
 import { sliceStyled, wrapLines, wrapStyledRows } from './layout.js';
 import stripAnsi from 'strip-ansi';
 import { assignLineNumbers, parseDiffBlocks, type RenderRow } from '../display/diffrows.js';
 import { detectLanguage, intraLineParts } from '../display/intraline.js';
+import { highlightDiffRows } from '../display/coderuns.js';
 
 export { assignLineNumbers, intraLineParts, parseDiffBlocks };
 
@@ -50,6 +52,18 @@ export function DiffView({
     maxRows === undefined
       ? { lines: rows.lines, hidden: 0 }
       : fitRowsToHeight(rows.lines, maxRows, contentWidth);
+  // Highlighted per version of the file rather than per row (#642), over every row of the hunk
+  // even when only the leading ones are drawn: a row's reading must not depend on how many rows
+  // the frame had room for. Fitting measures the plain text, which the paint does not change.
+  // Held for the mount: the approval dialog repaints on every keystroke and hold-ease frame, and a
+  // hunk past the highlight cache's size would otherwise be tokenized again on each one.
+  const level = chalk.level;
+  const painted = useMemo(
+    () => highlightDiffRows(rows.lines, lines => highlightLines(lines, lang)),
+    // `rows` is derived from these; `level` because the paint is.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [diff, startLine, oldStartLine, lang, level],
+  );
 
   return (
     <>
@@ -57,13 +71,7 @@ export function DiffView({
         const gutter = showGutter ? String(row.lineNo).padStart(gutterWidth) : '';
         if (row.kind === 'context') {
           return (
-            <ContextLine
-              key={i}
-              line={row.text}
-              gutter={gutter}
-              language={lang}
-              maxWidth={contentWidth}
-            />
+            <ContextLine key={i} highlighted={painted[i]} gutter={gutter} maxWidth={contentWidth} />
           );
         }
         if (row.kind === 'paired') {
@@ -71,9 +79,9 @@ export function DiffView({
             <PairedLine
               key={i}
               line={row.text}
+              highlighted={painted[i]}
               other={row.other}
               side={row.side}
-              language={lang}
               maxWidth={contentWidth}
               gutter={gutter}
             />
@@ -82,9 +90,8 @@ export function DiffView({
         return (
           <PlainChangeLine
             key={i}
-            line={row.text}
+            highlighted={painted[i]}
             side={row.side}
-            language={lang}
             maxWidth={contentWidth}
             gutter={gutter}
           />
@@ -237,23 +244,16 @@ function WrappedRow({
 // Context lines carry the same syntax highlighting as changed lines so the diff
 // reads like an editor view — only the `+`/`-` lines get a tinted background.
 function ContextLine({
-  line,
+  highlighted,
   gutter,
-  language,
   maxWidth,
 }: {
-  line: string;
+  highlighted: string;
   gutter: string;
-  language: string;
   maxWidth: number;
 }) {
   return (
-    <WrappedRow
-      content={highlightCode(line, language)}
-      prefix={CONTINUATION}
-      gutter={gutter}
-      maxWidth={maxWidth}
-    />
+    <WrappedRow content={highlighted} prefix={CONTINUATION} gutter={gutter} maxWidth={maxWidth} />
   );
 }
 
@@ -279,22 +279,20 @@ const ADDED_HIGHLIGHT_BG = '#1f8a48';
 const HIGHLIGHT_FG = '#e8e8e8';
 
 function PlainChangeLine({
-  line,
+  highlighted,
   side,
-  language,
   maxWidth,
   gutter,
 }: {
-  line: string;
+  highlighted: string;
   side: 'removed' | 'added';
-  language: string;
   maxWidth: number;
   gutter: string;
 }) {
   const prefix = side === 'added' ? '+ ' : '- ';
   return (
     <WrappedRow
-      content={highlightCode(line, language)}
+      content={highlighted}
       prefix={prefix}
       gutter={gutter}
       maxWidth={maxWidth}
@@ -325,16 +323,17 @@ function padToWidth(text: string, maxWidth: number): string {
 // word-level diff highlighting via jsdiff, IF the lines are similar enough.
 function PairedLine({
   line,
+  highlighted,
   other,
   side,
-  language,
   maxWidth,
   gutter,
 }: {
   line: string;
+  // The row as its version's run painted it: the unchanged parts are cut out of it.
+  highlighted: string;
   other: string;
   side: 'removed' | 'added';
-  language: string;
   maxWidth: number;
   gutter: string;
 }) {
@@ -344,13 +343,7 @@ function PairedLine({
 
   if (parts === null) {
     return (
-      <PlainChangeLine
-        line={line}
-        side={side}
-        language={language}
-        maxWidth={maxWidth}
-        gutter={gutter}
-      />
+      <PlainChangeLine highlighted={highlighted} side={side} maxWidth={maxWidth} gutter={gutter} />
     );
   }
 
@@ -362,8 +355,9 @@ function PairedLine({
   // background survives every highlighted span the same way Ink's own nesting would.
   //
   // The line is highlighted whole and the unchanged parts cut out of it: highlighted alone, a part
-  // from the middle of a comment has no `//` and came out in the default color (#852).
-  const highlighted = highlightCode(line, language);
+  // from the middle of a comment has no `//` and came out in the default color (#852). Cut with
+  // the styles active at each cut re-opened (`sliceStyled`), so a part keeps its own token's paint
+  // and the nesting around it, never the colour of whatever token came before it.
   const sliceable = stripAnsi(highlighted) === line;
   let offset = 0;
   const painted = parts
@@ -380,7 +374,7 @@ function PairedLine({
           ? chalk[side === 'added' ? 'bgGreen' : 'bgRed'].whiteBright(p.value)
           : chalk.bgHex(highlightBg).hex(HIGHLIGHT_FG)(p.value);
       }
-      return sliceable ? sliceStyled(highlighted, start, offset) : highlightCode(p.value, language);
+      return sliceable ? sliceStyled(highlighted, start, offset) : p.value;
     })
     .join('');
 

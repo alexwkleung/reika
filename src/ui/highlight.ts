@@ -5,6 +5,15 @@ import chalk, { type ForegroundColorName } from 'chalk';
 import hljs from 'highlight.js/lib/common';
 import openscad from 'highlight.js/lib/languages/openscad';
 import { palette } from '../display/palette.js';
+import {
+  rowOfOffset,
+  runEndCut,
+  tokenizeRuns,
+  type EndMode,
+  type RunTokens,
+} from '../display/coderuns.js';
+import { detectLanguage } from '../display/intraline.js';
+import { scanHeredocs } from '../tools/_heredoc.js';
 
 // Outside the common set; 2KB, so registering it costs nothing measurable at startup.
 hljs.registerLanguage('openscad', openscad);
@@ -144,6 +153,8 @@ export class ScopeEmitter {
     this.closeNode();
   }
 
+  // Never merged with the text before it: `runEndCut` (display/coderuns.ts) reads the last piece
+  // as the last thing highlight.js handed over.
   addText(text: string): void {
     if (text) this.top.children.push(text);
   }
@@ -158,7 +169,8 @@ export class ScopeEmitter {
   }
 
   finalize(): void {
-    // Called once the walk is done; drop whatever scopes a malformed match left open.
+    // Called once the walk is done; drop whatever scopes a malformed match left open. They stay in
+    // the tree, as the last node at each depth, which is where `runEndCut` finds them.
     this.stack = [this.root];
   }
 
@@ -243,4 +255,147 @@ export function highlightCode(code: string, language: string): string {
   } catch {
     return code;
   }
+}
+
+// The tree split at its line breaks into one tree per row, each holding the scopes that were open
+// on that row: a comment that spans three rows becomes a comment node on each, so every row paints
+// on its own — with its italic and its nested `@param` — the way a single-line call would.
+// Exported for unit tests.
+export function splitScopeRows(node: ScopeNode): ScopeNode[] {
+  const fresh = (): ScopeNode =>
+    node.scope ? { scope: node.scope, children: [] } : { children: [] };
+  const rows: ScopeNode[] = [fresh()];
+  const add = (child: ScopeNode | string, row: number): void => {
+    if (row > 0) rows.push(fresh());
+    if (typeof child === 'string' ? child : child.children.length > 0)
+      rows.at(-1)!.children.push(child);
+  };
+  for (const child of node.children) {
+    if (typeof child === 'string') child.split('\n').forEach(add);
+    else splitScopeRows(child).forEach(add);
+  }
+  return rows;
+}
+
+function tokenizeRun(run: string[], lang: string): RunTokens<string> | null {
+  const code = run.join('\n');
+  try {
+    // Strict: a refusal is where the run's reading broke (`tokenizeRuns`), not something to paint
+    // past. The single-line fallback stays lenient, as `highlightCode` always was.
+    const result = hljs.highlight(code, { language: lang, ignoreIllegals: false });
+    if (result.illegal) return { brokeAt: rowOfOffset(code, result._illegalBy?.index ?? 0) };
+    if (result.errorRaised) return null;
+    const emitter = result._emitter as unknown as ScopeEmitter;
+    const theme = codeTheme();
+    const cut = runEndCut(result._top as unknown as EndMode | undefined, emitter.root, code);
+    if (cut.brokeAt !== undefined) return { brokeAt: cut.brokeAt };
+    const rows = splitScopeRows(emitter.root).map(row => paintTree(row, theme));
+    return { rows, unsafeOpenAt: cut.unsafeOpenAt };
+  } catch {
+    return null;
+  }
+}
+
+// Highlight consecutive lines of one file as a single run, one painted string per line, each
+// standing on its own (every style it opens is closed on the same row). A scope opened on one line
+// keeps its colour on the lines after it, where a call per line drops it (#642).
+export function highlightLines(lines: string[], language: string): string[] {
+  const lang = resolveLanguage(language);
+  if (chalk.level === 0 || lang === 'plaintext' || !lines.some(l => l.trim())) return lines;
+  // A painted row holds no line break, so the rows are cached joined by one.
+  const key = `${chalk.level}\u0000${lang}\u0000lines\u0000${lines.join('\n')}`;
+  const hit = highlightCache.get(key);
+  if (hit !== undefined) return hit.split('\n');
+  const rows = tokenizeRuns(
+    lines,
+    run => tokenizeRun(run, lang),
+    line => highlightCode(line, lang),
+  );
+  cacheHighlight(key, rows.join('\n'));
+  return rows;
+}
+
+// A shell command's lines, highlighted with its heredoc bodies taken out of the bash run (#642).
+// highlight.js reads `<<EOF` but not `<<'EOF'`, the form a model writes most: there the body is
+// read as commands, and one apostrophe in it (`it's`) opens a string that ran to the end of the
+// command — every line after the terminator painted green. The shell's own lexer (`_heredoc.ts`)
+// knows where each body starts and ends, so the command text around the bodies is highlighted as
+// bash and each body as what it holds: the language of the file it is written to, or of the
+// interpreter reading it, and otherwise not at all, since a body is data.
+export function highlightShellLines(lines: string[]): string[] {
+  if (chalk.level === 0 || !lines.some(l => l.trim())) return lines;
+  const command = lines.join('\n');
+  const scan = scanHeredocs(command);
+  if (scan.uncertain || scan.heredocs.length === 0) return highlightLines(lines, 'bash');
+  const lineAt = lineStarts(command);
+  const out: string[] = [];
+  let next = 0;
+  const bash = (end: number): void => {
+    if (end > next) out.push(...highlightLines(lines.slice(next, end), 'bash'));
+    next = Math.max(next, end);
+  };
+  for (const doc of [...scan.heredocs].sort((a, b) => a.bodyStart - b.bodyStart)) {
+    const bodyFrom = lineAt(doc.bodyStart);
+    // An unterminated body runs to the end of the command, as the shell reads it.
+    const bodyTo = doc.bodyEnd >= command.length ? lines.length : lineAt(doc.bodyEnd);
+    if (bodyFrom < next) continue;
+    bash(bodyFrom);
+    const body = lines.slice(bodyFrom, bodyTo);
+    const language = heredocLanguage(lines[lineAt(doc.opAt)] ?? '');
+    out.push(...(language ? highlightLines(body, language) : body));
+    next = bodyTo;
+    if (bodyTo < lines.length) {
+      const terminator = lines[bodyTo];
+      out.push(
+        terminator.trim() === doc.delimiter
+          ? codeTheme().string(terminator)
+          : highlightCode(terminator, 'bash'),
+      );
+      next = bodyTo + 1;
+    }
+  }
+  bash(lines.length);
+  return out;
+}
+
+// Maps a character offset to its line index.
+function lineStarts(text: string): (offset: number) => number {
+  const starts = [0];
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+  return offset => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+}
+
+const INTERPRETERS: Record<string, string> = {
+  python: 'python',
+  python3: 'python',
+  node: 'javascript',
+  ruby: 'ruby',
+  perl: 'perl',
+  bash: 'bash',
+  sh: 'bash',
+  zsh: 'bash',
+};
+
+// What a heredoc body holds, read off its operator's line: the file a redirect or `tee` writes it
+// to, or the interpreter reading it. Undefined when the line says neither.
+function heredocLanguage(line: string): string | undefined {
+  const target = /(?:>>?|\btee(?:\s+-a)?)\s*["']?([^\s"'<>;&|]+\.[A-Za-z0-9]+)/.exec(line);
+  if (target) {
+    const language = resolveLanguage(detectLanguage(target[1]));
+    if (language !== 'plaintext') return language;
+  }
+  for (const word of line.split(/[\s;&|()]+/)) {
+    const name = word.slice(word.lastIndexOf('/') + 1);
+    if (INTERPRETERS[name]) return INTERPRETERS[name];
+  }
+  return undefined;
 }

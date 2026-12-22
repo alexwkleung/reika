@@ -3,8 +3,9 @@ import React from 'react';
 import { render } from 'ink-testing-library';
 import stripAnsi from 'strip-ansi';
 import stringWidth from 'string-width';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DiffView } from './DiffView.js';
+import { highlightCode } from './highlight.js';
 import { drawnWidth } from './termtext.js';
 
 const savedLevel = chalk.level;
@@ -117,3 +118,161 @@ describe('DiffView highlighting a changed word inside a comment', () => {
     }
   });
 });
+
+// #642: a hunk is highlighted per version of the file, so a construct that spans rows keeps its
+// scope on the rows after the first. Every colour here is read off `highlightCode` AFTER the level
+// is set: built at collection time, chalk is at level 0 under vitest and they would all be ''.
+describe('DiffView highlights a hunk per version of the file (#642)', () => {
+  type Cell = { ch: string; fg?: string; italic: boolean };
+  // The foreground and italic in force at each visible character of a frame row.
+  const cells = (row: string): Cell[] => {
+    const out: Cell[] = [];
+    let fg: string | undefined;
+    let italic = false;
+    for (const m of row.matchAll(/\x1b\[([0-9;]*)m|([^\x1b])/gu)) {
+      if (m[2] !== undefined) {
+        out.push({ ch: m[2], fg, italic });
+        continue;
+      }
+      const p = m[1].split(';').map(Number);
+      for (let i = 0; i < p.length; i++) {
+        const c = p[i];
+        if (c === 38 || c === 48) {
+          if (c === 38) fg = p.slice(i, i + (p[i + 1] === 2 ? 5 : 3)).join(';');
+          i += p[i + 1] === 2 ? 4 : 2;
+        } else if (c === 39) fg = undefined;
+        else if (c === 0) [fg, italic] = [undefined, false];
+        else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) fg = String(c);
+        else if (c === 3) italic = true;
+        else if (c === 23) italic = false;
+      }
+    }
+    return out;
+  };
+  // The cells of the first occurrence of `text` in the frame's row containing `rowText`.
+  const at = (frame: string, rowText: string, text: string): Cell[] => {
+    const row = frame.split('\n').find(r => stripAnsi(r).includes(rowText));
+    if (row === undefined) throw new Error(`no row with ${rowText}`);
+    const c = cells(row);
+    const i = c
+      .map(x => x.ch)
+      .join('')
+      .indexOf(
+        text,
+        c
+          .map(x => x.ch)
+          .join('')
+          .indexOf(rowText),
+      );
+    return c.slice(i, i + text.length);
+  };
+  const fgOf = (painted: string) => cells(painted)[0]?.fg;
+  const render64 = (diff: string, path = 'a.ts') =>
+    render(<DiffView diff={diff} path={path} maxWidth={64} />).lastFrame() ?? '';
+
+  let KEYWORD: string | undefined;
+  let COMMENT: string | undefined;
+  let STRING: string | undefined;
+  beforeEach(() => {
+    chalk.level = 3;
+    KEYWORD = fgOf(highlightCode('const', 'ts'));
+    COMMENT = fgOf(highlightCode('// x', 'ts'));
+    STRING = fgOf(highlightCode('"x"', 'ts'));
+    expect(new Set([KEYWORD, COMMENT, STRING, undefined]).size).toBe(4);
+  });
+
+  it('keeps a block comment and a template literal on their continuation rows', () => {
+    const frame = render64(
+      [
+        '+ /* note',
+        '+    still the comment */',
+        '+ const s = `one',
+        '+ two words',
+        '+ three`;',
+      ].join('\n'),
+    );
+    for (const cell of at(frame, 'still the comment', 'still')) {
+      expect(cell).toMatchObject({ fg: COMMENT, italic: true });
+    }
+    for (const cell of at(frame, 'two words', 'two words')) expect(cell.fg).toBe(STRING);
+    expect(at(frame, 'const s', 'const')[0].fg).toBe(KEYWORD);
+  });
+
+  it('never carries a scope from the removed side into the added side', () => {
+    const frame = render64(['- /* left open', '- still removed', '+ const x = 1;'].join('\n'));
+    expect(at(frame, 'still removed', 'still')[0].fg).toBe(COMMENT);
+    for (const cell of at(frame, 'const x', 'const')) expect(cell.fg).toBe(KEYWORD);
+  });
+
+  it('carries a construct opened on a context row into both the removed and the added rows', () => {
+    const frame = render64(
+      ['  /*', '- gone line here', '+ kept line here', '+ another kept line', '  */'].join('\n'),
+    );
+    expect(at(frame, 'gone line here', 'here')[0].fg).toBe(COMMENT);
+    expect(at(frame, 'kept line here', 'here')[0].fg).toBe(COMMENT);
+    expect(at(frame, 'another kept line', 'another')[0].fg).toBe(COMMENT);
+  });
+
+  it('shows the new version reading of a context row below a change', () => {
+    // The removed side opened a comment the added side did not: the context row is code.
+    const frame = render64(['- /* opened here', '+ let y = 0;', '  const z = 2;'].join('\n'));
+    expect(at(frame, 'const z', 'const')[0].fg).toBe(KEYWORD);
+  });
+
+  it('leaves the unchanged text of a paired line in its own colour, not the token before it', () => {
+    const frame = render64(['- const a = 1; foo(bar);', '+ const a = 2; foo(bar);'].join('\n'));
+    for (const rowText of ['const a = 1;', 'const a = 2;']) {
+      expect(at(frame, rowText, 'const')[0].fg).toBe(KEYWORD);
+      for (const text of ['a =', 'bar', ');']) {
+        for (const cell of at(frame, rowText, text)) expect(cell.fg).toBeUndefined();
+      }
+    }
+  });
+
+  it('keeps a JSDoc tag italic inside the block comment around it', () => {
+    const frame = render64(['+ /**', '+  * @param x the thing', '+  */'].join('\n'));
+    for (const cell of at(frame, '@param x', '@param x the thing')) expect(cell.italic).toBe(true);
+  });
+
+  it('keeps a hunk that starts inside a string from painting the code after it', () => {
+    // The context reaches into a template literal: its closing backtick reads as an opening one.
+    const frame = render64(
+      ['  still inside the template', '  `;', '+ const x = 1;', "+ let y = 'two';"].join('\n'),
+    );
+    expect(at(frame, 'const x', 'const')[0].fg).toBe(KEYWORD);
+    expect(at(frame, 'let y', "'two'")[0].fg).toBe(STRING);
+  });
+
+  it('does not pair apostrophes in prose across rows', () => {
+    const frame = render64(
+      ["  it's prose the hunk", '  starts inside of', "  and that's all", '+ const z = 3;'].join(
+        '\n',
+      ),
+    );
+    for (const cell of at(frame, 'starts inside of', 'starts')) expect(cell.fg).not.toBe(STRING);
+    expect(at(frame, 'const z', 'const')[0].fg).toBe(KEYWORD);
+  });
+
+  it('colours the tags of a JSX element the hunk ends inside', () => {
+    // highlight.js hands JSX to its xml grammar only when the element closes; one left open at
+    // the end of the hunk, with a tag inside it open too, came out unpainted from its first tag
+    // down.
+    const NAME = fgOf(stripLead(highlightCode('<Text>', 'xml')));
+    const frame = render64(
+      [
+        '  return (',
+        '-   <Box flexDirection="column">',
+        '+   <Box flexDirection="row">',
+        '      <Text wrap="wrap">',
+        '        <Text color={theme.muted}>x</Text>',
+      ].join('\n'),
+      'a.tsx',
+    );
+    expect(at(frame, '<Text color', 'Text')[0].fg).toBe(NAME);
+  });
+});
+
+// The first painted character's cells, skipping the `<` a tag opens with.
+function stripLead(painted: string): string {
+  return painted.replace(/^((?:\x1b\[[0-9;]*m)*)</, '$1');
+}
