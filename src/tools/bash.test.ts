@@ -10,6 +10,7 @@ import {
   execStream,
   heredocSubstitutionHint,
   readOnlyBashTool,
+  rgMissingHint,
   sandboxDenialNotice,
   sandboxNoticed,
   TailWindow,
@@ -179,6 +180,21 @@ describe('execStream — exit status', () => {
 // correct. The detector is pinned on the pure function with the platform passed explicitly, so the
 // same cells run everywhere, and the failure is reproduced for real on darwin, where /bin/sh is
 // that bash.
+describe('rgMissingHint (#323)', () => {
+  it('names the grep tool when rg exits 127', () => {
+    const out = rgMissingHint('rg -n "foo" src', 127);
+    expect(out).toContain('grep tool');
+    expect(out).toContain('grep -rn');
+  });
+
+  it('says nothing on another status or when the command does not call rg', () => {
+    expect(rgMissingHint('rg -n foo', 0)).toBe('');
+    expect(rgMissingHint('rg -n foo', 1)).toBe('');
+    expect(rgMissingHint('grep -rn foo', 127)).toBe('');
+    expect(rgMissingHint('echo argb', 127)).toBe('');
+  });
+});
+
 describe('heredocSubstitutionHint (#446)', () => {
   const hint = (command: string, code: number | null, output: string) =>
     heredocSubstitutionHint(command, code, output, 'darwin');

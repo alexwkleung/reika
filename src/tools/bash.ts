@@ -575,6 +575,7 @@ export function execStream(
       const base =
         (rawOutput + truncated || '(no output)') +
         searchHint(command, rawOutput) +
+        rgMissingHint(command, code) +
         heredocSubstitutionHint(command, code, rawOutput) +
         (argv && sandbox
           ? sandboxFooter(command, code, rawOutput, {
@@ -736,6 +737,18 @@ function searchHint(command: string, output: string): string {
   return (
     '\n\n(reika: these are matching lines only, not the full file. Use the read tool at the ' +
     'listed line numbers to see the surrounding code instead of re-running the search.)'
+  );
+}
+
+// #323: on a host without ripgrep, `rg` exits 127 and the model spends a round retrying with
+// grep. Steer it to the grep tool, which returns context the bare-match output does not.
+const RG_CMD_RE = /\brg\b/;
+
+export function rgMissingHint(command: string, code: number | null): string {
+  if (code !== 127 || !RG_CMD_RE.test(command)) return '';
+  return (
+    "\n\n(reika: `rg` isn't installed here; use the grep tool (regex, gitignore-aware, includes " +
+    'context lines) or `grep -rn`.'
   );
 }
 

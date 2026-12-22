@@ -53,6 +53,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A `bash` call that uses `rg` and exits 127 now says ripgrep is not installed and points
+  at the grep tool or `grep -rn`, instead of leaving the model to retry blindly (#1303).
+
 - The web page's mode menu now says what each mode is for under its name, and the terminal's mode
   banners open in the same words. `Agent mode.` was the whole of agent's banner; it now says reads,
   edits and runs commands, like the rest (#1297).
