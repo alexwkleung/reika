@@ -100,7 +100,7 @@ Reika is built for coding first. Research, reading and writing work, with some l
   drafts, run commands and use [MCP servers](tools.md#mcp-servers), all behind the same
   [approvals](tools.md#approvals). It gives you the most to work with outside coding too. The cost
   is a prompt written for code, which spends some of the window on rules a prose task doesn't need.
-- **Web lookups have a per-turn budget**: 10 searches and 10 page reads per message by default, a
+- **Web lookups have a per-turn budget**: 30 searches and 30 page reads per message by default, a
   ceiling on a looping model. A longer research pass needs a follow-up message, or a higher
   `REIKA_MAX_SEARCHES_PER_TURN` and `REIKA_MAX_FETCHES_PER_TURN` (see [Configuration](configuration.md#web-tools)).
 - **Nothing checks a claim against its source.** The checks Reika runs are about code (files,
