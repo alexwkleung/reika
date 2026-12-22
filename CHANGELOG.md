@@ -171,6 +171,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- The square on the "Worked for" and "Interrupted after" lines in the terminal now lines up with the
+  text beside it. In Menlo and fonts based on it, it sat slightly low (#1296).
+
 - `list` shows symlinks with their target (`lib/ -> src`) and marks broken ones. Before, it left them
   out, so the model took the path as missing (#1290).
 
