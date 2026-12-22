@@ -21,6 +21,7 @@ import {
 } from './_sandbox.js';
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
+import { withNewWorktreeNote } from './_newworktree.js';
 import { type TreeSnapshot, changesSince, snapshotTree } from './_treediff.js';
 import {
   AUTO_BACKGROUND_AFTER_MS,
@@ -118,7 +119,8 @@ async function runMaybeMoved(
 ): Promise<{ result: ToolResult } | { moved: ToolResult }> {
   const tasks = ctx.background;
   if (!backgroundAutoEnabled() || !tasks?.canAdopt()) {
-    return { result: await withTreeChanges(execStream(command, ctx, sandbox), snapshot) };
+    const run = withNewWorktreeNote(command, ctx, () => execStream(command, ctx, sandbox));
+    return { result: await withTreeChanges(run, snapshot) };
   }
   let output = '';
   let foreground = true;
@@ -130,7 +132,12 @@ async function runMaybeMoved(
   const outcome = await tasks.runOrMove(
     command,
     signal =>
-      withTreeChanges(execStream(command, { ...ctx, onProgress, signal }, sandbox), snapshot),
+      withTreeChanges(
+        withNewWorktreeNote(command, ctx, () =>
+          execStream(command, { ...ctx, onProgress, signal }, sandbox),
+        ),
+        snapshot,
+      ),
     AUTO_BACKGROUND_AFTER_MS,
   );
   if ('result' in outcome) return outcome;

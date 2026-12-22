@@ -2,7 +2,8 @@
 // Files may have YAML frontmatter for metadata; falls back to first line as description.
 import { access, constants, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, extname, join, resolve } from 'node:path';
+import { findCommonGitDir } from '../context/gitdir.js';
 import { PACKAGE_ROOT } from '../version.js';
 
 export type Skill = {
@@ -101,35 +102,13 @@ export async function onPath(bin: string, path = process.env.PATH ?? ''): Promis
 // package), and follows a `.git` file to the real git dir and its `commondir`, which is where a
 // worktree's or submodule's config lives.
 export async function hasGitHubRemote(cwd: string): Promise<boolean> {
-  const gitDir = await findGitDir(resolve(cwd));
-  if (!gitDir) return false;
-  let configDir = gitDir;
-  try {
-    const common = (await readFile(join(gitDir, 'commondir'), 'utf8')).trim();
-    if (common) configDir = isAbsolute(common) ? common : resolve(gitDir, common);
-  } catch {
-    // an ordinary repo has no commondir
-  }
+  const configDir = await findCommonGitDir(cwd);
+  if (!configDir) return false;
   try {
     const config = await readFile(join(configDir, 'config'), 'utf8');
     return /^\s*url\s*=\s*\S*github\.com[:/]/m.test(config);
   } catch {
     return false;
-  }
-}
-
-async function findGitDir(start: string): Promise<string | null> {
-  for (let dir = start; ; dir = dirname(dir)) {
-    const dotGit = join(dir, '.git');
-    try {
-      const info = await stat(dotGit);
-      if (info.isDirectory()) return dotGit;
-      const pointer = /^gitdir:\s*(.+)$/m.exec(await readFile(dotGit, 'utf8'));
-      if (pointer) return resolve(dir, pointer[1].trim());
-    } catch {
-      // no .git here
-    }
-    if (dirname(dir) === dir) return null;
   }
 }
 

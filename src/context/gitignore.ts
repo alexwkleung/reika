@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import ignore, { type Ignore } from 'ignore';
+import { commonGitDirAt } from './gitdir.js';
 import { shouldSkipDir } from '../tools/_walk.js';
 
 // One matcher for the whole tree, so list/glob/grep and the file index all agree on what is
@@ -13,7 +14,12 @@ export async function loadGitignore(
   limits: NestedLimits = DEFAULT_NESTED_LIMITS,
 ): Promise<Ignore> {
   const ig = ignore();
-  for (const path of [join(cwd, '.gitignore'), join(cwd, '.git', 'info', 'exclude')]) {
+  // Not `<cwd>/.git/info/exclude`: in a worktree `.git` is a file and the excludes are in the main
+  // repo's git dir, so everything excluded locally was indexed and searched there.
+  const gitDir = await commonGitDirAt(cwd);
+  const sources = [join(cwd, '.gitignore')];
+  if (gitDir) sources.push(join(gitDir, 'info', 'exclude'));
+  for (const path of sources) {
     try {
       ig.add(await readFile(path, 'utf8'));
     } catch {

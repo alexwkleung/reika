@@ -1014,7 +1014,8 @@ const FS_DENIAL_FORM_RE = new RegExp(
     String.raw`^(?:rm|mv|cp|mkdir|touch|ln|tee): [^:'"\r\n]*: operation not permitted[ \t]*$`,
     String.raw`^sed: rename\(\): operation not permitted[ \t]*$`,
     // git's quoted-path form, behind its own `fatal:`/`error:` so a test title quoting a path is not one.
-    String.raw`^(?:fatal|error): [^\r\n]*'(?![a-z][a-z0-9+.-]*:\/\/)[^'\r\n]*\/[^'\r\n]*': operation not permitted[ \t]*$`,
+    // ` for writing` is what `git worktree add` prints for the pointer it may not write.
+    String.raw`^(?:fatal|error): [^\r\n]*'(?![a-z][a-z0-9+.-]*:\/\/)[^'\r\n]*\/[^'\r\n]*'(?: for writing)?: operation not permitted[ \t]*$`,
   ].join('|'),
   'i',
 );

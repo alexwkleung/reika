@@ -668,6 +668,12 @@ const VERB_PATTERNS: Array<{ re: RegExp; label: string }> = [
     re: /^(?:reboot|shutdown|halt|poweroff)(?![\w./-])/,
     label: 'Power state change (reboot/shutdown)',
   },
+  // Not destructive: flagged so an approved one runs outside the sandbox, which refuses the git
+  // metadata it writes. Sandboxed, it failed after creating the branch, so a retry failed too.
+  {
+    re: /^git\s+(?:(?:-C|-c|--git-dir|--work-tree)\s+(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)\s+|--?[\w-]+(?:=\S+)?\s+)*worktree\s+add(?![\w./-])/,
+    label: 'Git worktree add (creates a checkout, may run a git hook)',
+  },
   // Overwrites the bytes before unlinking, so nothing survives — not the file, not a git object.
   { re: /^shred(?![\w./-])/, label: 'Unrecoverable file wipe (shred)' },
 
