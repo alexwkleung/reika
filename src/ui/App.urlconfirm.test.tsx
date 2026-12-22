@@ -172,6 +172,21 @@ describe('pasted-link confirm (#448)', () => {
     app.unmount();
   });
 
+  it('asks about a link that only ends the prompt, and carries the decline into the turn (#1307)', async () => {
+    const app = await mountApp();
+    const prompt = 'why did I get this email https://example.com/unsubscribe?t=abc123';
+    await submit(app, prompt);
+    await waitFor(app, DIALOG);
+    expect(extractUrl).not.toHaveBeenCalled();
+    app.stdin.write('\r');
+    await waitFor(app, /▎ why did I get this email/);
+    expect(extractUrl).not.toHaveBeenCalled();
+    expect(runTurn.mock.calls[0][0]).toMatchObject({
+      declinedUrls: ['https://example.com/unsubscribe?t=abc123'],
+    });
+    app.unmount();
+  });
+
   it('fetches on y + Enter, with the host policy opened by the confirmation', async () => {
     const app = await mountApp();
     await submit(app, INCIDENTAL);

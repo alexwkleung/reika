@@ -111,23 +111,47 @@ describe('isUrlTheRequest — shape gate', () => {
   const no = (prompt: string, url = /https?:\/\/\S+/.exec(prompt)![0].replace(/[.,;:!?]+$/, '')) =>
     expect(isUrlTheRequest(prompt, url), prompt).toBe(false);
 
-  it('the URL alone, or at the start or end of a short prompt', () => {
+  it('the URL alone, with only a courtesy word or punctuation around it', () => {
     yes('https://example.com/docs');
-    yes('https://example.com/docs — how does auth work here?');
-    yes('what does the auth section say https://example.com/docs');
-    yes("what's at https://example.com/docs?");
     yes('please https://example.com/docs');
     yes('(https://example.com/docs)');
     yes('https://example.com/docs please');
+    yes('https://example.com/docs and https://example.org/other');
+  });
+
+  // #1307: a link at the start or end of a short prompt is the shape an unsubscribe or confirm
+  // link arrives in ("why did I get this email https://…"), so position alone no longer clears it.
+  it('a link that only starts or ends the prompt is asked about', () => {
+    no('why did I get this email https://example.com/unsubscribe?t=abc123');
+    no('https://example.com/unsubscribe?t=abc123 is returning a 500');
+    no('can we download this pdf? https://example.com/report.pdf');
+    no('the job at https://example.com/browse/JOB-42 failed again');
+    no('https://example.com/docs — how does auth work here?');
+    no('what does the auth section say https://example.com/docs');
+  });
+
+  // The verb rule needs the verb to OPEN the line (courtesy words aside) with only fillers between
+  // it and the link, and drops the loose verbs: a suffix match would treat prose as a request.
+  it('a line that merely ends in a verb, or uses a loose one, is asked about', () => {
+    no('the client will follow https://example.com/unsubscribe?t=abc123');
+    no('use https://example.com/docs');
+    no('follow https://example.com/docs');
+    no('open https://example.com/docs');
+    no('read the docs about rate limits at https://example.com/docs');
   });
 
   it('after a read verb, with a filler word or two allowed', () => {
     yes('can you read https://example.com/docs and tell me how auth works');
+    yes('please read https://example.com/docs');
+    yes('summarize https://example.com/docs');
+    yes('check https://example.com/docs');
+    yes("what's at https://example.com/docs?");
     yes('summarize this link https://example.com/docs for me');
     yes('look at https://example.com/docs — does it mention rate limits?');
     yes('what does https://example.com/docs say about tokens');
     yes('implement https://example.com/spec in src/api.ts');
     yes('summarize: https://example.com/docs, then compare it with our README');
+    yes('read https://example.com/docs and https://example.org/other');
   });
 
   it('a URL inside an error, a log line, or a commit body is not a request', () => {
@@ -213,6 +237,42 @@ describe('expandPastedUrls — incidental links (#448)', () => {
 
   it('a request-shaped prompt opens the host policy on its own', async () => {
     await expandPastedUrls('read http://localhost:3000/api', ask);
+    expect(extractUrl).toHaveBeenCalledWith(
+      'http://localhost:3000/api',
+      expect.objectContaining({ allowPrivate: true }),
+    );
+  });
+
+  // #1307: 'always' asks about every pasted link, a bare one included.
+  it("under 'always' a bare link is left alone with a receipt headless, and fetched on a yes", async () => {
+    const alone = await expandPastedUrls('https://example.com/docs', {
+      mode: 'always',
+      cwd: '/tmp',
+    });
+    expect(extractUrl).not.toHaveBeenCalled();
+    expect(alone.notices[0]).toMatchObject({ tone: 'info' });
+    expect(alone.notices[0].text).toContain('REIKA_PASTE_FETCH=always');
+
+    const yes = await expandPastedUrls('https://example.com/docs', {
+      mode: 'always',
+      cwd: '/tmp',
+      incidental: true,
+    });
+    expect(yes.fetched).toEqual(['https://example.com/docs']);
+  });
+
+  it("under 'always' a bare link does not open the host policy without a yes", async () => {
+    const r = await expandPastedUrls('read http://localhost:3000/api', {
+      mode: 'always',
+      cwd: '/tmp',
+    });
+    expect(r.fetched).toEqual([]);
+    expect(extractUrl).not.toHaveBeenCalled();
+    await expandPastedUrls('read http://localhost:3000/api', {
+      mode: 'always',
+      cwd: '/tmp',
+      incidental: true,
+    });
     expect(extractUrl).toHaveBeenCalledWith(
       'http://localhost:3000/api',
       expect.objectContaining({ allowPrivate: true }),

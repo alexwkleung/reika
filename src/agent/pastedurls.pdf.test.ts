@@ -14,7 +14,7 @@ vi.mock('../tools/_pdftext.js', async importOriginal => ({
 
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
 const URL_ = 'https://example.com/drawings/part.pdf';
-const PROMPT = `can we download this pdf? ${URL_}`;
+const PROMPT = `read ${URL_}`;
 const opts = { mode: 'ask' as const, cwd: '/tmp' };
 const originalFetch = globalThis.fetch;
 const fetchMock = vi.fn<typeof fetch>();

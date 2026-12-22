@@ -63,6 +63,15 @@ describe('urlsToConfirm', () => {
     expect(urlsToConfirm('summarize https://example.com/docs', ctx)).toBeNull();
   });
 
+  it("asks about every link under 'always', a bare one included (#1307)", () => {
+    expect(urlsToConfirm('https://example.com/docs', { ...ctx, pasteFetch: 'always' })).toEqual([
+      'https://example.com/docs',
+    ]);
+    expect(
+      urlsToConfirm('read https://example.com/docs', { ...ctx, pasteFetch: 'always' }),
+    ).toEqual(['https://example.com/docs']);
+  });
+
   it('does not ask in shell mode, for a slash command, or with fetching off', () => {
     expect(urlsToConfirm(incidental, { ...ctx, mode: 'shell' })).toBeNull();
     expect(urlsToConfirm(`/review ${incidental}`, ctx)).toBeNull();
@@ -154,6 +163,21 @@ describe('buildSubmitInput', () => {
       opts({ images, config: { ...config, vision: 'native' } as Config }),
     );
     expect(out.nativeImages).toEqual([{ marker: '[Image 1]', ...native }]);
+  });
+
+  it('carries a declined pasted link into the turn, and only a decline (#1307)', async () => {
+    const prompt = 'why did I get this email https://example.com/unsubscribe?t=abc123';
+    const declined = await buildSubmitInput(
+      prompt,
+      opts({ config: { ...config, pasteFetch: 'ask' } as Config, fetchUrls: false }),
+    );
+    expect(declined.declinedUrls).toEqual(['https://example.com/unsubscribe?t=abc123']);
+    // Nobody asked (headless under 'ask'): the link is left alone, not declined.
+    const unasked = await buildSubmitInput(
+      prompt,
+      opts({ config: { ...config, pasteFetch: 'ask' } as Config }),
+    );
+    expect(unasked.declinedUrls).toBeUndefined();
   });
 });
 

@@ -236,6 +236,8 @@ export type TurnOptions = {
   // Stamped on the turn's user message: compaction needs to know its opening tool call was a
   // skill's mandate rather than picked by position (#275), and the content is just the body.
   skill?: string;
+  // Pasted links the user declined in the confirm dialog (#1307): fetch_url refuses them this turn.
+  declinedUrls?: string[];
   notices?: Message[];
 };
 
@@ -999,6 +1001,7 @@ export function createController(opts: {
       skill: turn.skill,
       nativeImages: turn.nativeImages,
       manualCompact: turn.manualCompact,
+      declinedUrls: turn.declinedUrls,
       requestApproval:
         cfg.autoApprove === 'bypass' ? undefined : (front.requestApproval ?? requestApproval),
       requestQuestion: front.requestQuestion ?? openQuestion,
@@ -1401,10 +1404,11 @@ export function createController(opts: {
     return choice === 'abort' ? 'abort' : choice === CONFIRM_ACCEPT ? match.skill.name : null;
   };
 
-  // The pasted-link confirm (#448): a URL that is not what the prompt is about — one inside a
-  // pasted error, a log line — is asked about rather than fetched, since a GET on a confirm or
-  // tracking link has already acted. A URL the prompt IS about (agent/pastedurls.ts's shape gate)
-  // needs no dialog.
+  // The pasted-link confirm (#448, #1307): a URL the prompt is not a request for — one inside a
+  // pasted error, a log line, a link that merely starts or ends the prompt — is asked about rather
+  // than fetched, since a GET on a confirm or tracking link has already acted. A URL the prompt IS
+  // a request for (agent/pastedurls.ts's shape gate) needs no dialog unless the mode is 'always'.
+  // A "no" also refuses the turn's own fetch_url calls on those links.
   const decidePastedUrls = async (
     prompt: string,
     front: InputFrontEnd,
@@ -2032,6 +2036,7 @@ export function createController(opts: {
           display: built.display !== modelText ? built.display : undefined,
           nativeImages: built.nativeImages,
           skill: built.skill,
+          declinedUrls: built.declinedUrls,
           notices: built.notices.map(n => ({ role: 'system' as const, ...n })),
         },
         front,

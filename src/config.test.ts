@@ -43,6 +43,7 @@ const ENV_KEYS = [
   'REIKA_PLAN_EXPERIMENT',
   'REIKA_AUTO_APPROVE',
   'REIKA_SKILL_AUTO',
+  'REIKA_PASTE_FETCH',
   'REIKA_CDP_SEARCH',
   'REIKA_VISION',
   'REIKA_KIMI_VISION',
@@ -760,6 +761,37 @@ describe('REIKA_SKILL_AUTO (#425)', () => {
     for (const v of ['off', '0', 'false', 'aks']) {
       process.env.REIKA_SKILL_AUTO = v;
       expect(loadConfig().skillAuto, v).toBe('off');
+    }
+  });
+});
+
+describe('REIKA_PASTE_FETCH (#448, #1307)', () => {
+  beforeEach(() => {
+    process.env.REIKA_MODEL = 'm';
+  });
+
+  it('unset is ask', () => {
+    expect(loadConfig().pasteFetch).toBe('ask');
+    process.env.REIKA_PASTE_FETCH = 'ASK ';
+    expect(loadConfig().pasteFetch).toBe('ask');
+  });
+
+  it("apply, and the pre-#448 spelling '1', are apply", () => {
+    for (const v of ['apply', '1', 'true']) {
+      process.env.REIKA_PASTE_FETCH = v;
+      expect(loadConfig().pasteFetch, v).toBe('apply');
+    }
+  });
+
+  it('always asks about every pasted link', () => {
+    process.env.REIKA_PASTE_FETCH = 'Always';
+    expect(loadConfig().pasteFetch).toBe('always');
+  });
+
+  it('off/0 and any typo are off — a typo costs a fetch, not makes one', () => {
+    for (const v of ['off', '0', 'false', 'alwys']) {
+      process.env.REIKA_PASTE_FETCH = v;
+      expect(loadConfig().pasteFetch, v).toBe('off');
     }
   });
 });

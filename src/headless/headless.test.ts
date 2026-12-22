@@ -336,6 +336,20 @@ describe('buildHeadlessInput', () => {
     );
     expect(asked).toEqual([['https://example.com/x']]);
     expect(out.notices).toEqual([]);
+    // The "no" follows the turn, covering fetch_url on that link too (#1307).
+    expect(out.declinedUrls).toEqual(['https://example.com/x']);
+  });
+
+  it('treats a cancelled pasted-link dialog as no answer, not a decline (#1307)', async () => {
+    const out = await buildHeadlessInput(
+      'the build failed:\nError: see https://example.com/x for details',
+      { ...config, pasteFetch: 'always' } as Config,
+      bundleWith([]),
+      'agent',
+      async () => null,
+    );
+    expect(out.declinedUrls).toBeUndefined();
+    expect(out.notices.some(n => n.includes('not fetched'))).toBe(true);
   });
 
   it('asks nothing for a plain prompt with --interactive', async () => {

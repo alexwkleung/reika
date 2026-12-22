@@ -29,14 +29,17 @@ export function skillToConfirm(
   return match && shouldConfirmInject(match, ctx.contextWindow) ? match : null;
 }
 
-// The links to ask about before fetching (#448), or null: ones the prompt is not about.
+// The links to ask about before fetching (#448), or null: ones the prompt is not about. Under
+// 'always' that is every link, a bare one included (#1307).
 export function urlsToConfirm(
   prompt: string,
   ctx: { pasteFetch: PasteFetchMode; mode: Mode },
 ): string[] | null {
   if (ctx.pasteFetch === 'off' || prompt.startsWith('/') || ctx.mode === 'shell') return null;
   const plan = planPastedUrls(prompt);
-  return plan.urls.length === 0 || plan.request ? null : plan.urls;
+  if (plan.urls.length === 0) return null;
+  if (ctx.pasteFetch === 'always') return plan.urls;
+  return plan.request ? null : plan.urls;
 }
 
 // A wait worth narrating: the submit blocks on these, and an unlabelled one reads as a dead Enter.
@@ -78,6 +81,9 @@ export type SubmitInput = {
   display: string;
   skill?: string;
   nativeImages?: NativeImage[];
+  // The pasted links the user said no to in the dialog (#1307): the turn's fetch_url refuses them
+  // too, saying the user declined. Absent when nothing was declined.
+  declinedUrls?: string[];
   // Receipts for the scrollback, in the order the steps ran. Never part of the model's context.
   notices: SubmitNotice[];
 };
@@ -174,11 +180,15 @@ export async function buildSubmitInput(
   }
   // Last, so a paste marker stood in for its text through every match above.
   modelText = expandPastes(modelText, opts.pastes ?? []);
+  // A "no" in the pasted-link dialog is the user's answer about those links, not just this fetch:
+  // the turn's own fetch_url calls on them are refused too (#1307).
+  const declinedUrls = opts.fetchUrls === false ? planPastedUrls(prompt).urls : [];
   return {
     modelText,
     display: expansion.display,
     ...(skill ? { skill } : {}),
     ...(nativeImages.length > 0 ? { nativeImages } : {}),
+    ...(declinedUrls.length > 0 ? { declinedUrls } : {}),
     notices,
   };
 }

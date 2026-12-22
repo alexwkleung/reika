@@ -72,13 +72,14 @@ export type HeadlessIo = {
 // so the caller can surface them; they never enter the model's context here either. With `confirm`
 // (--interactive, #872) the skill and pasted-link questions are asked as the TUI asks them, before
 // any expansion, so no fetch precedes the question; null (EOF, ctrl-c) is "send as typed".
+// `declinedUrls` carries the answer's "no" into the turn, as the TUI does (#1307).
 export async function buildHeadlessInput(
   prompt: string,
   config: Config,
   bundle: ContextBundle,
   mode: HeadlessMode,
   confirm?: (spec: ConfirmSpec) => Promise<boolean | null>,
-): Promise<{ modelText: string; skill?: string; notices: string[] }> {
+): Promise<{ modelText: string; skill?: string; notices: string[]; declinedUrls?: string[] }> {
   const notices: string[] = [];
   if (prompt.startsWith('/')) {
     const [name, ...rest] = prompt.slice(1).split(/\s+/);
@@ -98,9 +99,10 @@ export async function buildHeadlessInput(
     confirm && toApply ? (await confirm(skillConfirmSpec(toApply))) === true : undefined;
   const toFetch = urlsToConfirm(prompt, { pasteFetch: config.pasteFetch, mode });
   // Undefined without --interactive: nobody to ask, so a link the prompt is not about is left
-  // alone under 'ask' and fetched under 'apply' — the REIKA_SKILL_AUTO split.
-  const fetchUrls =
-    confirm && toFetch ? (await confirm(pastedUrlConfirmSpec(toFetch))) === true : undefined;
+  // alone under 'ask' and fetched under 'apply' — the REIKA_SKILL_AUTO split. An EOF/cancelled
+  // dialog is no answer either, not a "no": only an explicit decline refuses the model's own fetch.
+  const fetchAnswer = confirm && toFetch ? await confirm(pastedUrlConfirmSpec(toFetch)) : undefined;
+  const fetchUrls = fetchAnswer === null ? undefined : fetchAnswer;
   // With nobody to ask only 'apply' injects, and never in plan mode, where a skill body competes
   // with the plan prompt. An interactive run never injects unasked, as the TUI never does.
   const match = matchSkill(prompt, bundle.skills);
@@ -119,7 +121,12 @@ export async function buildHeadlessInput(
     fetchUrls,
   });
   notices.push(...built.notices.map(n => n.content));
-  return { modelText: built.modelText, skill: built.skill, notices };
+  return {
+    modelText: built.modelText,
+    skill: built.skill,
+    notices,
+    ...(built.declinedUrls ? { declinedUrls: built.declinedUrls } : {}),
+  };
 }
 
 // `--profile` is the user naming the profile outright, so it outranks a launch REIKA_MODEL and the
@@ -350,6 +357,7 @@ async function runHeadlessTurn(
         mode,
         display: prompt,
         skill: input.skill,
+        ...(input.declinedUrls ? { declinedUrls: input.declinedUrls } : {}),
         signal: controller.signal,
       });
     } catch (e) {

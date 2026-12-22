@@ -53,6 +53,15 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A pasted link is now fetched without asking only when the prompt is nothing but the link, or a
+  read verb opens it ("summarize https://…"). A link that merely starts or ends a short prompt —
+  "why did I get this email https://…", "https://… is returning a 500" — gets the confirm dialog
+  first, since opening an unsubscribe or confirm link already does something. The verb list is
+  English-only and requires the verb at the start of the message, so a prompt in another language
+  asks first. Declining that dialog also stops the model from fetching the same link with `fetch_url`
+  for the rest of the turn. New `REIKA_PASTE_FETCH=always` asks about every pasted link, a bare one
+  included (#1309).
+
 - The web page's mode menu now says what each mode is for under its name, and the terminal's mode
   banners open in the same words. `Agent mode.` was the whole of agent's banner; it now says reads,
   edits and runs commands, like the rest (#1297).

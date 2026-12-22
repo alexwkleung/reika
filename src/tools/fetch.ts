@@ -4,7 +4,7 @@ import type * as LinkedomModule from 'linkedom';
 import type { Tool, ToolContext, ToolResult } from '../types.js';
 import { WEB_USER_AGENT } from '../version.js';
 import { declineSummary } from '../approval.js';
-import { exfiltrationRisk } from './_exfil.js';
+import { exfiltrationRisk, normalizeUrl } from './_exfil.js';
 import { classifyPrivateUrl, publicOnlyDispatcher } from './_hosts.js';
 import { errorCode, offlineCode, rootMessage } from './_net.js';
 import {
@@ -527,6 +527,14 @@ export const fetchUrlTool: Tool = {
     if (!url) return { summary: 'Fetch failed: empty URL' };
     if (!/^https?:\/\//i.test(url)) {
       return { summary: `Fetch failed: not an http(s) URL — ${url}` };
+    }
+    // A pasted link the user declined in the confirm dialog (#1307): that "no" covers the model's
+    // own fetch_url on it for the rest of the turn, before any request goes out (and before the
+    // saved copy, since the user said no to the page and not just to a request).
+    if (ctx.declinedUrls?.has(normalizeUrl(url))) {
+      return {
+        summary: `Fetch declined by user for ${url} — the user chose not to fetch this link when sending the prompt. Do not fetch it again this turn; work from what you have, and the user can ask for it in a later message.`,
+      };
     }
     // Read once per call, like bash: the cap below must match the extraction it is applied to.
     const spilling = spillEnabled();
