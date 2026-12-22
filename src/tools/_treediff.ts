@@ -251,7 +251,7 @@ function toChanges({
 
 // A path outside the project reads as the launch line names its write path: home as `~`, else
 // absolute. A `../../..` chain up from the cwd says nothing about where the file is.
-function homeRelative(path: string, home = homedir()): string {
+export function homeRelative(path: string, home = homedir()): string {
   return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 

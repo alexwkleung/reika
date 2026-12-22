@@ -54,8 +54,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 ### Changed
 
 - `git worktree add` now asks for approval and runs outside the sandbox once you approve it. Before,
-  the sandbox refused it after git had already created the branch. Under `bypass` it still fails
-  (#1290).
+  the sandbox refused it after git had already created the branch. Under `bypass` it still fails.
+  When the new worktree is outside the project, a line gives you the `/cd` command that moves the
+  session there, and the model is told that writes there need your approval or are refused (#1290).
 
 - `/resume` of a long session draws about twice as fast: a 290-message session went from 0.77s
   to 0.40s, a 473-message one from 1.9s to 1.0s. What is printed is unchanged (#1287).
