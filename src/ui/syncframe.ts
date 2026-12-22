@@ -25,10 +25,11 @@ import { recordFrame } from './framedrops.js';
 // glyph the terminal draws in one, and a bordered row comes up a column short (#450). Components
 // write a bare `⏺` — one cell, no phantom — and the selector goes back on here, after Ink has laid
 // the row out, so the terminal still picks text presentation over the colored emoji disc (#494).
-const BARE_RECORD_GLYPH = /\u23FA(?![\uFE0E\uFE0F])/g;
+// The turn-complete `◼` (U+25FC) is the same case.
+const BARE_EMOJI_CAPABLE_GLYPH = /[\u23FA\u25FC](?![\uFE0E\uFE0F])/g;
 
 export function restoreTextPresentation(text: string): string {
-  return text.replace(BARE_RECORD_GLYPH, '\u23FA\uFE0E');
+  return text.replace(BARE_EMOJI_CAPABLE_GLYPH, '$&\uFE0E');
 }
 
 export const BEGIN_SYNC = '\x1b[?2026h';

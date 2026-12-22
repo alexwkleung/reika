@@ -1706,7 +1706,7 @@ describe('Scrollback nested user-bubble color', () => {
 
 // #172: a tool row has no marginTop of its own (it sits tight under the call that produced it),
 // so the parent's "↳ Subagent completed (…)" landed on the line directly below the subagent's
-// closing "■ Worked for 10s" with nothing separating the two blocks.
+// closing "◼ Worked for 10s" with nothing separating the two blocks.
 describe('Scrollback subagent block spacing', () => {
   const workedFor: Message = {
     role: 'assistant',
@@ -2072,7 +2072,7 @@ describe('Scrollback held "Worked for" line', () => {
 
   it('draws below end-of-turn notices once idle', () => {
     const { lastFrame } = render(sb([answer, notice], true));
-    expect(rows(lastFrame())).toEqual(['⏺︎ The answer.', '❯ Typecheck passed.', '■ Worked for 5s']);
+    expect(rows(lastFrame())).toEqual(['⏺︎ The answer.', '❯ Typecheck passed.', '◼ Worked for 5s']);
   });
 
   it('commits once, above the next user message', () => {
@@ -2081,7 +2081,7 @@ describe('Scrollback held "Worked for" line', () => {
     expect(rows(lastFrame())).toEqual([
       '⏺︎ The answer.',
       '❯ Typecheck passed.',
-      '■ Worked for 5s',
+      '◼ Worked for 5s',
       '▎ thanks',
     ]);
   });
@@ -2092,9 +2092,9 @@ describe('Scrollback held "Worked for" line', () => {
     rerender(sb([answer, second], true));
     expect(rows(lastFrame())).toEqual([
       '⏺︎ The answer.',
-      '■ Worked for 5s',
+      '◼ Worked for 5s',
       '⏺︎ Second.',
-      '■ Worked for 2s',
+      '◼ Worked for 2s',
     ]);
   });
 });
@@ -2443,7 +2443,7 @@ describe('Scrollback interrupted turn', () => {
     const text = lines.join('\n');
     expect(text).toContain('Half an answer');
     expect(text).not.toContain('(aborted)');
-    expect(text).toContain('■ Interrupted after 4s');
+    expect(text).toContain('◼ Interrupted after 4s');
     expect(text).not.toContain('Worked for');
   });
 
@@ -2455,7 +2455,7 @@ describe('Scrollback interrupted turn', () => {
     ]);
     const text = lines.join('\n');
     expect(text).not.toContain('(aborted)');
-    expect(text).toContain('■ Interrupted after 2s');
+    expect(text).toContain('◼ Interrupted after 2s');
   });
 
   it('leaves a model’s own "(aborted)" alone when the turn was not interrupted', () => {

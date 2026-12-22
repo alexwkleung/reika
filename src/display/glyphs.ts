@@ -13,6 +13,8 @@ export type Glyphs = {
   noticeWarn: string;
   check: string;
   next: string;
+  // The turn-complete square. The unicode one is emoji-capable; syncframe pins it to text.
+  done: string;
   brand: string;
   spinner: readonly string[];
   border: 'round' | 'single';
@@ -27,6 +29,8 @@ export const unicodeGlyphs: Glyphs = {
   noticeWarn: '⟳',
   check: '✓',
   next: '▸',
+  // Not `■`, which hangs under the text's baseline in Menlo-family fonts.
+  done: '◼',
   brand: '✿',
   spinner: BRAILLE_SPINNER,
   border: 'round',
@@ -41,6 +45,7 @@ export const basicGlyphs: Glyphs = {
   noticeWarn: '!',
   check: '√',
   next: '►',
+  done: '■',
   brand: '*',
   spinner: ['|', '/', '-', '\\'],
   border: 'single',
