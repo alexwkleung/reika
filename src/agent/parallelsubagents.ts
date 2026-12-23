@@ -75,12 +75,19 @@ export type ParallelRun = {
 // Changes inside this window reach the front end as one: a round of quick reads otherwise painted
 // each file's name for a frame.
 export const ROWS_COALESCE_MS = 150;
+// A call is named as running only once it has lasted this long; a quicker one is named when it
+// returns. Per subagent, or another one's update would show a read that is about to return.
+export const RUNNING_AFTER_MS = 150;
 
 const TASK_LABEL_CHARS = 80;
 
 function taskLabel(call: ToolCall): string {
   const line = String(call.args.task).trim().split('\n')[0];
   return line.length > TASK_LABEL_CHARS ? `${line.slice(0, TASK_LABEL_CHARS - 1)}…` : line;
+}
+
+function named(call: ToolCall): { name: string; target: string } {
+  return { name: call.name, target: callTarget(call.args) };
 }
 
 // Starts every call, and resolves once all have settled. Each run's messages are held and handed
@@ -120,18 +127,22 @@ export async function runSubagentsInParallel(
       const start = Date.now();
       // The round's calls run in order, so each result means the next one has started.
       let queued: ToolCall[] = [];
+      let naming: NodeJS.Timeout | undefined;
       const hold = (m: Message): void => {
         held.push(m);
+        if (m.role !== 'assistant' && m.role !== 'tool') return;
+        clearTimeout(naming);
         if (m.role === 'assistant') queued = [...(m.toolCalls ?? [])];
-        else if (m.role === 'tool') queued.shift();
-        else return;
-        const next = queued[0];
-        update(index, {
-          call: next
-            ? { name: next.name, target: callTarget(next.args) }
-            : rows[index].call && { ...rows[index].call, returnedAt: Date.now() },
-          calls: rows[index].calls + (m.role === 'tool' ? 1 : 0),
-        });
+        else {
+          const returned = queued.shift();
+          update(index, {
+            calls: rows[index].calls + 1,
+            ...(returned ? { call: { ...named(returned), returnedAt: Date.now() } } : {}),
+          });
+        }
+        const running = queued[0];
+        if (!running) return;
+        naming = setTimeout(() => update(index, { call: named(running) }), RUNNING_AFTER_MS);
       };
       let failed = false;
       let result: () => ToolResult;
@@ -144,6 +155,7 @@ export async function runSubagentsInParallel(
           throw e;
         };
       }
+      clearTimeout(naming);
       const durationMs = Date.now() - start;
       if (held.length > 0) {
         onMessage({

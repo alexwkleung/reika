@@ -5,7 +5,7 @@ import { PayloadStore } from '../store/payloads.js';
 import { bashTool, readOnlyBashTool } from '../tools/bash.js';
 import { defaultTools } from '../tools/index.js';
 import { parallelSubagentTool, subagentTool } from '../tools/subagent.js';
-import { CALL_LINGER_MS, type SubagentRow, subagentRowDetail } from '../display/subagentrows.js';
+import { THINKING_AFTER_MS, type SubagentRow, subagentRowDetail } from '../display/subagentrows.js';
 import type { Config, Message, Tool, ToolCall } from '../types.js';
 import {
   PARALLEL_READ_ONLY_FRAME,
@@ -116,20 +116,52 @@ it('names the latest call without flashing the quick ones', async () => {
         hold(result);
         await new Promise(resolve => setTimeout(resolve, 20_000));
         hold(reads('src/c.ts'));
+        await new Promise(resolve => setTimeout(resolve, 1000));
         hold(result);
         return { summary: 'ok' };
       },
     );
     await vi.advanceTimersByTimeAsync(ROWS_COALESCE_MS);
-    // a.ts came and went inside the window; b.ts stays named after it returned, then gives way.
-    expect(seen).toEqual(['Thinking', 'Reading b.ts']);
+    // a.ts came and went inside the window; b.ts had returned by its end, and says so.
+    expect(seen).toEqual(['Thinking', 'Read b.ts']);
     expect(latest!.calls).toBe(2);
-    await vi.advanceTimersByTimeAsync(CALL_LINGER_MS);
-    expect(label(latest!)).toBe('Thinking');
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(THINKING_AFTER_MS);
+    expect(label(latest!)).toBe('Read b.ts, thinking');
+    await vi.advanceTimersByTimeAsync(21_000);
     await done;
-    expect(seen).toEqual(['Thinking', 'Reading b.ts', 'done']);
+    // c.ts is slow, so it is named while it runs.
+    expect(seen).toEqual(['Thinking', 'Read b.ts', 'Reading c.ts', 'done']);
     expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not show a quick call another subagent’s finish lands in the middle of', async () => {
+  vi.useFakeTimers();
+  try {
+    const seen: string[] = [];
+    const done = runSubagentsInParallel(
+      [sub('a'), sub('b')],
+      () => {},
+      rows => rows && seen.push(subagentRowDetail(rows[1], Date.now()).split(' · ').at(-1)!),
+      async (task, hold) => {
+        if (task === 'b') {
+          hold({
+            role: 'assistant',
+            content: '',
+            toolCalls: [{ id: 'r', name: 'read', args: { path: 'b.ts' } }],
+          });
+          await new Promise(resolve => setTimeout(resolve, 20));
+          hold({ role: 'tool', callId: 'r', summary: 'Read' });
+          await new Promise(resolve => setTimeout(resolve, 1000));
+        } else await new Promise(resolve => setTimeout(resolve, 10));
+        return { summary: 'ok' };
+      },
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+    expect([...new Set(seen)]).toEqual(['Thinking', 'Read b.ts', 'done']);
   } finally {
     vi.useRealTimers();
   }

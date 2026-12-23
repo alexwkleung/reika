@@ -14,9 +14,20 @@ export type SubagentRow = {
 const TARGET_ARGS = ['path', 'pattern', 'command', 'query', 'url'];
 const TARGET_CHARS = 28;
 
-// How long a returned call stays named. Most calls take milliseconds, so a row that said "Thinking"
-// the moment one returned flashed its name for a frame every round.
-export const CALL_LINGER_MS = 5000;
+// Past this the row adds that the model is thinking. Added after the call rather than put in its
+// place: most calls take milliseconds, and swapping the two every round flickered.
+export const THINKING_AFTER_MS = 3000;
+
+// What a returned call did, for the tools a parallel subagent has.
+const PAST_VERBS: Record<string, string> = {
+  read: 'Read',
+  list: 'Listed',
+  grep: 'Searched',
+  glob: 'Searched',
+  bash: 'Ran',
+  fetch_url: 'Fetched',
+  search: 'Searched',
+};
 
 export function callTarget(args: Record<string, unknown>): string {
   const key = TARGET_ARGS.find(k => typeof args[k] === 'string');
@@ -29,9 +40,11 @@ function activity(row: SubagentRow, now: number): string {
   if (row.ended) return row.ended.failed ? 'failed' : 'done';
   if (!row.call) return 'Thinking';
   const { name, target, returnedAt } = row.call;
-  if (returnedAt !== undefined && now - returnedAt >= CALL_LINGER_MS) return 'Thinking';
   const shown = target.length > TARGET_CHARS ? `${target.slice(0, TARGET_CHARS - 1)}…` : target;
-  return `${toolVerb(name)}${shown ? ` ${shown}` : ''}`;
+  const on = shown ? ` ${shown}` : '';
+  if (returnedAt === undefined) return `${toolVerb(name)}${on}`;
+  const thinking = now - returnedAt >= THINKING_AFTER_MS ? ', thinking' : '';
+  return `${PAST_VERBS[name] ?? 'Called'}${on}${thinking}`;
 }
 
 // The activity goes last: its width changes every round, and ahead of them it moved the numbers.
