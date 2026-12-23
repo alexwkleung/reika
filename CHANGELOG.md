@@ -184,6 +184,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `gh api … --jq .content | base64 -d` works in the sandbox: decoding with `base64 -d`, `tr` or `jq`
+  what a `gh` or `git` command returned no longer costs that command its network access. When some
+  other command in the pipeline does cost it, the model is now told so even if the pipeline exits 0,
+  as it does when it ends in `head` (#1314).
+
 - A 429 from the API is now waited out instead of ending the turn: reika follows the `Retry-After`
   header (in seconds or as a date), and without one backs off for longer than before, with some
   randomness so parallel subagents do not retry together. The busy line counts down the wait as
