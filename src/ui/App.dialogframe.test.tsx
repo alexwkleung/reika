@@ -299,9 +299,13 @@ describe('a dialog on a narrow pane stays under the viewport (#842)', () => {
         const { app, out, cleared } = await openDialog(cols, rows, 'Delegating');
         expect(cleared(), `${cols}x${rows}`).toBe(false);
         const lines = plain(out.writes.at(-1) ?? '').split('\n');
-        expect(lines.some(l => l.includes('4 subagents · 1 finished'))).toBe(true);
+        expect(lines.some(l => l.includes('1/4 finished'))).toBe(true);
         // One line each, never wrapped; a pane with no room for them keeps the count.
-        expect(lines.filter(l => /\d-trace/.test(l))).toHaveLength(each ? 4 : 0);
+        const taskRows = lines.filter(l => /\d-trace/.test(l));
+        expect(taskRows).toHaveLength(each ? 4 : 0);
+        // The header's arrow is over the rows' numbers.
+        const arrow = lines.find(l => l.includes('1/4 finished'))!.search(/\S/);
+        for (const row of taskRows) expect(row.search(/\S/)).toBe(arrow);
         app.unmount();
       }
     } finally {

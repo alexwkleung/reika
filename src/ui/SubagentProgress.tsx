@@ -9,6 +9,7 @@ import { theme } from './theme.js';
 // Live rows for subagents running side by side (#1140): one line each rather than a pane each, since
 // up to four streams would compete for a frame that must stay under the viewport.
 
+// Where a committed `↳` result row sits, so the header, the rows and the results share a column.
 const INDENT = '  ';
 const MARKER_WIDTH = 2;
 const MAX_TASK_WIDTH = 48;
@@ -40,6 +41,7 @@ export function SubagentProgress({
   return (
     <Box flexDirection="column" marginTop={1}>
       <Text color={theme.secondary} wrap="truncate-end">
+        {INDENT}
         <Text color={theme.tool}>{`${glyphs.toolResult} `}</Text>
         {subagentsHeader(rows)}
       </Text>
