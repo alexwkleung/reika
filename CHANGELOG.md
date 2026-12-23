@@ -7,6 +7,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- New experiment, `REIKA_READ_BURST=1`: when a read loop pauses inspection, it pauses only the
+  region that repeated and lets fresh scoped reads through with a note to make the edit they were
+  for. A landed edit restarts the loop ladder, a re-read of lines still in context says so, and
+  blocked turns get numbered next steps (including `ask_user` for a real blocker). Off by default;
+  unchanged unless the variable is set (#1325).
+
 - New editing keys in the input box: Ctrl+B and Ctrl+F move one character, Ctrl+D deletes the
   character under the cursor, and Alt+D deletes the word after it. `/help` now lists every key,
   and [Keys](docs/usage.md#keys) documents them (#1271).
