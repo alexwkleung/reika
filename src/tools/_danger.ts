@@ -1068,9 +1068,9 @@ function verbData(command: string): VerbData {
 //
 // The polarity is unchanged, and three properties carry it:
 //
-//   - a match that STRADDLES the edge of a span is kept, not skipped, so a quoted path in a redirect
-//     target (`echo x >> "~/.zshrc"`) is still a redirect and a pattern that reaches from syntax into
-//     data still fires;
+//   - a match that STRADDLES the edge of a span is kept, not skipped, so a quoted operand a pattern
+//     reaches across (`dd of="/dev/sda"`, `rm "x/.env"`) still fires, as does a pattern that reaches
+//     from syntax into data;
 //   - a `$(…)` inside quotes is command text, not data: the substitution spans are taken back out of
 //     the quoted ones, so `echo "$(git push)"` keeps its label;
 //   - a command the lexer cannot read gives NO spans, exactly as `maskQuoted` blanks nothing then —
