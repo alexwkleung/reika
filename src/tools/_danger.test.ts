@@ -817,6 +817,47 @@ describe('detectDangerousPatterns — nested carrier bodies', () => {
     expect(detectDangerousPatterns(`cat > x.sh <<'EOF'\ngit push\nEOF`)).toEqual([]);
   });
 
+  it('reads a here-string a shell runs as its program', () => {
+    // `bash <<< 'git push'` is a heredoc on one line: the quoted word is data to the pattern scan
+    // and the shell's program, so without a reader it carried no label at all.
+    expect(detectDangerousPatterns("bash <<< 'git push'")).toEqual([
+      'via bash <<<: Git push (publishes commits to remote)',
+    ]);
+    expect(detectDangerousPatterns('sh <<< "rm -rf /tmp/x"')).toEqual([
+      'via sh <<<: Recursive force delete (rm -rf)',
+    ]);
+    // A wrapper in front is walked past the way the heredoc reader walks it, and `at` reads its
+    // program from stdin too.
+    expect(detectDangerousPatterns("sudo -u me bash <<< 'git push'")).toEqual([
+      'Privilege escalation (sudo)',
+      'via bash <<<: Git push (publishes commits to remote)',
+    ]);
+    expect(detectDangerousPatterns("at now <<< 'git push'")).toEqual([
+      'via at <<<: Git push (publishes commits to remote)',
+    ]);
+    // Only a stage that runs its stdin reads the word, and only a quoted one: a bare word is
+    // already the scan's to read.
+    for (const cmd of ["echo x <<< 'git push'", "cat <<< 'git push'", 'bash <<< git push']) {
+      expect(
+        detectDangerousPatterns(cmd).filter(h => h.startsWith('via ')),
+        cmd,
+      ).toEqual([]);
+    }
+    expect(detectDangerousPatterns('bash <<< git push')).toContain(
+      'Git push (publishes commits to remote)',
+    );
+  });
+
+  it("reads su -c as a shell's -c", () => {
+    // The same string shape as `sh -c`, across a privilege boundary.
+    expect(detectDangerousPatterns('su -c "git push" me')).toEqual([
+      'via su -c: Git push (publishes commits to remote)',
+    ]);
+    expect(detectDangerousPatterns("su -l -c 'rm -rf /tmp/x' root")).toEqual([
+      'via su -c: Recursive force delete (rm -rf)',
+    ]);
+  });
+
   it('flags interpreter-native destructive calls, which no shell pattern can match', () => {
     expect(
       detectDangerousPatterns("node -e \"require('fs').rmSync('x',{recursive:true})\""),
@@ -1396,12 +1437,14 @@ describe.skipIf(runningSandboxed())('detectDangerousPatterns — working-tree ch
       'npx @scope/cli',
       'cd /tmp && npx vitest',
       'npx vitest run && npx cowsay hi',
-      'echo "npx vitest"',
     ]) {
       expect(detectDangerousPatterns(cmd, root), cmd).toContain(
         'Remote package execution (npx/bunx/uvx)',
       );
     }
+    // A quoted `npx` is text the shell passes along, not an occurrence the word scan cannot place:
+    // `echo "npx vitest"` runs no package manager, and it used to be flagged for exactly that reason.
+    expect(detectDangerousPatterns('echo "npx vitest"', root)).toEqual([]);
     expect(detectDangerousPatterns('npx vitest run')).toContain(
       'Remote package execution (npx/bunx/uvx)',
     );

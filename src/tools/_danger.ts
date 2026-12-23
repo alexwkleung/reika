@@ -1494,7 +1494,9 @@ function envWord(rest: string): { value: string; end: number } | undefined {
 // detection on it is what makes that coverage structural instead of a coincidence of the
 // argument text. Heredocs need no carrier: their body lands on its own line, and verbLabels
 // already splits on newlines.
-const SHELL_C_RE = /\b(?:sh|bash|zsh|dash|ksh)\s+(?:-[\w-]+\s+)*-c(?![\w-])/g;
+// `su -c` is a shell's `-c` with the user switch in front (util-linux, FreeBSD): the same string,
+// and a privilege boundary besides, so it is read the same way.
+const SHELL_C_RE = /\b(?:sh|bash|zsh|dash|ksh|su)\s+(?:-[\w-]+\s+)*-c(?![\w-])/g;
 const INTERPRETER_C_RE =
   /\b(python[\d.]*|ruby|perl|node|deno|php)\s+(?:-[\w-]+\s+)*(-[ce])(?![\w-])/g;
 const CONTAINER_EXEC_RE = /\b(kubectl|oc|docker|podman)\s+(?:exec|run)\b[^\n]*?\s--(?=\s)/g;
@@ -1516,6 +1518,8 @@ const ENV_SHORT_VALUE_LETTERS = new Set(['u', 'C', 'P', 'S']);
 // in verb position, so the remote command prompts as remote host access.
 const SSH_LEAD_RE =
   /(?:^|[\n;&|`(])\s*(?:(?:[A-Za-z_]\w*=\S*|sudo|command|nohup|env|time)\s+)*ssh(?![\w./-])/g;
+// A here-string's operator, located in the quote mask so a `<<<` inside a quoted string is not one.
+const HERE_STRING_RE = /<<</g;
 
 // Command-runners that take the program they run as an ARGUMENT rather than as a `-c` string:
 // `watch -n 1 'git push'`, `parallel 'rm -rf {}' ::: a b`, `script -q /dev/null 'gh pr create'`.
@@ -1763,6 +1767,29 @@ function nestedBodies(command: string): Array<{ context: string; body: string; i
     const body = readWord(rest);
     // A single quoted argument is the whole remote command; otherwise take the rest verbatim.
     push('ssh', body && body.end >= rest.trimEnd().length ? body.value : rest, false);
+  }
+  // A here-string hands a shell its PROGRAM as one quoted word on the operator's own line
+  // (`bash <<< 'git push'`) — a heredoc's shape with no body for the heredoc readers to find. The
+  // word is data to the pattern scan like any other quoted argument, so without a reader here its
+  // words carried no label at all. The stage before `<<<` has to be one that runs its stdin — a
+  // shell, behind any wrapper's flags, or `at` — because `echo x <<< 'git push'` and
+  // `cat <<< 'git push'` only pass the word along; and only a QUOTED word is read, since the scan
+  // already sees a bare one (`bash <<< git push`).
+  if (command.includes('<<<')) {
+    const view = maskQuoted(command);
+    for (const m of view.matchAll(HERE_STRING_RE)) {
+      let start = m.index;
+      while (start > 0 && !';|&()\n'.includes(view[start - 1])) start--;
+      const stage = command.slice(start, m.index);
+      if (!readsAsShell(stage)) continue;
+      const w = shellWordAt(command, m.index + 3);
+      if (!w || !/^\$?['"]/.test(w.raw)) continue;
+      const ws = words(stage);
+      const reader =
+        ws.find(namesShell) ??
+        ws.find(word => STDIN_PROGRAM_READERS.has(word.slice(word.lastIndexOf('/') + 1)));
+      push(reader ? `${reader} <<<` : 'here-string', w.value, false);
+    }
   }
   // A program-runner's argument (`watch`, `parallel`, `script`): walk past its own options and
   // operands word by word, then read what is left of its command as the program.
