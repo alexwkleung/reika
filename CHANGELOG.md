@@ -184,6 +184,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A command that only mentions `npx` (`grep -rn npx src/`, `which npx`) or asks its version
+  (`npx --version`) no longer asks for approval as a remote package execution. And the approval for
+  an `ssh` command behind a wrapper (`timeout 5 ssh host 'rm -rf /data'`) now says what runs on the
+  remote host, as it does without the wrapper (#1324).
+
 - A `read`, `edit`, `write` or `grep` call that leaves out a required argument now says which one is
   missing. Before, `read` and `edit` failed with `no such file or directory, open 'undefined'`, a
   `write` with no arguments created a file called `undefined`, and one with no content emptied the
