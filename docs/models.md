@@ -44,8 +44,8 @@ few steps. Use them for short, well-scoped tasks.
 | Qwen3.5 9B                   | MLX Q4               | 32k           |                              |
 | LFM2.5 8B A1B                | MLX Q4               | 32k           |                              |
 | Granite 4.1 8B               | MLX Q4               | 16k           |                              |
-| Spark X2.6 4B                | Q8_0                 | 132k          |                              |
-| Gemma 4 E4B IT               | MLX Q4               | 132k          |                              |
+| Spark X2.6 4B                | Q8_0                 | 131k          |                              |
+| Gemma 4 E4B IT               | MLX Q4               | 131k          |                              |
 
 ## API
 
