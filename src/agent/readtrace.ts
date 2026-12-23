@@ -329,6 +329,22 @@ export class ReadTrace {
     return out;
   }
 
+  // Paths a confirmed coverage-depth loop names (#341), for the region-scoped pause
+  // (`REIKA_READ_BURST`) to block every slice of that file while fresh reads elsewhere stay allowed.
+  depthLoopPaths(currentRound: number, recentWithin: number): Set<string> {
+    const out = new Set<string>();
+    for (const [path, f] of this.files) {
+      if (f.depth >= FILE_OVERLAP_DEPTH && currentRound - f.lastRound <= recentWithin)
+        out.add(path);
+      else if (
+        f.depthSinceProgress >= DEPTH_WITHOUT_PROGRESS &&
+        currentRound - f.lastProgressRound <= recentWithin
+      )
+        out.add(path);
+    }
+    return out;
+  }
+
   total(): number {
     const c = this.counts;
     return c.unique + c.changed + c.narrowed + c.regrounded + c['dup-live'] + c['dup-aged'];

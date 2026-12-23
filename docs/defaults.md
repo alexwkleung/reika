@@ -79,16 +79,17 @@ rather than experiments, and are covered in [Tools](tools.md) and [Configuration
 
 ## Off by default
 
-| Feature                        | Turn on with                 | Why it is off                                                                                                                | Issue        |
-| ------------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| Checking URLs the model writes | `REIKA_URL_GROUNDING=1`      | **Measured, against.** In one user's saved sessions, every link it flagged as dead was a false alarm.                        |              |
-| Routing traces to a subagent   | `REIKA_SUBAGENT_NUDGE=1`     | **Measured, against.** 0 of 2 uptake as first written; reworded, it fired too eagerly and lost its A/B to the findings note. | #273, #335   |
-| Thinking-first resume nudge    | `REIKA_CONTINUE_NUDGE=think` | **Measured, no gain.** With the cut thought carried as thinking, it measured the same as the current wording.                | #1214, #1216 |
-| Prefilling while you type      | `REIKA_WARM=1`               | **Unmeasured.** Expected to help a slow local engine; a small needless cost on a paid API.                                   | #81          |
-| Editing by line position       | `REIKA_EDIT_POSITION=1`      | **Unmeasured.** Waiting on 3+ runs per arm on two models.                                                                    | #1132        |
-| Planning mid-turn              | `REIKA_TRIGGERED_PLAN=1`     | **Unmeasured.** Waiting on 3+ runs per arm on two models.                                                                    | #1136, #1155 |
-| Engine logprobs                | `REIKA_ENTROPY=1`            | **Measurement only.** Nothing reads the numbers yet; they are being observed before anything is built on them.               | #134         |
-| Spill size log                 | `REIKA_SPILL_STATS=1`        | **Measurement only.** Records how often and how big over-cap tool output is in real use, sizes only.                         |              |
+| Feature                        | Turn on with                 | Why it is off                                                                                                                                        | Issue        |
+| ------------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| Checking URLs the model writes | `REIKA_URL_GROUNDING=1`      | **Measured, against.** In one user's saved sessions, every link it flagged as dead was a false alarm.                                                |              |
+| Routing traces to a subagent   | `REIKA_SUBAGENT_NUDGE=1`     | **Measured, against.** 0 of 2 uptake as first written; reworded, it fired too eagerly and lost its A/B to the findings note.                         | #273, #335   |
+| Thinking-first resume nudge    | `REIKA_CONTINUE_NUDGE=think` | **Measured, no gain.** With the cut thought carried as thinking, it measured the same as the current wording.                                        | #1214, #1216 |
+| Prefilling while you type      | `REIKA_WARM=1`               | **Unmeasured.** Expected to help a slow local engine; a small needless cost on a paid API.                                                           | #81          |
+| Editing by line position       | `REIKA_EDIT_POSITION=1`      | **Unmeasured.** Waiting on 3+ runs per arm on two models.                                                                                            | #1132        |
+| Planning mid-turn              | `REIKA_TRIGGERED_PLAN=1`     | **Unmeasured.** Waiting on 3+ runs per arm on two models.                                                                                            | #1136, #1155 |
+| Read burst before the edit     | `REIKA_READ_BURST=1`         | **Unmeasured.** Built from qwen4's saved sessions (bursts before 219 of 548 edits; median 2 reads, p75 5). Waiting on 3+ runs per arm on two models. |              |
+| Engine logprobs                | `REIKA_ENTROPY=1`            | **Measurement only.** Nothing reads the numbers yet; they are being observed before anything is built on them.                                       | #134         |
+| Spill size log                 | `REIKA_SPILL_STATS=1`        | **Measurement only.** Records how often and how big over-cap tool output is in real use, sizes only.                                                 |              |
 
 ## Removed or never built
 

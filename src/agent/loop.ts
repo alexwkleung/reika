@@ -136,6 +136,13 @@ import {
   positionProvesBytes,
   probeWouldLand,
 } from './readfirst.js';
+import {
+  READ_BURST_EDIT_NOTE,
+  liveRepeatNote,
+  loopingRegionsLabel,
+  readBurstEnabled,
+  refusesInspectionCall,
+} from './readburst.js';
 import { hasPositionArgs } from '../tools/edit.js';
 import { positionalEditsEnabled } from '../tools/_lineref.js';
 import {
@@ -339,6 +346,7 @@ export function flagRepeatedCall(
   summary: string,
   payload: string | undefined,
   cwd: string,
+  live = false,
 ): string | undefined {
   if (MUTATING_TOOLS.has(name)) {
     seen.clear();
@@ -376,6 +384,7 @@ export function flagRepeatedCall(
   // by construction, so the nudge needs no liveness check. "Live" is not "whole", though: the cap
   // can have cut this copy too, so the remedy named is the one that works in that case as well.
   if (name === 'read') {
+    if (live) return (payload ?? '') + `\n\n${liveRepeatNote(count, summary)}`;
     return (
       (payload ?? '') +
       `\n\n(reika: you have re-read this same range ${count} times this turn (${summary}) — ` +
@@ -1168,6 +1177,17 @@ export function withdrawalReturn(toolNames: ReadonlySet<string>): string {
   return 'The pause is temporary: reading comes back after a few rounds.';
 }
 
+// REIKA_READ_BURST=1: the pause covers only the repeated regions, so the return sentence names them.
+function burstWithdrawalReturn(toolNames: ReadonlySet<string>): string {
+  if (toolNames.has('edit') || toolNames.has('write')) {
+    return 'The pause on those regions is temporary: it lifts once an edit to an existing file lands (a new file does not count), or after a few rounds.';
+  }
+  if (toolNames.has('bash')) {
+    return 'The pause on those regions is temporary: it lifts once a command changes an existing file (a new file does not count), or after a few rounds.';
+  }
+  return 'The pause on those regions is temporary: it lifts after a few rounds.';
+}
+
 // The hard tier of the loop ledger, hand-wrapped per mode. The remedy differs (see
 // withdrawalRemedy) but the two escapes that need no tool at all — name the blocker, or stop if the
 // change is done — survive in every mode: they are what keeps a cornered model from being forced
@@ -1198,11 +1218,87 @@ function withdrawnLedgerLines(toolNames: ReadonlySet<string>): string[] {
   ];
 }
 
+// REIKA_READ_BURST=1: the withdrawn ledger as numbered steps from the model's read-burst → edit
+// rhythm, naming only the regions that repeated so fresh reads stay open. With no named region (a
+// reasoning loop) the whole inspection set stays paused, but the numbered next steps still replace
+// the old disjunction ("make the edit, or say what's blocking you") a cornered model can't resolve.
+function burstWithdrawnLedgerLines(
+  looping: readonly LoopingRead[],
+  toolNames: ReadonlySet<string>,
+): string[] {
+  const named = looping.length > 0;
+  const editable = toolNames.has('edit') || toolNames.has('write');
+  const first = editable
+    ? named
+      ? 'Make the edit the task needs for the region you have already read, using the text from your read result.'
+      : 'Make the edit the task needs from what you already have, using the exact text from a read result above.'
+    : toolNames.has('bash')
+      ? 'Make the change the task requires by running the command that applies it.'
+      : 'Answer from what you already have.';
+  const ask = toolNames.has('ask_user')
+    ? ['If something is genuinely missing, call ask_user and say what is missing in one line.']
+    : [];
+  if (!named) {
+    return [
+      'Reading and searching are now PAUSED while the work is repeating without converging.',
+      'Do this next, in order:',
+      `1. ${first}`,
+      '2. If the change is already complete, say so and stop.',
+      ...(ask.length ? [`3. ${ask[0]}`] : []),
+      ...(positionalPauseHint(toolNames) ? [positionalPauseHint(toolNames)] : []),
+      withdrawalReturn(toolNames),
+    ];
+  }
+  return [
+    `Reading is paused only for the region(s) that repeated: ${loopingRegionsLabel(looping)}.`,
+    'Other files and ranges you have not read are still allowed. Do this next, in order:',
+    `1. ${first}`,
+    '2. If you still need another region, read it once — a new file or a range you have not read is allowed — then make its edit in the next reply before reading anything else.',
+    '3. If the change is already complete, say so and stop.',
+    ...(ask.length ? [`4. ${ask[0]}`] : []),
+    ...(positionalPauseHint(toolNames) ? [positionalPauseHint(toolNames)] : []),
+    burstWithdrawalReturn(toolNames),
+  ];
+}
+
 // Returned in place of a withdrawn inspection call. No content, so it can't re-fuel the loop or
 // inflate context; it just states the rule and the way out. Built per turn rather than held as a
 // const because both halves — what is paused, and what to do instead — depend on the tool list.
 // "now" is load-bearing: the hold lifts on its own, so a bare "gets this same reply" would be false.
-export function buildWithdrawalDirective(toolNames: ReadonlySet<string>): string {
+export function buildWithdrawalDirective(
+  toolNames: ReadonlySet<string>,
+  looping?: readonly LoopingRead[],
+): string {
+  if (readBurstEnabled()) {
+    const named = !!looping && looping.length > 0;
+    const ask = toolNames.has('ask_user')
+      ? ' If something is genuinely missing, call ask_user and say what is missing.'
+      : '';
+    const positional = positionalPauseHint(toolNames);
+    if (named) {
+      return (
+        `(reika: this is deliberate, not a fault. Reading is paused only for the region(s) that ` +
+        `repeated: ${loopingRegionsLabel(looping)} — other files and ranges you have not read are ` +
+        'still allowed. Sending this call again now gets this same reply, so do not retry it. ' +
+        `${withdrawalRemedy(toolNames)}. If you still need another region, read it once and then ` +
+        'make its edit in the next reply. If the change is already complete, say so and stop.' +
+        ask +
+        ' ' +
+        (positional ? `${positional} ` : '') +
+        `${burstWithdrawalReturn(toolNames)})`
+      );
+    }
+    return (
+      `(reika: this is deliberate, not a fault. ${withdrawnToolsPhrase(toolNames)} are paused ` +
+      'while the work is repeating without converging. Sending this call again now gets this ' +
+      `same reply, so do not retry it. Do this next: ${withdrawalRemedy(toolNames)}. If the ` +
+      'change is already complete, say so and stop.' +
+      ask +
+      ' ' +
+      (positional ? `${positional} ` : '') +
+      `${withdrawalReturn(toolNames)})`
+    );
+  }
   return (
     `(reika: this is deliberate, not a fault. ${withdrawnToolsPhrase(toolNames)} are paused ` +
     'because the work has repeated without making progress. Sending this call again now gets ' +
@@ -1298,11 +1394,31 @@ export function buildAgentLoopLedger(
       : 'You have repeated the same reasoning and searches several times this turn without converging on the task.',
   );
   if (withdrawn) {
-    lines.push(...withdrawnLedgerLines(toolNames));
-  } else if (files) {
     lines.push(
-      'Re-reading them returns identical bytes — it will not surface anything new. Stop gathering and',
-      'either make the change the task needs, or state specifically what is still blocking you.',
+      ...(readBurstEnabled()
+        ? burstWithdrawnLedgerLines(looping, toolNames)
+        : withdrawnLedgerLines(toolNames)),
+    );
+  } else if (files) {
+    if (readBurstEnabled()) {
+      lines.push(
+        'Re-reading them returns identical bytes — it will not surface anything new.',
+        'Make the edit the task needs with the text you already have. If you still need another region,',
+        'read it once, then make its edit in the next reply.',
+      );
+    } else {
+      lines.push(
+        'Re-reading them returns identical bytes — it will not surface anything new. Stop gathering and',
+        'either make the change the task needs, or state specifically what is still blocking you.',
+      );
+    }
+  } else if (readBurstEnabled()) {
+    lines.push(
+      'Repeating them will not surface anything new. Decide from what you already have and make the',
+      'change the task needs. If something is genuinely missing — a symbol your searches cannot find,',
+      toolNames.has('ask_user')
+        ? 'for example — call ask_user and name it, or say so and stop.'
+        : 'for example — say so and stop.',
     );
   } else {
     lines.push(
@@ -1955,6 +2071,11 @@ async function runTurnRounds(opts: {
   // LOOP_WITHDRAW_AFTER the directive has demonstrably been ignored, so we escalate to withdrawing
   // the inspection tools. Resets the moment the loop clears, restoring normal exploration.
   let loopActiveRounds = 0;
+  // REIKA_READ_BURST: the regions a withdrawal in force pauses, remembered across the hold so a loop
+  // that ages out (refused reads are not recorded) keeps its regional scope instead of falling back
+  // to a global pause for the rest of WITHDRAW_HOLD_ROUNDS.
+  let pausedRegions: LoopingRead[] = [];
+  let pausedDepthPaths: ReadonlySet<string> = new Set();
   // The round the current withdrawal began, and whether the tree has changed since (#808).
   let withdrawnSince: number | undefined;
   let mutatedSinceWithdrawal = false;
@@ -2379,6 +2500,10 @@ async function runTurnRounds(opts: {
     // inspection tools this round to force the explore→act transition. Recomputed each round, so it
     // lifts as soon as the loop clears. Never set in plan mode (which has its own force-write).
     let withdrawInspection = false;
+    // REIKA_READ_BURST: the named loop regions for this round, so withdrawal can pause only those
+    // at dispatch. Empty outside agent/chat or for a looping with no named region.
+    let loopingRegions: LoopingRead[] = [];
+    let loopingDepthPaths: ReadonlySet<string> = new Set();
     // Converge retry requested for this round (agent terminal). Composed into the suffix below —
     // NOT appended to `system` directly, which the suffix composition would overwrite.
     let convergeSteerNow = false;
@@ -2484,6 +2609,10 @@ async function runTurnRounds(opts: {
         LOOP_AGED_REPEATS,
         LOOP_LIVE_REPEATS,
       );
+      loopingRegions = looping;
+      loopingDepthPaths = readBurstEnabled()
+        ? readTrace.depthLoopPaths(i, LOOP_RECENT_ROUNDS)
+        : new Set<string>();
       const reasoningLoop = REASONING_LOOP_BREAK && reasoningLoopActive;
       const loopDetected = looping.length > 0 || reasoningLoop;
       loopActiveRounds = loopDetected ? loopActiveRounds + 1 : 0;
@@ -2503,6 +2632,23 @@ async function runTurnRounds(opts: {
           editRecovery: lastEditFailed,
         });
       withdrawInspection = withdrawNow || held;
+      // REIKA_READ_BURST: carry the region scope through a hold. Withdrawal stays in force
+      // WITHDRAW_HOLD_ROUNDS after the loop ages out (refused reads are not recorded), and without
+      // the remembered regions those rounds fell back to a global pause.
+      if (readBurstEnabled()) {
+        if (withdrawInspection) {
+          if (loopingRegions.length > 0) {
+            pausedRegions = loopingRegions;
+            pausedDepthPaths = loopingDepthPaths;
+          } else if (pausedRegions.length > 0) {
+            loopingRegions = pausedRegions;
+            loopingDepthPaths = pausedDepthPaths;
+          }
+        } else {
+          pausedRegions = [];
+          pausedDepthPaths = new Set();
+        }
+      }
       if (!withdrawInspection) withdrawnSince = undefined;
       else if (withdrawnSince === undefined) {
         withdrawnSince = i;
@@ -2774,7 +2920,7 @@ async function runTurnRounds(opts: {
       if (editRecoveryGrounding) {
         suffixParts.push(buildEditRecoveryLedger(editRecoveryGrounding));
       } else if (loopDetected || withdrawInspection) {
-        suffixParts.push(buildAgentLoopLedger(looping, withdrawInspection, toolNames));
+        suffixParts.push(buildAgentLoopLedger(loopingRegions, withdrawInspection, toolNames));
       }
       // Last, so the strongest directive sits closest to generation. (Composed here rather than
       // `system +=` in the terminal branch above, which this composition used to overwrite — the
@@ -4388,15 +4534,23 @@ async function runTurnRounds(opts: {
       // line-range reads plan mode refuses to admit. See tools/_readonly.ts.
       const refusedBashGrep =
         call.name === 'bash' && isInspectionEscape(String(call.args.command ?? ''));
-      const refused = withdrawInspection && (INSPECTION_TOOLS.has(call.name) || refusedBashGrep);
+      const inspectionCall = INSPECTION_TOOLS.has(call.name) || refusedBashGrep;
+      const refused =
+        withdrawInspection &&
+        inspectionCall &&
+        (!readBurstEnabled() ||
+          refusesInspectionCall({
+            name: call.name,
+            args: call.args,
+            cwd: opts.bundle.cwd,
+            looping: loopingRegions,
+            depthPaths: loopingDepthPaths,
+          }));
       // Held for the subagent (#346): the same inspection set the withdrawal ladder pauses, for the
       // one round a subagent is dispatched in. Mutating siblings are out of scope — a subagent round
       // is an exploration round by construction, and an edit alongside one is a different problem.
       const heldForSubagent =
-        subagentInRound &&
-        !refused &&
-        call.name !== 'subagent' &&
-        (INSPECTION_TOOLS.has(call.name) || refusedBashGrep);
+        subagentInRound && !refused && call.name !== 'subagent' && inspectionCall;
       // Read-first gate (#72): withhold a blind edit once, redirecting the model to read the file.
       // Never while inspection is withdrawn (the directed read would itself be refused), and only
       // when the edit could actually run (tool resolved). shouldBounce records the bounce, so a
@@ -4470,6 +4624,9 @@ async function runTurnRounds(opts: {
       let groundsPath: string | undefined;
       let groundsAuthored = false;
       let traceKey: string | undefined;
+      // REIKA_READ_BURST: the repeat was of bytes still in context (not dropped since the last
+      // read), so the per-payload nudge can say so and point at the edit.
+      let readLive = false;
       // Check-off receipt for a plan step this call completed; emitted after the tool chip below.
       let planCheckoff: string | undefined;
       // Capture the pre-edit baseline once, immediately before the turn's first mutating tool
@@ -4516,8 +4673,14 @@ async function runTurnRounds(opts: {
         // Name the refusal honestly: a read-only bash call is "shell inspection", not "bash" (only
         // read-only bash is paused; a build/git bash would have run).
         const label = refusedBashGrep ? 'shell inspection' : call.name;
-        summary = `${label} paused — make the edit or say what's blocking you`;
-        payload = buildWithdrawalDirective(toolNames);
+        summary = readBurstEnabled()
+          ? loopingRegions.length > 0
+            ? `${label} paused only for ${loopingRegionsLabel(loopingRegions)} — make its edit or read a new region once`
+            : toolNames.has('ask_user')
+              ? `${label} paused — make the edit with what you have, or call ask_user with what is missing`
+              : `${label} paused — make the edit with what you have, or say what is missing`
+          : `${label} paused — make the edit or say what's blocking you`;
+        payload = buildWithdrawalDirective(toolNames, loopingRegions);
         debugLog(
           `[reika:debug] round=${i} refused ${call.name}${
             refusedBashGrep ? ' (bash-grep)' : ''
@@ -4699,6 +4862,10 @@ async function runTurnRounds(opts: {
           // explicit narrower one is seen as narrowing rather than as a repeat (#184).
           Math.max(1, Number(call.args.limit ?? READ_DEFAULT_LIMIT)),
         );
+        if (readBurstEnabled()) {
+          const prior = priorCopyState(lastReadMessage.get(traceKey), opts.history, prefixStable);
+          readLive = prior === 'no' || (prior === '?' && cls === 'dup-live');
+        }
         debugLog(
           `[reika:debug] read-trace round=${i} class=${cls} repeats=${repeats}` +
             `${prevAgedField(cls, traceKey)} ${summary}\n`,
@@ -4741,7 +4908,25 @@ async function runTurnRounds(opts: {
           summary,
           payload,
           opts.bundle.cwd,
+          readLive,
         );
+      // REIKA_READ_BURST: a read let through while inspection is withdrawn is the burst's next
+      // region, not the repeat — say so and point at the edit it exists for.
+      if (
+        readBurstEnabled() &&
+        withdrawInspection &&
+        !refused &&
+        !bouncedBlindEdit &&
+        !heldForSubagent &&
+        !refusedArgEcho &&
+        call.name === 'read' &&
+        tool
+      ) {
+        payload = `${payload ? `${payload}\n\n` : ''}${READ_BURST_EDIT_NOTE}`;
+        debugLog(
+          `[reika:debug] round=${i} read allowed (inspection withdrawn, fresh region) ${summary}\n`,
+        );
+      }
       // A refusal (budget, offline, latch) carries no payload, so it is never novelty.
       if (tool && !refused && payload && WEB_LOOKUP_ARG[call.name]) {
         seenWebLookups.add(`${call.name}\0${String(call.args[WEB_LOOKUP_ARG[call.name]] ?? '')}`);
@@ -4763,6 +4948,9 @@ async function runTurnRounds(opts: {
           if (MUTATING_TOOLS.has(call.name))
             readTrace.noteFileChanged(traceReadPath(opts.bundle.cwd, String(call.args.path ?? '')));
           for (const f of changes?.files ?? []) readTrace.noteFileChanged(f.path);
+          // REIKA_READ_BURST: a landed change is progress; restart the ladder so an edit landing
+          // between reads never arms a pause on the round after it.
+          if (readBurstEnabled()) loopActiveRounds = 0;
         }
       }
       if (!bouncedBlindEdit && !refusedArgEcho && liftsWithdrawal(call.name, changes))
