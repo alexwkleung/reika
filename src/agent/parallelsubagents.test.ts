@@ -5,13 +5,14 @@ import { PayloadStore } from '../store/payloads.js';
 import { bashTool, readOnlyBashTool } from '../tools/bash.js';
 import { defaultTools } from '../tools/index.js';
 import { parallelSubagentTool, subagentTool } from '../tools/subagent.js';
-import { type SubagentRow, subagentRowDetail } from '../display/subagentrows.js';
+import { CALL_LINGER_MS, type SubagentRow, subagentRowDetail } from '../display/subagentrows.js';
 import type { Config, Message, Tool, ToolCall } from '../types.js';
 import {
   PARALLEL_READ_ONLY_FRAME,
   PARALLEL_READ_ONLY_NOTE,
   parallelSubagentCalls,
   queueApprovals,
+  ROWS_COALESCE_MS,
   runSubagentsInParallel,
   readOnlySubagentTools,
 } from './parallelsubagents.js';
@@ -89,28 +90,49 @@ it('asks one approval at a time and declines the ones waiting at an abort', asyn
   expect(ask).toHaveBeenCalledTimes(2);
 });
 
-it('follows the call each subagent is in', async () => {
-  const seen: string[] = [];
-  const read = (path: string): ToolCall => ({ id: path, name: 'read', args: { path } });
-  const result: Message = { role: 'tool', callId: 'x', summary: 'Read' };
-  await runSubagentsInParallel(
-    [sub('a')],
-    () => {},
-    rows => rows && seen.push(subagentRowDetail(rows[0], rows[0].since)),
-    async (_, hold) => {
-      hold({ role: 'assistant', content: '', toolCalls: [read('src/a.ts'), read('src/b.ts')] });
-      hold(result);
-      hold(result);
-      return { summary: 'ok' };
-    },
-  );
-  expect(seen.map(s => s.replace(/ · [^·]*$/, ''))).toEqual([
-    'Thinking · 0 calls',
-    'Reading a.ts · 0 calls',
-    'Reading b.ts · 1 call',
-    'Thinking · 2 calls',
-    'done · 2 calls',
-  ]);
+it('names the latest call without flashing the quick ones', async () => {
+  vi.useFakeTimers();
+  try {
+    const seen: string[] = [];
+    let latest: SubagentRow | undefined;
+    const label = (row: SubagentRow) => subagentRowDetail(row, Date.now()).split(' · ').at(-1)!;
+    const reads = (...paths: string[]): Message => ({
+      role: 'assistant',
+      content: '',
+      toolCalls: paths.map(path => ({ id: path, name: 'read', args: { path } })),
+    });
+    const result: Message = { role: 'tool', callId: 'x', summary: 'Read' };
+    const done = runSubagentsInParallel(
+      [sub('a')],
+      () => {},
+      rows => {
+        if (!rows) return;
+        latest = rows[0];
+        seen.push(label(rows[0]));
+      },
+      async (_, hold) => {
+        hold(reads('src/a.ts', 'src/b.ts'));
+        hold(result);
+        hold(result);
+        await new Promise(resolve => setTimeout(resolve, 20_000));
+        hold(reads('src/c.ts'));
+        hold(result);
+        return { summary: 'ok' };
+      },
+    );
+    await vi.advanceTimersByTimeAsync(ROWS_COALESCE_MS);
+    // a.ts came and went inside the window; b.ts stays named after it returned, then gives way.
+    expect(seen).toEqual(['Thinking', 'Reading b.ts']);
+    expect(latest!.calls).toBe(2);
+    await vi.advanceTimersByTimeAsync(CALL_LINGER_MS);
+    expect(label(latest!)).toBe('Thinking');
+    await vi.advanceTimersByTimeAsync(20_000);
+    await done;
+    expect(seen).toEqual(['Thinking', 'Reading b.ts', 'done']);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe('runTurn with several subagents in a round', () => {

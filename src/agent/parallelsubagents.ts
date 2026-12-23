@@ -72,6 +72,10 @@ export type ParallelRun = {
   durationMs: number;
 };
 
+// Changes inside this window reach the front end as one: a round of quick reads otherwise painted
+// each file's name for a frame.
+export const ROWS_COALESCE_MS = 150;
+
 const TASK_LABEL_CHARS = 80;
 
 function taskLabel(call: ToolCall): string {
@@ -99,9 +103,15 @@ export async function runSubagentsInParallel(
     calls: 0,
     since: Date.now(),
   }));
+  let pendingRows: NodeJS.Timeout | undefined;
+  const sendRows = (): void => {
+    clearTimeout(pendingRows);
+    pendingRows = undefined;
+    onRows([...rows]);
+  };
   const update = (index: number, change: Partial<SubagentRow>): void => {
     rows[index] = { ...rows[index], ...change };
-    onRows([...rows]);
+    pendingRows ??= setTimeout(sendRows, ROWS_COALESCE_MS);
   };
   onRows([...rows]);
   const runs = await Promise.all(
@@ -117,7 +127,9 @@ export async function runSubagentsInParallel(
         else return;
         const next = queued[0];
         update(index, {
-          call: next ? { name: next.name, target: callTarget(next.args) } : null,
+          call: next
+            ? { name: next.name, target: callTarget(next.args) }
+            : rows[index].call && { ...rows[index].call, returnedAt: Date.now() },
           calls: rows[index].calls + (m.role === 'tool' ? 1 : 0),
         });
       };
@@ -145,6 +157,8 @@ export async function runSubagentsInParallel(
         for (const m of held) onMessage(m);
       }
       update(index, { ended: { at: start + durationMs, failed } });
+      // At once: the block it describes was just committed above.
+      sendRows();
       return [call, { result, durationMs }];
     }),
   );
