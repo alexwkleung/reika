@@ -184,6 +184,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `esc to stop` in the status bar no longer moves between the first and second line as a round's
+  numbers change. On a narrow terminal during a wait, before any `tok/s` chip is shown, it stayed on
+  the line it was on and moved only when that line ran out of room (#1316).
+
 - `gh api … --jq .content | base64 -d` works in the sandbox: decoding with `base64 -d`, `tr` or `jq`
   what a `gh` or `git` command returned no longer costs that command its network access. When some
   other command in the pipeline does cost it, the model is now told so even if the pipeline exits 0,
