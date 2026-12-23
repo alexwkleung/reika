@@ -277,6 +277,31 @@ describe('heredocSubstitutionMisparse', () => {
       false,
     );
   });
+
+  it('asks only what the pre-scan reads: a `$(…)`, from its own `(`, never a backtick region', () => {
+    // The scan for a closing backtick skips its region whole, quotes and all — measured, a heredoc
+    // inside backticks prints `it's` intact — so there is no second reading to hold against it.
+    expect(heredocSubstitutionMisparse('echo "`cat <<\'EOF\'\nplain\nEOF\n`"')).toBe(false);
+    expect(heredocSubstitutionMisparse("echo \"`cat <<'EOF'\nit's\nEOF\n`\"")).toBe(false);
+    // A `$(…)` inside backticks has a pre-scan of its own, and it begins at that `(`: so the plain
+    // one parses and the apostrophe one is the exit-2 shape again (the substitution comes back
+    // empty, its error on stderr).
+    expect(heredocSubstitutionMisparse('echo "`cat "$(cat <<\'EOF\'\nplain\nEOF\n)"`"')).toBe(
+      false,
+    );
+    expect(heredocSubstitutionMisparse('echo "`cat "$(cat <<\'EOF\'\nit\'s\nEOF\n)"`"')).toBe(true);
+    // The same from the other side: an earlier heredoc's body is behind the parser by the time the
+    // `$(…)` is reached, so its apostrophe — or a stray backtick — is not in front of that scan.
+    // Both commands print both bodies under /bin/sh.
+    expect(
+      heredocSubstitutionMisparse("cat <<'A'\nit's (x)\nA\necho \"$(cat <<'EOF'\nplain\nEOF\n)\""),
+    ).toBe(false);
+    expect(
+      heredocSubstitutionMisparse(
+        "cat <<'A'\nuse `code` and a stray ` here\nA\necho \"$(cat <<'EOF'\nplain\nEOF\n)\"",
+      ),
+    ).toBe(false);
+  });
 });
 
 // The same walk's quoting regions, which `_readonly.ts`'s two masks are built from (#695). Only the

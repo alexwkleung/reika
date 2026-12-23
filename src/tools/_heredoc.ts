@@ -48,9 +48,11 @@ export interface Heredoc {
   // Whether the shell pastes the body without expanding it. A quote in the delimiter makes it
   // literal; a backslash alone is deliberately read as expanding — see `readDelimiterWord`.
   literal: boolean;
-  // Inside a `$(…)`, a backtick or a process substitution, where macOS `/bin/sh` mis-parses an
-  // apostrophe in the body (`heredocSubstitutionHint` in `bash.ts`).
+  // Inside a `$(…)`, a backtick or a process substitution (`heredocSubstitutionHint` in `bash.ts`
+  // asks this). `closer` says which one closed it, and only the `)` of a `$(…)` is a reading macOS
+  // `/bin/sh`'s pre-scan gets wrong: a backtick region that scan skips whole, apostrophe and all.
   inSubstitution: boolean;
+  closer: ')' | '`' | undefined;
 }
 
 export interface HeredocScan {
@@ -382,6 +384,7 @@ function pendingFields(p: Pending) {
     delimiter: p.delimiter,
     literal: p.literal,
     inSubstitution: p.inSubstitution,
+    closer: p.closer,
   };
 }
 
@@ -482,26 +485,36 @@ export function hasHeredocOperator(command: string): boolean {
 // silently mangled (PR #1318's body came back carrying a whole `pnpm test` run).
 //
 // So the test is the disagreement of two readings rather than a pattern over the body: the closer
-// this walk finds for a substitution holding a heredoc, against the closer the same walk finds with
-// the bodies left in front of it (`heredocBlind`). Measured against /bin/sh directly, the cells it
-// must separate are: a paren hidden inside the bogus quote (mangled) and the same paren closed
-// before it or after it, or no paren at all (all fine). The blind reading is the scan's, not the
-// parser's, in the two other ways that were measured rather than assumed — `#` opens a comment there
-// only after whitespace, and a `` `…` `` region is skipped whole, counting no paren and reading no
-// quote inside it. Both of those were wrong on the first cut, and wrong in the direction that stops
-// commands that parse (`(#365)` in a PR body, `` `(x` `` in prose).
+// this walk finds for a `$(…)` holding a heredoc, against the closer the same walk finds with the
+// bodies left in front of it (`heredocBlind`). That pre-scan begins at the `$(…)`'s own `(`, so
+// the blind walk is run on the text from there and not from the start of the command: what sits
+// before it — an earlier heredoc's body, a backtick region around it — is not in front of that
+// scan, and reading it there stopped commands that parse (measured: `cat <<'A'` with an apostrophe
+// in its body followed by a plain `$(cat <<'EOF' …)` prints both bodies). A heredoc inside
+// backticks is not asked at all, for the same reason in reverse: the scan for a closing backtick
+// skips its region whole, so `` `cat <<'EOF'` `` with `it's` in the body runs and prints it.
+// Measured against /bin/sh directly, the cells it must separate are: a paren hidden inside the
+// bogus quote (mangled) and the same paren closed before it or after it, or no paren at all (all
+// fine). The blind reading is the scan's, not the parser's, in the two other ways that were
+// measured rather than assumed — `#` opens a comment there only after whitespace, and a `` `…` ``
+// region is skipped whole, counting no paren and reading no quote inside it. Both of those were
+// wrong on the first cut, and wrong in the direction that stops commands that parse (`(#365)` in
+// a PR body, `` `(x` `` in prose).
 export function heredocSubstitutionMisparse(command: string): boolean {
   const correct = scanHeredocs(command);
   // `uncertain` means the walk cannot say where a body ends, so there is no second reading to hold
   // it against; refusing a command over a parse we could not follow is a stop it may not deserve.
   if (correct.uncertain) return false;
-  const inside = correct.heredocs.filter(h => h.inSubstitution);
-  if (inside.length === 0) return false;
-  const blind = scanHeredocs(command, { heredocBlind: true });
-  const blindEnd = new Map(blind.substitutions.map(s => [s.start, s.end]));
-  return correct.substitutions.some(
-    s => blindEnd.get(s.start) !== s.end && inside.some(h => h.opAt > s.start && h.opAt < s.end),
-  );
+  const read = correct.heredocs.filter(h => h.closer === ')');
+  if (read.length === 0) return false;
+  return correct.substitutions.some(s => {
+    // A backtick's own closer is not the pre-scan's question; a `$(…)` inside it is, and is asked
+    // on its own text below.
+    if (command[s.start] === '`') return false;
+    if (!read.some(h => h.opAt > s.start && h.opAt < s.end)) return false;
+    const blind = scanHeredocs(command.slice(s.start), { heredocBlind: true });
+    return blind.substitutions.find(b => b.start === 0)?.end !== s.end - s.start;
+  });
 }
 
 function heredocOperatorIn(scan: HeredocScan): boolean {

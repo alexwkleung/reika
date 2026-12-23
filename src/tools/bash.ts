@@ -786,7 +786,11 @@ export function heredocSubstitutionHint(
   if (code === null || code === 0) return '';
   if (
     !UNPAIRED_QUOTE_RE.test(output) ||
-    !scanHeredocs(command).heredocs.some(h => h.inSubstitution)
+    // Only a heredoc the pre-scan reads past: one inside a `$(…)`, closed by its `)`. A backtick
+    // region that scan skips whole, apostrophe and all (measured: `` `cat <<'EOF'` `` with `it's` in
+    // the body prints it), so a failure in a command holding one has another cause, and this
+    // remedy would not fix it.
+    !scanHeredocs(command).heredocs.some(h => h.closer === ')')
   )
     return '';
   return (

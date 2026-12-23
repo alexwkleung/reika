@@ -222,6 +222,10 @@ describe('heredocSubstitutionHint (#446)', () => {
     expect(hint("git commit -F - <<'EOF'\nit's\nEOF", 2, message)).toBe('');
     // A here-string is not a heredoc: the `<` after `<<` is the third one, not a marker.
     expect(hint('x=$(cat <<< "it\'s")', 2, message)).toBe('');
+    // A heredoc inside backticks is not in front of any pre-scan — that scan skips the region whole,
+    // quotes and all (measured: it prints `it's` intact) — so a command holding one that fails this
+    // way has another cause, here the stray backtick after it, and this remedy would not fix it.
+    expect(hint("echo \"`cat <<'EOF'\nplain\nEOF\n`\" ; echo 'unpaired `", 2, message)).toBe('');
   });
 
   it('says nothing off darwin, where /bin/sh parses the command and the message is a real error', () => {
