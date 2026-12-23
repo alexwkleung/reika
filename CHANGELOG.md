@@ -184,11 +184,6 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
-- A sandboxed command can no longer send a local file out through `gh` without asking. `xargs gh` and
-  `xargs hf` keep the network only when their input comes from a `gh` or `hf` command or from the
-  command's own text, `gh api` loses it when a field or `--input` reads a file, and a link to an
-  unknown host is now noticed behind `timeout`, `env`, `xargs` or a loop (#1315).
-
 - `gh api … --jq .content | base64 -d` works in the sandbox: decoding with `base64 -d`, `tr` or `jq`
   what a `gh` or `git` command returned no longer costs that command its network access. When some
   other command in the pipeline does cost it, the model is now told so even if the pipeline exits 0,
@@ -310,6 +305,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   a code fence, whose code ran together into one wrapped paragraph and whose closing fence
   swallowed the lines after it. The tail now starts at the beginning of the paragraph it cut into
   and keeps a cut fence's opening line (#1223).
+
+### Security
+
+- A sandboxed command can no longer send a local file out through `gh` without asking. `xargs gh` and
+  `xargs hf` keep the network only when their input comes from a `gh` or `hf` command or from the
+  command's own text, `gh api` loses it when a field or `--input` reads a file, and a link to an
+  unknown host is now noticed behind `timeout`, `env`, `xargs` or a loop (#1315).
 
 ## [0.19.0] - 2026-12-19
 
