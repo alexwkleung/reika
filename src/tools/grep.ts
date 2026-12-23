@@ -3,6 +3,7 @@ import { basename, join, relative } from 'node:path';
 import type { Ignore } from 'ignore';
 import picomatch from 'picomatch';
 import type { Tool } from '../types.js';
+import { missingArgsResult } from './_args.js';
 import { resolveUserPath } from './_paths.js';
 import { isFilteredTarget, shouldSkipDir } from './_walk.js';
 import { skippedDirsNote } from './glob.js';
@@ -64,6 +65,8 @@ export const grepTool: Tool = {
     required: ['pattern'],
   },
   async run(args, ctx) {
+    const missing = missingArgsResult('Grep', args, ['pattern']);
+    if (missing) return missing;
     const { pattern, note, re, preRe } = compilePattern(String(args.pattern));
     const startPath = String(args.path ?? '.');
     const include = args.include ? String(args.include) : undefined;
