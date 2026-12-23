@@ -1,4 +1,5 @@
 import type { Message } from '../types.js';
+import { effectiveWords } from './_sandbox.js';
 import { extractUrls } from './_urls.js';
 
 // Exfiltration guard for model-driven fetches (#548). The host policy (#544) keeps a fetch off this
@@ -117,7 +118,13 @@ const NETWORK_SEGMENT_RE =
 export function commandRemoteUrls(command: string): string[] {
   const urls: string[] = [];
   for (const segment of command.split(/[;&|\n]+/)) {
-    if (!NETWORK_SEGMENT_RE.test(segment)) continue;
+    // Also read past `timeout`, `env`, `xargs` and a loop's `do`, which hid the verb from the anchor.
+    if (
+      !NETWORK_SEGMENT_RE.test(segment) &&
+      !NETWORK_SEGMENT_RE.test(effectiveWords(segment).ws.join(' '))
+    ) {
+      continue;
+    }
     for (const m of segment.matchAll(REMOTE_URL_RE)) urls.push(m[0].replace(/[.,;:!?]+$/, ''));
     for (const m of segment.matchAll(SCP_REMOTE_RE)) {
       if (!m[3].startsWith('//')) urls.push(`ssh://${m[1]}@${m[2]}/${m[3]}`);

