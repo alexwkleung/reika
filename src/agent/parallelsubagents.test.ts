@@ -1,0 +1,218 @@
+import ignore from 'ignore';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ModelResponse } from '../provider/client.js';
+import { PayloadStore } from '../store/payloads.js';
+import { bashTool, readOnlyBashTool } from '../tools/bash.js';
+import { defaultTools } from '../tools/index.js';
+import { parallelSubagentTool, subagentTool } from '../tools/subagent.js';
+import type { Config, Message, Tool, ToolCall } from '../types.js';
+import {
+  PARALLEL_READ_ONLY_FRAME,
+  PARALLEL_READ_ONLY_NOTE,
+  parallelSubagentCalls,
+  queueApprovals,
+  readOnlySubagentTools,
+} from './parallelsubagents.js';
+
+type Request = { system: string; tools: Tool[]; history: Message[]; signal?: AbortSignal };
+const h = vi.hoisted(() => ({
+  respond: (async () => ({ content: 'done' })) as (r: unknown) => Promise<unknown>,
+}));
+vi.mock('../provider/client.js', () => ({ callModel: vi.fn((r: unknown) => h.respond(r)) }));
+const { runTurn } = await import('./loop.js');
+
+const sub = (task: string, extra: Record<string, unknown> = {}): ToolCall => ({
+  id: task,
+  name: 'subagent',
+  args: { task, ...extra },
+});
+const named = (name: string): Tool => ({ ...subagentTool, name });
+const text = (m: Message): string => ('content' in m ? String(m.content) : '');
+const API = 'https://api.example.com/v1';
+
+beforeEach(() => vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '1'));
+afterEach(() => vi.unstubAllEnvs());
+
+describe('parallelSubagentCalls', () => {
+  const held = (c: ToolCall) => c.name === 'read';
+  const pick = (calls: ToolCall[], url = API) => parallelSubagentCalls(calls, url, held);
+
+  it('takes two or more subagents on an API endpoint', () => {
+    expect(pick([sub('a'), sub('b')])).toHaveLength(2);
+    expect(pick([sub('a'), { id: 'r', name: 'read', args: {} }, sub('b')])).toHaveLength(2);
+    expect(pick([sub('a')])).toBeNull();
+  });
+
+  it('stays sequential on a local endpoint and with the flag off', () => {
+    expect(pick([sub('a'), sub('b')], 'http://127.0.0.1:8080/v1')).toBeNull();
+    vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '0');
+    expect(pick([sub('a'), sub('b')])).toBeNull();
+  });
+
+  it('stays sequential when any call edits or a sibling would run', () => {
+    expect(pick([sub('a'), sub('b', { edits: true })])).toBeNull();
+    expect(pick([sub('a'), sub('b', { edits: 'true' })])).toBeNull();
+    expect(pick([sub('a'), sub('b'), { id: 'e', name: 'edit', args: {} }])).toBeNull();
+  });
+});
+
+it('gives a parallel subagent no tool that can change anything', () => {
+  const tools = readOnlySubagentTools([
+    ...['read', 'edit', 'write', 'subagent', 'ask_user', 'background_task', 'mcp__x__y'].map(named),
+    bashTool,
+  ]);
+  expect(tools.map(t => t.name)).toEqual(['read', 'bash']);
+  expect(tools[1]).toBe(readOnlyBashTool);
+});
+
+it('offers the edits argument only under the flag', () => {
+  const offered = () => defaultTools().find(t => t.name === 'subagent');
+  expect(offered()).toBe(parallelSubagentTool);
+  vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '');
+  expect(offered()).toBe(subagentTool);
+});
+
+it('asks one approval at a time and declines the ones waiting at an abort', async () => {
+  const abort = new AbortController();
+  const open: ((v: boolean) => void)[] = [];
+  const ask = vi.fn((_: string) => new Promise<boolean>(resolve => open.push(resolve)));
+  const queued = queueApprovals(ask, false, abort.signal);
+  const answers = [queued('a'), queued('b'), queued('c')];
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+  open[0](true);
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+  abort.abort();
+  open[1](false);
+  expect(await Promise.all(answers)).toEqual([true, false, false]);
+  expect(ask).toHaveBeenCalledTimes(2);
+});
+
+describe('runTurn with several subagents in a round', () => {
+  // Each subagent's model call waits until released, so a test sees which are in flight together.
+  let inFlight: string[];
+  let release: Record<string, (r: ModelResponse | Error) => void>;
+  let subRequests: Request[];
+
+  const run = async (calls: ToolCall[], baseURL: string, signal?: AbortSignal) => {
+    inFlight = [];
+    release = {};
+    subRequests = [];
+    let parentRounds = 0;
+    h.respond = async raw => {
+      const r = raw as Request;
+      const user = r.history.find(m => m.role === 'user')?.content ?? '';
+      if (user === 'go') {
+        parentRounds += 1;
+        return parentRounds === 1 ? { content: '', toolCalls: calls } : { content: 'finished' };
+      }
+      subRequests.push(r);
+      inFlight.push(user);
+      return new Promise((resolve, reject) => {
+        release[user] = v => (v instanceof Error ? reject(v) : resolve(v));
+        r.signal?.addEventListener('abort', () =>
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+        );
+      });
+    };
+    const messages: Message[] = [];
+    const history: Message[] = [];
+    const config = {
+      baseURL,
+      apiKey: 'x',
+      model: 'test',
+      models: ['test'],
+      maxTurns: 10,
+      repoMapBudget: 1000,
+      autoApprove: 'bypass',
+      subagentMaxTurns: 3,
+      profiles: {},
+      minGenTokens: 1024,
+      reasoningRounds: 1,
+      maxSearchesPerTurn: 0,
+      maxFetchesPerTurn: 0,
+      bashTimeoutMs: 5000,
+      bashIdleMs: 5000,
+      pasteFetch: 'off',
+      skillAuto: 'off',
+      anon: false,
+      sandbox: false,
+    } as Config;
+    const turn = runTurn({
+      userInput: 'go',
+      history,
+      bundle: {
+        projectSummary: '',
+        repoMap: '',
+        instructions: '',
+        cwd: '/',
+        hash: 'test',
+        fileIndex: [],
+        ignore: ignore(),
+        skills: [],
+      },
+      config,
+      tools: [named('read'), named('edit'), parallelSubagentTool],
+      payloads: new PayloadStore(),
+      onMessage: m => messages.push(m),
+      signal,
+    });
+    return { turn, messages, history };
+  };
+  const results = (history: Message[]) =>
+    history.flatMap(m => (m.role === 'tool' ? [`${m.summary} ${m.payload ?? ''}`] : []));
+
+  it('runs them together, read-only, and returns the reports in call order', async () => {
+    const { turn, messages, history } = await run([sub('a'), sub('b'), sub('c')], API);
+    await vi.waitFor(() => expect(inFlight).toEqual(['a', 'b', 'c']));
+    for (const r of subRequests) {
+      expect(r.tools.map(t => t.name)).toEqual(['read']);
+      expect(r.system).toContain(PARALLEL_READ_ONLY_FRAME);
+    }
+    // Out of order, and one of them failing.
+    release.c({ content: 'report c' } as ModelResponse);
+    await vi.waitFor(() => expect(messages.some(m => text(m) === 'report c')).toBe(true));
+    release.b(new Error('rate limited'));
+    release.a({ content: 'report a' } as ModelResponse);
+    await turn;
+
+    const reports = results(history);
+    expect(reports[0]).toContain('report a');
+    expect(reports[0]).toContain(PARALLEL_READ_ONLY_NOTE);
+    expect(reports[1]).toContain('rate limited');
+    expect(reports[2]).toContain('report c');
+    // Each block is contiguous: c's header, then only c's rows until a's header.
+    const nested = messages
+      .filter(m => 'nested' in m && m.nested)
+      .map(m => text(m).replace(/ · \d+s/, ''));
+    const from = nested.indexOf('Subagent 3 of 3: c');
+    expect(from).toBeGreaterThan(-1);
+    expect(nested.slice(from, from + 3)).toEqual(['Subagent 3 of 3: c', 'c', 'report c']);
+  });
+
+  it.each([
+    ['a local endpoint', 'http://127.0.0.1:8080/v1', {}],
+    ['an edits call', API, { edits: true }],
+  ])('runs them one after another with %s', async (_, url, extra) => {
+    const { turn, messages, history } = await run([sub('a', extra), sub('b')], url);
+    await vi.waitFor(() => expect(inFlight).toEqual(['a']));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(inFlight).toEqual(['a']);
+    expect(subRequests[0].tools.map(t => t.name)).toEqual(['read', 'edit']);
+    expect(subRequests[0].system).not.toContain(PARALLEL_READ_ONLY_FRAME);
+    release.a({ content: 'report a' } as ModelResponse);
+    await vi.waitFor(() => expect(inFlight).toEqual(['a', 'b']));
+    release.b({ content: 'report b' } as ModelResponse);
+    await turn;
+    expect(results(history).join()).not.toContain(PARALLEL_READ_ONLY_NOTE);
+    expect(messages.some(m => m.role === 'system' && /in parallel/.test(m.content))).toBe(false);
+  });
+
+  it('an abort ends every one of them', async () => {
+    const abort = new AbortController();
+    const { turn } = await run([sub('a'), sub('b')], API, abort.signal);
+    await vi.waitFor(() => expect(inFlight).toHaveLength(2));
+    abort.abort();
+    await turn.catch(() => {});
+    expect(inFlight).toEqual(['a', 'b']);
+  });
+});

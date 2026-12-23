@@ -7,7 +7,7 @@ import { editTool, positionalEditTool } from './edit.js';
 import { positionalEditsEnabled } from './_lineref.js';
 import { writeTool } from './write.js';
 import { bashTool, grindBashTool, minimalBashTool, readOnlyBashTool } from './bash.js';
-import { subagentTool } from './subagent.js';
+import { parallelSubagentTool, subagentTool } from './subagent.js';
 import { backgroundTaskEnabled, backgroundTaskTool } from './background.js';
 import { askUserTool } from './ask.js';
 import { fetchUrlTool } from './fetch.js';
@@ -34,7 +34,7 @@ export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[
     editToolForSession(),
     writeTool,
     bashTool,
-    subagentTool,
+    process.env.REIKA_PARALLEL_SUBAGENTS === '1' ? parallelSubagentTool : subagentTool,
     ...webTools(config, opts),
   ];
   if (askEnabled()) tools.push(askUserTool);
