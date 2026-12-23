@@ -120,7 +120,7 @@ interface Pending {
 // What ends an unquoted shell word — and so also what lets a `#` after it open a comment.
 const WORD_END_RE = /[\s;&|<>()]/;
 
-export function scanHeredocs(command: string): HeredocScan {
+export function scanHeredocs(command: string, opts?: { heredocBlind?: boolean }): HeredocScan {
   const heredocs: Heredoc[] = [];
   const quotes: QuoteSpan[] = [];
   const substitutions: HeredocScan['substitutions'] = [];
@@ -159,6 +159,15 @@ export function scanHeredocs(command: string): HeredocScan {
         }
         i++;
       } else if (ch === '`') {
+        if (opts?.heredocBlind) {
+          const end = blindBacktick(command, i);
+          if (end === -1) {
+            unclosedQuote = true;
+            break;
+          }
+          i = end;
+          continue;
+        }
         stack.push({ kind: 'tick', parens: 0, subAt: i });
         i++;
       } else if (ch === '$' && command[i + 1] === '(') {
@@ -233,6 +242,15 @@ export function scanHeredocs(command: string): HeredocScan {
       continue;
     }
     if (ch === '`') {
+      if (opts?.heredocBlind) {
+        const end = blindBacktick(command, i);
+        if (end === -1) {
+          unclosedQuote = true;
+          break;
+        }
+        i = end;
+        continue;
+      }
       if (frame.kind === 'tick') closeSubstitution(i + 1);
       else stack.push({ kind: 'tick', parens: 0, subAt: i });
       i++;
@@ -244,7 +262,14 @@ export function scanHeredocs(command: string): HeredocScan {
       i += arith ? 3 : 2;
       continue;
     }
-    if (ch === '#' && (i === 0 || WORD_END_RE.test(command[i - 1]))) {
+    // The pre-scan's comment rule is narrower than the parser's: measured, a `#` opens one only
+    // after whitespace, so `docs (#521)` keeps its parens and `docs ( #521)` loses one. Using
+    // `WORD_END_RE` (which holds `;&|<>()`) here would swallow the `)` in `(#521)` and stop a
+    // command that parses.
+    const comment = opts?.heredocBlind
+      ? i === 0 || /\s/.test(command[i - 1])
+      : i === 0 || WORD_END_RE.test(command[i - 1]);
+    if (ch === '#' && comment) {
       const nl = command.indexOf('\n', i);
       i = nl === -1 ? n : nl;
       continue;
@@ -308,6 +333,17 @@ export function scanHeredocs(command: string): HeredocScan {
       continue;
     }
     if (ch === '\n' && pending.length > 0) {
+      // `heredocBlind` is bash 3.2's pre-scan for the closer of a `$(…)`, which reads the interior
+      // as ordinary shell text and never treats a `<<EOF` body as opaque (#446): the bodies stay in
+      // front of this walk instead of being skipped. Two smaller differences belong to that scan
+      // rather than to the parser — its comment rule and its backtick regions, both above and both
+      // measured. Only `heredocSubstitutionMisparse` asks for the mode, and it reads the
+      // substitution spans and nothing else.
+      if (opts?.heredocBlind) {
+        pending = [];
+        i++;
+        continue;
+      }
       let pos = i + 1;
       for (const p of pending) {
         if (p.depth !== stack.length) uncertain = true;
@@ -415,8 +451,57 @@ function readBody(command: string, start: number, p: Pending): { bodyEnd: number
   return { bodyEnd: command.length, end: command.length };
 }
 
+// The end of a backtick region as bash 3.2's pre-scan reads it, or -1 when it never closes: the
+// pre-scan's `$(…)` walk skips a `` `…` `` whole, counting no paren inside it and reading no quote
+// either (`a \`(x\` region` and `a \`'x\` region` both parse, measured). A `\`` inside escapes. The
+// real parser's reading of a tick region — a command of its own, with quotes and parens of its own
+// — is the walk's, and is not what the pre-scan does with the same text.
+function blindBacktick(command: string, start: number): number {
+  let j = start + 1;
+  while (j < command.length) {
+    if (command[j] === '\\') j += 2;
+    else if (command[j] === '`') return j + 1;
+    else j++;
+  }
+  return -1;
+}
+
 export function hasHeredocOperator(command: string): boolean {
   return heredocOperatorIn(scanHeredocs(command));
+}
+
+// Whether macOS `/bin/sh` (bash 3.2.57) will mis-parse this command, so a caller on darwin can
+// refuse it before it runs (#446). Its pre-scan for the closing paren of a `$(…)` tokenizes the
+// interior as ordinary shell text and does not treat a `<<'EOF'` body as opaque, so a quote in the
+// body opens a "quote" in that scan and the paren balance is then read across a region the shell
+// only pastes: the closer it picks is not the closer the real parse picks. One cause, two symptoms,
+// and the second is the expensive one — an apostrophe left unpaired gives it no closer at all
+// (`unexpected EOF while looking for matching`, exit 2, which `heredocSubstitutionHint` names after
+// the fact), while a `(` the bogus region hides makes it close EARLY, and everything after that
+// point is parsed as shell: the body's backticks RUN and the command still exits 0, with its text
+// silently mangled (PR #1318's body came back carrying a whole `pnpm test` run).
+//
+// So the test is the disagreement of two readings rather than a pattern over the body: the closer
+// this walk finds for a substitution holding a heredoc, against the closer the same walk finds with
+// the bodies left in front of it (`heredocBlind`). Measured against /bin/sh directly, the cells it
+// must separate are: a paren hidden inside the bogus quote (mangled) and the same paren closed
+// before it or after it, or no paren at all (all fine). The blind reading is the scan's, not the
+// parser's, in the two other ways that were measured rather than assumed — `#` opens a comment there
+// only after whitespace, and a `` `…` `` region is skipped whole, counting no paren and reading no
+// quote inside it. Both of those were wrong on the first cut, and wrong in the direction that stops
+// commands that parse (`(#365)` in a PR body, `` `(x` `` in prose).
+export function heredocSubstitutionMisparse(command: string): boolean {
+  const correct = scanHeredocs(command);
+  // `uncertain` means the walk cannot say where a body ends, so there is no second reading to hold
+  // it against; refusing a command over a parse we could not follow is a stop it may not deserve.
+  if (correct.uncertain) return false;
+  const inside = correct.heredocs.filter(h => h.inSubstitution);
+  if (inside.length === 0) return false;
+  const blind = scanHeredocs(command, { heredocBlind: true });
+  const blindEnd = new Map(blind.substitutions.map(s => [s.start, s.end]));
+  return correct.substitutions.some(
+    s => blindEnd.get(s.start) !== s.end && inside.some(h => h.opAt > s.start && h.opAt < s.end),
+  );
 }
 
 function heredocOperatorIn(scan: HeredocScan): boolean {
