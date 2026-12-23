@@ -2,7 +2,7 @@
 
 > 本页是[英文页面](../models.md)的简体中文译文。英文为准，译文可能滞后。
 
-<!-- translated-from: 24dadcc -->
+<!-- translated-from: c36e108 -->
 
 [← README](../../README.md)
 
@@ -41,8 +41,8 @@
 | Qwen3.5 9B                   | MLX Q4               | 32k           |                                            |
 | LFM2.5 8B A1B                | MLX Q4               | 32k           |                                            |
 | Granite 4.1 8B               | MLX Q4               | 16k           |                                            |
-| Spark X2.6 4B                | Q8_0                 | 132k          |                                            |
-| Gemma 4 E4B IT               | MLX Q4               | 132k          |                                            |
+| Spark X2.6 4B                | Q8_0                 | 131k          |                                            |
+| Gemma 4 E4B IT               | MLX Q4               | 131k          |                                            |
 
 ## API
 
