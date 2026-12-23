@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { render } from 'ink-testing-library';
-import { Status } from './Status.js';
-import type { Chip } from './statuspack.js';
+import { Status, statusChips, type StatusProps } from './Status.js';
+import { packStatus, type Chip, type StatusPack } from './statuspack.js';
 
 const BASE = {
   model: 'Qwen2.5-Coder',
@@ -190,5 +190,60 @@ describe('Status wrap', () => {
     await new Promise(r => setTimeout(r, 0));
     expect(lines(app.lastFrame())).toHaveLength(narrow);
     app.unmount();
+  });
+});
+
+// #1316, drawn: the key hint is a floating chip, and on a wait — a turn running with no rate chip
+// yet — its row has to stay put as the numbers beside it change. The packing comes from `packStatus`
+// the way App hands it down, so what lands on screen is the packing the frame was budgeted for.
+describe('Status key hint rows (#1316)', () => {
+  const base: StatusProps = {
+    model: 'qwen3.8-27b-q4',
+    busy: true,
+    modeTag: 'agent',
+    autoApprove: 'safe',
+    usage: { promptTokens: 2400, completionTokens: 40 },
+    contextTokens: 1249,
+    contextWindow: 57_000,
+    cachedTokens: 900,
+  };
+  const withColumns = <T,>(columns: number, fn: () => T): T => {
+    const prev = process.stdout.columns;
+    Object.defineProperty(process.stdout, 'columns', { value: columns, configurable: true });
+    try {
+      return fn();
+    } finally {
+      Object.defineProperty(process.stdout, 'columns', { value: prev, configurable: true });
+    }
+  };
+  const lines = (frame: string | undefined) => (frame ?? '').split('\n');
+  const hintRow = (rows: string[]): number => rows.findIndex(row => row.includes('esc to stop'));
+  const draw = (props: StatusProps, pack: StatusPack): string[] =>
+    withColumns(58, () => lines(render(<Status {...props} layout={pack.lines} />).lastFrame()));
+
+  it('draws esc to stop on one row through the wait, and moves it down when the rate chip lands', () => {
+    const wait: StatusProps[] = [
+      base,
+      { ...base, usage: { promptTokens: 2600, completionTokens: 40 } },
+      { ...base, cachedTokens: undefined },
+      { ...base, usage: { promptTokens: 12_400, completionTokens: 400 } },
+      base,
+    ];
+    let pack = packStatus(statusChips(wait[0]!), 56, null, 0);
+    const rows: number[] = [hintRow(draw(wait[0]!, pack))];
+    wait.slice(1).forEach((props, i) => {
+      pack = packStatus(statusChips(props), 56, pack, 1000 * (i + 1));
+      rows.push(hintRow(draw(props, pack)));
+    });
+    expect(rows.every(row => row === 0)).toBe(true);
+    const rate = { ...base, decodeRate: 21.4 };
+    const moved = packStatus(statusChips(rate), 56, pack, 9000);
+    const drawn = draw(rate, moved);
+    expect(drawn).toEqual([
+      'agent · auto approve · qwen3.8-27b-q4 · 21 tok/s',
+      '2% context (1.2k/57k) · 72% cached',
+      '2.4k↑ 40↓ · esc to stop',
+    ]);
+    expect(hintRow(drawn)).toBe(2);
   });
 });

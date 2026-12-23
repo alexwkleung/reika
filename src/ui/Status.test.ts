@@ -8,7 +8,7 @@ import {
   type Chip,
   type StatusProps,
 } from './Status.js';
-import { packChips, packStatus, type StatusPack } from './statuspack.js';
+import { FLOATING_GROUP, packChips, packStatus, type StatusPack } from './statuspack.js';
 import { theme } from './theme.js';
 import { contextFill, formatShrink, kFormat } from '../display/format.js';
 
@@ -257,6 +257,57 @@ describe('statusRows', () => {
     expect(text({ ...props, busy: false, exitArmed: true }).at(-1)).toBe(
       'press ctrl-c again to exit',
     );
+  });
+});
+
+// #1316. The key hint is a floating chip (statuspack.ts): it is drawn at the end of a row instead of
+// in chip order, and on a wait — a turn running with no rate chip yet — the bar's two rows are
+// close enough in width that a round's numbers change which one is shorter. Mocked props through
+// `statusChips`, the way the bar is fed on a tick.
+describe('status key hint during a wait (#1316)', () => {
+  const base: StatusProps = {
+    model: 'qwen3.8-27b-q4',
+    busy: true,
+    modeTag: 'agent',
+    autoApprove: 'safe',
+    usage: { promptTokens: 2400, completionTokens: 40 },
+    contextTokens: 1249,
+    contextWindow: 57_000,
+    cachedTokens: 900,
+  };
+  const hintRow = (pack: StatusPack): number =>
+    pack.lines.findIndex(line => line.some(c => c.group === FLOATING_GROUP));
+  // A wait on a 58-column terminal, with no rate chip reported yet: the numbers move as the rounds
+  // come back, and one of them reports no cache count.
+  const wait: StatusProps[] = [
+    base,
+    { ...base, usage: { promptTokens: 2600, completionTokens: 40 } },
+    { ...base, cachedTokens: undefined },
+    { ...base, usage: { promptTokens: 12_400, completionTokens: 400 } },
+    { ...base, contextTokens: 12_400 },
+    base,
+  ];
+
+  it('keeps esc to stop on the same row for the whole wait', () => {
+    let pack = packStatus(statusChips(wait[0]!), 56, null, 0);
+    const rows: number[] = [hintRow(pack)];
+    wait.slice(1).forEach((props, i) => {
+      pack = packStatus(statusChips(props), 56, pack, 1000 * (i + 1));
+      rows.push(hintRow(pack));
+    });
+    expect(pack.lines).toHaveLength(2);
+    expect(new Set(rows)).toEqual(new Set([0]));
+  });
+
+  it('moves the hint down to fit when the rate chip lands on its row', () => {
+    let pack = packStatus(statusChips(base), 56, null, 0);
+    expect(hintRow(pack)).toBe(0);
+    pack = packStatus(statusChips({ ...base, decodeRate: 21.4 }), 56, pack, 1000);
+    expect(pack.lines.map(l => l.map(c => c[0]!.text))).toEqual([
+      ['agent', 'auto approve', 'qwen3.8-27b-q4', '21 tok/s'],
+      ['2% context (1.2k/57k)', '72% cached'],
+      ['2.4k↑ 40↓', 'esc to stop'],
+    ]);
   });
 });
 
