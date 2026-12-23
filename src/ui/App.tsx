@@ -47,7 +47,7 @@ import { compactThreshold } from '../agent/compaction.js';
 import { withLiveUsage } from '../agent/liveusage.js';
 import { hasImageMarker, nextImageMarker, type ImageAttachment } from '../agent/attachments.js';
 import { submitStageLabel } from '../agent/submitinput.js';
-import { clipboardImageSupported, readClipboardImage } from './clipboard.js';
+import { clipboardImageSupported, isWsl, readClipboardImage } from './clipboard.js';
 import { isWarmEdge } from './warmtrigger.js';
 import { Suggestions, suggestionRows } from './Suggestions.js';
 import { ModelSelect } from './ModelSelect.js';
@@ -908,7 +908,7 @@ export function App() {
     };
     if (!clipboardImageSupported()) {
       notice(
-        process.platform === 'linux'
+        process.platform === 'linux' && !isWsl(process.env)
           ? 'Image paste needs wl-clipboard (Wayland) or xclip (X11).'
           : 'Image paste reads the system clipboard — macOS and Windows only.',
         'warn',
