@@ -5,12 +5,14 @@ import { PayloadStore } from '../store/payloads.js';
 import { bashTool, readOnlyBashTool } from '../tools/bash.js';
 import { defaultTools } from '../tools/index.js';
 import { parallelSubagentTool, subagentTool } from '../tools/subagent.js';
+import { type SubagentRow, subagentRowDetail } from '../display/subagentrows.js';
 import type { Config, Message, Tool, ToolCall } from '../types.js';
 import {
   PARALLEL_READ_ONLY_FRAME,
   PARALLEL_READ_ONLY_NOTE,
   parallelSubagentCalls,
   queueApprovals,
+  runSubagentsInParallel,
   readOnlySubagentTools,
 } from './parallelsubagents.js';
 
@@ -87,6 +89,30 @@ it('asks one approval at a time and declines the ones waiting at an abort', asyn
   expect(ask).toHaveBeenCalledTimes(2);
 });
 
+it('follows the call each subagent is in', async () => {
+  const seen: string[] = [];
+  const read = (path: string): ToolCall => ({ id: path, name: 'read', args: { path } });
+  const result: Message = { role: 'tool', callId: 'x', summary: 'Read' };
+  await runSubagentsInParallel(
+    [sub('a')],
+    () => {},
+    rows => rows && seen.push(subagentRowDetail(rows[0], rows[0].since)),
+    async (_, hold) => {
+      hold({ role: 'assistant', content: '', toolCalls: [read('src/a.ts'), read('src/b.ts')] });
+      hold(result);
+      hold(result);
+      return { summary: 'ok' };
+    },
+  );
+  expect(seen.map(s => s.replace(/ · [^·]*$/, ''))).toEqual([
+    'Thinking · 0 calls',
+    'Reading a.ts · 0 calls',
+    'Reading b.ts · 1 call',
+    'Thinking · 2 calls',
+    'done · 2 calls',
+  ]);
+});
+
 describe('runTurn with several subagents in a round', () => {
   // Each subagent's model call waits until released, so a test sees which are in flight together.
   let inFlight: string[];
@@ -137,7 +163,9 @@ describe('runTurn with several subagents in a round', () => {
       anon: false,
       sandbox: false,
     } as Config;
+    const rows: (SubagentRow[] | null)[] = [];
     const turn = runTurn({
+      onSubagentRows: r => rows.push(r),
       userInput: 'go',
       history,
       bundle: {
@@ -156,13 +184,13 @@ describe('runTurn with several subagents in a round', () => {
       onMessage: m => messages.push(m),
       signal,
     });
-    return { turn, messages, history };
+    return { turn, messages, history, rows };
   };
   const results = (history: Message[]) =>
     history.flatMap(m => (m.role === 'tool' ? [`${m.summary} ${m.payload ?? ''}`] : []));
 
   it('runs them together, read-only, and returns the reports in call order', async () => {
-    const { turn, messages, history } = await run([sub('a'), sub('b'), sub('c')], API);
+    const { turn, messages, history, rows } = await run([sub('a'), sub('b'), sub('c')], API);
     await vi.waitFor(() => expect(inFlight).toEqual(['a', 'b', 'c']));
     for (const r of subRequests) {
       expect(r.tools.map(t => t.name)).toEqual(['read']);
@@ -171,10 +199,13 @@ describe('runTurn with several subagents in a round', () => {
     // Out of order, and one of them failing.
     release.c({ content: 'report c' } as ModelResponse);
     await vi.waitFor(() => expect(messages.some(m => text(m) === 'report c')).toBe(true));
+    expect(rows.at(-1)!.map(r => r.ended?.failed)).toEqual([undefined, undefined, false]);
     release.b(new Error('rate limited'));
     release.a({ content: 'report a' } as ModelResponse);
     await turn;
 
+    expect(rows.at(-2)!.map(r => r.ended?.failed)).toEqual([false, true, false]);
+    expect(rows.at(-1)).toBeNull();
     const reports = results(history);
     expect(reports[0]).toContain('report a');
     expect(reports[0]).toContain(PARALLEL_READ_ONLY_NOTE);
@@ -193,7 +224,7 @@ describe('runTurn with several subagents in a round', () => {
     ['a local endpoint', 'http://127.0.0.1:8080/v1', {}],
     ['an edits call', API, { edits: true }],
   ])('runs them one after another with %s', async (_, url, extra) => {
-    const { turn, messages, history } = await run([sub('a', extra), sub('b')], url);
+    const { turn, messages, history, rows } = await run([sub('a', extra), sub('b')], url);
     await vi.waitFor(() => expect(inFlight).toEqual(['a']));
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(inFlight).toEqual(['a']);
@@ -204,6 +235,7 @@ describe('runTurn with several subagents in a round', () => {
     release.b({ content: 'report b' } as ModelResponse);
     await turn;
     expect(results(history).join()).not.toContain(PARALLEL_READ_ONLY_NOTE);
+    expect(rows).toEqual([]);
     expect(messages.some(m => m.role === 'system' && /in parallel/.test(m.content))).toBe(false);
   });
 

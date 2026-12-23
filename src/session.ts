@@ -68,6 +68,7 @@ export type SessionEvents = Partial<
     | 'onPromptProgress'
     | 'onPhase'
     | 'onSubagent'
+    | 'onSubagentRows'
     | 'onCompactionNote'
     | 'onTypecheck'
     | 'onRecovering'

@@ -1,0 +1,64 @@
+import { Box, Text } from 'ink';
+import { type SubagentRow, subagentRowDetail, subagentsHeader } from '../display/subagentrows.js';
+import { glyphs } from './glyphs.js';
+import { sliceStyled, useContentWidth } from './layout.js';
+import { scrubDisplay } from './scrub.js';
+import { drawnWidth } from './termtext.js';
+import { theme } from './theme.js';
+
+// Live rows for subagents running side by side (#1140): one line each rather than a pane each, since
+// up to four streams would compete for a frame that must stay under the viewport.
+
+const INDENT = '  ';
+const MARKER_WIDTH = 2;
+const MAX_TASK_WIDTH = 48;
+
+// Rows the panel takes, margin included, given what the rest of the frame leaves. A pane too short
+// for a row each keeps the header, which carries the count.
+export function subagentProgressRows(count: number, room: number): number {
+  return room >= count + 2 ? count + 2 : 2;
+}
+
+function fitTask(task: string, width: number): string {
+  const text = task.replace(/\s+/g, ' ');
+  const cut = drawnWidth(text) > width ? `${sliceStyled(text, 0, width - 1)}…` : text;
+  return cut + ' '.repeat(Math.max(0, width - drawnWidth(cut)));
+}
+
+export function SubagentProgress({
+  rows,
+  height,
+  now,
+}: {
+  rows: readonly SubagentRow[];
+  height: number;
+  now: number;
+}) {
+  const width = useContentWidth() - INDENT.length - MARKER_WIDTH;
+  // A fixed share, so the column beside it does not move as its text changes.
+  const taskWidth = Math.max(8, Math.min(MAX_TASK_WIDTH, Math.floor(width / 2)));
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      <Text color={theme.secondary} wrap="truncate-end">
+        <Text color={theme.tool}>{`${glyphs.toolResult} `}</Text>
+        {subagentsHeader(rows)}
+      </Text>
+      {height < rows.length + 2
+        ? null
+        : rows.map((row, i) => (
+            <Text key={i} color={row.ended ? theme.muted : theme.secondary} wrap="truncate-end">
+              {INDENT}
+              <Text
+                color={
+                  row.ended ? (row.ended.failed ? theme.error : theme.success) : theme.subagent
+                }
+              >
+                {`${row.ended && !row.ended.failed ? glyphs.check : i + 1} `}
+              </Text>
+              {fitTask(scrubDisplay(row.task), taskWidth)}
+              <Text color={theme.muted}>{`  ${scrubDisplay(subagentRowDetail(row, now))}`}</Text>
+            </Text>
+          ))}
+    </Box>
+  );
+}

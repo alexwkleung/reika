@@ -1,5 +1,6 @@
 import { isLocalEngine } from '../provider/templatekwargs.js';
 import { readOnlyBashTool } from '../tools/bash.js';
+import { callTarget, type SubagentRow } from '../display/subagentrows.js';
 import type { Message, Tool, ToolCall, ToolResult } from '../types.js';
 
 // EXPERIMENT: parallel subagents (#1140, `REIKA_PARALLEL_SUBAGENTS=1`, default off). A round of two
@@ -83,6 +84,7 @@ function taskLabel(call: ToolCall): string {
 export async function runSubagentsInParallel(
   calls: ToolCall[],
   onMessage: (m: Message) => void,
+  onRows: (rows: SubagentRow[] | null) => void,
   spawn: (task: string, hold: (m: Message) => void) => Promise<ToolResult>,
 ): Promise<Map<ToolCall, ParallelRun>> {
   onMessage({
@@ -91,15 +93,41 @@ export async function runSubagentsInParallel(
     nested: true,
     content: `Running ${calls.length} subagents in parallel (read-only)`,
   });
+  const rows = calls.map((call): SubagentRow => ({
+    task: taskLabel(call),
+    call: null,
+    calls: 0,
+    since: Date.now(),
+  }));
+  const update = (index: number, change: Partial<SubagentRow>): void => {
+    rows[index] = { ...rows[index], ...change };
+    onRows([...rows]);
+  };
+  onRows([...rows]);
   const runs = await Promise.all(
     calls.map(async (call, index): Promise<[ToolCall, ParallelRun]> => {
       const held: Message[] = [];
       const start = Date.now();
+      // The round's calls run in order, so each result means the next one has started.
+      let queued: ToolCall[] = [];
+      const hold = (m: Message): void => {
+        held.push(m);
+        if (m.role === 'assistant') queued = [...(m.toolCalls ?? [])];
+        else if (m.role === 'tool') queued.shift();
+        else return;
+        const next = queued[0];
+        update(index, {
+          call: next ? { name: next.name, target: callTarget(next.args) } : null,
+          calls: rows[index].calls + (m.role === 'tool' ? 1 : 0),
+        });
+      };
+      let failed = false;
       let result: () => ToolResult;
       try {
-        const value = await spawn(String(call.args.task).trim(), m => held.push(m));
+        const value = await spawn(String(call.args.task).trim(), hold);
         result = () => value;
       } catch (e) {
+        failed = true;
         result = () => {
           throw e;
         };
@@ -116,8 +144,10 @@ export async function runSubagentsInParallel(
         });
         for (const m of held) onMessage(m);
       }
+      update(index, { ended: { at: start + durationMs, failed } });
       return [call, { result, durationMs }];
     }),
   );
+  onRows(null);
   return new Map(runs);
 }

@@ -18,12 +18,13 @@ import {
 } from 'ink';
 import { inputFloorEnabled, installBottomFloor } from './bottomfloor.js';
 import { Splash } from './Splash.js';
-import { Scrollback } from './Scrollback.js';
+import { liveRegionRows, Scrollback } from './Scrollback.js';
 import { VERSION } from '../version.js';
 import { Input } from './Input.js';
 import { Working } from './Working.js';
 import { WORKING_WORDS } from '../display/workingwords.js';
 import { usePendingRow } from './pendingrow.js';
+import { SubagentProgress, subagentProgressRows } from './SubagentProgress.js';
 import { PlanProgress, planProgressRows } from './PlanProgress.js';
 import { Status, useStatusLayout, type StatusProps } from './Status.js';
 import type { Session } from '../session.js';
@@ -159,6 +160,7 @@ export function App() {
     pending: runningCall,
     plan: planSteps,
     subagent: subagentLive,
+    subagents: subagentRows,
     note: noteLive,
     typechecking,
     recovering,
@@ -170,7 +172,8 @@ export function App() {
   const streamingTool = streamingToolBlock?.output ?? '';
   const streamingToolName = streamingToolBlock?.name ?? '';
   // The call running right now (#509), by name: what the scrollback's live "…ing" row is drawn from.
-  const pendingTool = runningCall?.name ?? '';
+  // Subagents running side by side have a panel of their own in its place (#1140).
+  const pendingTool = subagentRows ? '' : (runningCall?.name ?? '');
   // An answered approval or question keeps its rows for a moment: closing a 13-row dialog in one
   // frame dropped the input 13 rows, and output arriving in the grace window fills that space
   // instead. Whatever is still blank after it eases out (HOLD_*). An approval's hold is keyed to its
@@ -1163,6 +1166,14 @@ export function App() {
     (planSteps && (mode === 'agent' || mode === 'vibe') ? planProgressRows(planSteps) : 0) +
     (queue.length > 0 ? queue.length + 1 : 0);
 
+  const otherChromeRows = dialogReservedRows + suggestionRows(suggestionState);
+  // Hidden under a dialog like the running row, so it never takes rows a dialog budgets for.
+  const subagentPanel =
+    status === 'busy' && pending === null && question === null ? subagentRows : null;
+  const subagentPanelRows = subagentPanel
+    ? subagentProgressRows(subagentPanel.length, liveRegionRows(otherChromeRows))
+    : 0;
+
   const holdActive =
     dialogHold !== null &&
     status === 'busy' &&
@@ -1282,11 +1293,14 @@ export function App() {
             // Everything the live frame draws besides the stream and the baseline chrome — the
             // suggestion list and queue grow it mid-turn, and unbudgeted they push it to viewport
             // height, where Ink repaints with a scrollback clear on every chunk (#470).
-            chromeRows={dialogReservedRows + suggestionRows(suggestionState)}
+            chromeRows={otherChromeRows + subagentPanelRows}
           />
           {/* An answered approval's held rows (see dialogHold): the slack sits under the live
               stream, so the spinner, checklist and input stay put while output fills it. */}
           {heldRows !== undefined || inputFloor ? <Box ref={holdSpacerRef} flexGrow={1} /> : null}
+          {subagentPanel ? (
+            <SubagentProgress rows={subagentPanel} height={subagentPanelRows} now={Date.now()} />
+          ) : null}
           {planSteps && (mode === 'agent' || mode === 'vibe') ? (
             <PlanProgress steps={planSteps} />
           ) : null}
@@ -1310,9 +1324,11 @@ export function App() {
                           ? 'Thinking — may be looping (esc to stop)'
                           : noteLive
                             ? 'Writing compaction note'
-                            : subagentLive
-                              ? 'Subagent working'
-                              : undefined))
+                            : subagentPanel
+                              ? 'Subagents working'
+                              : subagentLive
+                                ? 'Subagent working'
+                                : undefined))
               }
               words={config?.workingWords ? WORKING_WORDS : undefined}
               elapsed={elapsed}
@@ -1325,7 +1341,7 @@ export function App() {
                       ? theme.info
                       : reasoningSpin
                         ? theme.warning
-                        : subagentLive
+                        : subagentLive || subagentPanel
                           ? theme.subagent
                           : undefined
               }

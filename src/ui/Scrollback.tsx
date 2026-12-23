@@ -299,7 +299,7 @@ function useScrollbackLog(messages: Message[]): { log: LogItem[]; held: HeldTurn
 // the viewport (build/ink.js: `outputHeight >= stdout.rows`). So the active stream
 // blocks plus the fixed chrome must stay strictly under it: reserve the chrome
 // (input/status/working + the Box margins) and a safety margin.
-function liveRegionRows(extraChromeRows = 0): number {
+export function liveRegionRows(extraChromeRows = 0): number {
   const rows = process.stdout.rows || 24;
   const CHROME = 8;
   const SAFETY = 2;

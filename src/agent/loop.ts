@@ -163,6 +163,7 @@ import {
 } from './subagentreport.js';
 import { changesSince, snapshotTree } from '../tools/_treediff.js';
 import { changeLabel } from '../display/format.js';
+import type { SubagentRow } from '../display/subagentrows.js';
 import {
   COMPACTION_REPORT_RETRY,
   compactionNotePrefill,
@@ -1641,6 +1642,9 @@ async function runTurnRounds(opts: {
   // committed, so its live region is empty for the duration — the subagent's streaming callbacks
   // are forwarded into it, and this tells the UI to draw them at the nested indent.
   onSubagent?: (active: boolean) => void;
+  // The subagents running side by side (#1140), a fresh array at every change; null when all have
+  // finished. Never set for one that streams into the live region.
+  onSubagentRows?: (rows: SubagentRow[] | null) => void;
   // A compaction report round (#280) is running: the model is writing its note into the live
   // region. Same shape as onSubagent — the UI nests the stream and relabels the spinner — because
   // the note is a side conversation the same way a subagent is: its reasoning never enters history.
@@ -4402,14 +4406,18 @@ async function runTurnRounds(opts: {
       const requestApproval =
         opts.requestApproval &&
         queueApprovals<ApprovalRequest, ApprovalAnswer>(opts.requestApproval, false, opts.signal);
-      parallelRuns = await runSubagentsInParallel(parallelCalls, opts.onMessage, (task, hold) =>
-        makeSpawnSubagent(
-          { ...withoutLiveCallbacks(opts), onMessage: hold, requestApproval },
-          subagentCalls,
-          decodeThroughput,
-          genReserve,
-          true,
-        )({ task }),
+      parallelRuns = await runSubagentsInParallel(
+        parallelCalls,
+        opts.onMessage,
+        rows => opts.onSubagentRows?.(rows),
+        (task, hold) =>
+          makeSpawnSubagent(
+            { ...withoutLiveCallbacks(opts), onMessage: hold, requestApproval },
+            subagentCalls,
+            decodeThroughput,
+            genReserve,
+            true,
+          )({ task }),
       );
       const durations = [...parallelRuns.values()].map(run => run.durationMs);
       debugLog(
@@ -5181,6 +5189,7 @@ function withoutLiveCallbacks(opts: RunTurnOpts): RunTurnOpts {
     onReasoningStatus: undefined,
     onReasoningReset: undefined,
     onSubagent: undefined,
+    onSubagentRows: undefined,
   };
 }
 
