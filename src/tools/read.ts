@@ -2,6 +2,7 @@ import { access, open, readFile } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { resolveUserPath, whitespaceSibling } from './_paths.js';
 import { createHash } from 'node:crypto';
+import { missingArgsResult } from './_args.js';
 import { binaryKind } from './_binary.js';
 import { gutterLine } from './_lineref.js';
 import { readPdfText } from './_pdfread.js';
@@ -45,6 +46,8 @@ export const readTool: Tool = {
     required: ['path'],
   },
   async run(args, ctx) {
+    const missing = missingArgsResult('Read', args, ['path']);
+    if (missing) return missing;
     const path = String(args.path);
     const offset = Math.max(1, Number(args.offset ?? 1));
     const limit = Math.max(1, Number(args.limit ?? READ_DEFAULT_LIMIT));
@@ -155,6 +158,8 @@ export const imageReadTool: Tool = {
   ...readTool,
   description: `${readTool.description} ${READ_IMAGES_DESCRIPTION}`,
   async run(args, ctx) {
+    const missing = missingArgsResult('Read', args, ['path']);
+    if (missing) return missing;
     const path = String(args.path);
     const full = await resolveReadable(ctx.cwd, path);
     const mime = ctx.describeImage ? sniffKnownImageMime(await readHead(full)) : null;
