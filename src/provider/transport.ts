@@ -216,9 +216,12 @@ export function parseRetryAfter(value: string | null, now = Date.now()): number 
 // clears (#1312): the providers that answer this way say so only in the error text, in their own
 // words, so match the family rather than one vendor's string — OpenAI's `insufficient_quota` /
 // "exceeded your current quota", DeepSeek's "Insufficient Balance", Anthropic's "credit balance is
-// too low", OpenRouter's "insufficient credits".
+// too low", OpenRouter's "insufficient credits", and the typed codes OpenCode Zen/Go answers with
+// (`GoUsageLimitError` for a spent 5-hour/weekly window, `BudgetLimitError`, `CreditLimitExceeded`,
+// `usage_not_included`, `billing_error`; the codes are CamelCase, so separators are optional).
+// `FreeUsageLimitError` is left out on purpose: that one resets, so a wait can clear it.
 const OUT_OF_QUOTA_RE =
-  /insufficient[_ ]quota|insufficient[_ ](?:balance|credits?|funds)|exceeded your current quota|credit balance is too low|out of credits?|maximum monthly spend|billing[_ ]hard[_ ]limit/i;
+  /insufficient[_ ]quota|insufficient[_ ](?:balance|credits?|funds)|exceeded your current quota|credit balance is too low|out of credits?|maximum monthly spend|billing[_ ]hard[_ ]limit|go[_ ]?usage[_ ]?limit|budget[_ ]?limit|credit[_ ]?limit[_ ]?exceeded|usage[_ ]?not[_ ]?included|billing[_ ]?error/i;
 
 export function looksOutOfQuota(detail: string): boolean {
   return OUT_OF_QUOTA_RE.test(detail);

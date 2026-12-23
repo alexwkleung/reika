@@ -501,6 +501,29 @@ describe('rate limits (#1312)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  // OpenCode Zen/Go answers a spent plan with a typed 429 rather than a vendor's prose, so the
+  // codes are matched too (the set is the one OpenCode's own classifier reads off these responses).
+  it.each(['GoUsageLimitError', 'BudgetLimitError', 'CreditLimitExceeded'])(
+    'fails at once on the OpenCode Go/Zen quota code %s',
+    async code => {
+      const fetchMock = vi.fn(async () =>
+        limited({}, `{"error":{"type":"${code}","message":"Usage limit reached for this model."}}`),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      expect(await run()).toMatch(/out of quota or credit.*Usage limit reached/s);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('still retries a FreeUsageLimitError, which is a limit a wait clears', async () => {
+    const fetchMock = vi.fn(async () =>
+      limited({}, '{"error":{"type":"FreeUsageLimitError","message":"Rate limit exceeded."}}'),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await run()).not.toMatch(/out of quota or credit/);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps a 5xx retry quiet, with no wait to announce', async () => {
     const fetchMock = vi
       .fn()
