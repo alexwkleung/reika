@@ -11,8 +11,8 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { WORD_RE, dequote, maskQuoted, maskShellData, splitSegments, words } from './_readonly.js';
-import { CARRIERS, carrierOptionValue } from './_carriers.js';
-import { type Heredoc, scanHeredocs, stripHeredocs } from './_heredoc.js';
+import { CARRIERS, carrierOptionValue, skipCarrier } from './_carriers.js';
+import { type Heredoc, scanHeredocs, scanQuotes, stripHeredocs } from './_heredoc.js';
 import { maskMarkdownData } from './_markdown.js';
 
 // Workflow-policy commands: not destructive (a commit is local and reversible, a push is
@@ -919,9 +919,36 @@ function shellOutsideBodies(command: string, heredocs: Heredoc[]): boolean {
 // of them is visible without guessing: they all carry a `\`, a `$` or a backtick, which no literal
 // shell name does. A stage carrying one is answered as a shell too; over-report is the affordable
 // error, a hidden `pkill node` is not.
+//
+// `at`/`batch` are here for the same reason a shell is: they read their PROGRAM from stdin and run
+// it as shell (`at now <<'EOF'` / `git push` / `EOF`), so a heredoc piped into one is a script and
+// not text. Only the VERB is tested, unlike the shell names — `at` is an ordinary English word, and
+// reading it anywhere in the stage (`cat <<'EOF' | grep -n at`) would keep every such body in the
+// scan. `skipCarrier` walks past a wrapper the way the verb readers do, so `env -i at now` is read
+// as the `at` it is.
+const STDIN_PROGRAM_READERS = new Set(['at', 'batch']);
+
+function readsProgramFromStdin(ws: string[]): boolean {
+  let i = 0;
+  while (i < ws.length) {
+    if (ENV_ASSIGN_WORD_RE.test(ws[i])) {
+      i++;
+      continue;
+    }
+    const next = skipCarrier(ws, i);
+    if (next < 0) break;
+    i = next;
+  }
+  if (i >= ws.length) return false;
+  const name = ws[i].slice(ws[i].lastIndexOf('/') + 1);
+  return STDIN_PROGRAM_READERS.has(name);
+}
+
 function readsAsShell(stage: string): boolean {
   const ws = words(stage);
-  return ws.length === 0 || /[$`\\]/.test(stage) || ws.some(namesShell);
+  return (
+    ws.length === 0 || /[$`\\]/.test(stage) || ws.some(namesShell) || readsProgramFromStdin(ws)
+  );
 }
 
 // The pipeline stages of one physical line, split on `|` as the quote mask sees it: a `|` inside a
@@ -978,11 +1005,16 @@ function lineStages(
 //
 // A command the lexer cannot read exactly pastes nothing, exactly as `maskQuoted` blanks nothing:
 // the labels then over-report, never hide.
-function verbData(command: string): {
+interface VerbData {
+  /** Where the shell's separators are, as `maskShellData` reads them. */
   syntax: string;
+  /** Heredoc bodies the shell only PASTES: data, both for the verb split and for the pattern scan. */
   pasted: Array<[number, number]>;
+  /** The spans that ARE commands: `$(…)` and backticks, wherever they sit. */
   substitutions: Array<{ start: number; end: number }>;
-} {
+}
+
+function verbData(command: string): VerbData {
   const syntax = maskShellData(command);
   const masked = maskQuoted(command);
   const scan = scanHeredocs(command);
@@ -1019,6 +1051,96 @@ function verbData(command: string): {
     pasted.push([h.bodyStart - 1, h.bodyEnd]);
   }
   return { syntax, pasted, substitutions: scan.substitutions };
+}
+
+// Where a command holds text the shell only PASSES ALONG — a quoted argument, and a heredoc body it
+// pastes — as half-open spans into the command. The mirror of `verbData`'s `substitutions`: those are
+// the parts that run, these are the parts that do not.
+//
+// `DANGER_PATTERNS`/`PACKAGE_PATTERNS`/`POLICY_PATTERNS` used to match the literal text of the whole
+// command, which is what makes them hard to fool and also why writing a test file (`cat > x.ts
+// <<'EOF'` … `'git commit'`), searching for a phrase (`grep -n "git commit" AGENTS.md`) or naming
+// one in a test filter (`vitest -t "gh pr create"`) each asked the user to approve the words in the
+// text. That is the reflexive approval the gate cannot afford, and it costs more than a dialog: a
+// flagged command a human cleared runs UNSANDBOXED (`decideSandbox`), where unflagged it would have
+// run confined. So a match that sits ENTIRELY inside a data span is not a label — the same reading
+// `verbData` already gives the per-segment verb readers (#699, #749).
+//
+// The polarity is unchanged, and three properties carry it:
+//
+//   - a match that STRADDLES the edge of a span is kept, not skipped, so a quoted operand a pattern
+//     reaches across (`dd of="/dev/sda"`, `rm "x/.env"`) still fires, as does a pattern that reaches
+//     from syntax into data;
+//   - a `$(…)` inside quotes is command text, not data: the substitution spans are taken back out of
+//     the quoted ones, so `echo "$(git push)"` keeps its label;
+//   - a command the lexer cannot read gives NO spans, exactly as `maskQuoted` blanks nothing then —
+//     every label stays, over-reporting rather than hiding.
+//
+// What is given up is a command string handed to something `nestedBodies` does not know (`watch -n 1
+// 'git push'`), and a script a heredoc WRITES and a LATER call runs — that last one never carried a
+// label at the run either, and the write itself is as ungated here as the `write` tool's.
+type DataRange = [number, number];
+
+function dataRanges(command: string, data: VerbData, pasteBodies: boolean): DataRange[] {
+  const ranges: DataRange[] = pasteBodies ? [...data.pasted] : [];
+  // No quote character and no pasted body is the common case, and a scan of the command is not worth
+  // paying for it.
+  if (!/['"]/.test(command)) return ranges;
+  const scan = scanQuotes(command);
+  if (scan.uncertain) return ranges;
+  const mark = new Uint8Array(command.length);
+  for (const s of scan.spans) mark.fill(1, s.start, s.end);
+  // Substitutions last, so a `$(…)` inside a double-quoted argument reads as the command it is.
+  for (const s of scan.substitutions) mark.fill(0, s.start, s.end);
+  let start = -1;
+  for (let i = 0; i <= command.length; i++) {
+    const on = i < command.length && mark[i] === 1;
+    if (on && start < 0) start = i;
+    else if (!on && start >= 0) {
+      ranges.push([start, i]);
+      start = -1;
+    }
+  }
+  return ranges;
+}
+
+/** Whether `[start, end)` lies wholly inside one of `ranges`. */
+function inData(ranges: DataRange[], start: number, end: number): boolean {
+  return ranges.some(([a, b]) => start >= a && end <= b);
+}
+
+// `re.test` of the command, but a match that sits wholly inside data does not count. `ranges` is a
+// thunk so the command's spans are only read when some pattern matched the text at all — a plain
+// `git push` never pays for the walk.
+function patternFires(re: RegExp, command: string, ranges: () => DataRange[]): boolean {
+  // The throwaway test is on a non-global copy: a `g` pattern carries `lastIndex` between calls, and
+  // a caller's `g` must not be able to make this one skip a match.
+  const probe = re.flags.includes('g') ? new RegExp(re.source, re.flags.replace('g', '')) : re;
+  if (!probe.test(command)) return false;
+  const data = ranges();
+  if (!data.length) return true;
+  for (const m of command.matchAll(globalCopy(re))) {
+    const start = m.index;
+    if (!inData(data, start, start + m[0].length)) return true;
+  }
+  return false;
+}
+
+// A fresh global regex per walk, never a shared one: `matchAll` starts at the regex's `lastIndex`,
+// and a shared `g` object left mid-scan by an earlier command would skip that command's first match.
+function globalCopy(re: RegExp): RegExp {
+  return new RegExp(re.source, `${re.flags.replace(/[gy]/g, '')}g`);
+}
+
+/** How many times a /g pattern matches the command outside data — `NPX_RE`'s count. */
+function countOutsideData(re: RegExp, command: string, ranges: () => DataRange[]): number {
+  let data: DataRange[] | undefined;
+  let n = 0;
+  for (const m of command.matchAll(globalCopy(re))) {
+    data ??= ranges();
+    if (!data.length || !inData(data, m.index, m.index + m[0].length)) n++;
+  }
+  return n;
 }
 
 // The command with each of `ranges` blanked, length-preserving so it still indexes the same way as
@@ -1099,8 +1221,8 @@ function splitAt(
 //
 // The outer pass marks nothing a fragment: its segments are cut from text whose substitutions are
 // gone, so every boundary it finds is a separator the shell sees.
-function verbSegments(command: string, pasteBodies: boolean): VerbSegment[] {
-  const { syntax, pasted: found, substitutions } = verbData(command);
+function verbSegments(command: string, data: VerbData, pasteBodies: boolean): VerbSegment[] {
+  const { syntax, pasted: found, substitutions } = data;
   const pasted = pasteBodies ? found : [];
   // The shell deletes a line continuation, so the readers see it as the space it leaves; an escaped
   // backslash before a newline is not one, and the mask is what tells them apart.
@@ -1151,7 +1273,10 @@ function rmFlags(has: string[], lacks: string[]): RegExp {
   return new RegExp(RM_LEAD + look.join(''));
 }
 
-const DANGER_PATTERNS: Array<{ re: RegExp; label: string }> = [
+// `content: true` marks the patterns that name a foreign language's statement rather than a shell
+// command: SQL never arrives in command position — it is always inside the quoted `-c`/`-e` argument
+// of a client — so those are matched against the raw text and data spans do not excuse them.
+const DANGER_PATTERNS: Array<{ re: RegExp; label: string; content?: boolean }> = [
   { re: rmFlags([RM_R, RM_F], []), label: 'Recursive force delete (rm -rf)' },
   // Recursive deletion is recursive deletion; -f only suppresses the prompts nothing was going
   // to show anyway.
@@ -1252,15 +1377,21 @@ const DANGER_PATTERNS: Array<{ re: RegExp; label: string }> = [
 
   // Tier 5 — databases. Uniquely unrecoverable: no reflog, no undo, and the model cannot see
   // what is in the database it is acting on. Matched as substrings rather than in verb position
-  // because SQL arrives inside a quoted `-c`/`-e` argument, never as the command itself.
-  { re: /\bdrop\s+(?:database|schema|table)\b/i, label: 'SQL DROP (irreversible)' },
+  // because SQL arrives inside a quoted `-c`/`-e` argument, never as the command itself — which is
+  // why they are the `content` patterns that read the raw text.
+  { re: /\bdrop\s+(?:database|schema|table)\b/i, label: 'SQL DROP (irreversible)', content: true },
   // Uppercase-only for the bare form, so prose like "truncate the log" stays quiet; the explicit
   // `truncate table` spelling is unambiguous enough to match either case.
-  { re: /\bTRUNCATE\s+(?:TABLE\s+)?[\w."`]+/, label: 'SQL TRUNCATE (empties a table)' },
-  { re: /\btruncate\s+table\b/i, label: 'SQL TRUNCATE (empties a table)' },
+  {
+    re: /\bTRUNCATE\s+(?:TABLE\s+)?[\w."`]+/,
+    label: 'SQL TRUNCATE (empties a table)',
+    content: true,
+  },
+  { re: /\btruncate\s+table\b/i, label: 'SQL TRUNCATE (empties a table)', content: true },
   {
     re: /\bdelete\s+from\b(?![^;]*\bwhere\b)/i,
     label: 'SQL DELETE with no WHERE (empties a table)',
+    content: true,
   },
   {
     re: /\bredis-cli\b[^;|&]*\bflush(?:all|db)\b/i,
@@ -1363,7 +1494,9 @@ function envWord(rest: string): { value: string; end: number } | undefined {
 // detection on it is what makes that coverage structural instead of a coincidence of the
 // argument text. Heredocs need no carrier: their body lands on its own line, and verbLabels
 // already splits on newlines.
-const SHELL_C_RE = /\b(?:sh|bash|zsh|dash|ksh)\s+(?:-[\w-]+\s+)*-c(?![\w-])/g;
+// `su -c` is a shell's `-c` with the user switch in front (util-linux, FreeBSD): the same string,
+// and a privilege boundary besides, so it is read the same way.
+const SHELL_C_RE = /\b(?:sh|bash|zsh|dash|ksh|su)\s+(?:-[\w-]+\s+)*-c(?![\w-])/g;
 const INTERPRETER_C_RE =
   /\b(python[\d.]*|ruby|perl|node|deno|php)\s+(?:-[\w-]+\s+)*(-[ce])(?![\w-])/g;
 const CONTAINER_EXEC_RE = /\b(kubectl|oc|docker|podman)\s+(?:exec|run)\b[^\n]*?\s--(?=\s)/g;
@@ -1385,6 +1518,159 @@ const ENV_SHORT_VALUE_LETTERS = new Set(['u', 'C', 'P', 'S']);
 // in verb position, so the remote command prompts as remote host access.
 const SSH_LEAD_RE =
   /(?:^|[\n;&|`(])\s*(?:(?:[A-Za-z_]\w*=\S*|sudo|command|nohup|env|time)\s+)*ssh(?![\w./-])/g;
+// A here-string's operator, located in the quote mask so a `<<<` inside a quoted string is not one.
+const HERE_STRING_RE = /<<</g;
+
+// Command-runners that take the program they run as an ARGUMENT rather than as a `-c` string:
+// `watch -n 1 'git push'`, `parallel 'rm -rf {}' ::: a b`, `script -q /dev/null 'gh pr create'`.
+// A quoted argument is data to the pattern scan (see `dataRanges`) and a program to these, so
+// without a reader here the words inside one would lose their label — the `sh -c` shape one carrier
+// over, and shape an unenumerated runner leaves to the sandbox instead of a dialog.
+//
+// The set is closed and short on purpose: a runner nobody enumerated costs an over-reported label
+// (a quoted string the scan reads as data), which is the direction this file always errs in. The
+// option tables are the runners' own; a flag nobody listed is skipped as a bare flag (`-n1`,
+// `--will-cite`) rather than swallowing the word behind it, so an unlisted VALUE flag can only
+// leave its value as the program's first word, never skip the program itself.
+const RUNNER_WORD_RE = /\b(?:watch|parallel|script)(?![\w./-])/g;
+
+// Whether the runner word at `at` is what its segment RUNS, rather than an argument to something
+// else (`echo watch 'git push'`): the words before it have to be the carriers and assignments this
+// file already walks past (`sudo -u me`, `timeout 5`, `env -i`, `time -p`) and nothing more, which
+// is `skipCarrier`'s own walk. The tail is read off the RAW command while the separators come off
+// the mask, so a `/usr/bin/watch` keeps its path and a quoted `watch` was never matched at all.
+function runnerAtSegmentStart(command: string, view: string, at: number): boolean {
+  let start = at;
+  while (start > 0 && !';|&()\n'.includes(view[start - 1])) start--;
+  const tail = command.slice(start, at).replace(/[^\s]*\/$/, '');
+  const ws = words(tail);
+  let i = 0;
+  while (i < ws.length) {
+    if (ENV_ASSIGN_WORD_RE.test(ws[i])) {
+      i++;
+      continue;
+    }
+    const next = skipCarrier(ws, i);
+    if (next < 0) return false;
+    i = next;
+  }
+  return i === ws.length;
+}
+
+interface ProgramRunner {
+  /** Options that consume the NEXT word as their value. */
+  values: readonly string[];
+  /** Non-option words the runner takes before the program (`script`'s FILE). */
+  operands: number;
+  /** An option whose VALUE is the program, separate or attached (`script -c`, `--command=…`). */
+  programFlag?: readonly string[];
+  /** A word that ends the program's text (`parallel`'s `:::` argv list). */
+  stop?: string;
+}
+
+const PROGRAM_RUNNERS: Record<string, ProgramRunner> = {
+  // `watch [-n SECONDS] command…`, and `-x`/`--exec` just runs it without a shell in between.
+  watch: { values: ['-n', '--interval'], operands: 0 },
+  parallel: {
+    values: [
+      '-j',
+      '--jobs',
+      '-a',
+      '--arg-file',
+      '-d',
+      '--delimiter',
+      '-I',
+      '--replace',
+      '-N',
+      '--max-args',
+      '-L',
+      '--max-lines',
+      '--colsep',
+      '-S',
+      '--sshlogin',
+      '--sshloginfile',
+      '--joblog',
+      '--results',
+      '--tagstring',
+      '-C',
+      '--transferfile',
+    ],
+    operands: 0,
+    stop: ':::',
+  },
+  script: {
+    values: [
+      '-t',
+      '--timing',
+      '-T',
+      '--log-timing',
+      '-F',
+      '--flush',
+      '-E',
+      '--echo',
+      '-O',
+      '--log-out',
+      '-B',
+      '--log-io',
+      '-I',
+      '--log-in',
+      '-m',
+      '--logging',
+    ],
+    operands: 1,
+    programFlag: ['-c', '--command'],
+  },
+};
+
+interface ShellWord {
+  raw: string;
+  value: string;
+  start: number;
+  end: number;
+}
+
+// One shell word at or after `from`, read the way the verb strip reads them (`SHELL_WORD_RE`), so a
+// quoted word holding a space is ONE word.
+function shellWordAt(text: string, from: number): ShellWord | undefined {
+  let at = from;
+  while (at < text.length && /\s/.test(text[at])) at++;
+  if (at >= text.length) return undefined;
+  SHELL_WORD_RE.lastIndex = at;
+  const m = SHELL_WORD_RE.exec(text);
+  if (!m) return undefined;
+  return { raw: m[0], value: dequote(m[0]), start: at, end: SHELL_WORD_RE.lastIndex };
+}
+
+// Where the runner's own command ends: the first separator the quote mask leaves in view. A command
+// chained after it (`watch 'git push' && echo hi`) is another command's words, and taking them would
+// hand `detectAtDepth` text the runner never sees.
+function runnerTextEnd(masked: string, from: number): number {
+  for (let i = from; i < masked.length; i++) {
+    const c = masked[i];
+    if (c === ';' || c === '|' || c === '&' || c === '(' || c === ')' || c === '\n') return i;
+  }
+  return masked.length;
+}
+
+// What a runner hands over as its program: the slice from `from`, cut at the spec's stop word, and
+// unwrapped when it is one quoted word (`watch 'git push'` → `git push`, `watch -n 1 git push` →
+// `git push` off the whole slice).
+function runnerProgram(rest: string, from: number, spec: ProgramRunner): string | undefined {
+  const masked = maskQuoted(rest);
+  let end = runnerTextEnd(masked, from);
+  if (spec.stop) {
+    for (let w = shellWordAt(rest, from); w && w.start < end; w = shellWordAt(rest, w.end)) {
+      if (w.raw === spec.stop) {
+        end = w.start;
+        break;
+      }
+    }
+  }
+  const slice = rest.slice(from, end).trim();
+  if (!slice) return undefined;
+  const single = shellWordAt(slice, 0);
+  return single && single.end === slice.length ? single.value : slice;
+}
 
 const MAX_NESTED_BODIES = 8;
 
@@ -1481,6 +1767,79 @@ function nestedBodies(command: string): Array<{ context: string; body: string; i
     const body = readWord(rest);
     // A single quoted argument is the whole remote command; otherwise take the rest verbatim.
     push('ssh', body && body.end >= rest.trimEnd().length ? body.value : rest, false);
+  }
+  // A here-string hands a shell its PROGRAM as one quoted word on the operator's own line
+  // (`bash <<< 'git push'`) — a heredoc's shape with no body for the heredoc readers to find. The
+  // word is data to the pattern scan like any other quoted argument, so without a reader here its
+  // words carried no label at all. The stage before `<<<` has to be one that runs its stdin — a
+  // shell, behind any wrapper's flags, or `at` — because `echo x <<< 'git push'` and
+  // `cat <<< 'git push'` only pass the word along; and only a QUOTED word is read, since the scan
+  // already sees a bare one (`bash <<< git push`).
+  if (command.includes('<<<')) {
+    const view = maskQuoted(command);
+    for (const m of view.matchAll(HERE_STRING_RE)) {
+      let start = m.index;
+      while (start > 0 && !';|&()\n'.includes(view[start - 1])) start--;
+      const stage = command.slice(start, m.index);
+      if (!readsAsShell(stage)) continue;
+      const w = shellWordAt(command, m.index + 3);
+      if (!w || !/^\$?['"]/.test(w.raw)) continue;
+      const ws = words(stage);
+      const reader =
+        ws.find(namesShell) ??
+        ws.find(word => STDIN_PROGRAM_READERS.has(word.slice(word.lastIndexOf('/') + 1)));
+      push(reader ? `${reader} <<<` : 'here-string', w.value, false);
+    }
+  }
+  // A program-runner's argument (`watch`, `parallel`, `script`): walk past its own options and
+  // operands word by word, then read what is left of its command as the program.
+  if (/\b(?:watch|parallel|script)(?![\w./-])/.test(command)) {
+    const view = maskQuoted(command);
+    for (const m of view.matchAll(RUNNER_WORD_RE)) {
+      if (!runnerAtSegmentStart(command, view, m.index)) continue;
+      const name = m[0];
+      const spec = PROGRAM_RUNNERS[name];
+      const rest = command.slice(m.index + name.length);
+      let at = 0;
+      let operands = spec.operands;
+      for (;;) {
+        const w = shellWordAt(rest, at);
+        if (!w) break;
+        at = w.end;
+        const flag = w.raw.startsWith('-')
+          ? spec.programFlag?.find(
+              f =>
+                w.raw === f ||
+                w.raw.startsWith(`${f}=`) ||
+                (!f.startsWith('--') && w.raw.startsWith(f)),
+            )
+          : undefined;
+        if (flag) {
+          if (w.raw === flag) {
+            const value = shellWordAt(rest, at);
+            if (value) push(name, value.value, false);
+          } else {
+            push(name, dequote(w.raw.slice(flag.length).replace(/^=/, '')), false);
+          }
+          break;
+        }
+        if (w.value.startsWith('-')) {
+          if (spec.values.includes(w.value)) {
+            const value = shellWordAt(rest, at);
+            if (!value) break;
+            at = value.end;
+          }
+          continue;
+        }
+        if (operands > 0) {
+          operands--;
+          continue;
+        }
+        const body = runnerProgram(rest, w.start, spec);
+        if (body) push(name, body, false);
+        break;
+      }
+    }
   }
   return found;
 }
@@ -1734,12 +2093,20 @@ function expandHome(path: string): string {
 // flags across a real session history). Flagging those trained exactly the reflexive approval the
 // gate cannot afford. Anything that could fetch still flags: a flag asking for a package, a
 // versioned or scoped name, a name with no local binary — and an occurrence the word scan could
-// not account for (quoted, heredoc'd), which is why the counts must agree.
+// not account for (one the shell builds rather than spells, in a body nothing paste-masks), which
+// is why the counts must agree.
 const NPX_RE = /\b(?:npx|bunx)(?![\w./-])/g;
 const NPX_FETCH_FLAG_RE = /^(?:-y|--yes|-p|--package|-c|--call)(?:=|$)/;
 
-function remoteExecLabel(command: string, cwd: string | undefined): string | undefined {
-  const expected = command.match(NPX_RE)?.length ?? 0;
+function remoteExecLabel(
+  command: string,
+  cwd: string | undefined,
+  spans: () => DataRange[],
+): string | undefined {
+  // Counted outside data, or `grep -rn "npx" src/` is one occurrence the word scan cannot account
+  // for and reports as a remote execution — the same false label `dataRanges` takes off the
+  // pattern list.
+  const expected = countOutsideData(NPX_RE, command, spans);
   if (expected === 0) return undefined;
   if (!cwd) return REMOTE_EXEC_LABEL;
   let local = 0;
@@ -1828,18 +2195,23 @@ function detectAtDepth(rawCommand: string, depth: number, cwd: string | undefine
   // so the scan runs unchanged on everything that could still execute (#644). What it keeps is the
   // substitutions inside that text, which the shell does run.
   const command = maskMarkdownData(rawCommand);
-  const hits: string[] = [];
-  for (const { re, label } of DANGER_PATTERNS) {
-    if (re.test(command) && !hits.includes(label)) hits.push(label);
-  }
   // A shell's `-c` program pastes nothing: a heredoc there can be a `$(cat <<'EOF' …)` whose
   // output IS the program, and the shell that runs it was named one level up, out of sight here.
   // The two per-segment readers below want the same strips, and each one is a walk, so they are read
-  // once here and handed to both (#794).
-  const reads = segmentReads(verbSegments(command, depth === 0));
+  // once here and handed to both (#794). The pattern scan wants the same reading — the text the
+  // shell RUNS, not the text it passes along (see `dataRanges`).
+  const data = verbData(command);
+  let ranges: DataRange[] | undefined;
+  const spans = () => (ranges ??= dataRanges(command, data, depth === 0));
+  const hits: string[] = [];
+  for (const { re, label, content } of DANGER_PATTERNS) {
+    if (hits.includes(label)) continue;
+    if (content ? re.test(command) : patternFires(re, command, spans)) hits.push(label);
+  }
+  const reads = segmentReads(verbSegments(command, data, depth === 0));
   for (const label of [
     ...verbLabels(reads),
-    remoteExecLabel(command, cwd),
+    remoteExecLabel(command, cwd, spans),
     checkoutPathLabel(command, cwd),
   ]) {
     if (label && !hits.includes(label)) hits.push(label);
