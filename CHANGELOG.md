@@ -184,6 +184,14 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A command whose text sits in a heredoc inside a `$(…)` — `gh pr create --body "$(cat <<'EOF' …`,
+  the shape a model writes for a PR body — is now refused before it runs when macOS `/bin/sh` would
+  mis-parse it. That shell is bash 3.2, whose scan for the closing paren of a `$(…)` reads the body
+  as ordinary shell text, so a quote or a paren in the body moves the closer: the command either
+  fails to parse, or runs the rest of the body as shell and exits 0 with the text mangled — a PR
+  body came back with a whole test run pasted into it. The refusal names the fix: write the text to
+  a file and pass `--body-file` or `git commit -F` (#446).
+
 - `esc to stop` in the status bar no longer moves between the first and second line as a round's
   numbers change. On a narrow terminal during a wait, before any `tok/s` chip is shown, it stayed on
   the line it was on and moved only when that line ran out of room (#1316).
