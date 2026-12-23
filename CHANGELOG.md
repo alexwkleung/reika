@@ -184,6 +184,15 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A `read`, `edit`, `write` or `grep` call that leaves out a required argument now says which one is
+  missing. Before, `read` and `edit` failed with `no such file or directory, open 'undefined'`, a
+  `write` with no arguments created a file called `undefined`, and one with no content emptied the
+  file it named (#1323).
+
+- `gh pr checks 1 | awk '{print $1}'` keeps its network access in the sandbox. Any `awk` in the
+  pipeline used to lose it; one that only selects and prints fields of what `gh` or `git` returned
+  no longer does (#1323).
+
 - Leaving the terminal UI (ctrl-c twice, or `/exit`) no longer hangs while something is still in
   flight. A startup check on a model server that was still loading could hold it for up to two
   minutes, and a pull request lookup for up to four seconds (#1322).
