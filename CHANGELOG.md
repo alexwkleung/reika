@@ -190,7 +190,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   and a `cat > x.test.ts <<'EOF'` test file each raised a dialog about a command nobody was running.
   Those words now have to be the command itself; `sh -c`, `ssh`, `env -S`, `docker exec`, `watch`,
   `parallel`, `script`, a `python3 -`/`node -e` body that shells out, and a heredoc an `at` job runs
-  still report, as `via sh -c: …`. SQL statements and `>> ~/.zshrc` are unaffected.
+  still report, as `via sh -c: …`. SQL statements and `>> ~/.zshrc` are unaffected (#1320).
 
 - A command whose text sits in a heredoc inside a `$(…)` — `gh pr create --body "$(cat <<'EOF' …`,
   the shape a model writes for a PR body — is now refused before it runs when macOS `/bin/sh` would
