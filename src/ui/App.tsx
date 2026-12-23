@@ -131,7 +131,8 @@ function nextResumeSliceSize(size: number, tookMs: number): number {
 // Long enough for the rest of a split arrow sequence to arrive, short enough to read as instant.
 const ESC_STOP_DELAY_MS = 80;
 
-export function App() {
+// `onLeave` gets the work that must finish before the process may exit.
+export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } = {}) {
   const { exit } = useApp();
   // What the pre-session frame says while bootstrap runs, or undefined for the usual launch where
   // there is nothing worth saying yet (#265). Only ever read in the `loading` frame: once the
@@ -402,8 +403,11 @@ export function App() {
       if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
       // MCP servers are child processes: reika leaving is what should end them (#265). The module's
       // own exit hook is the backstop for a crash; this is the orderly path.
-      void sessionRef.current?.mcp.close();
+      const closed = sessionRef.current?.mcp.close();
+      onLeave?.(Promise.allSettled([controller.saveNow(), closed]));
     },
+    // Runs at unmount only; the controller and `onLeave` never change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 

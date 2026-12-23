@@ -184,6 +184,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Leaving the terminal UI (ctrl-c twice, or `/exit`) no longer hangs while something is still in
+  flight. A startup check on a model server that was still loading could hold it for up to two
+  minutes, and a pull request lookup for up to four seconds (#1322).
+
 - The approval prompts no longer fire on words that are only text to the shell. A commit, push,
   upload, publish or install named inside a quoted argument or a heredoc the shell only pastes used
   to ask you to approve it, so `grep -n "git commit" AGENTS.md`, a `vitest -t "gh pr create"` filter
