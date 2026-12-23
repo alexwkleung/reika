@@ -227,10 +227,15 @@ export function useLiveView(controller: Controller): LiveViewHandle {
       } else {
         followTypecheck(seen.typechecking, next.typechecking);
       }
-      // The linger keeps a finished check on screen; a prefill worth naming is the newer fact, and
-      // holding it back made its label land late (#914). A check still running keeps its label.
+      // The linger keeps a finished check on screen; a prefill worth naming — or a rate-limit wait,
+      // which is a wait with a clock — is the newer fact, and holding it back made its label land
+      // late (#914). A check still running keeps its label.
       const progressed = next.promptProgress !== seen.promptProgress;
-      if (progressed && prefillLabel(next.promptProgress ?? undefined) && cancelHide()) {
+      const waiting = next.rateLimitWait > 0 && next.rateLimitWait !== seen.rateLimitWait;
+      if (
+        ((progressed && prefillLabel(next.promptProgress ?? undefined)) || waiting) &&
+        cancelHide()
+      ) {
         typecheckShownRef.current = false;
       }
       if (showsEstimateAtOnce(seen.usage, next.usage)) {

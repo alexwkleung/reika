@@ -3,6 +3,7 @@ import { isStreamTimeout, streamDispatcher, streamTimeoutMessage } from './dispa
 import type { ToolParameters } from '../types.js';
 import { API_USER_AGENT } from '../version.js';
 import { errorCode, rootMessage } from '../tools/_net.js';
+import { formatDurationMs } from '../display/format.js';
 
 // llama-server's default since llama.cpp v0.7.0 (ggml-org/llama.cpp#30159); it was 8080 before.
 export const DEFAULT_BASE_URL = 'http://localhost:9931/v1';
@@ -156,9 +157,21 @@ export type ChatCompletionChunk = {
 };
 
 // Matches the openai SDK's old default (2 retries) so behavior is unchanged: a transient
-// connection error or 5xx/429 from a local server is quietly retried before it surfaces.
+// connection error or 5xx from a local server is quietly retried before it surfaces.
 const MAX_RETRIES = 2;
 const RETRY_BASE_MS = 500;
+
+// Rate limits (#1312). A 429 is not a blip like a 503: the server is saying when to come back, and
+// a turn that gave up after 1.5s ended the request — in a subagent, the whole run, and everything
+// it had read with it. So a 429 waits as long as the server asks (`Retry-After`), and failing that
+// backs off longer than a 5xx does, with jitter so parallel subagents that hit one limit together
+// do not all come back in the same instant.
+const RATE_LIMIT_BASE_MS = 2000;
+// Past this a wait reads as a hang, and a server can ask for minutes or hours: we stop and say how
+// long it asked for. Two minutes outlasts the per-minute windows providers actually use.
+export const MAX_RATE_LIMIT_WAIT_MS = 120_000;
+// The countdown a rate-limit wait is reported in, so the busy label can tick down.
+const WAIT_COUNTDOWN_STEP_MS = 1000;
 
 // Status codes worth retrying: request timeout, conflict, rate limit, and the 5xx family.
 function isRetryableStatus(status: number): boolean {
@@ -188,6 +201,64 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+// `Retry-After` in either form the header comes in: delay-seconds or an HTTP date (#1312). Null
+// when it is absent or unparseable, so the caller falls back to its own backoff.
+export function parseRetryAfter(value: string | null, now = Date.now()): number | null {
+  if (!value) return null;
+  const v = value.trim();
+  // delay-seconds is a non-negative integer; a decimal is tolerated rather than ignored.
+  if (/^\d+(\.\d+)?$/.test(v)) return Math.round(Number(v) * 1000);
+  const at = Date.parse(v);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
+}
+
+// A 429 whose body says the account is out of quota, credit or billing is not a rate limit any wait
+// clears (#1312): the providers that answer this way say so only in the error text, in their own
+// words, so match the family rather than one vendor's string — OpenAI's `insufficient_quota` /
+// "exceeded your current quota", DeepSeek's "Insufficient Balance", Anthropic's "credit balance is
+// too low", OpenRouter's "insufficient credits".
+const OUT_OF_QUOTA_RE =
+  /insufficient[_ ]quota|insufficient[_ ](?:balance|credits?|funds)|exceeded your current quota|credit balance is too low|out of credits?|maximum monthly spend|billing[_ ]hard[_ ]limit/i;
+
+export function looksOutOfQuota(detail: string): boolean {
+  return OUT_OF_QUOTA_RE.test(detail);
+}
+
+// How long to wait out a 429: what the server asked for, or an exponential backoff longer than the
+// one a 5xx gets, jittered by up to half either way so parallel subagents that hit one limit
+// together do not all retry in the same instant (#1312).
+export function rateLimitWaitMs(
+  retryAfter: string | null,
+  attempt: number,
+  now = Date.now(),
+): number {
+  const asked = parseRetryAfter(retryAfter, now);
+  if (asked !== null) return asked;
+  return Math.round(RATE_LIMIT_BASE_MS * 2 ** attempt * (0.5 + Math.random()));
+}
+
+// Waits `ms` out, reporting what is left of it once a second through `onWait` — 0 when the wait is
+// over, so a label built on it cannot outlive the wait — and rejecting at once on abort (#1312).
+async function waitWithCountdown(
+  ms: number,
+  signal?: AbortSignal,
+  onWait?: (msLeft: number) => void,
+): Promise<void> {
+  if (!onWait) return sleep(ms, signal);
+  try {
+    let left = ms;
+    onWait(left);
+    while (left > 0) {
+      const step = Math.min(WAIT_COUNTDOWN_STEP_MS, left);
+      await sleep(step, signal);
+      left -= step;
+      if (left > 0) onWait(left);
+    }
+  } finally {
+    onWait(0);
+  }
+}
+
 // POST the request, retrying transient failures *before* any body bytes are read — retrying
 // after streaming starts would duplicate content, so retries only cover the connect/headers
 // phase. Note: we deliberately impose no total-request timeout. The SDK's 10-min cap would
@@ -214,6 +285,7 @@ async function postWithRetry(
   body: ChatCompletionRequest,
   apiKey: string,
   signal?: AbortSignal,
+  onRateLimitWait?: (msLeft: number) => void,
 ): Promise<Response> {
   const dispatcher = await streamDispatcher();
   let lastErr: unknown;
@@ -252,16 +324,36 @@ async function postWithRetry(
       throw refusedAtDefaultPort(url, e) ?? unreachableServer(url, e);
     }
     if (res.ok && res.body) return res;
+    const failed = `chat/completions failed: ${res.status} ${res.statusText}`;
+    // A 429's body is read before the retry decision: some providers answer 429 for an account that
+    // is out of quota or credit, where no wait helps (#1312). Read once — a retry sends a fresh
+    // request, and the final error wants the same text.
+    const detail = res.status === 429 ? await res.text().catch(() => '') : undefined;
+    if (detail && looksOutOfQuota(detail)) {
+      throw new Error(
+        `${failed} — the account is out of quota or credit, so waiting will not help — ${detail}`,
+      );
+    }
     if (attempt < MAX_RETRIES && isRetryableStatus(res.status)) {
-      await sleep(backoffMs(attempt), signal);
+      const limited = res.status === 429;
+      const wait = limited
+        ? rateLimitWaitMs(res.headers.get('retry-after'), attempt)
+        : backoffMs(attempt);
+      if (limited && wait > MAX_RATE_LIMIT_WAIT_MS) {
+        throw new Error(
+          `${failed} — the server asked for a ${formatDurationMs(wait)} wait (Retry-After), ` +
+            `longer than the ${formatDurationMs(MAX_RATE_LIMIT_WAIT_MS)} reika will wait`,
+        );
+      }
+      // Only a rate-limit wait is announced: the quick 5xx/network retries are the same as they
+      // always were, and a label for a half-second pause is noise.
+      await waitWithCountdown(wait, signal, limited ? onRateLimitWait : undefined);
       continue;
     }
     // Outside the catch (#804): a 4xx is the server's answer, and caught there it was retried as a
     // network error, so every degrade latch saw the same rejected request three times.
-    const detail = await res.text().catch(() => '');
-    throw new Error(
-      `chat/completions failed: ${res.status} ${res.statusText}${detail ? ` — ${detail}` : ''}`,
-    );
+    const text = detail ?? (await res.text().catch(() => ''));
+    throw new Error(`${failed}${text ? ` — ${text}` : ''}`);
   }
   throw lastErr;
 }
@@ -368,10 +460,13 @@ export async function* streamChatCompletion(opts: {
   apiKey: string;
   body: ChatCompletionRequest;
   signal?: AbortSignal;
+  // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when
+  // it is over. Progress, so it drives the busy label and nothing else.
+  onRateLimitWait?: (msLeft: number) => void;
 }): AsyncGenerator<ChatCompletionChunk> {
   // The wire endpoint is `<baseURL>/chat/completions`; baseURL already includes the `/v1`.
   const url = `${opts.baseURL.replace(/\/+$/, '')}/chat/completions`;
-  const res = await postWithRetry(url, opts.body, opts.apiKey, opts.signal);
+  const res = await postWithRetry(url, opts.body, opts.apiKey, opts.signal, opts.onRateLimitWait);
   const reader = res.body!.getReader();
   const decoder = createSSEDecoder();
   try {

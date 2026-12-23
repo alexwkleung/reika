@@ -5,6 +5,8 @@ import {
   DEFAULT_BASE_URL,
   SESSION_ID,
   createSSEDecoder,
+  parseRetryAfter,
+  rateLimitWaitMs,
   streamChatCompletion,
   tokenize,
 } from './transport.js';
@@ -179,9 +181,16 @@ async function withServer(
 
 const BODY: ChatCompletionRequest = { model: 'm', messages: [], stream: true };
 
-async function drain(baseURL: string, apiKey = ''): Promise<string> {
+async function drain(
+  baseURL: string,
+  apiKey = '',
+  opts: {
+    signal?: AbortSignal;
+    onRateLimitWait?: (msLeft: number) => void;
+  } = {},
+): Promise<string> {
   let text = '';
-  for await (const chunk of streamChatCompletion({ baseURL, apiKey, body: BODY })) {
+  for await (const chunk of streamChatCompletion({ baseURL, apiKey, body: BODY, ...opts })) {
     text += chunk.choices?.[0]?.delta?.content ?? '';
   }
   return text;
@@ -352,6 +361,155 @@ describe('retries (#804)', () => {
     vi.stubGlobal('fetch', fetchMock);
     expect(await outcome()).toBe('fetch failed');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+// Waiting out a rate limit (#1312): the server says when to come back, and a wait longer than the
+// old 1.5s of retries no longer ends the request. The waits are followed on fake timers, so a test
+// asserts when the retry actually goes out rather than sleeping through it.
+describe('rate limits (#1312)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const SSE = 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n';
+  const limited = (headers: Record<string, string> = {}, body = 'slow down') =>
+    new Response(body, { status: 429, headers });
+
+  // Runs the request to completion under fake timers, returning what it settled with.
+  async function run(opts: { onRateLimitWait?: (msLeft: number) => void } = {}): Promise<string> {
+    vi.useFakeTimers();
+    const done = drain('http://x/v1', 'sk-test', opts).then(
+      text => `ok:${text}`,
+      (e: Error) => e.message,
+    );
+    await vi.runAllTimersAsync();
+    return done;
+  }
+
+  it('waits as long as Retry-After asks, in seconds', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(limited({ 'Retry-After': '3' }))
+      .mockResolvedValueOnce(new Response(SSE));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.useFakeTimers();
+    const waits: number[] = [];
+    const done = drain('http://x/v1', 'sk-test', { onRateLimitWait: ms => waits.push(ms) });
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await done).toBe('hi');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Reported once a second so the busy label counts down, and cleared when the wait ends.
+    expect(waits).toEqual([3000, 2000, 1000, 0]);
+  });
+
+  it('reads Retry-After as a date too', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(limited({ 'Retry-After': 'Thu, 01 Jan 2026 00:00:04 GMT' }))
+      .mockResolvedValueOnce(new Response(SSE));
+    vi.stubGlobal('fetch', fetchMock);
+    const done = drain('http://x/v1', 'sk-test');
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await done).toBe('hi');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up on a wait past the cap, and says how long the server asked for', async () => {
+    const fetchMock = vi.fn(async () => limited({ 'Retry-After': '600' }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await run()).toMatch(/429 .*asked for a 10m 00s wait.*longer than the 2m 00s/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends the wait at once when the turn is aborted', async () => {
+    const fetchMock = vi.fn(async () => limited({ 'Retry-After': '30' }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.useFakeTimers();
+    const ac = new AbortController();
+    const waits: number[] = [];
+    const done = drain('http://x/v1', 'sk-test', {
+      signal: ac.signal,
+      onRateLimitWait: ms => waits.push(ms),
+    }).then(
+      () => 'resolved',
+      (e: Error) => e.name,
+    );
+    await vi.advanceTimersByTimeAsync(1500);
+    ac.abort();
+    expect(await done).toBe('AbortError');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The label goes with the wait rather than counting down behind a dead turn.
+    expect(waits.at(-1)).toBe(0);
+  });
+
+  it('backs off longer than a 5xx when the 429 sends no Retry-After', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(limited())
+      .mockResolvedValueOnce(new Response(SSE));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.useFakeTimers();
+    const done = drain('http://x/v1', 'sk-test');
+    // The quickest the jittered first backoff goes is half of 2s, past the 5xx's 500ms.
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.runAllTimersAsync();
+    expect(await done).toBe('hi');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('jitters the backoff so parallel requests do not all retry at once', () => {
+    const first = Array.from({ length: 50 }, () => rateLimitWaitMs(null, 0));
+    expect(Math.min(...first)).toBeGreaterThanOrEqual(1000);
+    expect(Math.max(...first)).toBeLessThanOrEqual(3000);
+    expect(new Set(first).size).toBeGreaterThan(1);
+    // Each retry waits longer than the last, as a 5xx backoff does.
+    const second = Array.from({ length: 50 }, () => rateLimitWaitMs(null, 1));
+    expect(Math.min(...second)).toBeGreaterThanOrEqual(2000);
+    expect(Math.max(...second)).toBeLessThanOrEqual(6000);
+  });
+
+  it('reads Retry-After in both forms, and falls back on anything else', () => {
+    expect(parseRetryAfter('12')).toBe(12_000);
+    expect(parseRetryAfter(' 0 ')).toBe(0);
+    expect(parseRetryAfter(null)).toBeNull();
+    expect(parseRetryAfter('soon')).toBeNull();
+    const at = new Date(1_000_000).toUTCString();
+    expect(parseRetryAfter(at, 996_000)).toBe(4_000);
+    // A date already past is no wait at all, never a negative one.
+    expect(parseRetryAfter(at, 1_000_500)).toBe(0);
+  });
+
+  it('fails at once when the 429 says the account is out of credit', async () => {
+    const fetchMock = vi.fn(async () =>
+      limited(
+        {},
+        '{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}',
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await run()).toMatch(/out of quota or credit.*insufficient_quota/s);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a 5xx retry quiet, with no wait to announce', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('loading', { status: 503 }))
+      .mockResolvedValueOnce(new Response(SSE));
+    vi.stubGlobal('fetch', fetchMock);
+    const waits: number[] = [];
+    expect(await run({ onRateLimitWait: ms => waits.push(ms) })).toBe('ok:hi');
+    expect(waits).toEqual([]);
   });
 });
 

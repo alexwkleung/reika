@@ -1625,6 +1625,10 @@ async function runTurnRounds(opts: {
   onContentDelta?: (text: string) => void;
   onReasoningDelta?: (text: string) => void;
   onPromptProgress?: (progress: PromptProgress | undefined) => void;
+  // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when it
+  // is over. Progress, so it drives the busy label rather than the scrollback; nothing here is
+  // remembered once the wait ends.
+  onRateLimitWait?: (msLeft: number) => void;
   onPhase?: (phase: 'thinking' | 'tool') => void;
   // A subagent is running under one of this turn's tool calls (#342): true when it starts, false
   // when it returns. The parent is blocked inside the call with its own assistant message already
@@ -2686,6 +2690,7 @@ async function runTurnRounds(opts: {
               onContentDelta: opts.onContentDelta,
               onReasoningDelta: opts.onReasoningDelta,
               onPromptProgress: opts.onPromptProgress,
+              onRateLimitWait: opts.onRateLimitWait,
               signal: opts.signal,
               calibration,
               maxTokens: window
@@ -3035,6 +3040,7 @@ async function runTurnRounds(opts: {
             onOutputDelta: live && (text => live.add(text)),
             onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
             onPromptProgress: opts.onPromptProgress,
+            onRateLimitWait: opts.onRateLimitWait,
             signal: opts.signal,
             calibration,
             maxTokens: computeMaxTokens({
@@ -3464,6 +3470,7 @@ async function runTurnRounds(opts: {
       onOutputDelta: live && (text => live.add(text)),
       onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
       onPromptProgress: opts.onPromptProgress,
+      onRateLimitWait: opts.onRateLimitWait,
       signal: callAbort.signal,
       calibration,
       // Per-turn backstop: cap generation to the room actually left in the window so a
@@ -5206,6 +5213,7 @@ function makeSpawnSubagent(
         onContentDelta: parent.onContentDelta,
         onReasoningDelta: parent.onReasoningDelta,
         onPromptProgress: parent.onPromptProgress,
+        onRateLimitWait: parent.onRateLimitWait,
         onToolProgress: parent.onToolProgress,
         // `onToolStart` is the one callback deliberately NOT forwarded (#509). The parent's live row
         // is a single slot keyed to its own round: forwarding a nested start would overwrite the

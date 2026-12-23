@@ -56,6 +56,7 @@ import {
   backgroundWaitLabel,
   mcpStartupLine,
   prefillLabel,
+  rateLimitLabel,
 } from '../display/format.js';
 import { useContentWidth } from './layout.js';
 import { ResumeSelect } from './ResumeSelect.js';
@@ -166,6 +167,7 @@ export function App() {
     backgroundRunning,
     looping: reasoningSpin,
     promptProgress,
+    rateLimitWait,
   } = liveView.view;
   const streamingTool = streamingToolBlock?.output ?? '';
   const streamingToolName = streamingToolBlock?.name ?? '';
@@ -1125,6 +1127,7 @@ export function App() {
       : undefined;
 
   const prefilling = prefillLabel(promptProgress ?? undefined);
+  const rateLimited = rateLimitWait > 0 ? rateLimitLabel(rateLimitWait) : undefined;
   const statusWidth = useContentWidth();
   const statusProps: StatusProps = {
     model: config?.profiles[activeProfile]?.model ?? config?.model ?? '',
@@ -1298,10 +1301,13 @@ export function App() {
               // Definite harness actions (typecheck, loop recovery) take priority over the soft spin
               // hint — they're things the harness is actively doing, not a maybe. Prefill outranks
               // recovery (#916): the scrollback already records the recovery, and the wait is longer.
+              // A rate-limit wait is a wait with a clock, so it outranks the prefill estimate; the
+              // two cannot overlap anyway (the wait is before the response, the prefill after it).
               label={
                 typechecking
                   ? 'Typechecking'
-                  : (prefilling ??
+                  : (rateLimited ??
+                    prefilling ??
                     (backgroundWait > 0
                       ? backgroundWaitLabel(backgroundWait)
                       : recovering
@@ -1319,15 +1325,17 @@ export function App() {
               accent={
                 typechecking
                   ? theme.info
-                  : prefilling
-                    ? theme.prefill
-                    : recovering || noteLive || backgroundWait > 0
-                      ? theme.info
-                      : reasoningSpin
-                        ? theme.warning
-                        : subagentLive
-                          ? theme.subagent
-                          : undefined
+                  : rateLimited
+                    ? theme.info
+                    : prefilling
+                      ? theme.prefill
+                      : recovering || noteLive || backgroundWait > 0
+                        ? theme.info
+                        : reasoningSpin
+                          ? theme.warning
+                          : subagentLive
+                            ? theme.subagent
+                            : undefined
               }
             />
           ) : (pasting ?? expanding ?? resuming) ? (
