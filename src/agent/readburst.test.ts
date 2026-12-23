@@ -1,117 +1,114 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { Message } from '../types.js';
 import {
-  READ_BURST_EDIT_NOTE,
-  liveRepeatNote,
-  loopingRegionsLabel,
+  earlierCopyCovers,
+  pauseCoversCall,
+  pausedRegionsFrom,
+  pausedRegionsLabel,
   readBurstEnabled,
-  refusesInspectionCall,
+  type PausedRegion,
 } from './readburst.js';
 
-const cwd = '/repo';
 const saved = process.env.REIKA_READ_BURST;
 afterEach(() => {
   if (saved === undefined) delete process.env.REIKA_READ_BURST;
   else process.env.REIKA_READ_BURST = saved;
 });
 
-describe('readBurstEnabled', () => {
-  it('is off unless the flag is exactly 1', () => {
-    delete process.env.REIKA_READ_BURST;
-    expect(readBurstEnabled()).toBe(false);
-    process.env.REIKA_READ_BURST = '0';
-    expect(readBurstEnabled()).toBe(false);
-    process.env.REIKA_READ_BURST = '1';
-    expect(readBurstEnabled()).toBe(true);
+it('is off unless the flag is exactly 1', () => {
+  delete process.env.REIKA_READ_BURST;
+  expect(readBurstEnabled()).toBe(false);
+  process.env.REIKA_READ_BURST = '0';
+  expect(readBurstEnabled()).toBe(false);
+  process.env.REIKA_READ_BURST = '1';
+  expect(readBurstEnabled()).toBe(true);
+});
+
+describe('pauseCoversCall', () => {
+  let cwd: string;
+  beforeAll(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'reika-burst-'));
+    await mkdir(join(cwd, 'src'));
+    const text = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n');
+    for (const f of ['a.ts', 'data.ts']) await writeFile(join(cwd, 'src', f), text);
+  });
+  afterAll(() => rm(cwd, { recursive: true, force: true }));
+
+  const range: PausedRegion = { path: 'src/a.ts', offset: 40, wholeFile: false };
+  const file: PausedRegion = { path: 'src/a.ts', offset: 1, wholeFile: true };
+  const covers = (region: PausedRegion, name: string, args: Record<string, unknown>) =>
+    pauseCoversCall({ name, args, cwd, regions: [region] });
+
+  it('covers a read by start line, or any line of a whole-file pause', async () => {
+    expect(await covers(range, 'read', { path: 'src/a.ts', offset: 40 })).toBe(true);
+    expect(await covers(range, 'read', { path: join(cwd, 'src/a.ts'), offset: 40 })).toBe(true);
+    expect(await covers(range, 'read', { path: 'src/a.ts', offset: 270 })).toBe(false);
+    expect(await covers(range, 'read', { path: 'src/data.ts', offset: 40 })).toBe(false);
+    expect(await covers(file, 'read', { path: 'src/a.ts', offset: 270 })).toBe(true);
+  });
+
+  it.each([
+    ["sed -n '40,60p' src/a.ts", true],
+    ["cd src && sed -n '40,60p' a.ts", true],
+    ["sed -n '270,300p' src/a.ts", false],
+    ['cat src/data.ts', false],
+    ['grep -n foo src/a.ts | head', true],
+    ['cd src && grep -n foo a.ts | head', true],
+    ['grep -n foo src/data.ts | head', false],
+  ])('reads the shell command %s the same way', async (command, expected) => {
+    expect(await covers(range, 'bash', { command })).toBe(expected);
+  });
+
+  it('covers a search of the paused file only; glob and list stay open', async () => {
+    expect(await covers(range, 'grep', { pattern: 'x', path: 'src/a.ts' })).toBe(true);
+    expect(await covers(range, 'grep', { pattern: 'x', path: 'src/data.ts' })).toBe(false);
+    expect(await covers(range, 'grep', { pattern: 'x' })).toBe(false);
+    expect(await covers(file, 'glob', { pattern: 'src/**' })).toBe(false);
+    expect(await covers(file, 'list', { path: 'src' })).toBe(false);
   });
 });
 
-describe('refusesInspectionCall', () => {
-  const looping = [{ path: 'src/a.ts', offset: 40, repeats: 2 }];
-  const base = { cwd, looping, depthPaths: new Set<string>() };
-
-  it('pauses the read at the repeated region, not the same file at another offset', () => {
-    expect(
-      refusesInspectionCall({ ...base, name: 'read', args: { path: 'src/a.ts', offset: 40 } }),
-    ).toBe(true);
-    // Different offset in the same file is the next read of the burst (qwen4 read 270 after 255).
-    expect(
-      refusesInspectionCall({ ...base, name: 'read', args: { path: 'src/a.ts', offset: 270 } }),
-    ).toBe(false);
-    expect(
-      refusesInspectionCall({ ...base, name: 'read', args: { path: 'src/b.ts', offset: 40 } }),
-    ).toBe(false);
-  });
-
-  it('refuses every slice of a file-level coverage-depth loop', () => {
-    expect(
-      refusesInspectionCall({
-        cwd,
-        looping: [],
-        depthPaths: new Set(['src/big.ts']),
-        name: 'read',
-        args: { path: 'src/big.ts', offset: 300 },
-      }),
-    ).toBe(true);
-    expect(
-      refusesInspectionCall({
-        cwd,
-        looping: [],
-        depthPaths: new Set(['src/big.ts']),
-        name: 'read',
-        args: { path: 'src/other.ts', offset: 1 },
-      }),
-    ).toBe(false);
-  });
-
-  it('refuses shell inspection only when it names the looping file', () => {
-    expect(
-      refusesInspectionCall({ ...base, name: 'bash', args: { command: 'cat src/a.ts | head' } }),
-    ).toBe(true);
-    expect(
-      refusesInspectionCall({ ...base, name: 'bash', args: { command: 'cat src/b.ts | head' } }),
-    ).toBe(false);
-  });
-
-  it('refuses grep only when it targets the looping path; glob and list stay open', () => {
-    expect(
-      refusesInspectionCall({ ...base, name: 'grep', args: { pattern: 'x', path: 'src/a.ts' } }),
-    ).toBe(true);
-    expect(
-      refusesInspectionCall({ ...base, name: 'grep', args: { pattern: 'x', path: 'src/b.ts' } }),
-    ).toBe(false);
-    expect(refusesInspectionCall({ ...base, name: 'grep', args: { pattern: 'x' } })).toBe(false);
-    expect(refusesInspectionCall({ ...base, name: 'glob', args: { pattern: 'src/**/*.ts' } })).toBe(
-      false,
-    );
-    expect(refusesInspectionCall({ ...base, name: 'list', args: { path: 'src' } })).toBe(false);
-  });
-
-  it('keeps the whole inspection set paused when no region is named (a reasoning loop)', () => {
-    const none = { cwd, looping: [], depthPaths: new Set<string>() };
-    expect(refusesInspectionCall({ ...none, name: 'read', args: { path: 'src/a.ts' } })).toBe(true);
-    expect(refusesInspectionCall({ ...none, name: 'grep', args: { pattern: 'x' } })).toBe(true);
-    expect(refusesInspectionCall({ ...none, name: 'list', args: {} })).toBe(true);
-  });
+it('names an overlap loop as the whole file, once', () => {
+  const looping = [
+    { path: 'big.ts', offset: 40, repeats: 3 },
+    { path: 'big.ts', offset: 80, repeats: 3 },
+    { path: 'b.ts', offset: 1, repeats: 3 },
+  ];
+  expect(pausedRegionsLabel(pausedRegionsFrom(looping, new Set(['big.ts'])))).toBe(
+    'big.ts (every range), b.ts from line 1',
+  );
 });
 
-describe('read burst wording', () => {
-  it('names the looping regions like the ledger does', () => {
-    expect(loopingRegionsLabel([{ path: 'src/a.ts', offset: 1, repeats: 2 }])).toBe('src/a.ts');
-    expect(loopingRegionsLabel([{ path: 'src/a.ts', offset: 40, repeats: 2 }])).toBe(
-      'src/a.ts:L40',
-    );
+describe('earlierCopyCovers', () => {
+  const copy = (over: object = {}): Message => ({
+    role: 'tool',
+    callId: 'c',
+    summary: 'Read a.ts',
+    payload: 'bytes',
+    rendered: 'bytes',
+    ...over,
   });
+  const check = (prior: Message, over: object = {}) =>
+    earlierCopyCovers({
+      prior,
+      priorLimit: 100,
+      limit: 100,
+      history: [prior],
+      prefixStable: true,
+      ...over,
+    });
 
-  it('steers a live repeat to the edit rather than to another page', () => {
-    const note = liveRepeatNote(2, 'Read src/a.ts lines 40-90');
-    expect(note).toContain('still in your context');
-    expect(note).toContain('they were not dropped');
-    expect(note).toContain('make the edit those lines are for now');
-    expect(note).not.toContain('page to a different part');
-  });
-
-  it('says a let-through read was not the repeat and points at its edit', () => {
-    expect(READ_BURST_EDIT_NOTE).toContain('not the region that repeated');
-    expect(READ_BURST_EDIT_NOTE).toContain('Make the edit');
+  it('needs the copy live, uncut and at least as wide', () => {
+    expect(check(copy())).toBe(true);
+    expect(check(copy(), { limit: 50 })).toBe(true);
+    expect(check(copy(), { limit: 300 })).toBe(false);
+    expect(check(copy({ aged: true }))).toBe(false);
+    expect(check(copy({ rendered: 'by[reika: 2 chars omitted]s' }))).toBe(false);
+    expect(check(copy({ rendered: undefined }))).toBe(false);
+    expect(check(copy(), { history: [] })).toBe(false);
+    expect(check(copy(), { prefixStable: false })).toBe(false);
   });
 });

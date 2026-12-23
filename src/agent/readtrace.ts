@@ -345,6 +345,18 @@ export class ReadTrace {
     return out;
   }
 
+  // Whether a paused region may be read once more because the harness removed its last copy
+  // (`REIKA_READ_BURST`). No offset means the whole file. Self-limiting: the re-read is a live copy
+  // again. A file past the no-progress backstop stays paused, or trims would feed an endless loop.
+  mayRefetch(path: string, offset?: number): boolean {
+    const f = this.files.get(path);
+    if (!f) return true;
+    if (f.depthSinceProgress >= DEPTH_WITHOUT_PROGRESS) return false;
+    const copies =
+      offset === undefined ? f.ranges.map(r => r.msg) : [this.seen.get(`${path}\0${offset}`)?.msg];
+    return copies.every(m => !!m && this.isGone(m));
+  }
+
   total(): number {
     const c = this.counts;
     return c.unique + c.changed + c.narrowed + c.regrounded + c['dup-live'] + c['dup-aged'];
