@@ -745,6 +745,42 @@ describe('detectDangerousPatterns — nested carrier bodies', () => {
     );
   });
 
+  it('finds ssh behind a carrier, its options and its values', () => {
+    for (const lead of [
+      '',
+      'timeout 5 ',
+      'env -i ',
+      'env -i \\\n ',
+      'sudo -u me ',
+      'env FOO="a b" ',
+      'A=1 nohup ',
+    ]) {
+      expect(detectDangerousPatterns(`${lead}ssh host 'rm -rf /data'`), lead).toContain(
+        'via ssh: Recursive force delete (rm -rf)',
+      );
+    }
+    for (const cmd of ['echo "$(ssh host reboot)"', '`ssh host reboot`']) {
+      expect(detectDangerousPatterns(cmd), cmd).toContain(
+        'via ssh: Power state change (reboot/shutdown)',
+      );
+    }
+  });
+
+  it('does not read ssh as a command where it is a value, a lookup or text', () => {
+    for (const cmd of [
+      "RSYNC_RSH=ssh rsync 'reboot' x",
+      'GIT_SSH=/usr/bin/ssh run host reboot',
+      "echo ssh host 'reboot'",
+      "echo '; ssh host reboot'",
+    ]) {
+      expect(detectDangerousPatterns(cmd), cmd).toEqual([]);
+    }
+    // The hits here are the outer command's own; nothing runs on a far side.
+    expect(detectDangerousPatterns('command -v ssh && ls && curl x')).toEqual([
+      'Network request (curl/wget)',
+    ]);
+  });
+
   it('reads the program a command-runner is handed as an argument', () => {
     // A quoted argument is data to the pattern scan and a program to the runner, so without a
     // reader for these the words inside lost their label the moment data spans stopped excusing
@@ -1448,6 +1484,49 @@ describe.skipIf(runningSandboxed())('detectDangerousPatterns — working-tree ch
     expect(detectDangerousPatterns('npx vitest run')).toContain(
       'Remote package execution (npx/bunx/uvx)',
     );
+  });
+
+  it('reads npx only where it is the command (#1321)', () => {
+    for (const cmd of [
+      'grep -rn npx src/',
+      'which npx',
+      'git log --oneline | grep npx',
+      'npx --version',
+      'npx -v 2>&1 | head -1',
+      'grep -rn "npx" src/ && npx vitest',
+      'ls | xargs npx vitest',
+      'timeout 60 npx vitest run',
+      'npx vitest "$(cat names)"',
+      // The outer pass starts over from the root, so this hop is applied once.
+      'cd src/.. && npx vitest "$(cat names)"',
+    ]) {
+      expect(detectDangerousPatterns(cmd, root), cmd).toEqual([]);
+    }
+    expect(detectDangerousPatterns('grep -rn npx src/')).toEqual([]);
+    expect(detectDangerousPatterns('npx --version')).toEqual([]);
+  });
+
+  it('still flags npx behind anything that runs it (#1321)', () => {
+    for (const cmd of [
+      'ls | xargs npx cowsay',
+      'ls | xargs -n 1 timeout 5 npx cowsay',
+      'ls | xargs npx --version',
+      'find . -exec npx cowsay {} \\;',
+      '/usr/local/bin/npx cowsay',
+      '"npx" cowsay',
+      'timeout 60 npx cowsay',
+      'env FOO="a b" npx cowsay',
+      'FOO="$(date) x" npx cowsay',
+      'echo "$(npx cowsay)"',
+      'npx $(cat name)',
+      'npx --version cowsay',
+      'if npx cowsay; then ls; fi',
+      "bash <<'EOF'\nnpx cowsay\nEOF",
+    ]) {
+      expect(detectDangerousPatterns(cmd, root), cmd).toContain(
+        'Remote package execution (npx/bunx/uvx)',
+      );
+    }
   });
 
   it('flags git checkout of a file without the -- separator', () => {

@@ -550,7 +550,18 @@ export const PREFIX_WORDS = new Set(
 //
 // `xargs` flags that take the next word as their value, so `xargs -I {} gh issue view {}` reads its
 // verb as `gh`, not `{}`. `-I{}` attached is one word and drops with the flag.
-const XARGS_VALUE_FLAGS = new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-J', '-R', '-S']);
+export const XARGS_VALUE_FLAGS = new Set([
+  '-I',
+  '-n',
+  '-P',
+  '-L',
+  '-s',
+  '-d',
+  '-E',
+  '-J',
+  '-R',
+  '-S',
+]);
 
 // Shell grammar that runs no program of its own, dropped before the verb check: a `for VAR in WORDS`
 // head, whose words are the DATA the loop walks, and the bare `do`/`done` a newline split leaves

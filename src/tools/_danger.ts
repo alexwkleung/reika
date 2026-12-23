@@ -14,6 +14,7 @@ import { WORD_RE, dequote, maskQuoted, maskShellData, splitSegments, words } fro
 import { CARRIERS, carrierOptionValue, skipCarrier } from './_carriers.js';
 import { type Heredoc, scanHeredocs, scanQuotes, stripHeredocs } from './_heredoc.js';
 import { maskMarkdownData } from './_markdown.js';
+import { XARGS_VALUE_FLAGS } from './_sandbox.js';
 
 // Workflow-policy commands: not destructive (a commit is local and reversible, a push is
 // recoverable), but they record or publish work, and the user generally wants to stay in the
@@ -264,11 +265,12 @@ interface SegmentRead {
   quoted: string;
   spaced: string;
   fragment: boolean;
+  outer: boolean;
 }
 
 function segmentReads(segments: VerbSegment[]): SegmentRead[] {
   const reads: SegmentRead[] = [];
-  for (const { text, fragment } of segments) {
+  for (const { text, fragment, outer } of segments) {
     const raw = text.trim();
     if (!raw) continue;
     reads.push({
@@ -276,6 +278,7 @@ function segmentReads(segments: VerbSegment[]): SegmentRead[] {
       quoted: stripVerbPrefix(raw),
       spaced: raw.replace(VERB_PREFIX_WS_RE, ''),
       fragment,
+      outer,
     });
   }
   return reads;
@@ -1132,17 +1135,6 @@ function globalCopy(re: RegExp): RegExp {
   return new RegExp(re.source, `${re.flags.replace(/[gy]/g, '')}g`);
 }
 
-/** How many times a /g pattern matches the command outside data — `NPX_RE`'s count. */
-function countOutsideData(re: RegExp, command: string, ranges: () => DataRange[]): number {
-  let data: DataRange[] | undefined;
-  let n = 0;
-  for (const m of command.matchAll(globalCopy(re))) {
-    data ??= ranges();
-    if (!data.length || !inData(data, m.index, m.index + m[0].length)) n++;
-  }
-  return n;
-}
-
 // The command with each of `ranges` blanked, length-preserving so it still indexes the same way as
 // the masks built from the same text. Blanked to a placeholder WORD rather than to spaces, because a
 // substitution is a word of the command and can be its command word: blanked to spaces,
@@ -1169,6 +1161,8 @@ function blankRanges(text: string, ranges: Array<{ start: number; end: number }>
 interface VerbSegment {
   text: string;
   fragment: boolean;
+  /** Cut by the outer pass, which starts over from the command's first word. */
+  outer: boolean;
 }
 
 // One pass of the separator walk: `text` cut at every separator `view` finds outside a pasted heredoc
@@ -1178,6 +1172,7 @@ function splitAt(
   view: string,
   pasted: Array<[number, number]>,
   substitutions: Array<{ start: number; end: number }>,
+  outer = false,
 ): VerbSegment[] {
   const segments: VerbSegment[] = [];
   // Where each substitution CLOSED, so the fragment test is a lookup rather than a scan of the spans
@@ -1187,7 +1182,9 @@ function splitAt(
   let keep = true;
   VERB_SEPARATOR_RE.lastIndex = 0;
   for (let m = VERB_SEPARATOR_RE.exec(view); m; m = VERB_SEPARATOR_RE.exec(view)) {
-    if (keep) segments.push({ text: text.slice(start, m.index), fragment: closes.has(start) });
+    if (keep) {
+      segments.push({ text: text.slice(start, m.index), fragment: closes.has(start), outer });
+    }
     start = m.index + m[0].length;
     // A separator inside a pasted body ends nothing the shell runs, so the text it closes is not a
     // segment of its own — and `keep` goes false, which is what holds the body's own lines out of
@@ -1202,7 +1199,7 @@ function splitAt(
       ([from, to]) => m.index + m[0].length > from && m.index + m[0].length <= to,
     );
   }
-  if (keep) segments.push({ text: text.slice(start), fragment: closes.has(start) });
+  if (keep) segments.push({ text: text.slice(start), fragment: closes.has(start), outer });
   return segments;
 }
 
@@ -1232,7 +1229,7 @@ function verbSegments(command: string, data: VerbData, pasteBodies: boolean): Ve
   const inner = splitAt(text, syntax, pasted, substitutions);
   if (substitutions.length === 0) return inner;
   const outer = blankRanges(text, substitutions);
-  return [...inner, ...splitAt(outer, maskShellData(outer), pasted, [])];
+  return [...inner, ...splitAt(outer, maskShellData(outer), pasted, [], true)];
 }
 
 function verbLabels(reads: SegmentRead[]): string[] {
@@ -1511,13 +1508,7 @@ const ENV_LEAD_RE = /\benv(?![\w./-])/g;
 const ENV_SPLIT_FLAGS = new Set(['-S', '--split-string']);
 const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-P', '--unset', '--chdir', '--path']);
 const ENV_SHORT_VALUE_LETTERS = new Set(['u', 'C', 'P', 'S']);
-// The assignment arm keeps its bare `\S*` where the verb reader went to a lexer (#752), and the
-// trailing `ssh` is why: a quoted value has two viable ends (up to the space, or at the closing
-// `"`) and an `ssh` that fails to appear makes the engine re-explore every earlier token's choice.
-// What a miss costs here is the `via ssh:` detail only: `stripVerbPrefix` still puts `ssh` itself
-// in verb position, so the remote command prompts as remote host access.
-const SSH_LEAD_RE =
-  /(?:^|[\n;&|`(])\s*(?:(?:[A-Za-z_]\w*=\S*|sudo|command|nohup|env|time)\s+)*ssh(?![\w./-])/g;
+const SSH_WORD_RE = /\bssh(?![\w./-])/g;
 // A here-string's operator, located in the quote mask so a `<<<` inside a quoted string is not one.
 const HERE_STRING_RE = /<<</g;
 
@@ -1542,7 +1533,12 @@ const RUNNER_WORD_RE = /\b(?:watch|parallel|script)(?![\w./-])/g;
 function runnerAtSegmentStart(command: string, view: string, at: number): boolean {
   let start = at;
   while (start > 0 && !';|&()\n'.includes(view[start - 1])) start--;
-  const tail = command.slice(start, at).replace(/[^\s]*\/$/, '');
+  const tail = command
+    .slice(start, at)
+    .replace(/\\\n/g, '  ')
+    .replace(/[^\s=]*\/$/, '');
+  // Glued to the text before it, the word is a value (`RSYNC_RSH=ssh`), not a command.
+  if (/\S$/.test(tail)) return false;
   const ws = words(tail);
   let i = 0;
   while (i < ws.length) {
@@ -1550,6 +1546,7 @@ function runnerAtSegmentStart(command: string, view: string, at: number): boolea
       i++;
       continue;
     }
+    if (ws[i] === 'command' && COMMAND_LOOKUP_RE.test(ws[i + 1] ?? '')) return false;
     const next = skipCarrier(ws, i);
     if (next < 0) return false;
     i = next;
@@ -1750,7 +1747,12 @@ function nestedBodies(command: string): Array<{ context: string; body: string; i
   }
   // `ssh [flags] host <command…>`: skip the flags and their arguments, skip the host, and the
   // rest is what runs on the far side — quoted as one word or spelled out as several.
-  for (const m of command.matchAll(SSH_LEAD_RE)) {
+  // The lead is a word walk, not a regex, so a carrier's options and quoted values are read as the
+  // shell reads them (#1321). Its view keeps a `$(…)` inside double quotes, which is command text.
+  // A backtick opens a command as `(` does, and `runnerAtSegmentStart` stops at the latter.
+  const sshView = /\bssh\b/.test(command) ? maskShellData(command).replace(/`/g, '(') : '';
+  for (const m of sshView.matchAll(SSH_WORD_RE)) {
+    if (!runnerAtSegmentStart(command, sshView, m.index)) continue;
     let rest = command.slice(m.index + m[0].length);
     let word = readWord(rest);
     while (word && word.value.startsWith('-')) {
@@ -2092,31 +2094,67 @@ function expandHome(path: string): string {
 // is most of what a model runs through them (`npx vitest run`, `npx tsc --noEmit`: 188 of 267
 // flags across a real session history). Flagging those trained exactly the reflexive approval the
 // gate cannot afford. Anything that could fetch still flags: a flag asking for a package, a
-// versioned or scoped name, a name with no local binary — and an occurrence the word scan could
-// not account for (one the shell builds rather than spells, in a body nothing paste-masks), which
-// is why the counts must agree.
-const NPX_RE = /\b(?:npx|bunx)(?![\w./-])/g;
+// versioned or scoped name, a name with no local binary.
+//
+// Read off each segment's VERB, like every verb-position pattern, so the word as an argument
+// (`grep -rn npx src/`, `which npx`) is no execution (#1321).
+const NPX_NAMES = new Set(['npx', 'bunx']);
 const NPX_FETCH_FLAG_RE = /^(?:-y|--yes|-p|--package|-c|--call)(?:=|$)/;
+const NPX_VERSION_FLAGS = new Set(['-v', '--version']);
+const FIND_EXEC_FLAGS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+// A redirection written as one word (`2>/dev/null`), or the `2>` that splitting at the `&` of `2>&1`
+// leaves behind.
+const REDIRECT_WORD_RE = /^\d*>/;
 
-function remoteExecLabel(
-  command: string,
-  cwd: string | undefined,
-  spans: () => DataRange[],
-): string | undefined {
-  // Counted outside data, or `grep -rn "npx" src/` is one occurrence the word scan cannot account
-  // for and reports as a remote execution — the same false label `dataRanges` takes off the
-  // pattern list.
-  const expected = countOutsideData(NPX_RE, command, spans);
-  if (expected === 0) return undefined;
-  if (!cwd) return REMOTE_EXEC_LABEL;
-  let local = 0;
-  for (const { dir, words } of segmentsWithDir(command, cwd)) {
-    const at = words.findIndex(w => w === 'npx' || w === 'bunx');
-    if (at < 0) continue;
-    if (!runsLocalBin(words.slice(at + 1), dir)) return REMOTE_EXEC_LABEL;
-    local++;
+function remoteExecLabel(reads: SegmentRead[], cwd: string | undefined): string | undefined {
+  let dir = cwd;
+  let outer = false;
+  for (const read of reads) {
+    // The outer pass reads the command again from its start, so its `cd` hops start over too.
+    if (read.outer && !outer) {
+      outer = true;
+      dir = cwd;
+    }
+    // A fragment's first word is the middle of a word of the command around it, which the outer
+    // pass reads whole.
+    if (read.fragment) continue;
+    const list = lexSegment(read.quoted).words;
+    if (list[0] === 'cd') {
+      if (dir && list[1]) dir = resolve(dir, expandHome(list[1]));
+      continue;
+    }
+    const run = behindRunner(list);
+    if (!NPX_NAMES.has(baseName(run[0] ?? ''))) continue;
+    const args = run.slice(1);
+    // Only a lone version flag is inert: `npx --version cowsay` is left to the fetch rules. Kept out
+    // of `INERT_VERSION_SEGMENTS`, which would also admit it in plan mode and to the network.
+    const redirect = args.findIndex(a => REDIRECT_WORD_RE.test(a));
+    const own = redirect < 0 ? args : args.slice(0, redirect);
+    if (own.length === 1 && NPX_VERSION_FLAGS.has(own[0]) && run === list) continue;
+    if (!dir || !runsLocalBin(args, dir)) return REMOTE_EXEC_LABEL;
   }
-  return local === expected ? undefined : REMOTE_EXEC_LABEL;
+  return undefined;
+}
+
+function baseName(word: string): string {
+  return word.slice(word.lastIndexOf('/') + 1);
+}
+
+// The command `xargs` or `find -exec` runs, which is an argument to them and still an execution:
+// `ls | xargs npx cowsay` fetches. Any other list comes back as it is.
+function behindRunner(list: string[]): string[] {
+  const name = baseName(list[0] ?? '');
+  let at = 0;
+  if (name === 'xargs') {
+    at = 1;
+    while (at < list.length && list[at].startsWith('-'))
+      at += XARGS_VALUE_FLAGS.has(list[at]) ? 2 : 1;
+  } else if (name === 'find') {
+    at = list.findIndex(w => FIND_EXEC_FLAGS.has(w)) + 1;
+  }
+  if (at === 0) return list;
+  for (let next = skipCarrier(list, at); next >= 0; next = skipCarrier(list, at)) at = next;
+  return list.slice(at);
 }
 
 function runsLocalBin(args: string[], dir: string): boolean {
@@ -2211,7 +2249,7 @@ function detectAtDepth(rawCommand: string, depth: number, cwd: string | undefine
   const reads = segmentReads(verbSegments(command, data, depth === 0));
   for (const label of [
     ...verbLabels(reads),
-    remoteExecLabel(command, cwd, spans),
+    remoteExecLabel(reads, cwd),
     checkoutPathLabel(command, cwd),
   ]) {
     if (label && !hits.includes(label)) hits.push(label);
