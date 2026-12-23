@@ -1,7 +1,13 @@
 import { commandTail } from '../../display/commandtail.js';
 import { CommandChip } from './MessageRow.js';
 import { useEffect, useRef, useState } from 'react';
-import { backgroundWaitLabel, prefillLabel, toolTimer, toolVerb } from '../../display/format.js';
+import {
+  backgroundWaitLabel,
+  prefillLabel,
+  rateLimitLabel,
+  toolTimer,
+  toolVerb,
+} from '../../display/format.js';
 import { planWindow } from '../../display/planwindow.js';
 import { foldedLiveFields } from '../../display/reasoningfold.js';
 import { shimmerBase, shimmerRamp } from '../../display/shimmer.js';
@@ -37,6 +43,9 @@ type PlanStep = NonNullable<WireLive['plan']>[number];
 export function busyLabel(live: WireLive): { text: string | null; tone: string } {
   const prefill = prefillLabel(live.promptProgress ?? undefined);
   if (live.typechecking) return { text: 'Typechecking', tone: 'info' };
+  // A rate-limit wait is a wait with a clock, so it outranks the prefill estimate; the two cannot
+  // overlap anyway (the wait is before the response, the prefill after it).
+  if (live.rateLimitWait > 0) return { text: rateLimitLabel(live.rateLimitWait), tone: 'info' };
   if (prefill) return { text: prefill, tone: 'prefill' };
   if (live.backgroundWait > 0)
     return { text: backgroundWaitLabel(live.backgroundWait), tone: 'info' };

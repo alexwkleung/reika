@@ -1712,6 +1712,7 @@ describe('controller live turn state', () => {
       backgroundWait: 0,
       backgroundRunning: 0,
       promptProgress: null,
+      rateLimitWait: 0,
       looping: false,
     });
     expect(emptyLive()).not.toBe(emptyLive());
@@ -1735,6 +1736,7 @@ describe('controller live turn state', () => {
       ev.onRecovering!(true);
       ev.onBackgroundWait!(2);
       ev.onPromptProgress!({ processed: 10, total: 100 } as never);
+      ev.onRateLimitWait!(5000);
       mid = controller.live;
     });
     expect(changes).toEqual([
@@ -1743,6 +1745,7 @@ describe('controller live turn state', () => {
       { type: 'delta', channel: 'content', text: 'Hi' },
       { type: 'live' },
       { type: 'delta', channel: 'tool', text: 'put' },
+      { type: 'live' },
       { type: 'live' },
       { type: 'live' },
       { type: 'live' },
@@ -1764,6 +1767,7 @@ describe('controller live turn state', () => {
       typechecking: true,
       recovering: true,
       promptProgress: { processed: 10, total: 100 },
+      rateLimitWait: 5000,
     });
   });
 

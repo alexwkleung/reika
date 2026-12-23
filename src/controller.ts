@@ -314,6 +314,9 @@ export type LiveTurn = {
   // this is set from the moment one starts, so a front end can show it while the model streams.
   backgroundRunning: EventArg<'onBackgroundRunning'>;
   promptProgress: NonNullable<EventArg<'onPromptProgress'>> | null;
+  // Milliseconds left in a wait for a rate-limited endpoint (#1312); 0 when the request is not
+  // waiting one out. Ephemeral in-progress status, so the busy label and not a scrollback line.
+  rateLimitWait: EventArg<'onRateLimitWait'>;
   // The reasoning block may be looping (the live hint, not a verdict).
   looping: EventArg<'onReasoningStatus'>;
 };
@@ -344,6 +347,7 @@ export function emptyLive(): LiveTurn {
     backgroundWait: 0,
     backgroundRunning: 0,
     promptProgress: null,
+    rateLimitWait: 0,
     looping: false,
   };
 }
@@ -1092,6 +1096,10 @@ export function createController(opts: {
         onPromptProgress: progress => {
           setLive({ promptProgress: progress ?? null });
           front.events?.onPromptProgress?.(progress);
+        },
+        onRateLimitWait: rateLimitWait => {
+          setLive({ rateLimitWait });
+          front.events?.onRateLimitWait?.(rateLimitWait);
         },
         onLiveUsage: usage => {
           setLive({ usage: usage ?? null });

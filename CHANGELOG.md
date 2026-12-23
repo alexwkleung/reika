@@ -189,6 +189,18 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `gh api … --jq .content | base64 -d` works in the sandbox: decoding with `base64 -d`, `tr` or `jq`
+  what a `gh` or `git` command returned no longer costs that command its network access. When some
+  other command in the pipeline does cost it, the model is now told so even if the pipeline exits 0,
+  as it does when it ends in `head` (#1314).
+
+- A 429 from the API is now waited out instead of ending the turn: reika follows the `Retry-After`
+  header (in seconds or as a date), and without one backs off for longer than before, with some
+  randomness so parallel subagents do not retry together. The busy line counts down the wait as
+  `Rate limited, retrying in 12s`, esc still stops at once, and a wait longer than two minutes
+  fails with a message saying how long the server asked for. A 429 that says the account is out of
+  quota or credit fails at once, since waiting does not help (#1313).
+
 - Pasting a link to a PDF now attaches its text and keeps the PDF in a temp file the model can copy
   from. Before, it was reported as having nothing to extract, and the model had to fetch it again
   (#1308).
@@ -298,6 +310,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   a code fence, whose code ran together into one wrapped paragraph and whose closing fence
   swallowed the lines after it. The tail now starts at the beginning of the paragraph it cut into
   and keeps a cut fence's opening line (#1223).
+
+### Security
+
+- A sandboxed command can no longer send a local file out through `gh` without asking. `xargs gh` and
+  `xargs hf` keep the network only when their input comes from a `gh` or `hf` command or from the
+  command's own text, `gh api` loses it when a field or `--input` reads a file, and a link to an
+  unknown host is now noticed behind `timeout`, `env`, `xargs` or a loop (#1315).
 
 ## [0.19.0] - 2026-12-19
 

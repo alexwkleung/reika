@@ -79,6 +79,7 @@ type Turn = {
   onRecovering?: (active: boolean) => void;
   onBackgroundWait?: (tasks: number) => void;
   onPromptProgress?: (p: PromptProgress | undefined) => void;
+  onRateLimitWait?: (msLeft: number) => void;
 };
 let turn: Turn | undefined;
 let finishTurn: () => void = () => {};
@@ -230,6 +231,43 @@ describe('background task hold (#1174)', { timeout: 30_000 }, () => {
     turn!.onBackgroundWait!(0);
     await wait(100);
     expect(plain(app.lastFrame())).not.toContain('Waiting for a background task');
+    app.unmount();
+  });
+});
+
+// A rate-limited request waiting out its Retry-After (#1312): progress, so the busy label names it
+// and counts down, and the label goes when the wait does.
+describe('rate limit wait (#1312)', { timeout: 30_000 }, () => {
+  beforeEach(() => {
+    turn = undefined;
+    runTurn.mockClear();
+  });
+  afterEach(() => finishTurn());
+
+  it('labels the spinner with the wait, counts it down, and drops it after', async () => {
+    const app = await busyApp();
+    turn!.onRateLimitWait!(12_000);
+    await waitFor(app, 'Rate limited, retrying in 12s');
+    expect(workingAccent).toBe(theme.info);
+    turn!.onRateLimitWait!(11_000);
+    await waitFor(app, 'Rate limited, retrying in 11s');
+    turn!.onRateLimitWait!(0);
+    await wait(100);
+    expect(plain(app.lastFrame())).not.toContain('Rate limited');
+    app.unmount();
+  });
+
+  it("ends a finished check's linger, so the wait is not shown behind Typechecking", async () => {
+    const app = await busyApp();
+    const setSpy = vi.spyOn(globalThis, 'setTimeout');
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    turn!.onTypecheck!(true);
+    turn!.onTypecheck!(false);
+    const timer = lingerTimer(setSpy);
+    turn!.onRateLimitWait!(12_000);
+    expect(clearSpy).toHaveBeenCalledWith(timer);
+    await waitFor(app, 'Rate limited, retrying in 12s');
+    expect(plain(app.lastFrame())).not.toContain('Typechecking');
     app.unmount();
   });
 });

@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { expandingHeredocBodies, stripHeredocs } from './_heredoc.js';
 import type { SandboxWritePath } from './_sandboxpaths.js';
 import {
+  SEPARATOR_RE,
   WORD_RE,
   dropCarriers,
   hasExecutableSubstitution,
@@ -221,9 +222,9 @@ const NET_VERBS = new Set(['gh', 'git', 'glab', 'hf']);
 //   `sed`/`tree` stay — BSD sed has no shell-out, and a `w file` lands inside the write confinement
 //   either way.
 //
-// An unlisted filter in the pipeline still denies it (`| python3 -c`, `| jq`, `| base64 -d`): that is
-// the allowlist's own rule, and the model's remedy — gh's built-in `--jq`, or running the read alone —
-// is one call away.
+// An unlisted filter in the pipeline still denies it (`| python3 -c`): that is the allowlist's own
+// rule, and the model's remedy, running the read alone, is one call away. `base64`, `tr` and `jq` are
+// allowed by position instead (`returnFilterAllowed`).
 const NET_PIPE_COMMANDS = new Set([...INSPECTION_COMMANDS, 'sleep'].filter(c => c !== 'awk'));
 // `INERT_VERSION_SEGMENTS` (`_readonly.ts`) is the table both gates read: an interpreter's version
 // flag prints one line and exits, so `&& node --version` chained onto a `gh` read no longer costs it
@@ -559,7 +560,7 @@ const XARGS_VALUE_FLAGS = new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-J
 // out of the allow.
 const SHELL_STRUCTURE_RE = /^(?:do|done)$|^for\s+\w+\s+in(?:\s|$)/;
 
-function effectiveWords(segment: string): { ws: string[]; viaXargs: boolean } {
+export function effectiveWords(segment: string): { ws: string[]; viaXargs: boolean } {
   // `timeout` and `xargs` each name the command they run rather than being it, so both are skipped to
   // reach it — a carrier inside the command xargs runs included.
   let ws = dropCarriers(words(segment.trim().replace(VERB_PREFIX_RE, '')));
@@ -639,14 +640,16 @@ export function networkDecision(command: string): {
     return { allowed: false, substitution: true };
   }
   const masked = maskQuoted(c).replace(REDIRECT_AMP_RE, m => ' '.repeat(m.length));
-  const segments = splitSegments(c, masked)
-    .map(s => s.trim())
+  const all = splitSegments(c, masked).map(s => s.trim());
+  const separators = masked.match(SEPARATOR_RE) ?? [];
+  const segments = all
+    .map((seg, index) => ({ seg, index }))
     // `cd` carries no read of its own, and the shell grammar around a loop carries no command at all.
-    .filter(s => s && !/^cd(?:\s|$)/.test(s) && !SHELL_STRUCTURE_RE.test(s));
+    .filter(({ seg }) => seg && !/^cd(?:\s|$)/.test(seg) && !SHELL_STRUCTURE_RE.test(seg));
   if (segments.length === 0) return { allowed: false };
   let net = false;
   let blockedBy: string | undefined;
-  for (const seg of segments) {
+  for (const { seg, index } of segments) {
     const eff = effectiveWords(seg);
     const { ws, viaXargs } = eff;
     const verb = ws[0];
@@ -663,7 +666,11 @@ export function networkDecision(command: string): {
         }
         if (gitArgsRunProgram(args)) return { allowed: false };
       }
+      if (verb === 'gh' && ghApiReadsFile(args)) return { allowed: false };
       net = true;
+      if (viaXargs && !xargsFedByRemoteRead(all, separators, index)) blockedBy ??= 'xargs';
+    } else if (RETURN_FILTERS.has(verb)) {
+      if (!returnFilterAllowed(all, separators, index)) blockedBy ??= verb;
     } else if (!NET_PIPE_COMMANDS.has(verb)) {
       // `node --version` beside a `gh` read is inert; the table's comment says what makes it provable.
       if (!inertVersionSegment(seg, eff)) blockedBy ??= verb;
@@ -673,6 +680,121 @@ export function networkDecision(command: string): {
   }
   if (!net) return { allowed: false };
   return blockedBy ? { allowed: false, blockedBy } : { allowed: true };
+}
+
+// Filters allowed only on what a `gh`/`git` read returned (#648: `gh api … --jq .content | base64 -d`
+// lost its network to `base64`). They open no socket and run no program, but in front of a network
+// command they pack a file into one URL-safe argument (`base64 -i .env | tr -d '\n' | xargs gh api …`),
+// so they are not in `NET_PIPE_COMMANDS`, whose members may sit anywhere.
+const RETURN_FILTERS = new Set(['base64', 'tr', 'jq']);
+const BASE64_DECODE_FLAGS = new Set(['-d', '-D', '--decode']);
+// No flag that loads a file (`-f`, `-L`, `--slurpfile`, `--rawfile`, `--args`).
+const JQ_FLAG_RE =
+  /^(?:-[rjcesSnaMC]+|--(?:raw-output|join-output|compact-output|exit-status|slurp|sort-keys|null-input|ascii-output|monochrome-output|color-output|tab))$/;
+const OUTPUT_REDIRECT_RE = /^(?:\d*|&)>>?(?!&)/;
+
+/** Whether a filter segment reads its stdin only: no file operand, no `<`, no word the shell expands. */
+function filterReadsOnlyStdin(seg: string): boolean {
+  if (seg.replace(WORD_RE, '').trim() !== '' || maskQuoted(seg).includes('<')) return false;
+  const args: string[] = [];
+  const raw = seg.match(WORD_RE) ?? [];
+  for (let i = 1; i < raw.length; i++) {
+    if (/^\d*>&\d$/.test(raw[i])) continue;
+    const redirect = OUTPUT_REDIRECT_RE.exec(raw[i]);
+    if (redirect) {
+      if (redirect[0] === raw[i]) i++; // the target is the next word
+      continue;
+    }
+    if (shellExpandsWord(raw[i])) return false;
+    args.push(words(raw[i])[0] ?? '');
+  }
+  switch (raw[0]) {
+    case 'base64':
+      return args.length > 0 && args.every(a => BASE64_DECODE_FLAGS.has(a));
+    case 'jq':
+      return args.filter(a => !JQ_FLAG_RE.test(a)).every((a, i) => i === 0 && !a.startsWith('-'));
+    case 'tr':
+      return true; // takes no file
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether the filter at `index` only sees what a network read returned and cannot feed another one:
+ * a `gh`/`git` segment comes before it in the same pipeline, and every segment after it there is a
+ * plain inspection command or another such filter, by its first word (so no `xargs`, no wrapper, no
+ * loop). A loop whose output is piped on (`done | xargs gh …`) refuses, since the pipe is out of sight
+ * of the segments inside it.
+ */
+function returnFilterAllowed(segments: string[], separators: string[], index: number): boolean {
+  if (!filterReadsOnlyStdin(segments[index])) return false;
+  const pipes = separators.map(s => /^\|&?$/.test(s.replace(/[\r\n]/g, '')));
+  // Empty segments come from a separator split by whitespace (`|` newline), so they join two pipes.
+  const pipedAfter = (i: number): boolean =>
+    pipes[i] || (segments[i + 1] === '' && i + 1 < pipes.length && pipedAfter(i + 1));
+  if (segments.some((s, i) => /^done(?:\s|$)/.test(s) && pipedAfter(i))) return false;
+  let fromNetwork = false;
+  for (let i = index - 1; i >= 0 && (pipes[i] || segments[i] === ''); i--) {
+    if (NET_VERBS.has(effectiveWords(segments[i]).ws[0] ?? '')) fromNetwork = true;
+  }
+  if (!fromNetwork) return false;
+  for (let i = index; i < pipes.length && pipedAfter(i); i++) {
+    const next = segments[i + 1];
+    if (next === '') continue;
+    const verb = words(next)[0] ?? '';
+    if (!NET_PIPE_COMMANDS.has(verb) && !filterReadsOnlyStdin(next)) return false;
+  }
+  return true;
+}
+
+// `gh api -X GET search/code -F q=@.env` puts a file's contents in the URL, and a GET is not flagged.
+function ghApiReadsFile(args: string[]): boolean {
+  return args[0] === 'api' && args.some(a => a.includes('=@') || /^--input(?:=|$)/.test(a));
+}
+
+// Commands that cut down a list on its way into `xargs`, with the operands each may take: a number is
+// a flag's value (`head -n 5`), and grep's one pattern. Any other operand could be a file.
+const LIST_FILTER_OPERANDS: Record<string, number> = {
+  head: 0,
+  tail: 0,
+  sort: 0,
+  uniq: 0,
+  grep: 1,
+};
+
+function listFilterReadsOnlyStdin(seg: string): boolean {
+  if (filterReadsOnlyStdin(seg)) return true;
+  const raw = seg.match(WORD_RE) ?? [];
+  const allowed = LIST_FILTER_OPERANDS[raw[0] ?? ''];
+  if (allowed === undefined || maskQuoted(seg).includes('<')) return false;
+  if (raw.some(shellExpandsWord)) return false;
+  const args = words(seg).slice(1);
+  // `-f file`, `-r`, and the long flags that name a file (`--file`, `--files0-from`, `--recursive`).
+  if (args.some(a => /^-[a-zA-Z]*[fFrRT]|^--(?:file|recursive|deref)/.test(a))) return false;
+  return args.filter(a => !a.startsWith('-') && !/^\d+$/.test(a)).length <= allowed;
+}
+
+/**
+ * Whether what `xargs` hands a `gh`/`hf` command came from a remote read or from the command's own
+ * text. `xargs` puts its stdin in that command's arguments, which go out in the request, so a local
+ * file upstream (`cat .env | xargs -I{} gh api "search/code?q={}"`) is a file sent out. The shape the
+ * `/review` skill uses, `gh pr view … | xargs -I{} gh issue view {}`, is the one this keeps.
+ */
+function xargsFedByRemoteRead(segments: string[], separators: string[], index: number): boolean {
+  if (maskQuoted(segments[index]).includes('<')) return false;
+  for (let i = index - 1; i >= 0; i--) {
+    if (segments[i] === '') continue; // `|` then a line break leaves one between the two
+    if (!/^\|&?$/.test(separators[i].replace(/[\r\n]/g, ''))) return false;
+    if (listFilterReadsOnlyStdin(segments[i])) continue;
+    const { ws, viaXargs } = effectiveWords(segments[i]);
+    if (viaXargs || maskQuoted(segments[i]).includes('<')) return false;
+    if (ws[0] === 'echo') {
+      return !(segments[i].match(WORD_RE) ?? []).some(shellExpandsWord);
+    }
+    return ws[0] === 'gh' || ws[0] === 'glab' || ws[0] === 'hf';
+  }
+  return false;
 }
 
 export type SandboxPlan = { args: string[] } | { reason: string };
@@ -908,6 +1030,11 @@ export function sandboxNotice(
 // path — with one (`PermissionError: [Errno 1] Operation not permitted: '/Users/x/f'`) it is a write.
 const NET_DENIAL_RE =
   /couldn.t connect to server|connect EPERM|code EPERM|\[Errno 1\] Operation not permitted(?!: ')|connect(?: to host \S+ port \d+)?: operation not permitted|could ?n.t resolve host|unable to resolve host|ENOTFOUND|EAI_AGAIN|EAI_NONAME|getaddrinfo|nodename nor servname|no such host|name resolution|network is unreachable/i;
+
+// The same refusal as `gh` and `git` themselves print it, a whole line: what a pipeline that exits 0
+// is read by (#648), since `NET_DENIAL_RE`'s loose words also match a passing suite's test names.
+const NET_CLIENT_DENIAL_RE =
+  /^(?:(?:[A-Z][a-z]+ "https?:\/\/[^"\n]+": )?dial tcp \S+: connect: operation not permitted|error connecting to \S+|fatal: unable to access '[^'\n]+': .*couldn.t connect to server.*|ssh: connect to host \S+ port \d+: Operation not permitted)\s*$/im;
 
 // A write the profile refused: `<prog>: <path>: Operation not permitted` from the shell and
 // coreutils (behind any `<runner>: ` prefixes — turbo, pnpm -r, a go error chain — or indentation),
@@ -1198,10 +1325,10 @@ export function sandboxFooter(
   if (code === null) return '';
   const lines: string[] = [];
   const ps = PS_DENIAL_RE.test(output);
-  // The ps and network notes are gated on a non-zero exit as well as the text: a red run is when
-  // they are read, and `curl …; echo rc=$?` exiting 0 is the model already handling it. A refused
-  // write is gated on its shape alone — `mkdir ~/x; echo ok` exits 0 with the denial in its output,
-  // and nothing else would attribute it.
+  // The ps and network notes are gated on a non-zero exit as well as the text (but see
+  // `deniedSilently`): a red run is when they are read, and `curl …; echo rc=$?` exiting 0 is the
+  // model already handling it. A refused write is gated on its shape alone — `mkdir ~/x; echo ok`
+  // exits 0 with the denial in its output, and nothing else would attribute it.
   const failed = code !== 0;
   if (ps && failed) {
     lines.push(
@@ -1222,14 +1349,24 @@ export function sandboxFooter(
     );
   }
   const curlDenied = CURL_RE.test(command) && (code === 6 || code === 7);
-  if (failed && !opts.network && (NET_DENIAL_RE.test(output) || curlDenied)) {
+  // `gh api … | python3 … | head` exits 0 whatever `gh` did, so there the client's own error line
+  // stands in for the exit status, and only where the command itself says what cost it the network.
+  const deniedSilently = !failed && !opts.network && NET_CLIENT_DENIAL_RE.test(output);
+  const verdict = networkDecision(command);
+  const causeKnown =
+    verdict.blockedBy !== undefined ||
+    (verdict.substitution === true && namesNetVerb(stripHeredocs(command).trim()));
+  if (
+    (failed && !opts.network && (NET_DENIAL_RE.test(output) || curlDenied)) ||
+    (deniedSilently && causeKnown)
+  ) {
     // A gh/git/hf pipeline denied because of a sibling command — or any line denied because it
     // carries a command substitution — gets its cause named. Where the model can fix it itself the
     // remedy says what to do ("ask the user" there would be the wrong one); where it has no
     // git/gh/hf read to run alone, splitting the call is still the first move, and asking the user
     // is the honest fallback. Nothing here says "not your fault": a substitution is the model's own
     // construct.
-    const { blockedBy, substitution } = networkDecision(command);
+    const { blockedBy, substitution } = verdict;
     const subBase =
       'Network access is denied — this line ran without network because it contains a command ' +
       'substitution (`$(…)` or backticks), which can run any command. ';
