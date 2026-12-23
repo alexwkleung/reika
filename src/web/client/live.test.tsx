@@ -20,6 +20,7 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   backgroundWait: 0,
   backgroundRunning: 0,
   promptProgress: null,
+  rateLimitWait: 0,
   looping: false,
   ...over,
 });
@@ -135,6 +136,13 @@ describe('busyLabel', () => {
     ).toMatch(/^Processing context 41%/);
     expect(busyLabel(live({ recovering: true, looping: true })).text).toBe(
       'Recovering from a loop',
+    );
+    expect(busyLabel(live({ rateLimitWait: 12_000, looping: true }))).toEqual({
+      text: 'Rate limited, retrying in 12s',
+      tone: 'info',
+    });
+    expect(busyLabel(live({ rateLimitWait: 12_000, typechecking: true })).text).toBe(
+      'Typechecking',
     );
     expect(busyLabel(live({ looping: true })).text).toBe('Thinking — may be looping');
     // The ordinary turn, thinking or running tools, rotates the working verbs.

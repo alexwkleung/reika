@@ -67,6 +67,7 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   backgroundWait: 0,
   backgroundRunning: 0,
   promptProgress: null,
+  rateLimitWait: 0,
   looping: false,
   ...over,
 });
