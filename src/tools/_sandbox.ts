@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { awkProgramOnlyPrints } from './_awk.js';
 import { expandingHeredocBodies, stripHeredocs } from './_heredoc.js';
 import type { SandboxWritePath } from './_sandboxpaths.js';
 import {
@@ -223,8 +224,8 @@ const NET_VERBS = new Set(['gh', 'git', 'glab', 'hf']);
 //   either way.
 //
 // An unlisted filter in the pipeline still denies it (`| python3 -c`): that is the allowlist's own
-// rule, and the model's remedy, running the read alone, is one call away. `base64`, `tr` and `jq` are
-// allowed by position instead (`returnFilterAllowed`).
+// rule, and the model's remedy, running the read alone, is one call away. `base64`, `tr`, `jq` and a
+// print-only `awk` are allowed by position instead (`returnFilterAllowed`).
 const NET_PIPE_COMMANDS = new Set([...INSPECTION_COMMANDS, 'sleep'].filter(c => c !== 'awk'));
 // `INERT_VERSION_SEGMENTS` (`_readonly.ts`) is the table both gates read: an interpreter's version
 // flag prints one line and exits, so `&& node --version` chained onto a `gh` read no longer costs it
@@ -686,12 +687,21 @@ export function networkDecision(command: string): {
 // lost its network to `base64`). They open no socket and run no program, but in front of a network
 // command they pack a file into one URL-safe argument (`base64 -i .env | tr -d '\n' | xargs gh api …`),
 // so they are not in `NET_PIPE_COMMANDS`, whose members may sit anywhere.
-const RETURN_FILTERS = new Set(['base64', 'tr', 'jq']);
+// `awk` is one only with a program that selects and prints (`_awk.ts`), since any other can run a command.
+const RETURN_FILTERS = new Set(['base64', 'tr', 'jq', 'awk']);
 const BASE64_DECODE_FLAGS = new Set(['-d', '-D', '--decode']);
 // No flag that loads a file (`-f`, `-L`, `--slurpfile`, `--rawfile`, `--args`).
 const JQ_FLAG_RE =
   /^(?:-[rjcesSnaMC]+|--(?:raw-output|join-output|compact-output|exit-status|slurp|sort-keys|null-input|ascii-output|monochrome-output|color-output|tab))$/;
 const OUTPUT_REDIRECT_RE = /^(?:\d*|&)>>?(?!&)/;
+
+// `-F` and one program. Any other flag (`-f`, `-v`) or a second operand, which names a file, refuses.
+function awkReadsOnlyStdin(args: string[]): boolean {
+  let i = 0;
+  if (args[i] === '-F') i += 2;
+  else if (args[i]?.startsWith('-F')) i++;
+  return args.length === i + 1 && awkProgramOnlyPrints(args[i]);
+}
 
 /** Whether a filter segment reads its stdin only: no file operand, no `<`, no word the shell expands. */
 function filterReadsOnlyStdin(seg: string): boolean {
@@ -715,6 +725,8 @@ function filterReadsOnlyStdin(seg: string): boolean {
       return args.filter(a => !JQ_FLAG_RE.test(a)).every((a, i) => i === 0 && !a.startsWith('-'));
     case 'tr':
       return true; // takes no file
+    case 'awk':
+      return awkReadsOnlyStdin(args);
     default:
       return false;
   }
