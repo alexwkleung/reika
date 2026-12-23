@@ -167,11 +167,12 @@ function formatStderrDetail(stderr: string): string {
 export function tesseractOcr(langs?: string[]): OcrProvider {
   return async (image: Uint8Array, signal?: AbortSignal): Promise<OcrOutcome> => {
     if (signal?.aborted) return OCR_CANCELLED;
-    if (!sniffKnownImageMime(image)) {
-      return { ok: false, reason: 'failed', detail: TESSERACT_NOT_AN_IMAGE_DETAIL };
-    }
+    // A missing binary is an environment problem, reported as such whatever the bytes are.
     if (binaryUnavailable) {
       return { ok: false, reason: 'unavailable', detail: TESSERACT_UNAVAILABLE_DETAIL };
+    }
+    if (!sniffKnownImageMime(image)) {
+      return { ok: false, reason: 'failed', detail: TESSERACT_NOT_AN_IMAGE_DETAIL };
     }
     const resolved = resolveTesseractLangs(langs);
     if (resolved.unknown.length > 0) {

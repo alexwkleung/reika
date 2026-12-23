@@ -80,6 +80,8 @@ describe('parseWorkerResult', () => {
 describe('systemOcr platform dispatch', () => {
   const originalPath = process.env.PATH;
   const tempDirs: string[] = [];
+  // A sniffable image: this test is about platform dispatch and the binary, not the bytes.
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -95,7 +97,7 @@ describe('systemOcr platform dispatch', () => {
     process.env.PATH = dir;
     resetSystemOcrCache();
 
-    expect(await systemOcr()(new Uint8Array([1, 2, 3]))).toEqual({
+    expect(await systemOcr()(png)).toEqual({
       ok: false,
       reason: 'unavailable',
       detail: TESSERACT_UNAVAILABLE_DETAIL,
@@ -112,7 +114,7 @@ describe('systemOcr platform dispatch', () => {
     await chmod(bin, 0o755);
     resetSystemOcrCache();
 
-    expect(await systemOcr(['en-US'])(new Uint8Array([1, 2, 3]))).toEqual({
+    expect(await systemOcr(['en-US'])(png)).toEqual({
       ok: true,
       text: 'linux text',
     });

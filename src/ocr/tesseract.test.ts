@@ -1,6 +1,6 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   mapOcrLangToTesseract,
@@ -225,7 +225,7 @@ process.stdin.on('end', () => {
       binDir,
       `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'yes');`,
     );
-    process.env.PATH = `${binDir}:${originalPath ?? ''}`;
+    process.env.PATH = `${binDir}${delimiter}${originalPath ?? ''}`;
 
     // Tesseract reads stdin that is not an image as a list of file paths to OCR.
     const text = new TextEncoder().encode(`${join(binDir, 'listpaths.png')}\n`);
