@@ -285,6 +285,53 @@ describe('REIKA_READ_BURST: trimmed copies', () => {
   });
 });
 
+describe('REIKA_READ_BURST: recovering trimmed lines', () => {
+  const others = (n: number) =>
+    Array.from({ length: n }, (_, i) => call(3 + i, 'read', { path: `f${i}.ts` }));
+  const trimAt = (round: number, path: string) => {
+    h.onRequest = (n, history) => {
+      if (n !== round) return;
+      for (const m of history) if (m.role === 'tool' && m.summary.includes(path)) m.aged = true;
+    };
+  };
+
+  it('does not count against the five reads', async () => {
+    process.env.REIKA_READ_BURST = '1';
+    trimAt(4, 'f0.ts');
+    await run([...loopOnApp(), ...others(1), call(4, 'read', { path: 'f0.ts' })], [stubRead]);
+    expect(h.notes[5]).toContain('Reads left before all reading pauses: 4.');
+  });
+
+  it('stays open once in the full pause, while new and live files stay paused', async () => {
+    process.env.REIKA_READ_BURST = '1';
+    trimAt(8, 'f0.ts');
+    const last = ['f0.ts', 'f0.ts', 'f1.ts', 'new.ts'].map((path, i) => ({
+      id: `r${i}`,
+      name: 'read',
+      args: { path },
+    }));
+    const messages = await run(
+      [...loopOnApp(), ...others(5), { content: '', toolCalls: last }],
+      [stubRead],
+    );
+    expect(ran(messages, 'Read f0.ts')).toBe(2);
+    expect(ran(messages, 'Read f1.ts')).toBe(1);
+    expect(ran(messages, 'Read new.ts')).toBe(0);
+    expect(refused(messages)).toHaveLength(3);
+    expect(h.notes[9]).toContain('now PAUSED');
+  });
+
+  it('tells the model so in the full pause, only when something was trimmed', async () => {
+    process.env.REIKA_READ_BURST = '1';
+    const spent = [...loopOnApp(), ...others(5), call(8, 'glob', {})];
+    await run(spent, [stubRead]);
+    expect(h.notes[9]).not.toContain('can still be read once more');
+    trimAt(8, 'f0.ts');
+    await run(spent, [stubRead]);
+    expect(h.notes[9]).toContain('can still be read once more');
+  });
+});
+
 describe('REIKA_READ_BURST: a trim in the round the status is written', () => {
   it('drops the pause text in the same request that first shows the region trimmed', async () => {
     process.env.REIKA_READ_BURST = '1';
@@ -391,7 +438,9 @@ describe('REIKA_READ_BURST: wording', () => {
     }
   });
 
-  it('says nothing when every region has reopened', () => {
-    expect(buildReadBurstLedger([], false, AGENT_TOOLS)).toBe('');
+  it('keeps only the countdown when every region has reopened', () => {
+    const text = buildReadBurstLedger([], false, AGENT_TOOLS, 2);
+    expect(text).toContain('Reads left before all reading pauses: 2.');
+    expect(text).not.toContain('paused');
   });
 });

@@ -65,6 +65,25 @@ export async function pauseCoversCall(o: {
   return false;
 }
 
+// The lines a `read` or a plain one-file shell read asks for; undefined for anything else.
+export async function readRangeOf(
+  name: string,
+  args: Record<string, unknown>,
+  cwd: string,
+  defaultLimit: number,
+): Promise<{ path: string; offset: number; limit?: number } | undefined> {
+  if (name === 'bash') return traceBashRead(String(args.command ?? ''), cwd);
+  if (name !== 'read' || typeof args.path !== 'string') return undefined;
+  return {
+    path: traceReadPath(cwd, args.path),
+    offset: Number(args.offset ?? 1),
+    limit: Math.max(1, Number(args.limit ?? defaultLimit)),
+  };
+}
+
+export const TRIMMED_STILL_OPEN =
+  'Lines you read earlier that were dropped from your context can still be read once more.';
+
 // Every word of a shell command as a path, resolved past any `cd`. Whole words, so a pause on a.ts
 // does not cover data.ts; words that are not paths match nothing.
 function filesNamedIn(command: string, cwd: string): string[] {

@@ -357,6 +357,24 @@ export class ReadTrace {
     return copies.every(m => !!m && this.isGone(m));
   }
 
+  // Whether a read starts in lines the harness trimmed and no live copy still holds: recovery, not
+  // wandering. Unread lines are not trimmed ones, and the no-progress backstop applies here too.
+  isTrimmedRange(path: string, offset: number, limit = Infinity): boolean {
+    const f = this.files.get(path);
+    if (!f || f.depthSinceProgress >= DEPTH_WITHOUT_PROGRESS) return false;
+    const lo = Math.max(1, offset);
+    const gone = f.ranges.filter(r => !!r.msg && this.isGone(r.msg) && r.lo <= lo && r.hi >= lo);
+    if (gone.length === 0) return false;
+    const hi = Math.min(lo + limit - 1, Math.max(...gone.map(r => r.hi)));
+    return !f.ranges.some(r => (!r.msg || !this.isGone(r.msg)) && r.lo <= lo && r.hi >= hi);
+  }
+
+  hasTrimmedRange(): boolean {
+    return [...this.files].some(([path, f]) =>
+      f.ranges.some(r => this.isTrimmedRange(path, r.lo, r.hi - r.lo + 1)),
+    );
+  }
+
   total(): number {
     const c = this.counts;
     return c.unique + c.changed + c.narrowed + c.regrounded + c['dup-live'] + c['dup-aged'];

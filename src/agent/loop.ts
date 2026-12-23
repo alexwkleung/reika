@@ -138,6 +138,7 @@ import {
 } from './readfirst.js';
 import {
   PAUSE_READ_LIMIT,
+  TRIMMED_STILL_OPEN,
   earlierCopyCovers,
   liveRepeatNote,
   openReadsPhrase,
@@ -145,6 +146,7 @@ import {
   pausedRegionsFrom,
   pausedRegionsLabel,
   readBurstEnabled,
+  readRangeOf,
   type PausedRegion,
 } from './readburst.js';
 import { hasPositionArgs } from '../tools/edit.js';
@@ -1263,13 +1265,14 @@ const BURST_STATUS_HEADER =
 
 // The status line for a scoped pause. `heeded` is a model that has moved on to other reads: it gets
 // one line, since repeating the full steps every round talks over the reads it was told to make.
-// Empty when nothing is paused, which happens once a trim removes the last copy of every region.
+// Once a trim reopens every region only the countdown is left, since the reads still count.
 // With no reads left the pause covers all inspection, and says why.
 export function buildReadBurstLedger(
   regions: readonly PausedRegion[],
   heeded: boolean,
   toolNames: ReadonlySet<string>,
   readsLeft = PAUSE_READ_LIMIT,
+  trimmed = false,
 ): string {
   if (readsLeft <= 0) {
     return [
@@ -1277,10 +1280,11 @@ export function buildReadBurstLedger(
       BURST_STATUS_HEADER,
       `You have made ${PAUSE_READ_LIMIT} more reads since the pause began without changing a file.`,
       ...burstWithdrawnLedgerLines([], toolNames),
+      ...(trimmed ? [TRIMMED_STILL_OPEN] : []),
     ].join('\n');
   }
-  if (regions.length === 0) return '';
-  const left = `Reads left before all reading pauses: ${readsLeft}.`;
+  const left = `Reads left before all reading pauses: ${readsLeft}.${trimmed ? ` ${TRIMMED_STILL_OPEN}` : ''}`;
+  if (regions.length === 0) return ['', BURST_STATUS_HEADER, left].join('\n');
   if (heeded) {
     return [
       '',
@@ -1305,6 +1309,7 @@ export function buildWithdrawalDirective(
   toolNames: ReadonlySet<string>,
   regions: readonly PausedRegion[] = [],
   readsLeft = PAUSE_READ_LIMIT,
+  trimmed = false,
 ): string {
   if (readBurstEnabled()) {
     const scoped = regions.length > 0;
@@ -1323,6 +1328,7 @@ export function buildWithdrawalDirective(
       'If the work is already complete, say so and stop.',
       burstBlockerStep(toolNames),
       ...(hint ? [hint] : []),
+      ...(trimmed ? [TRIMMED_STILL_OPEN] : []),
       scoped ? burstWithdrawalReturn(toolNames) : withdrawalReturn(toolNames),
     ].join(' ')})`;
   }
@@ -2105,6 +2111,14 @@ async function runTurnRounds(opts: {
   // A region whose last copy a trim removed is open for one more read.
   const stillPaused = (): PausedRegion[] =>
     pauseScope.filter(r => !readTrace.mayRefetch(r.path, r.wholeFile ? undefined : r.offset));
+  const pauseStatus = (): string =>
+    buildReadBurstLedger(
+      stillPaused(),
+      pauseHeeded,
+      toolNames,
+      pauseReadsLeft,
+      readTrace.hasTrimmedRange(),
+    );
   // The round the current withdrawal began, and whether the tree has changed since (#808).
   let withdrawnSince: number | undefined;
   let mutatedSinceWithdrawal = false;
@@ -2942,7 +2956,7 @@ async function runTurnRounds(opts: {
         suffixParts.push(buildEditRecoveryLedger(editRecoveryGrounding));
       } else if (loopDetected || withdrawInspection) {
         if (pauseScope.length > 0 || pauseReadsLeft <= 0) {
-          pauseLedger = buildReadBurstLedger(stillPaused(), pauseHeeded, toolNames, pauseReadsLeft);
+          pauseLedger = pauseStatus();
           if (pauseLedger) suffixParts.push(pauseLedger);
         } else {
           suffixParts.push(buildAgentLoopLedger(looping, withdrawInspection, toolNames));
@@ -2982,7 +2996,7 @@ async function runTurnRounds(opts: {
     // re-prefill the subagent's whole context on its last round.
     const callTools = planForceWrite
       ? []
-      : withdrawInspection && !WITHDRAW_KEEP_TOOLS && pauseScope.length === 0
+      : withdrawInspection && !WITHDRAW_KEEP_TOOLS && pauseScope.length === 0 && pauseReadsLeft > 0
         ? opts.tools.filter(t => !INSPECTION_TOOLS.has(t.name))
         : opts.tools;
     const planTransformBudget = window ? planTransformBudgetChars(window) : Number.MAX_SAFE_INTEGER;
@@ -3483,7 +3497,7 @@ async function runTurnRounds(opts: {
     // Same for the scoped pause: a region whose text was just trimmed is open again, and telling the
     // model to use that text beside a notice saying it is gone sends it two ways at once.
     if (pauseLedger && roundSuffix) {
-      const current = buildReadBurstLedger(stillPaused(), pauseHeeded, toolNames, pauseReadsLeft);
+      const current = pauseStatus();
       if (current !== pauseLedger) {
         roundSuffix =
           roundSuffix
@@ -4576,9 +4590,18 @@ async function runTurnRounds(opts: {
       const refusedBashGrep =
         call.name === 'bash' && isInspectionEscape(String(call.args.command ?? ''));
       const inspectionCall = INSPECTION_TOOLS.has(call.name) || refusedBashGrep;
+      // REIKA_READ_BURST: fetching back lines the harness trimmed is neither refused nor counted, or a
+      // small window charges the model for our own trims. A reasoning loop still pauses these.
+      const wanted =
+        withdrawInspection && inspectionCall && (pauseScope.length > 0 || pauseReadsLeft <= 0)
+          ? await readRangeOf(call.name, call.args, opts.bundle.cwd, READ_DEFAULT_LIMIT)
+          : undefined;
+      const recoversTrimmed =
+        !!wanted && readTrace.isTrimmedRange(wanted.path, wanted.offset, wanted.limit);
       const refused =
         withdrawInspection &&
         inspectionCall &&
+        !recoversTrimmed &&
         (pauseScope.length === 0 ||
           pauseReadsLeft <= 0 ||
           (await pauseCoversCall({
@@ -4729,6 +4752,7 @@ async function runTurnRounds(opts: {
           toolNames,
           pauseReadsLeft > 0 ? stillPaused() : [],
           pauseReadsLeft,
+          (pauseScope.length > 0 || pauseReadsLeft <= 0) && readTrace.hasTrimmedRange(),
         );
         debugLog(
           `[reika:debug] round=${i} refused ${call.name}${
@@ -4973,6 +4997,7 @@ async function runTurnRounds(opts: {
         pauseScope.length > 0 &&
         inspectionCall &&
         !refused &&
+        !recoversTrimmed &&
         !heldForSubagent &&
         (call.name === 'read' ? !!contentHash : !!payload) &&
         call.name !== 'glob' &&
