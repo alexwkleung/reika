@@ -7,6 +7,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- New experiment, `REIKA_READ_BURST=1`: when a model keeps re-reading the same lines, only those
+  lines are paused, and everything pauses only after five other reads with no edit. Lines trimmed
+  from context can be read once more, and the status the model sees shrinks to one line once it
+  moves on. Off by default (#1325).
+
 - New editing keys in the input box: Ctrl+B and Ctrl+F move one character, Ctrl+D deletes the
   character under the cursor, and Alt+D deletes the word after it. `/help` now lists every key,
   and [Keys](docs/usage.md#keys) documents them (#1271).

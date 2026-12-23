@@ -350,3 +350,38 @@ describe('ReadTrace region repeats skip copies the harness removed', () => {
     expect(loops(t, 13)).toEqual(['src/ui/highlight.ts']);
   });
 });
+
+describe('isTrimmedRange', () => {
+  const setup = () => {
+    const gone = new Set<Message>();
+    const trace = new ReadTrace(m => gone.has(m));
+    const read = (round: number, offset: number, limit: number): Message => {
+      const msg: Message = { role: 'tool', callId: `c${round}`, summary: 'Read a.ts' };
+      trace.record('a.ts', offset, 'h', round, limit);
+      trace.attachMessage('a.ts', msg);
+      return msg;
+    };
+    return { gone, trace, read };
+  };
+
+  it('is a slice of trimmed lines, never unread ones or lines a live copy holds', () => {
+    const { gone, trace, read } = setup();
+    const first = read(0, 1, 300);
+    expect(trace.isTrimmedRange('a.ts', 40, 50)).toBe(false);
+    gone.add(first);
+    expect(trace.isTrimmedRange('a.ts', 40, 50)).toBe(true);
+    expect(trace.isTrimmedRange('a.ts', 400, 50)).toBe(false);
+    expect(trace.isTrimmedRange('b.ts', 1, 50)).toBe(false);
+    read(1, 40, 50);
+    expect(trace.isTrimmedRange('a.ts', 40, 50)).toBe(false);
+    expect(trace.isTrimmedRange('a.ts', 100, 50)).toBe(true);
+  });
+
+  it('stops at the no-progress backstop, so trims cannot feed an endless loop', () => {
+    const { gone, trace, read } = setup();
+    for (let i = 0; i < 5; i++) gone.add(read(i, 1, 300));
+    expect(trace.isTrimmedRange('a.ts', 1, 300)).toBe(false);
+    trace.noteProgress();
+    expect(trace.isTrimmedRange('a.ts', 1, 300)).toBe(true);
+  });
+});
