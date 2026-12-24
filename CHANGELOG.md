@@ -216,6 +216,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `grep` no longer fails the whole search when one directory or file cannot be read; it names
+  what it could not read in the result instead. It also finds Unicode character classes like
+  `\p{L}`, saves a spill file when a single block of matches runs past the inline cap, and stops
+  when you press Ctrl-C (#1347).
+
 - Fetched pages no longer lose some of their words: a code sample containing `result.author` came back
   as `result.`, and Sphinx docs such as Python's lost the text of links to other functions and
   sections. Hacker News comments show their authors again instead of `[deleted]` (#1346).

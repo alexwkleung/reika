@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, join, relative } from 'node:path';
+import { basename, isAbsolute, join, relative } from 'node:path';
 import type { Ignore } from 'ignore';
 import picomatch from 'picomatch';
 import type { Tool } from '../types.js';
@@ -38,6 +38,11 @@ type GrepState = {
   // otherwise indistinguishable from no hit at all.
   oversize: string[];
   skippedDirs: Set<string>;
+  // Directories and files that could not be read (permission denied, vanished, I/O error). One
+  // unreadable entry is skipped and named, never allowed to abort the whole search: a directory
+  // the model has no permission on would otherwise turn every hit in the tree into a Tool error.
+  unreadableDirs: string[];
+  unreadableFiles: number;
   // Where the inline page ends in `out`, and how many matches it holds — set once the emitted
   // count first crosses MAX_MATCHES, at a range boundary so a match's context block is never
   // cut in half. Undefined means everything collected fits inline.
@@ -67,10 +72,23 @@ export const grepTool: Tool = {
   async run(args, ctx) {
     const missing = missingArgsResult('Grep', args, ['pattern']);
     if (missing) return missing;
+    // A turn already aborted before dispatch starts nothing, like bash's `(not run)` answer.
+    if (ctx.signal?.aborted) {
+      return { summary: `Grep aborted: /${String(args.pattern)}/ (not run)` };
+    }
     const { pattern, note, re, preRe } = compilePattern(String(args.pattern));
     const startPath = String(args.path ?? '.');
     const include = args.include ? String(args.include) : undefined;
-    const suffix = include ? includeMatcher(include) : undefined;
+    let suffix: IncludeMatcher | undefined;
+    if (include) {
+      try {
+        suffix = includeMatcher(include);
+      } catch (e) {
+        return {
+          summary: `Grep failed: invalid include "${include}" (${(e as Error).message})`,
+        };
+      }
+    }
     const start = resolveUserPath(ctx.cwd, startPath);
     const st = await stat(start).catch(() => null);
     if (!st) return { summary: `Grep failed: path not found: ${startPath}` };
@@ -86,8 +104,19 @@ export const grepTool: Tool = {
       limit: spilling ? SPILL_MAX_MATCHES : MAX_MATCHES,
       oversize: [],
       skippedDirs: new Set(),
+      unreadableDirs: [],
+      unreadableFiles: 0,
     };
-    await walk(start, ctx.cwd, ig, suffix, re, preRe, state);
+    await walk(start, ctx.cwd, ig, suffix, re, preRe, state, ctx.signal);
+    // Ctrl-c during a walk stops at the next directory/file check; hand back what was found rather
+    // than discarding it or pretending the search finished.
+    if (ctx.signal?.aborted) {
+      const n = state.count;
+      return {
+        summary: `Grep aborted after ${n} ${n === 1 ? 'match' : 'matches'} for /${pattern}/${note}${unreadableNote(state)}`,
+        ...(state.out.length > 0 ? { payload: state.out.join('\n') } : {}),
+      };
+    }
     if (state.count === 0 && st.isFile() && state.oversize.length > 0) {
       return { summary: `Grep skipped ${startPath}: over ${MAX_FILE_BYTES / 1_000_000}MB` };
     }
@@ -95,14 +124,14 @@ export const grepTool: Tool = {
       return {
         summary:
           `Found 0 matches — include "${include}" matched none of the ` +
-          `${state.excluded} file(s) under ${startPath}${skippedDirsNote(state.skippedDirs)}`,
+          `${state.excluded} file(s) under ${startPath}${skippedDirsNote(state.skippedDirs)}${unreadableNote(state)}`,
       };
     }
     const atCeiling = state.count >= state.limit;
     // Nothing was held back (or spilling is off): the ordinary result, byte-identical to the
     // pre-spill behavior so the flag is a clean A/B.
     if (!spilling || state.inlineEnd === undefined) {
-      const why = state.count === 0 ? zeroNote(pattern, state) : '';
+      const why = state.count === 0 ? zeroNote(pattern, state) : unreadableNote(state);
       return {
         summary: `Found ${state.count}${atCeiling ? '+' : ''} matches for /${pattern}/${note}${why}`,
         payload: state.out.join('\n'),
@@ -119,7 +148,7 @@ export const grepTool: Tool = {
       ? buildSpillFooter({ shown, total, unit: 'matches', ref })
       : buildCappedFooter({ shown, total, unit: 'matches' });
     return {
-      summary: `Found ${total} matches for /${pattern}/${note} — showing ${shown}`,
+      summary: `Found ${total} matches for /${pattern}/${note} — showing ${shown}${unreadableNote(state)}`,
       payload: state.out.slice(0, state.inlineEnd).join('\n') + footer,
     };
   },
@@ -133,18 +162,26 @@ async function walk(
   re: RegExp,
   preRe: RegExp,
   state: GrepState,
+  signal?: AbortSignal,
 ): Promise<void> {
-  if (state.count >= state.limit) return;
+  if (state.count >= state.limit || signal?.aborted) return;
   const st = await stat(path).catch(() => null);
   if (!st) return;
   if (st.isFile()) {
-    await scanFile(path, cwd, ig, suffix, re, preRe, state);
+    await scanFile(path, cwd, ig, suffix, re, preRe, state, signal);
     return;
   }
   if (!st.isDirectory()) return;
-  const entries = await readdir(path, { withFileTypes: true });
+  // A directory we cannot read is named and stepped over, not an abort: one unreadable subdir
+  // (or a mount that went away mid-walk) used to fail the whole tool call and throw away every
+  // match the walk had already collected elsewhere.
+  const entries = await readdir(path, { withFileTypes: true }).catch(() => {
+    state.unreadableDirs.push(shownDir(cwd, path));
+    return null;
+  });
+  if (!entries) return;
   for (const entry of entries) {
-    if (state.count >= state.limit) return;
+    if (state.count >= state.limit || signal?.aborted) return;
     if (entry.isDirectory()) {
       if (shouldSkipDir(entry.name)) {
         state.skippedDirs.add(entry.name);
@@ -153,9 +190,9 @@ async function walk(
       const subPath = join(path, entry.name);
       const relSub = relative(cwd, subPath);
       if (ig && relSub.length > 0 && ig.ignores(relSub + '/')) continue;
-      await walk(subPath, cwd, ig, suffix, re, preRe, state);
+      await walk(subPath, cwd, ig, suffix, re, preRe, state, signal);
     } else if (entry.isFile()) {
-      await scanFile(join(path, entry.name), cwd, ig, suffix, re, preRe, state);
+      await scanFile(join(path, entry.name), cwd, ig, suffix, re, preRe, state, signal);
     }
   }
 }
@@ -168,7 +205,9 @@ async function scanFile(
   re: RegExp,
   preRe: RegExp,
   state: GrepState,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   const relFile = relative(cwd, filePath);
   if (suffix && !suffix(relFile)) {
     state.excluded++;
@@ -183,7 +222,10 @@ async function scanFile(
     return;
   }
   const text = await readFile(filePath, 'utf8').catch(() => null);
-  if (text === null) return;
+  if (text === null) {
+    state.unreadableFiles++;
+    return;
+  }
   if (NULL_BYTE_RE.test(text)) return;
   // Most files in a search hold no hit at all; one whole-text test is ~6x cheaper than splitting
   // into lines and testing each. It must be a superset of the per-line test: the `m` flag makes
@@ -197,6 +239,7 @@ async function scanFile(
   // Collect matching line indices, respecting the global match cap.
   const hits: number[] = [];
   for (let i = 0; i < lines.length; i++) {
+    if (signal?.aborted) return;
     if (state.count + hits.length >= state.limit) break;
     if (re.test(lines[i])) hits.push(i);
   }
@@ -229,6 +272,15 @@ async function scanFile(
       state.out.push(`${relFile}:${i + 1}${isHit ? ':' : '-'} ${line}`);
       if (isHit) state.count++;
     }
+  }
+  // The per-range check above only looks at the START of a range, so a block that itself crosses
+  // MAX_MATCHES and ends the file or the search never sets the cut. Close the page here instead:
+  // an over-cap result still spills to a file, so the payload chop at serialization has a real
+  // artifact to point at rather than truncating an unsaved page.
+  // Strictly over: at exactly the cap everything was shown, and a later range still sets the cut.
+  if (state.inlineEnd === undefined && state.count > MAX_MATCHES) {
+    state.inlineEnd = state.out.length;
+    state.inlineCount = state.count;
   }
 }
 
@@ -350,20 +402,33 @@ type Compiled = { pattern: string; note: string; re: RegExp; preRe: RegExp };
 // `(?i)` (PCRE's case flag, an invalid group in JS) becomes the i flag, and a pattern that does
 // not compile — usually literal code like `useThing(` — is searched as literal text rather than
 // costing a round on the error. Exported for tests.
+const LEADING_FLAGS_RE = /^\(\?([ims]+)\)/;
+// `\p{…}`/`\P{…}` need the `u` flag. Without it they compile as the literal text `p{…}`
+// (`new RegExp('\\p{L}').test('p{L}')` is true), so a model asking for Unicode letters got a
+// silent wrong answer. Adding `u` makes them work; a pattern that then fails to compile falls to
+// the literal branch with its note instead of matching the wrong thing quietly.
+// The lookbehind and pairs skip an escaped backslash: `\\p{L}` is a search for the text `\p{L}`.
+const UNICODE_PROPERTY_RE = /(?<!\\)(?:\\\\)*\\[pP]\{/;
+
 export function compilePattern(raw: string): Compiled {
   let source = raw;
   let flags = '';
   let caseNote = '';
-  if (source.startsWith('(?i)')) {
-    source = source.slice(4);
-    flags = 'i';
-    caseNote = ' (case-insensitive)';
+  let flagNote = '';
+  const lead = LEADING_FLAGS_RE.exec(source);
+  if (lead) {
+    source = source.slice(lead[0].length);
+    // A repeated flag throws in RegExp, and `m` is both a no-op on single lines and added to preRe.
+    flags = [...new Set(lead[1].replaceAll('m', ''))].join('');
+    if (flags.includes('i')) caseNote = ' (case-insensitive)';
+    if (lead[1] !== 'i') flagNote = ` (read (?${lead[1]}) as flags)`;
   }
   const { pattern, note } = normalizePattern(source);
+  if (UNICODE_PROPERTY_RE.test(pattern) && !flags.includes('u')) flags += 'u';
   try {
     return {
       pattern,
-      note: note + caseNote,
+      note: note + caseNote + flagNote,
       re: new RegExp(pattern, flags),
       preRe: new RegExp(pattern, flags + 'm'),
     };
@@ -372,11 +437,36 @@ export function compilePattern(raw: string): Compiled {
     const literal = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return {
       pattern: source,
-      note: `${caseNote} (not a valid regex: ${reason}; searched as literal text)`,
+      note: `${caseNote}${flagNote} (not a valid regex: ${reason}; searched as literal text)`,
       re: new RegExp(literal, flags),
       preRe: new RegExp(literal, flags + 'm'),
     };
   }
+}
+
+// Path as the summary names it: cwd-relative when inside cwd, absolute otherwise (same spelling
+// the payload uses, so the model can paste it back into read/list).
+function shownDir(cwd: string, dir: string): string {
+  const rel = relative(cwd, dir);
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : dir;
+}
+
+const UNREADABLE_LISTED = 3;
+
+function unreadableNote(state: GrepState): string {
+  const parts: string[] = [];
+  if (state.unreadableDirs.length > 0) {
+    const n = state.unreadableDirs.length;
+    const listed = state.unreadableDirs.slice(0, UNREADABLE_LISTED).join(', ');
+    const extra = n - UNREADABLE_LISTED;
+    const more = extra > 0 ? `, +${extra} more` : '';
+    parts.push(`could not read ${n} director${n === 1 ? 'y' : 'ies'}: ${listed}${more}`);
+  }
+  if (state.unreadableFiles > 0) {
+    const n = state.unreadableFiles;
+    parts.push(`could not read ${n} file${n === 1 ? '' : 's'}`);
+  }
+  return parts.length > 0 ? ` — ${parts.join('; ')}` : '';
 }
 
 // Why a search came back empty, when the harness knows something the model does not: a pattern
@@ -395,6 +485,7 @@ function zeroNote(pattern: string, state: GrepState): string {
     notes.push(` — skipped files over ${MAX_FILE_BYTES / 1_000_000}MB: ${listed}${more}`);
   }
   notes.push(skippedDirsNote(state.skippedDirs));
+  notes.push(unreadableNote(state));
   return notes.join('');
 }
 

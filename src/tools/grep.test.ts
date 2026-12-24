@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -202,6 +202,29 @@ describe('grepTool spill (REIKA_SPILL)', () => {
     expect(result.summary).toBe('Found 2 matches for /needle/');
     expect(result.payload).not.toContain('saved to');
   });
+
+  it('still spills when the crossing range is the last one', async () => {
+    // Contiguous hits merge into ONE range, which the per-range check never gets to look past.
+    // Without the post-loop close, 150 matches came back inline with no artifact behind them.
+    const lines = Array.from({ length: 150 }, () => 'needle').join('\n');
+    await writeFile(join(cwd, 'dense.txt'), lines, 'utf8');
+    const result = await grepTool.run({ pattern: 'needle' }, { cwd, ignore: ignore() });
+    const payload = result.payload ?? '';
+    const locator = /saved to (\S+\.txt)/.exec(payload)?.[1];
+    expect(locator).toBeTruthy();
+    spillDirs.push(dirname(locator!));
+    expect(result.summary).toBe('Found 150 matches for /needle/ — showing 150');
+    const saved = await readFile(locator!, 'utf8');
+    expect(saved.split('\n').filter(l => /:\d+: /.test(l)).length).toBe(150);
+    expect(payload.startsWith(saved)).toBe(true);
+  });
+
+  it('returns exactly the cap plainly, since nothing was held back', async () => {
+    await writeFile(join(cwd, 'a.txt'), 'needle\n'.repeat(100), 'utf8');
+    const result = await grepTool.run({ pattern: 'needle' }, { cwd, ignore: ignore() });
+    expect(result.summary).toBe('Found 100 matches for /needle/');
+    expect(result.payload).not.toContain('saved to');
+  });
 });
 
 describe('grepTool whole-file pre-test', () => {
@@ -309,6 +332,37 @@ describe('compilePattern', () => {
     expect(c.note).toBe('');
     expect(c.re.test('foo(')).toBe(true);
   });
+
+  it('compiles Unicode property escapes with u instead of reading \\p as literal', () => {
+    const c = compilePattern('\\p{L}+');
+    expect(c.note).toBe('');
+    expect(c.re.test('café')).toBe(true);
+    expect(c.re.test('123')).toBe(false);
+    expect(compilePattern('\\P{L}').re.test('5')).toBe(true);
+  });
+
+  it('reads flag groups beyond (?i)', () => {
+    const c = compilePattern('(?is)hello.WORLD');
+    expect(c.note).toContain('case-insensitive');
+    expect(c.note).toContain('read (?is) as flags');
+    expect(c.re.test('HELLO\nWORLD')).toBe(true);
+  });
+
+  it('accepts m and repeated flags in the group instead of throwing', () => {
+    for (const lead of ['(?m)', '(?im)', '(?ims)', '(?ii)']) {
+      const { re, preRe, note } = compilePattern(`${lead}^import`);
+      expect(re.test('import x'), lead).toBe(true);
+      expect(preRe.test('a\nimport x'), lead).toBe(true);
+      expect(note, lead).not.toContain('literal text');
+    }
+  });
+
+  it('reads an escaped backslash before p{ as literal text, not a property escape', () => {
+    const { re, note } = compilePattern('\\\\p{L}');
+    expect(re.test('use \\p{L} here')).toBe(true);
+    expect(note).toBe('');
+    expect(compilePattern('\\\\\\p{L}').re.flags).toContain('u');
+  });
 });
 
 describe('grep silent zeros', () => {
@@ -355,5 +409,61 @@ describe('grep silent zeros', () => {
     const hit = (result.payload ?? '').split('\n').find(l => l.startsWith('min.js:1:'))!;
     expect(hit).toContain('NEEDLE_FAR');
     expect(hit).toMatch(/^min\.js:1: …x+NEEDLE_FARy+…$/);
+  });
+
+  // Root ignores file modes, so the permission bits prove nothing there; skip those runs rather
+  // than assert something the platform cannot show.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'searches past an unreadable directory instead of failing the whole call',
+    async () => {
+      await writeFile(join(cwd, 'ok.ts'), 'needle here\n', 'utf8');
+      const locked = join(cwd, 'locked');
+      await mkdir(locked);
+      await writeFile(join(locked, 'hidden.ts'), 'needle\n', 'utf8');
+      await chmod(locked, 0o000);
+      try {
+        const hit = await run({ pattern: 'needle' });
+        expect(hit.summary).toMatch(/^Found 1 matches for \/needle\//);
+        expect(hit.summary).toContain('could not read 1 directory: locked');
+        expect(hit.payload).toContain('ok.ts:1: needle here');
+
+        const zero = await run({ pattern: 'absent' });
+        expect(zero.summary).toMatch(/^Found 0 matches for \/absent\//);
+        expect(zero.summary).toContain('could not read 1 directory: locked');
+      } finally {
+        await chmod(locked, 0o755);
+      }
+
+      const lockedFile = join(cwd, 'private.ts');
+      await writeFile(lockedFile, 'needle\n', 'utf8');
+      await chmod(lockedFile, 0o000);
+      try {
+        const zero = await run({ pattern: 'absent' });
+        expect(zero.summary).toContain('could not read 1 file');
+      } finally {
+        await chmod(lockedFile, 0o644);
+      }
+    },
+  );
+});
+
+describe('grep abort', () => {
+  const ctx = (signal?: AbortSignal) => ({ cwd, ignore: ignore(), ...(signal ? { signal } : {}) });
+
+  it('does not start when the signal is already aborted', async () => {
+    await writeFile(join(cwd, 'a.ts'), 'needle\n', 'utf8');
+    const result = await grepTool.run({ pattern: 'needle' }, ctx(AbortSignal.abort()));
+    expect(result.summary).toBe('Grep aborted: /needle/ (not run)');
+    expect(result.payload).toBeUndefined();
+  });
+
+  it('stops at the next check and reports what it had', async () => {
+    await writeFile(join(cwd, 'a.ts'), 'needle\n', 'utf8');
+    const controller = new AbortController();
+    // Abort right after dispatch (which stops at its first await), before the walk's first check.
+    const pending = grepTool.run({ pattern: 'needle' }, ctx(controller.signal));
+    controller.abort();
+    const result = await pending;
+    expect(result.summary).toMatch(/^Grep aborted after \d+ match(es)? for \/needle\//);
   });
 });
