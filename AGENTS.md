@@ -969,6 +969,15 @@ on paid APIs — hence off by default. Same experimental discipline: constants a
 
 Bootstrap loads `.gitignore` (and `info/exclude` from the common git dir, `context/gitdir.ts`, since a worktree's `.git` is a file, plus nested `.gitignore` files re-rooted to their directory — see `scopeGitignore`) into one `Ignore` instance on `bundle.ignore`. The repo's own worktrees kept inside the project are added to it too (`worktreesInside`, #1291), read from git's registry so a submodule stays searchable; not when the root has no `index`, since in a bare repo with worktrees as subfolders they are the only copy. Any walker that touches the filesystem MUST consult it: `buildFileIndex` (fdir exclude+filter), `buildRepoMap` (manual walk), `list` / `grep` / `glob` tools (via `ctx.ignore`). New walkers added to tools or context modules MUST do the same — otherwise the agent burns exploration on build outputs.
 
+## Two grep engines (#1348)
+
+`grep` runs `rg` when it is on `PATH` and its own JS walk otherwise (`tools/grep.ts`), and the model must not be able to tell which one answered. The JS walk defines the behavior. Rules to keep:
+
+- **rg's zero is trusted; never rerun the pattern in JS after it.** A catastrophic pattern is slowest exactly when it does not match, and in JS it blocks the main thread, ctrl-c included. The walk that follows a zero (`notesOnly`) only collects the notes.
+- **`toRustPattern` (`tools/_rustregex.ts`) and `rgIncludeGlobs` are allowlists.** Many patterns compile in both dialects and match differently (`\A`, `[[a-z]]`, Unicode `\w`), and a wrong translation is a silent "not here". Anything without an exact spelling returns null and goes to JS.
+- **Each rg flag closes a measured mismatch**: `--no-config` (the user's own rg defaults), `--no-ignore-dot`/`-global`/`-parent` (ignore files the JS walk does not read), `--encoding none` and `--no-mmap` (BOMs, and a NUL late in a file), `--sort path` (a capped page must not change between identical calls).
+- A change to either engine needs a case in the parity tests (`rg engine`, `grep.test.ts`), which skip where `rg` is not installed. `grep engine=… reason=…` under `REIKA_DEBUG` says which one ran and why.
+
 ## Config sources
 
 `loadConfig()` reads dotenv from cwd `.env` first, then `~/.config/reika/.env` as fallback. Shell env vars take precedence over both (dotenv's no-override default). Order matters — don't reorder without thinking about precedence.
