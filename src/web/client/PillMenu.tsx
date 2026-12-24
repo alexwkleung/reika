@@ -193,11 +193,10 @@ export function PillMenu({
                 {o.hint ? <span className="pill-option-hint">{o.hint}</span> : null}
               </span>
               {o.checked ? (
-                // The tick is the dialog check's path moved down by 0.75 of the 12-unit box: its ink
-                // ran y 1.5–9, so the glyph sat high of the box's centre and read as off-centre in
-                // a row whose text is now two lines tall. This one spans 2.25–9.75, centred.
+                // Its ink spans y 3.5–8.5, centred in the 12-unit box: drawn lower, the tick read as
+                // off-centre in a row that centres the box.
                 <svg className="pill-check" viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="m2.5 7.25 2.5 2.5 4.5-5" />
+                  <path d="m2.5 6 2.5 2.5 4.5-5" />
                 </svg>
               ) : null}
             </button>
