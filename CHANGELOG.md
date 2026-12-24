@@ -58,6 +58,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- In the terminal, a code block inside Thinking is now indented and one shade brighter than the
+  thought around it, so you can see where the code starts and ends. Inline code is unchanged.
+
 - When an approved command can leave the sandbox, the agent prompt now splits the two web routes:
   read a page with `fetch_url`, which needs no approval, or save a file with `curl`, which asks
   first and then runs with the network. `fetch_url` refuses non-PDF files, so a model asked to save

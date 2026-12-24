@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import stripAnsi from 'strip-ansi';
 import stringWidth from 'string-width';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { highlightCode, resolveLanguage } from './highlight.js';
 import {
   hideDanglingMarkers,
@@ -10,19 +10,60 @@ import {
   renderMarkdown,
   renderReasoningMarkdown,
 } from './markdown.js';
-import { theme } from './theme.js';
+import { theme, themeChalk } from './theme.js';
 
 describe('renderReasoningMarkdown', () => {
+  const code = (row: string) => `  ${themeChalk(theme.secondary)(row)}`;
+  const level = chalk.level;
+  beforeEach(() => {
+    chalk.level = 3;
+  });
+  afterEach(() => {
+    chalk.level = level;
+  });
+
+  it('sets a code block apart by an indent and one grey, with no highlighter colors', () => {
+    const out = renderReasoningMarkdown(
+      'Check:\n```ts\nif (x) {\n\n  return "a";\n}\n```\nThen go on.',
+      60,
+    );
+    expect(out.split('\n').filter(Boolean)).toEqual([
+      'Check:',
+      code('if (x) {'),
+      code('  return "a";'),
+      code('}'),
+      'Then go on.',
+    ]);
+  });
+
+  it('keeps the code style inside a list and a quote, and nothing else', () => {
+    expect(renderReasoningMarkdown('- **run**\n  ```sh\n  ls\n  ```', 60)).toBe(
+      `  • run\n    ${code('ls')}`,
+    );
+    expect(renderReasoningMarkdown('> `a` then\n> ```\n> b\n> ```', 60)).toBe(
+      `│ a then\n│\n│ ${code('b')}`,
+    );
+  });
+
+  it('wraps an indented code block inside the width it was given', () => {
+    const out = renderReasoningMarkdown('```\n' + 'word '.repeat(30) + '\n```', 40);
+    const rows = stripAnsi(out).split('\n');
+    expect(rows.length).toBeGreaterThan(3);
+    for (const row of rows) {
+      expect(row).toMatch(/^ {2}\S/);
+      expect(row.length).toBeLessThanOrEqual(40);
+    }
+  });
+
   it("gives reasoning the reply's structure with no styling left in it", () => {
     const out = renderReasoningMarkdown(
-      '**Plan**\n\n- read `a.ts`\n- see [docs](http://example.com)\n\n```ts\nconst x = 1;\n```',
+      '**Plan**\n\n# Head\n\n- read `a.ts`\n- see [docs](http://example.com)\n\n> *q*\n\n| a |\n|---|\n| `b` |\n\n---',
       60,
     );
     expect(out).toBe(stripAnsi(out));
     expect(out).toContain('Plan');
     expect(out).toContain('• read a.ts');
     expect(out).not.toMatch(/\*\*|`|\]\(/);
-    expect(out).toContain('const x = 1;');
   });
 
   it("keeps a link's URL even where the terminal takes OSC 8 hyperlinks", () => {

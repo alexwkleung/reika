@@ -16,13 +16,16 @@ import { contentWidth, dropWrapWhitespace, wrapStyledRows } from './layout.js';
 type Ctx = {
   width: number;
   listDepth: number;
-  // Set for a reasoning render, whose styling is stripped afterwards: a clickable link would then
-  // be its text alone, and in flat grey the URL is the only cue that it was a link at all.
-  plainLinks: boolean;
+  // Set for a reasoning render, which is flat but for its code blocks. A clickable link would be its
+  // text alone there, and in flat grey the URL is the only cue that it was a link at all.
+  reasoning: boolean;
 };
 
 // Left indent of a top-level list.
 const TAB_WIDTH = 2;
+
+// Left indent of a code block in a reasoning render.
+const REASONING_CODE_INDENT = 2;
 
 // Narrowest a nested block wraps at, however deep it sits: below this a line holds a word or two.
 const MIN_PROSE_WIDTH = 20;
@@ -61,6 +64,26 @@ function renderBlocks(tokens: Token[], ctx: Ctx): string {
 }
 
 function renderBlock(token: MarkedToken, ctx: Ctx): string {
+  if (!ctx.reasoning) return renderStyledBlock(token, ctx);
+  if (token.type === 'code') return renderReasoningCode(token.text, ctx);
+  const block = renderStyledBlock(token, ctx);
+  // A list or a quote may hold a code block, and its other children were stripped on the way up.
+  return token.type === 'list' || token.type === 'blockquote' ? block : stripAnsi(block);
+}
+
+// With no fence lines drawn and the page's monospace cue missing in a terminal, a flat code block
+// ran into the thought around it. The indent is the cue that survives any theme; the grey is one
+// step over the thought's muted, and no highlighter colors, so the block stays an aside.
+function renderReasoningCode(code: string, ctx: Ctx): string {
+  const paint = themeChalk(theme.secondary);
+  const indent = ' '.repeat(REASONING_CODE_INDENT);
+  return wrapCode(code, { ...ctx, width: ctx.width - REASONING_CODE_INDENT })
+    .split('\n')
+    .map(row => (row.trim() ? indent + paint(row) : ''))
+    .join('\n');
+}
+
+function renderStyledBlock(token: MarkedToken, ctx: Ctx): string {
   switch (token.type) {
     case 'paragraph':
       return wrapProse(renderInline(token.tokens, ctx), ctx);
@@ -127,6 +150,12 @@ function renderList(list: Tokens.List, ctx: Ctx): string {
 // The same two slots the page draws a quote with, so the two front ends match.
 function renderBlockquote(quote: Tokens.Blockquote, ctx: Ctx): string {
   const body = renderBlocks(quote.tokens, { ...ctx, width: ctx.width - 2 });
+  if (ctx.reasoning) {
+    return body
+      .split('\n')
+      .map(line => (line.length > 0 ? `│ ${line}` : '│'))
+      .join('\n');
+  }
   const bar = themeChalk(theme.muted)('│');
   const text = themeChalk(theme.secondary);
   return body
@@ -273,7 +302,7 @@ function renderSpan(token: MarkedToken, ctx: Ctx): string {
 // the check rather than the cached `.stdout`: it re-reads the env, so FORCE_HYPERLINK reaches it.
 function renderLink(href: string, text: string, ctx: Ctx): string {
   const paint = themeChalk(theme.link);
-  if (!ctx.plainLinks && supportsHyperlink(process.stdout)) {
+  if (!ctx.reasoning && supportsHyperlink(process.stdout)) {
     return `\x1b]8;;${href}\x07${paint.underline(text || href)}\x1b]8;;\x07`;
   }
   const shown = stripAnsi(text);
@@ -296,7 +325,7 @@ function decode(text: string): string {
 // `width` is the columns the rendered block has — `contentWidth(indent)` for a scrollback row.
 // Read per call, not at import, so a pane resized after launch keeps wrapping to its real width.
 export function renderMarkdown(content: string, width = contentWidth()): string {
-  return renderDocument(content, { width, listDepth: 0, plainLinks: false });
+  return renderDocument(content, { width, listDepth: 0, reasoning: false });
 }
 
 function renderDocument(content: string, ctx: Ctx): string {
@@ -332,18 +361,17 @@ export function renderInlineMarkdown(text: string): string {
     return renderInline(Lexer.lexInline(text), {
       width: Infinity,
       listDepth: 0,
-      plainLinks: false,
+      reasoning: false,
     });
   } catch {
     return text;
   }
 }
 
-// Reasoning renders like the reply, then drops the styling: the Thinking block stays flat muted
-// text (no highlighter colors from a code fence) but gets the reply's structure — bullets, link
-// text, no fence lines. Links keep their URL.
+// Reasoning gets the reply's structure (bullets, link text, no fence lines) without its styling, so
+// the Thinking block stays flat muted text; only a code block is set apart. Links keep their URL.
 export function renderReasoningMarkdown(text: string, width: number): string {
-  return stripAnsi(renderDocument(text, { width, listDepth: 0, plainLinks: true }));
+  return renderDocument(text, { width, listDepth: 0, reasoning: true });
 }
 
 // The fence line a live tail needs put back when it was cut out of `text` inside a code block, or
