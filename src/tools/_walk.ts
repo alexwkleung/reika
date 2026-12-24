@@ -1,4 +1,4 @@
-import { relative, sep } from 'node:path';
+import { isAbsolute, relative, sep } from 'node:path';
 import type { Ignore } from 'ignore';
 
 export const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'target', 'coverage', 'out']);
@@ -21,4 +21,21 @@ export function isFilteredTarget(cwd: string, target: string, ig: Ignore | undef
   if (rel.startsWith('..')) return true; // outside cwd — this repo's .gitignore doesn't apply
   if (rel.split(sep).some(shouldSkipDir)) return true;
   return ig?.ignores(rel + '/') ?? false;
+}
+
+// Path as a summary names it: cwd-relative when inside cwd, absolute otherwise (same spelling the
+// payload uses, so the model can paste it back into read/list).
+export function shownDir(cwd: string, dir: string): string {
+  const rel = relative(cwd, dir);
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : dir;
+}
+
+const UNREADABLE_LISTED = 3;
+
+export function unreadableDirsText(dirs: string[]): string {
+  const n = dirs.length;
+  const listed = dirs.slice(0, UNREADABLE_LISTED).join(', ');
+  const extra = n - UNREADABLE_LISTED;
+  const more = extra > 0 ? `, +${extra} more` : '';
+  return `could not read ${n} director${n === 1 ? 'y' : 'ies'}: ${listed}${more}`;
 }

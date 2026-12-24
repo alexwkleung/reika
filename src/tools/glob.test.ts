@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -297,3 +297,45 @@ describe('globTool readings that would otherwise return 0', () => {
     expect(result.summary).toMatch(/Found 0 .*not searched: node_modules/);
   });
 });
+
+// Windows and root ignore the mode bits, so neither can show an unreadable directory.
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'globTool unreadable directories',
+  () => {
+    let root: string;
+    beforeEach(async () => {
+      root = await mkdtemp(join(tmpdir(), 'reika-glob-locked-'));
+      await mkdir(join(root, 'ok'));
+      await mkdir(join(root, 'locked'));
+      await writeFile(join(root, 'ok/a.ts'), '');
+      await writeFile(join(root, 'locked/b.ts'), '');
+      await chmod(join(root, 'locked'), 0o000);
+    });
+    afterEach(async () => {
+      await chmod(join(root, 'locked'), 0o755);
+      await rm(root, { recursive: true, force: true });
+    });
+    const glob = (args: Record<string, unknown>) =>
+      globTool.run(args, { cwd: root, ignore: ignore() });
+
+    it('names one on a zero instead of reporting no such files', async () => {
+      const result = await glob({ pattern: '**/*.ts', path: 'locked' });
+      expect(result.summary).toBe(
+        'Found 0 file(s) matching **/*.ts — could not read 1 directory: locked',
+      );
+    });
+
+    it('names one beside the matches found elsewhere', async () => {
+      const result = await glob({ pattern: '**/*.ts' });
+      expect(result.payload).toBe('ok/a.ts');
+      expect(result.summary).toBe(
+        'Found 1 file(s) matching **/*.ts — could not read 1 directory: locked',
+      );
+    });
+
+    it('does not call a missing base directory unreadable', async () => {
+      const result = await glob({ pattern: 'nope/**/*.ts' });
+      expect(result.summary).toBe('Found 0 file(s) matching nope/**/*.ts');
+    });
+  },
+);
