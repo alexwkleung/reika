@@ -205,6 +205,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Task lists in the web page draw as they do in the terminal: the `[ ]` no longer overlaps its text or
+  sits on a line above it, and a numbered task keeps its number (#1336).
+
 - Struck-through text (`~~done~~`) in a reply is now drawn with a line through it, in a grey you can
   read. In the terminal it was only dimmed, which some themes fade almost to black. Raw HTML tags in
   a reply take the same grey (#1335).
