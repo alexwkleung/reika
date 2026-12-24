@@ -218,6 +218,30 @@ describe('renderMarkdown links', () => {
   });
 });
 
+describe('renderMarkdown struck and raw HTML text', () => {
+  const savedLevel = chalk.level;
+  beforeEach(() => {
+    chalk.level = 3;
+  });
+  afterEach(() => {
+    chalk.level = savedLevel;
+  });
+
+  it('strikes deleted text through in the muted grey, never dim', () => {
+    const out = renderMarkdown('- [ ] ~~old step~~ new step', 80);
+    expect(out).toContain(themeChalk(theme.muted).strikethrough('old step'));
+    expect(out).not.toContain('\u001b[2m');
+  });
+
+  it('draws raw HTML in the muted grey, inline and as a block', () => {
+    for (const md of ['press <kbd>x', '<div>x</div>']) {
+      const out = renderMarkdown(md, 80);
+      expect(out).toContain(themeChalk(theme.muted)('|').split('|')[0]);
+      expect(out).not.toContain('\u001b[2m');
+    }
+  });
+});
+
 describe('renderMarkdown hard line breaks', () => {
   it('breaks the line on two trailing spaces', () => {
     expect(renderMarkdown('first line  \nsecond line')).toBe('first line\nsecond line');
