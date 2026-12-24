@@ -102,25 +102,23 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   banners open in the same words. `Agent mode.` was the whole of agent's banner; it now says reads,
   edits and runs commands, like the rest (#1297).
 
-- The default `REIKA_MAX_SEARCHES_PER_TURN` and `REIKA_MAX_FETCHES_PER_TURN` rose from 10 to 30
-  each. Ten searches and ten page fetches ran out in the middle of an ordinary research turn, and
-  the model had to wait for the next message to finish; both stay configurable if you want a
-  tighter ceiling (#1294).
+- The per-message web limits rose from 3 searches and 5 page fetches to 30 of each
+  (`REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`), since the old ones ran out in the
+  middle of ordinary research. When a limit is reached, the model is now told that it resets on your
+  next message and to tell you if more would help. Before, it was told to "split into multiple
+  turns", which it cannot do, so it kept searching and getting refused (#1229, #1294).
 
-- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 20 to 30. Twenty rounds was not always enough
-  for a subagent to read its way to a useful report, so the parent got a partial write-up and had
-  to spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself (#1293).
+- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 10 to 30. Ten rounds was not enough for a
+  subagent to read its way to a useful report, so the parent got a partial write-up and had to
+  spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself (#1256, #1293).
 
 - `git worktree add` now asks for approval and runs outside the sandbox once you approve it. Before,
   the sandbox refused it after git had already created the branch. Under `bypass` it still fails.
   When the new worktree is outside the project, a line gives you the `/cd` command that moves the
   session there, and the model is told that writes there need your approval or are refused (#1290).
 
-- `/resume` of a long session draws about twice as fast: a 290-message session went from 0.77s
-  to 0.40s, a 473-message one from 1.9s to 1.0s. What is printed is unchanged (#1287).
-
-- `/resume` of a long session draws faster again: a 473-message session went from 1.0s to 0.85s.
-  What is printed is unchanged (#1288).
+- `/resume` of a long session draws about twice as fast: a 473-message session went from 1.9s to
+  0.85s. What is printed is unchanged (#1287, #1288).
 
 - The web page's approval dialog highlights a shell command the way the terminal's does: each
   heredoc body in the language of the file it writes or the program that reads it, and the rest
@@ -175,12 +173,6 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   text is `#ececec` with control text at `#d8d8d8`. A reply's `⏺` moves up with them, keeping its
   faint orchid tint and its step under the tool-call dot. In the terminal, prose and typed text stay
   your terminal's own foreground color (#1281).
-
-- The per-message web limits rose from 3 searches and 5 page fetches to 10 of each (`REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`). Three searches ran out in the middle of ordinary research. When a limit is reached, the model is now told that it resets on your next message and to tell you if more would help. Before, it was told to "split into multiple turns", which it cannot do, so it kept searching and getting refused (#1229).
-
-- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 10 to 20. Ten rounds was not enough for a
-  subagent to read its way to a useful report, so the parent got a partial write-up and had to
-  spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself (#1256).
 
 - A `background_task` refused because two are already running now says the command was not queued
   and not to call the tool for it again until the results arrive, instead of only "keep working":
@@ -396,6 +388,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A PDF read with `pdftotext` comes out in reading order. It was extracted with `-layout`, which
   prints a two-column paper's columns side by side, so each line joined half a sentence from one
   column to half of one from the other, and spent a third more tokens on padding (#1233).
+
 - The note telling the model which tool results were dropped for room no longer names an older
   result when a newer one with the same summary is still in context. Reading a file twice gave both
   reads the same summary line, so the note seemed to say the copy the model could see had been
