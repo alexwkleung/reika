@@ -7,6 +7,7 @@ import {
   packChips,
   packStatus,
   ROW_DWELL_MS,
+  type StatusPack,
 } from './statuspack.js';
 
 const chip = (text: string): Chip => [{ text, color: 'x' }];
@@ -342,6 +343,95 @@ describe('packStatus row dwell', () => {
   it('fits fresh when there is no second chip to break at', () => {
     const before = packStatus(withChip, 12, null, 0);
     expect(packStatus([chip('aaaa')], 12, before, 1000).rows).toBe(1);
+  });
+});
+
+// #1316. The key hint is a floating chip, placed on whichever line has room — but the shortest line
+// is not a stable address: with no rate chip on the bar the two lines are a column or two apart, so
+// the hint moved between the first and the second line as the numbers beside it changed, for the
+// whole wait of a turn. It holds the line it is on until that line has no room for it.
+describe('packStatus key hint hold', () => {
+  const g = (group: string, text: string): Chip => inGroup(group, chip(text));
+  const hint = g(FLOATING_GROUP, 'esc to stop');
+  const lineOf = (pack: StatusPack): number =>
+    pack.lines.findIndex(line => line.some(c => c.group === FLOATING_GROUP));
+
+  it('keeps the hint on its line as the numbers beside it change, with no rate chip', () => {
+    const bar = (totals: string): Chip[] => [
+      g('state', 'agent'),
+      g('state', 'auto approve'),
+      g('engine', 'qwen3.8-27b-q4'),
+      g('context', 'ctx 1.2k/57k (2%)'),
+      g('context', '67% cached'),
+      g('totals', totals),
+      hint,
+    ];
+    let pack = packStatus(bar('2.4k↑ 40↓'), 82, null, 0);
+    expect(texts(pack.lines)).toEqual([
+      ['agent', 'auto approve', 'qwen3.8-27b-q4'],
+      ['ctx 1.2k/57k (2%)', '67% cached', '2.4k↑ 40↓', 'esc to stop'],
+    ]);
+    // A second line shorter than the first is what the fit used to place the hint on — the totals
+    // shrink to `24↑ 4↓` here and give it that: before #1316 the hint moved up to the first line on
+    // that round and back down on the next.
+    const lines: number[] = [lineOf(pack)];
+    for (const [i, totals] of ['24↑ 4↓', '2.4k↑ 40↓', '12.4k↑ 400↓', '24↑ 4↓'].entries()) {
+      pack = packStatus(bar(totals), 82, pack, 1000 * (i + 1));
+      lines.push(lineOf(pack));
+    }
+    expect(new Set(lines)).toEqual(new Set([1]));
+  });
+
+  it('holds the hint across a chip that comes and goes under it', () => {
+    const bar = (cached: boolean): Chip[] => [
+      g('state', 'agent'),
+      g('state', 'auto approve'),
+      g('engine', 'qwen3.8-27b-q4'),
+      g('context', 'ctx 1.2k/57k (2%)'),
+      ...(cached ? [g('context', '67% cached')] : []),
+      g('totals', '2.4k↑ 40↓'),
+      hint,
+    ];
+    let pack = packStatus(bar(true), 62, null, 0);
+    expect(texts(pack.lines)[0]).toEqual([
+      'agent',
+      'auto approve',
+      'qwen3.8-27b-q4',
+      'esc to stop',
+    ]);
+    const lines: number[] = [lineOf(pack)];
+    for (let t = 1; t <= 6; t++) {
+      pack = packStatus(bar(t % 3 !== 0), 62, pack, t * 1000);
+      lines.push(lineOf(pack));
+    }
+    // Without the cache chip the second line is the shorter one; the hint does not follow it there.
+    expect(new Set(lines)).toEqual(new Set([0]));
+  });
+
+  it('moves the hint off its line when the rate chip takes the room, and keeps it there', () => {
+    const bar = (rate: boolean): Chip[] => [
+      g('state', 'agent'),
+      g('state', 'auto approve'),
+      g('engine', 'qwen3.8-27b-q4'),
+      ...(rate ? [g('engine', '21 tok/s')] : []),
+      g('context', 'ctx 2.4k/57k (4%)'),
+      g('context', '67% cached'),
+      g('totals', '2.4k↑ 40↓'),
+      hint,
+    ];
+    const before = packStatus(bar(false), 56, null, 0);
+    expect(texts(before.lines)).toEqual([
+      ['agent', 'auto approve', 'qwen3.8-27b-q4', 'esc to stop'],
+      ['ctx 2.4k/57k (4%)', '67% cached', '2.4k↑ 40↓'],
+    ]);
+    const withRate = packStatus(bar(true), 56, before, 1000);
+    expect(texts(withRate.lines)).toEqual([
+      ['agent', 'auto approve', 'qwen3.8-27b-q4', '21 tok/s'],
+      ['ctx 2.4k/57k (4%)', '67% cached', '2.4k↑ 40↓', 'esc to stop'],
+    ]);
+    // The rate chip goes away again: the first line is the shorter one now, and the hint stays put.
+    const after = packStatus(bar(false), 56, withRate, 2000);
+    expect(lineOf(after)).toBe(1);
   });
 });
 

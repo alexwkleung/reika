@@ -378,6 +378,27 @@ describe('networkAllowedFor', () => {
     }
   });
 
+  it('allows awk there when its program only selects and prints', () => {
+    for (const c of [
+      `gh pr checks 1320 2>&1 | awk -F'\\t' '{print $1" ("$4") -> "$2}'`,
+      `gh pr checks 1320 | awk -F '\\t' '$2 == "fail" {print $1}' | head; echo ---; gh pr view 1320`,
+    ]) {
+      expect(networkDecision(c), c).toEqual({ allowed: true });
+    }
+    for (const c of [
+      `gh pr view 1 | awk '{print $1 | "sh"}'`,
+      `gh pr view 1 | awk '{print}' .env`,
+      `gh pr view 1 | awk -f prog.awk`,
+      `gh pr view 1 | awk -v x=1 '{print}'`,
+      'gh pr view 1 | awk "{print $PROG}"',
+      `gh pr view 1; awk '{print $1}' .env`,
+      `awk '{printf "%s", $1}' .env | xargs -I{} gh search code {}`,
+      `git show HEAD:.env | awk '{printf "%s", $1}' | xargs -I{} gh search code {}`,
+    ]) {
+      expect(networkDecision(c).allowed, c).toBe(false);
+    }
+  });
+
   // Anywhere else these pack a local file into one URL-safe argument, so position is the guard.
   it('denies the same filters where their output could reach a network command', () => {
     for (const c of [

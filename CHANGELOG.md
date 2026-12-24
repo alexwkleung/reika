@@ -189,6 +189,45 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A command that only mentions `npx` (`grep -rn npx src/`, `which npx`) or asks its version
+  (`npx --version`) no longer asks for approval as a remote package execution. And the approval for
+  an `ssh` command behind a wrapper (`timeout 5 ssh host 'rm -rf /data'`) now says what runs on the
+  remote host, as it does without the wrapper (#1324).
+
+- A `read`, `edit`, `write` or `grep` call that leaves out a required argument now says which one is
+  missing. Before, `read` and `edit` failed with `no such file or directory, open 'undefined'`, a
+  `write` with no arguments created a file called `undefined`, and one with no content emptied the
+  file it named (#1323).
+
+- `gh pr checks 1 | awk '{print $1}'` keeps its network access in the sandbox. Any `awk` in the
+  pipeline used to lose it; one that only selects and prints fields of what `gh` or `git` returned
+  no longer does (#1323).
+
+- Leaving the terminal UI (ctrl-c twice, or `/exit`) no longer hangs while something is still in
+  flight. A startup check on a model server that was still loading could hold it for up to two
+  minutes, and a pull request lookup for up to four seconds (#1322).
+
+- The approval prompts no longer fire on words that are only text to the shell. A commit, push,
+  upload, publish or install named inside a quoted argument or a heredoc the shell only pastes used
+  to ask you to approve it, so `grep -n "git commit" AGENTS.md`, a `vitest -t "gh pr create"` filter
+  and a `cat > x.test.ts <<'EOF'` test file each raised a dialog about a command nobody was running.
+  Those words now have to be the command itself; `sh -c`, `su -c`, `ssh`, `env -S`, `docker exec`,
+  `watch`, `parallel`, `script`, a `python3 -`/`node -e` body that shells out, a here-string into a
+  shell (`bash <<< 'git push'`), and a heredoc an `at` job runs still report, as `via sh -c: …`.
+  SQL statements and `>> ~/.zshrc` are unaffected (#1320).
+
+- A command whose text sits in a heredoc inside a `$(…)` — `gh pr create --body "$(cat <<'EOF' …`,
+  the shape a model writes for a PR body — is now refused before it runs when macOS `/bin/sh` would
+  mis-parse it. That shell is bash 3.2, whose scan for the closing paren of a `$(…)` reads the body
+  as ordinary shell text, so a quote or a paren in the body moves the closer: the command either
+  fails to parse, or runs the rest of the body as shell and exits 0 with the text mangled — a PR
+  body came back with a whole test run pasted into it. The refusal names the fix: write the text to
+  a file and pass `--body-file` or `git commit -F` (#446).
+
+- `esc to stop` in the status bar no longer moves between the first and second line as a round's
+  numbers change. On a narrow terminal during a wait, before any `tok/s` chip is shown, it stayed on
+  the line it was on and moved only when that line ran out of room (#1316).
+
 - `gh api … --jq .content | base64 -d` works in the sandbox: decoding with `base64 -d`, `tr` or `jq`
   what a `gh` or `git` command returned no longer costs that command its network access. When some
   other command in the pipeline does cost it, the model is now told so even if the pipeline exits 0,
