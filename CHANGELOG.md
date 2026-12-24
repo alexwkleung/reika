@@ -68,6 +68,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- In the web page, the mode and model menus are tidier: the check mark lines up with the option's
+  name, and the menu keeps one width whichever option is selected. The mode, model and attach
+  buttons have a soft fill instead of an outline (#1351).
+
 - `grep` now uses `ripgrep` (`rg`) when it is installed, so searches on large repositories finish
   faster and a slow pattern that `rg` can run no longer blocks Reika. Without `rg` the built-in
   search runs as before, with the same results; `REIKA_GREP_ENGINE=js` or `rg` forces one

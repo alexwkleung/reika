@@ -363,17 +363,21 @@
   padding: 0 0.625rem;
   box-sizing: border-box;
   border-radius: var(--reika-radius-lg);
-  /* A step stronger than the pills' old border, which all but vanished against the card. */
-  border: 1px solid var(--reika-rule-strong);
-  background: var(--reika-control-bg);
+  /* No line of its own: outlined inside the card's outline, the pills drew more attention than the
+     text and Send. Transparent rather than none, since forced-colors mode draws it. */
+  border: 1px solid transparent;
+  background: var(--reika-pill-bg);
   color: var(--reika-control-fg);
   font: inherit;
   font-size: var(--reika-text-md);
   cursor: pointer;
 }
-/* A fill as well as the border: a 1px line brightening alone was hard to see on a control this
-   small, and the fill matches the menu items the pill opens. */
 .pill:hover:not(:disabled),
+.pill[aria-expanded='true'] {
+  background: var(--reika-pill-hover-bg);
+}
+/* A fill as well as the border: a 1px line brightening alone was hard to see on a control this
+   small. */
 .composer-stop:hover {
   border-color: color-mix(in oklab, var(--reika-text) 30%, var(--reika-code-bg));
   background: var(--reika-control-focus-bg);
@@ -493,11 +497,10 @@
 .pill-option-text {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  /* Well under the space between options, so a label and its phrase read as one item. */
+  gap: 0.0625rem;
   min-width: 0;
-  /* Under the page's 1.6, which makes a two-line row read as two paragraphs, but with room to
-     breathe: the phrase is a single line of smaller text, not a caption squeezed against the
-     label. */
+  /* Under the page's 1.6, which makes a two-line row read as two paragraphs. */
   line-height: 1.4;
 }
 .pill-option-line {
@@ -534,10 +537,20 @@
    drops by half the label line (text-md × 1.4, as in .pill-option-text) less half of itself, and
    then a nudge down: the line box keeps room for descenders under the letters, so the middle of
    the words is below the middle of the box and a geometrically centred dot reads high beside
-   them. The check stays centred on the row: it marks the option as a whole. */
+   them. The check sits on the same line, by the same sum for its own size: centred on the row it
+   lined up with neither the label nor the phrase. */
 .pill-option:has(.pill-option-hint) .pill-dot {
   align-self: flex-start;
   margin-top: calc(var(--reika-text-md) * 0.7 - 0.1875rem);
+}
+.pill-option:has(.pill-option-hint) .pill-check {
+  align-self: flex-start;
+  margin-top: calc(var(--reika-text-md) * 0.7 - 0.3125rem);
+}
+/* Every option keeps the check's column (its width and the gap before it), so the text ends at one
+   edge and the menu is the same width whichever option is checked. */
+.pill-option[aria-checked='false'] {
+  padding-right: 1.875rem;
 }
 
 .composer-round {
