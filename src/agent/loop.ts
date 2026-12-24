@@ -1367,11 +1367,22 @@ function prefixed(ledger: string): string {
 // Single gate for all four compositions (see buildDroppedPayloadLedger). Routing every call site
 // through one predicate is deliberate: the first version of this change reached only two of the
 // four, and a bare `FLAG && hasDroppedPayloads(...)` at each site is the same mistake waiting to
-// happen. Returns '' when the flag is off or nothing was actually dropped.
-function droppedPayloadLedgerFor(history: Message[], prefixStable: boolean): string {
+// happen. Returns '' when the flag is off or nothing was actually dropped. `paused` is whether
+// inspection is withdrawn this round (agent mode only) — the notice must not tell the model to
+// re-run a call the loop ledger in the same request says is paused.
+function droppedPayloadLedgerFor(
+  history: Message[],
+  prefixStable: boolean,
+  paused = false,
+): string {
   if (!DROPPED_LEDGER) return '';
   const dropped = unsupersededDroppedMessages(history, prefixStable);
-  return dropped.length ? buildDroppedPayloadLedger(dropped.map(m => m.summary)) : '';
+  return dropped.length
+    ? buildDroppedPayloadLedger(
+        dropped.map(m => m.summary),
+        paused,
+      )
+    : '';
 }
 
 // How many dropped calls the notice names, newest first; the rest are counted. Bounded because the
@@ -1386,8 +1397,10 @@ export const DROPPED_LEDGER_MARKER = 'Their output was dropped to make room';
 
 // Names the dropped calls and says the note repeats: sent generically every round, inkling read each
 // copy as a new message from the user ("The user sent a context limit warning again") and concluded
-// its fresh reads were dropped too, then re-read slices it still had in context.
-export function buildDroppedPayloadLedger(summaries: string[]): string {
+// its fresh reads were dropped too, then re-read slices it still had in context. `paused` defers the
+// re-run advice to when reading comes back, so it cannot contradict the withdrawn loop ledger in the
+// same request (which says reading and searching are paused).
+export function buildDroppedPayloadLedger(summaries: string[], paused = false): string {
   const newest = summaries.slice(-DROPPED_LEDGER_MAX_LISTED).reverse();
   const earlier = summaries.length - newest.length;
   const clip = (s: string) =>
@@ -1402,8 +1415,12 @@ export function buildDroppedPayloadLedger(summaries: string[]): string {
     ...(earlier > 0 ? [`- and ${earlier} earlier`] : []),
     'Every other tool result above, including the newest, is still in your context as shown. This is',
     'a context limit, not a failed command, and it does not mean you already handled those results.',
-    'If you still need what one of them returned, re-run that call — do not answer from memory of',
-    'it, and do not re-run calls whose output you still have.',
+    paused
+      ? 'If you still need what one of them returned, re-run that call once reading comes back — do'
+      : 'If you still need what one of them returned, re-run that call — do not answer from memory of',
+    paused
+      ? 'not answer from memory of it, and do not re-run calls whose output you still have.'
+      : 'it, and do not re-run calls whose output you still have.',
   ].join('\n');
 }
 
@@ -2789,7 +2806,7 @@ async function runTurnRounds(opts: {
       // First: this is settled context, not a directive, and the directives below are ordered by how
       // close to generation they need to sit. Order must match buildSteadySystem's composition or
       // the warm prefix diverges from round 0 (warm.test.ts locks the two).
-      const droppedLedger = droppedPayloadLedgerFor(opts.history, prefixStable);
+      const droppedLedger = droppedPayloadLedgerFor(opts.history, prefixStable, withdrawInspection);
       if (droppedLedger) suffixParts.push(droppedLedger);
       const answered = buildQuestionLedger(questionAnswers);
       if (answered) suffixParts.push(answered);
@@ -3342,7 +3359,7 @@ async function runTurnRounds(opts: {
     // The suffix was composed before the shed above, so without this the request that first shows
     // a payload as summary-only is the one request whose note cannot say so.
     if (agedThisRound && !roundSuffix?.includes(DROPPED_LEDGER_MARKER)) {
-      const dropped = droppedPayloadLedgerFor(opts.history, prefixStable);
+      const dropped = droppedPayloadLedgerFor(opts.history, prefixStable, withdrawInspection);
       if (dropped) {
         roundSuffix = roundSuffix ? `${dropped}\n\n${roundSuffix}` : dropped;
         debugLog(
