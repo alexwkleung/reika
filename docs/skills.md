@@ -50,7 +50,8 @@ ln -s ~/.claude/skills ~/.agents/skills
 `/issue` only appears where it can work: `gh` must be on your `PATH`, and the current repo must have a
 `github.com` remote. Otherwise it is left out of the command list and never offered by plain-English
 routing. `/review` needs neither to be listed, because it also reviews a local branch or commit range;
-its pull-request path says what is wrong when `gh` or a GitHub remote is missing. Reika only checks
+its pull-request path says so when `gh` is missing, and a pull request in another repo (by URL or
+`owner/repo#412`) needs no `github.com` remote, only a bare number does. Reika only checks
 that `gh` exists and does not run it at startup, so a `gh` that is installed but logged out is not
 noticed either — the first call says so.
 

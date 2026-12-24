@@ -12,9 +12,24 @@ what follows them:
 - another repository's pull request written `owner/repo#412` — the same commands with `412 -R owner/repo`
 - a commit range (`main...HEAD`, `abc123..def456`, `HEAD~3..HEAD`) — `git diff <range>`
 - one commit (`abc1234`) — `git show abc1234`
-- a branch not checked out (`feature-x`) — `git diff main...feature-x`, or `master...feature-x` when there is no `main`
-- uncommitted edits (`my changes`) — `git diff HEAD`, or `git diff main...HEAD` when that prints nothing (`master...HEAD` when there is no `main`)
-- nothing concrete, or only what to focus on — `gh pr view --json title,state,body,comments` first, for the current branch's pull request. If it fails (no pull request, or no `gh` here), run `git diff main...HEAD` instead (`master...HEAD` when there is no `main`).
+- a branch not checked out (`feature-x`) — the local check below, then `git diff BASE...feature-x`
+- the branch you are on (`my branch`) — the local check below, then `git diff --merge-base BASE`
+- uncommitted edits (`my changes`) — the local check below, then `git diff HEAD`; when that prints nothing and there are no `??` files, `git diff --merge-base BASE`
+- nothing concrete, or only what to focus on — `gh pr view --json title,state,body,comments` first, for the current branch's pull request. If it fails (no pull request, or no `gh` here), run the local check below, then `git diff --merge-base BASE`.
+
+The local check is one call:
+
+    git status --short; git branch -a --list main master origin/main origin/master
+
+`BASE` is `origin/main` when the output lists it, else `main`, else
+`origin/master`, else `master`. A local `main` is often behind, and then the diff
+shows other people's merged work as part of this change. `git diff --merge-base
+BASE` covers the branch's commits and its uncommitted edits together.
+
+A `??` line in that output is a new file git does not track, and no `git diff`
+shows it. Unless you are reviewing a branch that is not checked out, those files
+are part of the change: `read` each one that looks like source, and count it on
+the file list.
 
 Plan mode's bash does not admit `git`: a local review there is refused, so say
 that and stop.
@@ -25,9 +40,10 @@ call named no reference — the current branch's pull request above — the late
 commands take no reference either: `gh pr view --json closingIssuesReferences
 …`, `gh pr diff --name-only`, `gh pr checks`.
 
-When a pull request was named and `gh` is missing, or this repository has no
-`github.com` remote, say so plainly — the pull-request commands cannot run here
-— and offer a local review with `git diff` instead.
+When a pull request was named and `gh` is missing, say so plainly — the
+pull-request commands cannot run here — and offer a local review with `git diff`
+instead. Do the same for a bare number when this repository has no `github.com`
+remote. A URL or `-R owner/repo` needs no remote, so run those anyway.
 
 A pull request usually closes an issue, and the issue is where the problem was
 first described. The PR body is written assuming you have read it. For a pull
@@ -67,8 +83,8 @@ Then make the next `bash` call for the change itself:
 The pull request exists only in the output of `gh pr view` and `gh pr diff`. No
 other tool has it, and no file in this repository contains it. Until they return,
 you do not know what this PR changes. A local range is the same: until `git diff`
-returns, you do not know what changed. An empty diff is the answer for that
-range — say it contains no changes and stop.
+returns, you do not know what changed. An empty diff with no `??` files to review
+is the answer for that range — say it contains no changes and stop.
 
 Then a call for the file list:
 
@@ -121,9 +137,14 @@ to make disk match. Use `read` only for the code around a hunk. A `+` line
 missing from the file, or a file this PR adds not existing yet, is not a finding
 and not a reason to investigate.
 
+A pull request in another repository has none of its code on disk. Do not use
+`read` or `grep` for it, and skip the caller search below. Fetch the file around a
+hunk at the pull request's head instead, with its number for `N`:
+
+    gh api 'repos/owner/repo/contents/<path>?ref=refs/pull/N/head' -H "Accept: application/vnd.github.raw"
+
 In a local review the files on disk are the working tree. They match the code the
-diff shows when you reviewed the branch you have checked out and its changed
-files have no uncommitted edits. For any other commit or branch, disk is a
+diff shows after `git diff --merge-base BASE` or `git diff HEAD`. For any other commit or branch, disk is a
 different version: read that file at the revision instead, with
 `git show <rev>:<path>`.
 
