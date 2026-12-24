@@ -207,7 +207,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - Struck-through text (`~~done~~`) in a reply is now drawn with a line through it, in a grey you can
   read. In the terminal it was only dimmed, which some themes fade almost to black. Raw HTML tags in
-  a reply take the same grey (#PRNUM).
+  a reply take the same grey (#1335).
 
 - A subagent's `↳ Delegating…` row now sits above the task it was given, in the terminal and the web
   page. It used to appear under the task, then disappear after the subagent's first tool result
