@@ -1,13 +1,19 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { basename, isAbsolute, join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import type { Ignore } from 'ignore';
 import picomatch from 'picomatch';
 import type { Tool } from '../types.js';
 import { debugLog } from '../debug.js';
 import { missingArgsResult } from './_args.js';
 import { resolveUserPath } from './_paths.js';
-import { isFilteredTarget, shouldSkipDir, SKIP_DIRS } from './_walk.js';
+import {
+  isFilteredTarget,
+  shouldSkipDir,
+  shownDir,
+  SKIP_DIRS,
+  unreadableDirsText,
+} from './_walk.js';
 import { onPath } from '../skills/skills.js';
 import { skippedDirsNote } from './glob.js';
 import { buildCappedFooter, buildSpillFooter, spillEnabled, spillResult } from './_spill.js';
@@ -515,23 +521,10 @@ export function compilePattern(raw: string): Compiled {
   }
 }
 
-// Path as the summary names it: cwd-relative when inside cwd, absolute otherwise (same spelling
-// the payload uses, so the model can paste it back into read/list).
-function shownDir(cwd: string, dir: string): string {
-  const rel = relative(cwd, dir);
-  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : dir;
-}
-
-const UNREADABLE_LISTED = 3;
-
 function unreadableNote(state: GrepState): string {
   const parts: string[] = [];
   if (state.unreadableDirs.length > 0) {
-    const n = state.unreadableDirs.length;
-    const listed = state.unreadableDirs.slice(0, UNREADABLE_LISTED).join(', ');
-    const extra = n - UNREADABLE_LISTED;
-    const more = extra > 0 ? `, +${extra} more` : '';
-    parts.push(`could not read ${n} director${n === 1 ? 'y' : 'ies'}: ${listed}${more}`);
+    parts.push(unreadableDirsText(state.unreadableDirs));
   }
   if (state.unreadableFiles > 0) {
     const n = state.unreadableFiles;
