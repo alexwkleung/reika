@@ -116,19 +116,20 @@ cd your-project && reika
 
 这些页面也在网站 [reikacode.com/zh](https://reikacode.com/zh/) 上。模型、平台和架构已翻译为中文，其余页面暂为英文。
 
-| 文档                                      | 内容                                                             |
-| ----------------------------------------- | ---------------------------------------------------------------- |
-| [配置](docs/configuration.md)             | 每一个 `.env` 键、实验性开关、具名 profile、上次会话状态         |
-| [模式、无头与命令](docs/usage.md)         | 各模式详解、`reika -p`、斜杠命令、`/save` 会话记录               |
-| [工具](docs/tools.md)                     | 模型可用的工具、审批提示、网络搜索设置、MCP 服务器、`.gitignore` |
-| [指令与技能](docs/skills.md)              | `AGENTS.md`、作为斜杠命令的技能、自然语言路由、粘贴的链接        |
-| [测试过的模型](docs/zh/models.md)         | Reika 实际跑过的本地量化版本和 API                               |
-| [测量结果](docs/findings.md)              | 实测记录：什么坏了、什么撑住了，以及每个数字是怎么得到的         |
-| [平台](docs/zh/platforms.md)              | 运行要求、在弱机器上运行、Linux 和 Windows 上的差异              |
-| [局限（英文）](docs/limitations.md)       | 模型仍会遇到困难的地方、什么有帮助，以及框架做不到的事           |
-| [架构与注意事项](docs/zh/architecture.md) | 框架如何工作，以及已知限制                                       |
-| [贡献](CONTRIBUTING.md)                   | 脚本、设计理念、`AGENTS.md` 指引，以及外部贡献者指南             |
-| [更新日志](CHANGELOG.md)（英文）          | 每个版本的变更                                                   |
+| 文档                                        | 内容                                                             |
+| ------------------------------------------- | ---------------------------------------------------------------- |
+| [配置](docs/configuration.md)               | 每一个 `.env` 键、实验性开关、具名 profile、上次会话状态         |
+| [模式、无头与命令](docs/usage.md)           | 各模式详解、`reika -p`、斜杠命令、`/save` 会话记录               |
+| [工具](docs/tools.md)                       | 模型可用的工具、审批提示、网络搜索设置、MCP 服务器、`.gitignore` |
+| [指令与技能](docs/skills.md)                | `AGENTS.md`、作为斜杠命令的技能、自然语言路由、粘贴的链接        |
+| [测试过的模型](docs/zh/models.md)           | Reika 实际跑过的本地量化版本和 API                               |
+| [测量结果](docs/findings.md)                | 实测记录：什么坏了、什么撑住了，以及每个数字是怎么得到的         |
+| [平台](docs/zh/platforms.md)                | 运行要求、在弱机器上运行、Linux 和 Windows 上的差异              |
+| [故障排查（英文）](docs/troubleshooting.md) | 按屏幕提示查找常见问题，以及如何获取调试日志                     |
+| [局限（英文）](docs/limitations.md)         | 模型仍会遇到困难的地方、什么有帮助，以及框架做不到的事           |
+| [架构与注意事项](docs/zh/architecture.md)   | 框架如何工作，以及已知限制                                       |
+| [贡献](CONTRIBUTING.md)                     | 脚本、设计理念、`AGENTS.md` 指引，以及外部贡献者指南             |
+| [更新日志](CHANGELOG.md)（英文）            | 每个版本的变更                                                   |
 
 ## 灵感来自
 
