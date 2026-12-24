@@ -705,6 +705,37 @@ describe('rg engine', () => {
     for (let i = 0; i < 3; i++) expect(await page()).toBe(first);
   });
 
+  it.skipIf(!rgInstalled)('logs which engine answered, and why when it was not rg', async () => {
+    await writeFile(join(cwd, 'a.ts'), 'needle\n');
+    const log = join(cwd, 'debug.log');
+    const prev = { on: process.env.REIKA_DEBUG, file: process.env.REIKA_DEBUG_FILE };
+    process.env.REIKA_DEBUG = '1';
+    process.env.REIKA_DEBUG_FILE = log;
+    try {
+      const run = (args: Record<string, unknown>) => grepTool.run(args, { cwd, ignore: ignore() });
+      await withEngine('rg', () => run({ pattern: 'needle' }));
+      await withEngine('rg', () => run({ pattern: 'absent' }));
+      await withEngine('rg', () => run({ pattern: '(e)\\1' }));
+      await withEngine('rg', () => run({ pattern: 'needle', include: '!*.md' }));
+      await withEngine('rg', () => run({ pattern: 'foo(?=bar)' }));
+      await withEngine('js', () => run({ pattern: 'needle' }));
+    } finally {
+      if (prev.on === undefined) delete process.env.REIKA_DEBUG;
+      else process.env.REIKA_DEBUG = prev.on;
+      if (prev.file === undefined) delete process.env.REIKA_DEBUG_FILE;
+      else process.env.REIKA_DEBUG_FILE = prev.file;
+    }
+    const engines = [...(await readFile(log, 'utf8')).matchAll(/grep (engine=.*?) matches=/g)];
+    expect(engines.map(m => m[1])).toEqual([
+      'engine=rg',
+      'engine=rg',
+      'engine=js reason=pattern',
+      'engine=js reason=include',
+      'engine=js reason=rg-failed',
+      'engine=js reason=forced',
+    ]);
+  });
+
   it.skipIf(!rgInstalled)('matches the JS engine on the zero-result notes', async () => {
     await mkdir(join(cwd, '.github/workflows'), { recursive: true });
     await writeFile(join(cwd, '.github/workflows/ci.yml'), 'name: ci\n');

@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative } from 'node:path';
 import type { Ignore } from 'ignore';
 import picomatch from 'picomatch';
 import type { Tool } from '../types.js';
+import { debugLog } from '../debug.js';
 import { missingArgsResult } from './_args.js';
 import { resolveUserPath } from './_paths.js';
 import { isFilteredTarget, shouldSkipDir, SKIP_DIRS } from './_walk.js';
@@ -116,42 +117,53 @@ export const grepTool: Tool = {
       unreadableDirs: [],
       unreadableFiles: 0,
     };
-    let usedRg = false;
+    const startedAt = Date.now();
     const rgPattern = literal ? pattern : toRustPattern(pattern);
-    if (
-      rgPattern !== null &&
-      includeGlobs !== null &&
-      !filteredTarget &&
-      !(st.isFile() && st.size > MAX_FILE_BYTES) &&
-      (await rgPreferred())
+    const relStart = relative(ctx.cwd, start);
+    let usedRg = false;
+    // Why the JS engine answers instead. The result reads the same either way, so the debug line
+    // is the only place that says which one ran.
+    let jsReason: string | undefined;
+    if (!(await rgPreferred())) {
+      jsReason = process.env.REIKA_GREP_ENGINE?.trim() === 'js' ? 'forced' : 'no-rg';
+    } else if (
+      filteredTarget ||
+      (st.isFile() && st.size > MAX_FILE_BYTES) ||
+      relStart.startsWith('..') ||
+      !rgStartUsable(relStart)
     ) {
-      const relStart = relative(ctx.cwd, start);
-      if (!relStart.startsWith('..') && rgStartUsable(relStart)) {
-        const outcome = await rgSearch({
-          cwd: ctx.cwd,
-          pathArg: relStart || '.',
-          pattern: rgPattern,
-          literal,
-          caseInsensitive: flags.includes('i'),
-          applyIgnore: ig !== undefined,
-          ig,
-          suffix,
-          includeGlobs,
-          limit: state.limit,
-          state,
-          signal: ctx.signal,
-        });
-        if (outcome === 'ok') usedRg = true;
-        else if (outcome !== 'aborted') {
-          resetGrepState(state, spilling);
-          state.notesOnly = outcome === 'zero';
-        }
-        // 'aborted': state holds what rg emitted; the shared abort branch below reports it.
+      jsReason = 'path';
+    } else if (rgPattern === null) jsReason = 'pattern';
+    else if (includeGlobs === null) jsReason = 'include';
+    else {
+      const outcome = await rgSearch({
+        cwd: ctx.cwd,
+        pathArg: relStart || '.',
+        pattern: rgPattern,
+        literal,
+        caseInsensitive: flags.includes('i'),
+        applyIgnore: ig !== undefined,
+        ig,
+        suffix,
+        includeGlobs,
+        limit: state.limit,
+        state,
+        signal: ctx.signal,
+      });
+      if (outcome === 'ok') usedRg = true;
+      else if (outcome !== 'aborted') {
+        resetGrepState(state, spilling);
+        state.notesOnly = outcome === 'zero';
+        if (outcome === 'fallback') jsReason = 'rg-failed';
       }
+      // 'aborted': state holds what rg emitted; the shared abort branch below reports it.
     }
     if (!usedRg && !ctx.signal?.aborted) {
       await walk(start, ctx.cwd, ig, suffix, re, preRe, state, ctx.signal);
     }
+    debugLog(
+      `[reika:debug] grep engine=${jsReason ? `js reason=${jsReason}` : 'rg'} matches=${state.count} ms=${Date.now() - startedAt}`,
+    );
     // Ctrl-c during a walk stops at the next directory/file check; hand back what was found rather
     // than discarding it or pretending the search finished.
     if (ctx.signal?.aborted) {

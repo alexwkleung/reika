@@ -206,7 +206,8 @@ window.
   files do not apply. A pattern `rg` runs cannot block Reika, however slow it is. The built-in search
   still runs patterns with no exact `rg` equivalent (lookaround, backreferences), include filters
   that would change meaning, and searches that meet an unreadable path. File order can differ
-  between the two. Unset probes once per session; `js` or `rg` forces one, for A/B runs and evals
+  between the two. Unset probes once per session; `js` or `rg` forces one, for A/B runs and evals. Under
+  `REIKA_DEBUG` each search logs `grep engine=rg`, or `engine=js` with the reason
 
 ## Web tools
 
