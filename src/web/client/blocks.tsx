@@ -1,3 +1,4 @@
+import { supplyTableDelimiters } from '../../display/livemarkdown.js';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { turnEndLabel } from '../../display/format.js';
 import { unicodeGlyphs } from '../../display/glyphs.js';
@@ -77,7 +78,7 @@ export function ReasoningWindow({
 function ReasoningMarkdown({ text, live }: { text: string; live?: boolean }) {
   return (
     <div className="reasoning-md">
-      <Markdown text={text.trim()} live={live} />
+      <Markdown text={supplyTableDelimiters(text.trim())} live={live} />
     </div>
   );
 }

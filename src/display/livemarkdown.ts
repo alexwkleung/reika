@@ -9,11 +9,13 @@ export function completeLiveMarkdown(text: string): string {
   if (FENCE_ARRIVING.test(line)) return before;
   if (endsInsideFence(before)) return text;
   const [above = '', aboveThat = ''] = before.split('\n').slice(-3, -1).reverse();
-  if (TABLE_ROW.test(above) && !TABLE_ROW.test(aboveThat) && /^[\s|:-]*$/.test(line)) {
+  const row = TABLE_ROW.test(line) ? completeTableRow(line, TABLE_ROW.test(above)) : line;
+  // Nothing to draw under a header yet: its delimiter row is due, or the next row's text is held.
+  if (TABLE_ROW.test(above) && !TABLE_ROW.test(aboveThat) && /^[\s|:-]*$/.test(row)) {
     return before + delimiterFor(above);
   }
+  if (TABLE_ROW.test(line)) return before + row;
   if (MARKER_ONLY.test(line)) return before;
-  if (TABLE_ROW.test(line)) return before + completeTableRow(line, TABLE_ROW.test(above));
   if (/^(?: {4}|\t)/.test(line) && !LIST_ITEM.test(before)) return text; // indented code
 
   const start = inlineStart(text, lineStart);
@@ -55,9 +57,9 @@ function endsInsideFence(text: string): boolean {
 // A header row becomes a table only at the delimiter row below it, so until that has arrived one is
 // supplied: the box is drawn from the first cell instead of replacing a line of raw pipes.
 function completeTableRow(line: string, hasHeader: boolean): string {
-  if (!/[^|\s]/.test(line)) return '';
   const cell = line.lastIndexOf('|') + 1;
   const row = line.slice(0, cell) + closeInline(line.slice(cell));
+  if (!/[^|\s]/.test(row)) return '';
   return hasHeader ? row : `${row}\n${delimiterFor(row)}`;
 }
 
@@ -67,6 +69,32 @@ function delimiterFor(header: string): string {
     .replace(/^\||(?<!\\)\|$/g, '')
     .split(/(?<!\\)\|/);
   return `${/^[ \t]*/.exec(header)![0]}${'|---'.repeat(cells.length)}|`;
+}
+
+// Half the tables a model jots down in its thinking have no delimiter row, and without one markdown
+// runs the rows together as a paragraph. For Thinking only: replies do write it.
+export function supplyTableDelimiters(text: string): string {
+  if (!/^ {0,3}\|/m.test(text)) return text;
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const header = lines[i]!;
+    out.push(header);
+    if (!/^ {0,3}\|/.test(header)) continue;
+    let end = i + 1;
+    while (end < lines.length && TABLE_ROW.test(lines[end]!)) end++;
+    const rows = lines.slice(i + 1, end);
+    const isTable =
+      /^ {0,3}\|.*\|.*\|[ \t]*$/.test(header) &&
+      // Nothing but pipes and dashes under the header is a delimiter, perhaps still arriving.
+      /[^\s|:-]/.test(rows[0] ?? '') &&
+      !rows.some(row => /^[\s|:-]*-{3}[\s|:-]*$/.test(row)) &&
+      !endsInsideFence(lines.slice(0, i).join('\n'));
+    if (isTable) out.push(delimiterFor(header));
+    out.push(...rows);
+    i = end - 1;
+  }
+  return out.join('\n');
 }
 
 // Emphasis may open on an earlier line of the same paragraph, so the scan starts at the paragraph's

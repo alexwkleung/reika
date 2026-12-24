@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { renderMarkdown } from '../ui/markdown.js';
-import { completeLiveMarkdown } from './livemarkdown.js';
+import { renderMarkdown, renderReasoningMarkdown } from '../ui/markdown.js';
+import { completeLiveMarkdown, supplyTableDelimiters } from './livemarkdown.js';
 
 // Every visible character with the SGR codes it was drawn under, so a restyle counts as a change.
 function drawnCells(rendered: string): string[] {
@@ -105,5 +105,36 @@ describe('completeLiveMarkdown', () => {
       expect(out, JSON.stringify(table.slice(0, end))).toMatch(/^\S*┌/);
       expect(out).not.toMatch(/[|*`]/);
     }
+  });
+});
+
+describe('supplyTableDelimiters', () => {
+  const rows = '| Directive | Meaning |\n| `max-age=N` | fresh for N |\n| no-store | never |';
+
+  it('draws a thought table written without its delimiter row, at every step of the stream', () => {
+    for (let end = 3; end <= rows.length; end++) {
+      const out = renderReasoningMarkdown(completeLiveMarkdown(rows.slice(0, end)), 60);
+      expect(out, JSON.stringify(rows.slice(0, end))).toMatch(/^┌/);
+      expect(out).not.toMatch(/[|`]/);
+    }
+    expect(renderReasoningMarkdown(`Table:\n${rows}\n\nThen.`, 60)).toContain('│ no-store');
+  });
+
+  it('gives the page the same table when it runs before the stream is completed', () => {
+    for (let end = 3; end <= rows.length; end++) {
+      const source = completeLiveMarkdown(supplyTableDelimiters(rows.slice(0, end)));
+      expect(renderMarkdown(source, 60), JSON.stringify(rows.slice(0, end))).toMatch(/^┌/);
+    }
+  });
+
+  it('leaves a complete table, one still sending its delimiter, a lone row and code alone', () => {
+    for (const s of [
+      '| a | b |\n|---|---|\n| c | d |',
+      '| a | b |\n| -',
+      'x\n| a | b |\ny',
+      '```\n| a | b |\n| c | d |\n```',
+      '|x| is the length\n|y| too',
+    ])
+      expect(supplyTableDelimiters(s)).toBe(s);
   });
 });

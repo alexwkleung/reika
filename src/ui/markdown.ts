@@ -3,6 +3,7 @@ import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
 import { supportsHyperlink } from 'supports-hyperlinks';
+import { supplyTableDelimiters } from '../display/livemarkdown.js';
 import { theme, themeChalk } from './theme.js';
 import { highlightCode } from './highlight.js';
 import { drawnWidth, sanitizeTerminalText } from './termtext.js';
@@ -388,7 +389,7 @@ export function renderInlineMarkdown(text: string): string {
 // Reasoning gets the reply's structure (bullets, link text, no fence lines) without its styling, so
 // the Thinking block stays flat muted text; only code is set apart, by one grey. Links keep their URL.
 export function renderReasoningMarkdown(text: string, width: number): string {
-  return renderDocument(text, { width, listDepth: 0, reasoning: true });
+  return renderDocument(supplyTableDelimiters(text), { width, listDepth: 0, reasoning: true });
 }
 
 // The fence line a live tail needs put back when it was cut out of `text` inside a code block, or
