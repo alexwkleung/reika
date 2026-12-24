@@ -13,14 +13,21 @@ what follows them:
 - a commit range (`main...HEAD`, `abc123..def456`, `HEAD~3..HEAD`) — `git diff <range>`
 - one commit (`abc1234`) — `git show abc1234`
 - a branch not checked out (`feature-x`) — `git diff main...feature-x`, or `master...feature-x` when there is no `main`
-- uncommitted edits (`my changes`) — `git diff HEAD`, or `git diff main...HEAD` when that prints nothing
-- nothing concrete, or only what to focus on — `gh pr view --json title,state,body,comments` first, for the current branch's pull request. If it fails (no pull request, or no `gh` here), run `git diff main...HEAD` instead.
+- uncommitted edits (`my changes`) — `git diff HEAD`, or `git diff main...HEAD` when that prints nothing (`master...HEAD` when there is no `main`)
+- nothing concrete, or only what to focus on — `gh pr view --json title,state,body,comments` first, for the current branch's pull request. If it fails (no pull request, or no `gh` here), run `git diff main...HEAD` instead (`master...HEAD` when there is no `main`).
 
 Plan mode's bash does not admit `git`: a local review there is refused, so say
 that and stop.
 
 Below, `PR` stands for the pull request reference from your first call: the
-number, the URL, or the number with `-R owner/repo` after it.
+number, the URL, or the number with `-R owner/repo` after it. When that first
+call named no reference — the current branch's pull request above — the later
+commands take no reference either: `gh pr view --json closingIssuesReferences
+…`, `gh pr diff --name-only`, `gh pr checks`.
+
+When a pull request was named and `gh` is missing, or this repository has no
+`github.com` remote, say so plainly — the pull-request commands cannot run here
+— and offer a local review with `git diff` instead.
 
 A pull request usually closes an issue, and the issue is where the problem was
 first described. The PR body is written assuming you have read it. For a pull
