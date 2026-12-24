@@ -218,7 +218,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - Fetched pages no longer lose some of their words: a code sample containing `result.author` came back
   as `result.`, and Sphinx docs such as Python's lost the text of links to other functions and
-  sections. Hacker News comments show their authors again instead of `[deleted]`.
+  sections. Hacker News comments show their authors again instead of `[deleted]` (#1346).
 
 - The status bar no longer takes an extra row and hands it straight back when its chips change
   shape mid-turn (a background task ending, a round starting to report its cached share), or moves
