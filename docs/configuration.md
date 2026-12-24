@@ -195,6 +195,20 @@ window.
   tags fail clearly instead of falling back to English; matching traineddata packs must be
   installed on the machine
 
+## File search
+
+| Key                 | Default | What                                                                                                                                                       |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_GREP_ENGINE` | _auto_  | Engine for the `grep` tool: unset prefers `ripgrep` (`rg`) when it is on `PATH` and falls back to the built-in JavaScript search; `js` or `rg` forces one. |
+
+- **`REIKA_GREP_ENGINE`** — With `rg` installed, `grep` runs it with the same arguments and returns
+  the same lines, caps and spill file as the built-in search, and a slow or runaway pattern runs in
+  the `rg` process instead of in Reika. The built-in search still answers a zero result (it builds
+  the explanatory notes about skipped files and dirs), patterns `rg` refuses (lookaround,
+  backreferences), unreadable paths, and include filters that would change meaning; file order can
+  differ between the two. Unset probes once per session; `js` or `rg` forces one, for A/B runs and
+  evals
+
 ## Web tools
 
 | Key                           | Default | What                                                                                                                        |

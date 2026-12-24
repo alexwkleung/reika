@@ -70,7 +70,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - `grep` now uses `ripgrep` (`rg`) when it is installed, so searches on large repositories finish
   faster and a slow or runaway pattern no longer blocks Reika. Without `rg` the built-in search runs
-  as before, and the results are the same either way (#1348).
+  as before, and the results are the same either way; `REIKA_GREP_ENGINE=js` or `rg` forces one
+  (#1348).
 
 - Markdown no longer visibly parses while a reply streams, in the terminal and the web page: bold,
   italic, inline code and strikethrough are styled from their first letter, and a table is drawn as a
