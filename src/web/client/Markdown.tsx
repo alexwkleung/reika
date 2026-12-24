@@ -1,5 +1,6 @@
 import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
 import { memo, type ReactNode } from 'react';
+import { completeLiveMarkdown } from '../../display/livemarkdown.js';
 import { highlightCode } from './highlight.js';
 import './markdown.css';
 
@@ -198,8 +199,15 @@ function lex(text: string): Token[] | null {
   }
 }
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const tokens = lex(text);
+// `live` is text still streaming: its open markup is finished first, as the TUI does.
+export const Markdown = memo(function Markdown({
+  text,
+  live = false,
+}: {
+  text: string;
+  live?: boolean;
+}) {
+  const tokens = lex(live ? completeLiveMarkdown(text) : text);
   return <div className="md">{tokens ? blocks(tokens, 'm') : <p>{text}</p>}</div>;
 });
 

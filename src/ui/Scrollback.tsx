@@ -5,12 +5,7 @@ import chalk from 'chalk';
 import stringWidth from 'string-width';
 import { supportsHyperlink } from 'supports-hyperlinks';
 import type { Message, PlanChecks } from '../types.js';
-import {
-  hideDanglingMarkers,
-  openFenceBefore,
-  renderMarkdown,
-  renderReasoningMarkdown,
-} from './markdown.js';
+import { openFenceBefore, renderMarkdown, renderReasoningMarkdown } from './markdown.js';
 import { glyphs } from './glyphs.js';
 import { theme, themeChalk } from './theme.js';
 import { scrubGeneration } from './identity.js';
@@ -27,6 +22,7 @@ import {
   turnEndLabel,
 } from '../display/format.js';
 import { contentWidth, hangingWrap, wrapLines } from './layout.js';
+import { completeLiveMarkdown } from '../display/livemarkdown.js';
 import { foldedAssistantFields, foldedLiveFields } from '../display/reasoningfold.js';
 import { OUTPUT_TAIL_LINES } from '../display/commandtail.js';
 import { fitResultLabel, resultLabel } from '../display/searchresults.js';
@@ -489,7 +485,7 @@ function streamingContentRows(text: string, width: number, bound: number): LiveR
   const pre = markdownTail(text, bound * 4);
   // A pre-trimmed tail starts mid-message, so its first row gets the indent, not the marker.
   const prose = markProse(
-    renderMarkdown(scrubDisplay(hideDanglingMarkers(pre.text)), width - CALL_MARKER_MEASURED),
+    renderMarkdown(scrubDisplay(completeLiveMarkdown(pre.text)), width - CALL_MARKER_MEASURED),
     !pre.truncated,
   );
   return { rows: displayRows(prose, width), cut: pre.truncated };
@@ -499,7 +495,7 @@ function streamingContentRows(text: string, width: number, bound: number): LiveR
 // columns narrower. Same pre-trim and measuring as streamingContentRows.
 function streamingNoteRows(text: string, width: number, bound: number): LiveRows {
   const pre = markdownTail(text, bound * 4);
-  return { rows: noteBodyRows(hideDanglingMarkers(pre.text), width), cut: pre.truncated };
+  return { rows: noteBodyRows(completeLiveMarkdown(pre.text), width), cut: pre.truncated };
 }
 
 function noteBodyRows(text: string, width: number): string[] {
@@ -1374,7 +1370,7 @@ export function streamingReasoningRows(
 ): LiveRows {
   const pre = markdownTail(text, bound * 4);
   return {
-    rows: reasoningLines(hideDanglingMarkers(pre.text), indent, columns),
+    rows: reasoningLines(completeLiveMarkdown(pre.text), indent, columns),
     cut: pre.truncated,
   };
 }

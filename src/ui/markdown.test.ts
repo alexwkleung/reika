@@ -4,7 +4,6 @@ import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { highlightCode, resolveLanguage } from './highlight.js';
 import {
-  hideDanglingMarkers,
   openFenceBefore,
   renderInlineMarkdown,
   renderMarkdown,
@@ -89,83 +88,6 @@ describe('renderReasoningMarkdown', () => {
     } finally {
       vi.unstubAllEnvs();
     }
-  });
-});
-
-describe('hideDanglingMarkers', () => {
-  it('holds back an unclosed bold or code opener on the last line', () => {
-    expect(hideDanglingMarkers('Let me check **the loo')).toBe('Let me check the loo');
-    expect(hideDanglingMarkers('**done** and `foo')).toBe('**done** and foo');
-    expect(hideDanglingMarkers('1. *Step')).toBe('1. Step');
-  });
-
-  it('holds back a trailing half-streamed marker', () => {
-    expect(hideDanglingMarkers('check *')).toBe('check ');
-    expect(hideDanglingMarkers('check **')).toBe('check ');
-    expect(hideDanglingMarkers('*')).toBe('');
-  });
-
-  it('holds back a last line that would read as a setext underline', () => {
-    expect(hideDanglingMarkers('Established:\n-')).toBe('Established:\n');
-    expect(hideDanglingMarkers('Established:\n- ')).toBe('Established:\n');
-    expect(hideDanglingMarkers('Still open\n==')).toBe('Still open\n');
-    expect(hideDanglingMarkers('Established:\n- a')).toBe('Established:\n- a');
-    expect(hideDanglingMarkers('```\nx\n-')).toBe('```\nx\n-');
-  });
-
-  it('keeps a paragraph line from rendering as a heading while a bullet streams', () => {
-    const level = chalk.level;
-    chalk.level = 3; // under vitest it is 0, which would strip the heading's bold
-    try {
-      const live = (s: string) => renderMarkdown(hideDanglingMarkers(s), 60);
-      expect(live('Established:\n-')).toBe(live('Established:'));
-      expect(live('Established:')).not.toContain('\u001b[1m');
-    } finally {
-      chalk.level = level;
-    }
-  });
-
-  it('leaves balanced markers, arithmetic and list markers alone', () => {
-    for (const s of ['**a** and *b* and `c`', '2 * 3 = 6', '* item', '  * nested item']) {
-      expect(hideDanglingMarkers(s)).toBe(s);
-    }
-  });
-
-  it('does not count stars inside a code span', () => {
-    expect(hideDanglingMarkers('use `a ** b` here')).toBe('use `a ** b` here');
-    expect(hideDanglingMarkers('use `**kwargs')).toBe('use **kwargs');
-  });
-
-  it('shows only the text of a link still streaming', () => {
-    expect(hideDanglingMarkers('see [the docs](https://ex')).toBe('see the docs');
-    expect(hideDanglingMarkers('see [the do')).toBe('see the do');
-    expect(hideDanglingMarkers('see [the docs]')).toBe('see the docs');
-    expect(hideDanglingMarkers('see [docs](http://x.y) now')).toBe('see [docs](http://x.y) now');
-    expect(hideDanglingMarkers('read arr[i')).toBe('read arr[i');
-  });
-
-  it('only touches the last line', () => {
-    expect(hideDanglingMarkers('an **odd line\nnext **one')).toBe('an **odd line\nnext one');
-  });
-
-  it('hides a fence line until its newline, at either end of the block', () => {
-    const block = 'Plan:\n```ts\nxxx\n```\ndone';
-    for (let i = 1; i <= block.length; i++) {
-      const out = renderReasoningMarkdown(hideDanglingMarkers(block.slice(0, i)), 60);
-      expect(out, JSON.stringify(block.slice(0, i))).not.toContain('`');
-    }
-    expect(hideDanglingMarkers('a\n``ts')).toBe('a\n');
-    expect(hideDanglingMarkers('a\n```\nx\n``')).toBe('a\n```\nx\n');
-  });
-
-  it('leaves a code span that opens a line alone', () => {
-    expect(hideDanglingMarkers('``a`b`` is code')).toBe('``a`b`` is code');
-    expect(hideDanglingMarkers('`foo')).toBe('foo');
-  });
-
-  it('leaves the text alone inside an open fence', () => {
-    const s = '```py\ndef f(**kwargs';
-    expect(hideDanglingMarkers(s)).toBe(s);
   });
 });
 

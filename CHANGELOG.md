@@ -58,6 +58,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- Markdown no longer visibly parses while a reply streams, in the terminal and the web page: bold,
+  italic, inline code and strikethrough are styled from their first letter, and a table is drawn as a
+  table from its header row. Before, the terminal drew the text plain and restyled it when the
+  closing marker arrived, and the web page showed the raw markers. Text arrives as fast as before.
+
 - In the terminal, code inside Thinking now stands out from the thought around it: a code block is
   indented and one shade brighter, and inline code takes the same shade (#1333).
 

@@ -321,14 +321,14 @@ export function LiveTurn({
       {commandBlock ? <CommandChip command={commandBlock} /> : null}
       {live.note ? (
         <div className="row">
-          <NoteBlock note={folded.content} reasoning={folded.reasoning || undefined} />
+          <NoteBlock note={folded.content} reasoning={folded.reasoning || undefined} live />
         </div>
       ) : // One row, as the committed message is: `.reasoning + .prose` spaces the reply under its
       // Thinking, where two rows put a row's margin between them and the commit moved it up.
       folded.reasoning.trim() || folded.content.trim() ? (
         <div className="row">
           {folded.reasoning.trim() ? <ReasoningBlock text={folded.reasoning} live /> : null}
-          {folded.content.trim() ? <Prose text={folded.content} /> : null}
+          {folded.content.trim() ? <Prose text={folded.content} live /> : null}
         </div>
       ) : null}
       {tool && tool.output && !commandBlock && !holding ? (

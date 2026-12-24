@@ -40,10 +40,12 @@ export function reasoningText(text: string): string {
 export function ReasoningWindow({
   text,
   className = '',
+  live,
   onOverflow,
 }: {
   text: string;
   className?: string;
+  live?: boolean;
   onOverflow?: (full: boolean) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -63,7 +65,7 @@ export function ReasoningWindow({
       className={`reasoning-window${full ? ' reasoning-window--full' : ''}${className ? ` ${className}` : ''}`}
     >
       <div ref={body} className="reasoning-text">
-        <ReasoningMarkdown text={text} />
+        <ReasoningMarkdown text={text} live={live} />
       </div>
     </div>
   );
@@ -72,10 +74,10 @@ export function ReasoningWindow({
 // The reply's markdown, flattened in CSS as the TUI flattens it (renderReasoningMarkdown): bullets,
 // link text and no fence lines or `**`, but muted, uncoloured and without the gaps between blocks.
 // Parsed from the text as written: blank lines are what separate its paragraphs.
-function ReasoningMarkdown({ text }: { text: string }) {
+function ReasoningMarkdown({ text, live }: { text: string; live?: boolean }) {
   return (
     <div className="reasoning-md">
-      <Markdown text={text.trim()} />
+      <Markdown text={text.trim()} live={live} />
     </div>
   );
 }
@@ -134,7 +136,12 @@ export function ReasoningBlock({
             : undefined
         }
       >
-        <ReasoningWindow text={text} className="reasoning-tail" onOverflow={setOverflows} />
+        <ReasoningWindow
+          text={text}
+          className="reasoning-tail"
+          onOverflow={setOverflows}
+          live={live}
+        />
       </div>
     </div>
   );
@@ -142,26 +149,34 @@ export function ReasoningBlock({
 
 // Assistant prose wears the call glyph in a quieter colour, so a turn reads as one sequence of
 // steps (#497).
-export function Prose({ text }: { text: string }) {
+export function Prose({ text, live }: { text: string; live?: boolean }) {
   return (
     <div className="prose">
       <span className="prose-marker" aria-hidden="true">
         {GLYPH.call}
       </span>
-      <Markdown text={text} />
+      <Markdown text={text} live={live} />
     </div>
   );
 }
 
 // A compaction note behind one info bar: its Thinking, then the note under a label (#498).
-export function NoteBlock({ note, reasoning }: { note: string; reasoning?: string }) {
+export function NoteBlock({
+  note,
+  reasoning,
+  live,
+}: {
+  note: string;
+  reasoning?: string;
+  live?: boolean;
+}) {
   return (
     <div className="note">
-      {reasoning ? <ReasoningBlock text={reasoning} tone="info" /> : null}
+      {reasoning ? <ReasoningBlock text={reasoning} tone="info" live={live} /> : null}
       {note.trim() ? (
         <div className="note-body">
           <div className="note-label">Compaction note</div>
-          <Markdown text={note} />
+          <Markdown text={note} live={live} />
         </div>
       ) : null}
     </div>
