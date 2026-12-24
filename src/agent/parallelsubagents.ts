@@ -98,12 +98,6 @@ export async function runSubagentsInParallel(
   onRows: (rows: SubagentRow[] | null) => void,
   spawn: (task: string, hold: (m: Message) => void) => Promise<ToolResult>,
 ): Promise<Map<ToolCall, ParallelRun>> {
-  onMessage({
-    role: 'system',
-    tone: 'info',
-    nested: true,
-    content: `Running ${calls.length} subagents in parallel (read-only)`,
-  });
   const rows = calls.map((call): SubagentRow => ({
     task: taskLabel(call),
     call: null,
@@ -175,5 +169,12 @@ export async function runSubagentsInParallel(
     }),
   );
   onRows(null);
+  // The live header says this while they run; this is what the scrollback keeps.
+  onMessage({
+    role: 'system',
+    tone: 'info',
+    nested: true,
+    content: `Ran ${calls.length} subagents in parallel (read-only)`,
+  });
   return new Map(runs);
 }

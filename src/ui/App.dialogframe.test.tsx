@@ -298,11 +298,17 @@ describe('a dialog on a narrow pane stays under the viewport (#842)', () => {
       ] as const) {
         const { app, out, cleared } = await openDialog(cols, rows, 'Delegating');
         expect(cleared(), `${cols}x${rows}`).toBe(false);
-        const lines = plain(out.writes.at(-1) ?? '').split('\n');
+        // Every control sequence: Ink's erase codes open the frame, on the header's own line.
+        const frame = (out.writes.at(-1) ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+        const lines = frame.split('\n');
         expect(lines.some(l => l.includes('1/4 finished'))).toBe(true);
         // One line each, never wrapped; a pane with no room for them keeps the count.
         const taskRows = lines.filter(l => /\d-trace/.test(l));
         expect(taskRows).toHaveLength(each ? 4 : 0);
+        // Under the calls it belongs to, with the slack below it rather than above.
+        const header = lines.findIndex(l => l.includes('1/4 finished'));
+        expect(header).toBe(0);
+        if (each) expect(lines[header + 1].trim()).toBe('');
         // The header's arrow is over the rows' numbers.
         const arrow = lines.find(l => l.includes('1/4 finished'))!.search(/\S/);
         for (const row of taskRows) expect(row.search(/\S/)).toBe(arrow);

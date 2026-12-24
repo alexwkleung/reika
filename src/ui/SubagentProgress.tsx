@@ -14,10 +14,12 @@ const INDENT = '  ';
 const MARKER_WIDTH = 2;
 const MAX_TASK_WIDTH = 48;
 
-// Rows the panel takes, margin included, given what the rest of the frame leaves. A pane too short
-// for a row each keeps the header, which carries the count.
-export function subagentProgressRows(count: number, room: number): number {
-  return room >= count + 2 ? count + 2 : 2;
+// Rows the panel takes, given what the rest of the frame leaves: the gap above it, the header, and a
+// blank row before the subagents. A pane too short for a row each keeps the header, which carries
+// the count.
+export function subagentProgressRows(count: number, room: number, gap: number): number {
+  const full = gap + 2 + count;
+  return room >= full ? full : gap + 1;
 }
 
 function fitTask(task: string, width: number): string {
@@ -29,25 +31,27 @@ function fitTask(task: string, width: number): string {
 export function SubagentProgress({
   rows,
   height,
+  gap,
   now,
 }: {
   rows: readonly SubagentRow[];
   height: number;
+  gap: number;
   now: number;
 }) {
   const width = useContentWidth() - INDENT.length - MARKER_WIDTH;
   // A fixed share, so the column beside it does not move as its text changes.
   const taskWidth = Math.max(8, Math.min(MAX_TASK_WIDTH, Math.floor(width / 2)));
   return (
-    <Box flexDirection="column" marginTop={1}>
+    <Box flexDirection="column" marginTop={gap}>
       <Text color={theme.secondary} wrap="truncate-end">
         {INDENT}
         <Text color={theme.tool}>{`${glyphs.toolResult} `}</Text>
         {subagentsHeader(rows)}
       </Text>
-      {height < rows.length + 2
-        ? null
-        : rows.map((row, i) => (
+      {height < gap + 2 + rows.length ? null : (
+        <Box flexDirection="column" marginTop={1}>
+          {rows.map((row, i) => (
             <Text key={i} color={row.ended ? theme.muted : theme.secondary} wrap="truncate-end">
               {INDENT}
               <Text
@@ -61,6 +65,8 @@ export function SubagentProgress({
               <Text color={theme.muted}>{`  ${scrubDisplay(subagentRowDetail(row, now))}`}</Text>
             </Text>
           ))}
+        </Box>
+      )}
     </Box>
   );
 }

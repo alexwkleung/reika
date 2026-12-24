@@ -56,5 +56,5 @@ export function subagentRowDetail(row: SubagentRow, now: number): string {
 export function subagentsHeader(rows: readonly SubagentRow[]): string {
   const ended = rows.filter(r => r.ended).length;
   const count = ended > 0 ? `${ended}/${rows.length} finished` : `${rows.length} subagents`;
-  return `${toolVerb('subagent')}… ${count}`;
+  return `${toolVerb('subagent')}… ${count} in parallel (read-only)`;
 }

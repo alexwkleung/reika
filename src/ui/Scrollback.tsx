@@ -993,7 +993,7 @@ function MessageView({
 // fails, a one-row shift at the swap).
 const TOOLS_WITH_BLOCK = new Set(['bash', 'edit', 'write']);
 
-function pendingToolGap(tool: string, prev: LogItem | undefined): number {
+export function pendingToolGap(tool: string, prev: LogItem | undefined): number {
   if (!prev || 'workedMs' in prev) return 0;
   if (prev.role === 'system' || ('nested' in prev && prev.nested)) return 1;
   return prev.role === 'tool' && (hasBlockUnderSummary(prev) || TOOLS_WITH_BLOCK.has(tool)) ? 1 : 0;

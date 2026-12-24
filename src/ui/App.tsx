@@ -18,7 +18,7 @@ import {
 } from 'ink';
 import { inputFloorEnabled, installBottomFloor } from './bottomfloor.js';
 import { Splash } from './Splash.js';
-import { liveRegionRows, Scrollback } from './Scrollback.js';
+import { liveRegionRows, pendingToolGap, Scrollback } from './Scrollback.js';
 import { VERSION } from '../version.js';
 import { Input } from './Input.js';
 import { Working } from './Working.js';
@@ -1177,8 +1177,10 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   // Hidden under a dialog like the running row, so it never takes rows a dialog budgets for.
   const subagentPanel =
     status === 'busy' && pending === null && question === null ? subagentRows : null;
+  // Tight under its calls like any `↳` row, but apart from a finished subagent's block above it.
+  const subagentPanelGap = pendingToolGap('subagent', messages.at(-1));
   const subagentPanelRows = subagentPanel
-    ? subagentProgressRows(subagentPanel.length, liveRegionRows(otherChromeRows))
+    ? subagentProgressRows(subagentPanel.length, liveRegionRows(otherChromeRows), subagentPanelGap)
     : 0;
 
   const holdActive =
@@ -1302,12 +1304,18 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             // height, where Ink repaints with a scrollback clear on every chunk (#470).
             chromeRows={otherChromeRows + subagentPanelRows}
           />
+          {/* Above the slack: it is the pending row of the calls just committed, so it sits under them. */}
+          {subagentPanel ? (
+            <SubagentProgress
+              rows={subagentPanel}
+              height={subagentPanelRows}
+              gap={subagentPanelGap}
+              now={Date.now()}
+            />
+          ) : null}
           {/* An answered approval's held rows (see dialogHold): the slack sits under the live
               stream, so the spinner, checklist and input stay put while output fills it. */}
           {heldRows !== undefined || inputFloor ? <Box ref={holdSpacerRef} flexGrow={1} /> : null}
-          {subagentPanel ? (
-            <SubagentProgress rows={subagentPanel} height={subagentPanelRows} now={Date.now()} />
-          ) : null}
           {planSteps && (mode === 'agent' || mode === 'vibe') ? (
             <PlanProgress steps={planSteps} />
           ) : null}

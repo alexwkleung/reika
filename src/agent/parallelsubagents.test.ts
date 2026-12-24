@@ -260,6 +260,12 @@ describe('runTurn with several subagents in a round', () => {
 
     expect(rows.at(-2)!.map(r => r.ended?.failed)).toEqual([false, true, false]);
     expect(rows.at(-1)).toBeNull();
+    // Said once, after the runs: while they go, the live header says it.
+    const receipts = messages.filter(m => m.role === 'system' && /in parallel/.test(m.content));
+    expect(receipts.map(text)).toEqual(['Ran 3 subagents in parallel (read-only)']);
+    expect(messages.indexOf(receipts[0])).toBeGreaterThan(
+      messages.findIndex(m => text(m) === 'report a'),
+    );
     const reports = results(history);
     expect(reports[0]).toContain('report a');
     expect(reports[0]).toContain(PARALLEL_READ_ONLY_NOTE);
