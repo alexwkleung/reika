@@ -71,7 +71,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - When a model loops and Reika pauses reading, the message it sees gives clearer next steps: each
   way out is its own numbered step, and when the turn has `ask_user` it names that tool instead of
   only saying to state what is blocking you. The `read paused` line in the scrollback says the same
-  (#PRNUMBER).
+  (#1356).
 
 - `/review` now reviews a local branch, a commit range or one commit, not only a pull request, and
   takes a pull request URL or another repository's pull request (`owner/repo#412`) as well as a
