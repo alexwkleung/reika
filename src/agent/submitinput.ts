@@ -6,7 +6,7 @@ import {
   type NativeImage,
   type NativeImageBytes,
 } from './attachments.js';
-import { expandPastedUrls, planPastedUrls } from './pastedurls.js';
+import { type PastedUrlAnswer, expandPastedUrls, planPastedUrls } from './pastedurls.js';
 import { matchSkill, shouldConfirmInject, type SkillMatch } from '../skills/skillmatch.js';
 import { imageReader, pasteIsNative } from '../ocr/select.js';
 import { expandPastes, type PastedText } from '../display/pastes.js';
@@ -67,7 +67,7 @@ export type SubmitInputOptions = {
   // Skills already suggested this session, updated here. Absent, an unapplied match says nothing.
   skillHints?: Set<string>;
   // The pasted-link confirm's answer; undefined when nobody was asked.
-  fetchUrls?: boolean;
+  fetchUrls?: PastedUrlAnswer;
   images?: ImageAttachment[];
   pastes?: PastedText[];
   onStage?: (stage: SubmitStage) => void;
@@ -180,9 +180,9 @@ export async function buildSubmitInput(
   }
   // Last, so a paste marker stood in for its text through every match above.
   modelText = expandPastes(modelText, opts.pastes ?? []);
-  // A "no" in the pasted-link dialog is the user's answer about those links, not just this fetch:
-  // the turn's own fetch_url calls on them are refused too (#1307).
-  const declinedUrls = opts.fetchUrls === false ? planPastedUrls(prompt).urls : [];
+  // "Don't open the link" is the user's answer about the link, not just this fetch, so the turn's
+  // own fetch_url calls on it are refused too (#1307). "Send as typed" refuses nothing.
+  const declinedUrls = opts.fetchUrls === 'keep-closed' ? planPastedUrls(prompt).urls : [];
   return {
     modelText,
     display: expansion.display,

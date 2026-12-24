@@ -35,7 +35,13 @@ import {
   openTerminalPrompter,
   type HeadlessPrompter,
 } from './headlessprompt.js';
-import { pastedUrlConfirmSpec, skillConfirmSpec, type ConfirmSpec } from '../ui/dialogspecs.js';
+import {
+  CONFIRM_ACCEPT,
+  pastedUrlAnswer,
+  pastedUrlConfirmSpec,
+  skillConfirmSpec,
+  type ConfirmSpec,
+} from '../ui/dialogspecs.js';
 import type { HeadlessArgs, HeadlessMode } from './headlessargs.js';
 
 import type {
@@ -78,7 +84,7 @@ export async function buildHeadlessInput(
   config: Config,
   bundle: ContextBundle,
   mode: HeadlessMode,
-  confirm?: (spec: ConfirmSpec) => Promise<boolean | null>,
+  confirm?: (spec: ConfirmSpec) => Promise<number | null>,
 ): Promise<{ modelText: string; skill?: string; notices: string[]; declinedUrls?: string[] }> {
   const notices: string[] = [];
   if (prompt.startsWith('/')) {
@@ -96,13 +102,14 @@ export async function buildHeadlessInput(
     contextWindow: config.contextWindow,
   });
   const asked =
-    confirm && toApply ? (await confirm(skillConfirmSpec(toApply))) === true : undefined;
+    confirm && toApply ? (await confirm(skillConfirmSpec(toApply))) === CONFIRM_ACCEPT : undefined;
   const toFetch = urlsToConfirm(prompt, { pasteFetch: config.pasteFetch, mode });
   // Undefined without --interactive: nobody to ask, so a link the prompt is not about is left
   // alone under 'ask' and fetched under 'apply' — the REIKA_SKILL_AUTO split. An EOF/cancelled
-  // dialog is no answer either, not a "no": only an explicit decline refuses the model's own fetch.
+  // dialog is no answer either, not a "no": only the row that says not to open the link refuses the
+  // model's own fetch.
   const fetchAnswer = confirm && toFetch ? await confirm(pastedUrlConfirmSpec(toFetch)) : undefined;
-  const fetchUrls = fetchAnswer === null ? undefined : fetchAnswer;
+  const fetchUrls = typeof fetchAnswer === 'number' ? pastedUrlAnswer(fetchAnswer) : undefined;
   // With nobody to ask only 'apply' injects, and never in plan mode, where a skill body competes
   // with the plan prompt. An interactive run never injects unasked, as the TUI never does.
   const match = matchSkill(prompt, bundle.skills);

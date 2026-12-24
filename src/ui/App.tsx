@@ -632,7 +632,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       } else if (/^[1-9]$/.test(input) && digit - 1 <= last) {
         setConfirmSelected(digit - 1);
       } else if (cf.accept && (input === 'n' || input === 'N')) {
-        setConfirmSelected(CONFIRM_DECLINE);
+        setConfirmSelected(cf.decline?.index ?? CONFIRM_DECLINE);
       } else if (cf.accept && (input === 'y' || input === 'Y')) {
         setConfirmSelected(CONFIRM_ACCEPT);
       } else if (key.return) {

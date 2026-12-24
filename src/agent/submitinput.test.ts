@@ -165,13 +165,20 @@ describe('buildSubmitInput', () => {
     expect(out.nativeImages).toEqual([{ marker: '[Image 1]', ...native }]);
   });
 
-  it('carries a declined pasted link into the turn, and only a decline (#1307)', async () => {
+  it('carries a declined pasted link into the turn, and only an explicit one (#1307)', async () => {
     const prompt = 'why did I get this email https://example.com/unsubscribe?t=abc123';
     const declined = await buildSubmitInput(
       prompt,
-      opts({ config: { ...config, pasteFetch: 'ask' } as Config, fetchUrls: false }),
+      opts({ config: { ...config, pasteFetch: 'ask' } as Config, fetchUrls: 'keep-closed' }),
     );
     expect(declined.declinedUrls).toEqual(['https://example.com/unsubscribe?t=abc123']);
+    // "Send as typed" adds no restriction the user did not type.
+    const asTyped = await buildSubmitInput(
+      prompt,
+      opts({ config: { ...config, pasteFetch: 'ask' } as Config, fetchUrls: 'as-typed' }),
+    );
+    expect(asTyped.declinedUrls).toBeUndefined();
+    expect(asTyped.modelText).toBe(prompt);
     // Nobody asked (headless under 'ask'): the link is left alone, not declined.
     const unasked = await buildSubmitInput(
       prompt,

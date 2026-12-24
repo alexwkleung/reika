@@ -38,9 +38,9 @@ describe('queuedMessage', () => {
   });
 
   it('carries the answers taken at keypress', () => {
-    expect(queuedMessage('review pr 4', [], { skill: null, fetchUrls: true })).toEqual({
+    expect(queuedMessage('review pr 4', [], { skill: null, fetchUrls: 'fetch' })).toEqual({
       content: 'review pr 4',
-      answers: { skill: null, fetchUrls: true },
+      answers: { skill: null, fetchUrls: 'fetch' },
     });
   });
 });
