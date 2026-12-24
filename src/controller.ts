@@ -1058,7 +1058,8 @@ export function createController(opts: {
           front.events?.onPhase?.(phase);
         },
         onSubagent: subagent => {
-          setLive({ subagent });
+          // The nested task message draws the call's row above itself, so the live one ends here.
+          setLive({ subagent, ...(subagent ? { pending: null } : {}) });
           front.events?.onSubagent?.(subagent);
         },
         onCompactionNote: note => {

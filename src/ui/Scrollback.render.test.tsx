@@ -242,8 +242,10 @@ describe('Scrollback nested (subagent) messages', () => {
         nested: true,
       },
     ]);
-    const rows = frame.split('\n').filter(l => l.trim());
+    const [delegating, ...rows] = frame.split('\n').filter(l => l.trim());
 
+    // The parent's row, at its own level, above the task it hands over.
+    expect(delegating).toMatch(/^ {3}↳ Delegating…$/);
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
       expect(row).toMatch(new RegExp(`^ {${1 + INDENT}}▎`));

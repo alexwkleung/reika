@@ -1,6 +1,7 @@
 import { memo, useMemo, type ReactNode } from 'react';
+import { toolVerb } from '../../display/format.js';
 import type { WireMessage, WireState } from '../protocol.js';
-import { WorkedRow } from './blocks.js';
+import { GLYPH, WorkedRow } from './blocks.js';
 import { MessageRow } from './MessageRow.js';
 import { buildTranscriptLog, type TranscriptItem } from './transcriptlog.js';
 
@@ -21,6 +22,21 @@ function drawItem(item: TranscriptItem): ReactNode {
   );
 }
 
+// The parent's row, above the task that opens a subagent's block, as the TUI commits it. Only there:
+// a top-level notice can split one subagent's rows into two blocks.
+function DelegatingRow() {
+  return (
+    <div className="row row-tool">
+      <div className="tool-summary">
+        <span className="tool-marker" aria-hidden="true">
+          {GLYPH.toolResult}
+        </span>
+        <span className="tool-summary-text">{`${toolVerb('subagent')}…`}</span>
+      </div>
+    </div>
+  );
+}
+
 // A subagent's run of rows goes in one block, so the rows inside keep the spacing they have at top
 // level. Wrapped one by one, each row was its own block's first child, and the first-child margin
 // rule zeroed every gap between them.
@@ -33,9 +49,13 @@ function drawItems(items: TranscriptItem[]): ReactNode[] {
       continue;
     }
     const start = i;
+    const first = items[start]!;
+    if (first.kind === 'message' && first.message.role === 'user') {
+      out.push(<DelegatingRow key={`d${first.key}`} />);
+    }
     while (i < items.length && isNestedItem(items[i]!)) i++;
     out.push(
-      <div key={`n${items[start]!.key}`} className="nest">
+      <div key={`n${first.key}`} className="nest">
         {items.slice(start, i).map(drawItem)}
       </div>,
     );

@@ -980,10 +980,24 @@ function MessageView({
   // the terminal wraps that one character down to column 0 on its own (the stray `=`/`n`/`|` in
   // issue #167). Blocks that size themselves off process.stdout.columns (the bubble, the reasoning
   // bar, the diff view) already pay for the padding; this covers the ones that let Ink wrap.
-  return (
+  const row = (
     <Box flexDirection="column" width={contentWidth(indent)} marginLeft={indent}>
       {inner}
     </Box>
+  );
+  if (!nested || msg.role !== 'user') return row;
+  // A subagent's task opens its block, so the parent's row commits with it: the live region is
+  // always below <Static>, and drawn there the row landed under the task it announces.
+  return (
+    <>
+      <Box marginTop={pendingToolGap('subagent', prev)}>
+        <Text color={theme.secondary}>
+          <Text color={theme.tool}>{TOOL_MARKER}</Text>
+          {`${toolVerb('subagent')}…`}
+        </Text>
+      </Box>
+      {row}
+    </>
   );
 }
 
