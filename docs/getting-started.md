@@ -14,6 +14,9 @@ on your laptop, on another machine, or at a hosted provider. It never has to run
   hosted API. llama.cpp is the local engine Reika is developed and measured against. Other engines
   implement different parts of that API, so a bug seen on one may not reproduce on another.
 - **A modern terminal** such as iTerm2, Ghostty or Kitty, so the TUI renders properly.
+- **Optional: [ripgrep](https://github.com/BurntSushi/ripgrep).** When `rg` is on your `PATH`, the
+  `grep` tool uses it by itself, which is faster on a large repository. Without it, a built-in search
+  does the same job.
 
 ## Install
 
