@@ -315,7 +315,8 @@ async function scanFile(
   // MAX_MATCHES and ends the file or the search never sets the cut. Close the page here instead:
   // an over-cap result still spills to a file, so the payload chop at serialization has a real
   // artifact to point at rather than truncating an unsaved page.
-  if (state.inlineEnd === undefined && state.count >= MAX_MATCHES) {
+  // Strictly over: at exactly the cap everything was shown, and a later range still sets the cut.
+  if (state.inlineEnd === undefined && state.count > MAX_MATCHES) {
     state.inlineEnd = state.out.length;
     state.inlineCount = state.count;
   }
@@ -451,7 +452,8 @@ const LEADING_FLAGS_RE = /^\(\?([ims]+)\)/;
 // (`new RegExp('\\p{L}').test('p{L}')` is true), so a model asking for Unicode letters got a
 // silent wrong answer. Adding `u` makes them work; a pattern that then fails to compile falls to
 // the literal branch with its note instead of matching the wrong thing quietly.
-const UNICODE_PROPERTY_RE = /\\[pP]\{/;
+// The lookbehind and pairs skip an escaped backslash: `\\p{L}` is a search for the text `\p{L}`.
+const UNICODE_PROPERTY_RE = /(?<!\\)(?:\\\\)*\\[pP]\{/;
 
 export function compilePattern(raw: string): Compiled {
   let source = raw;
@@ -461,9 +463,10 @@ export function compilePattern(raw: string): Compiled {
   const lead = LEADING_FLAGS_RE.exec(source);
   if (lead) {
     source = source.slice(lead[0].length);
-    flags = lead[1];
+    // A repeated flag throws in RegExp, and `m` is both a no-op on single lines and added to preRe.
+    flags = [...new Set(lead[1].replaceAll('m', ''))].join('');
     if (flags.includes('i')) caseNote = ' (case-insensitive)';
-    if (flags !== 'i') flagNote = ` (read (?${flags}) as flags)`;
+    if (lead[1] !== 'i') flagNote = ` (read (?${lead[1]}) as flags)`;
   }
   const { pattern, note } = normalizePattern(source);
   if (UNICODE_PROPERTY_RE.test(pattern) && !flags.includes('u')) flags += 'u';
