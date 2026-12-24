@@ -103,6 +103,7 @@ import { computeSuggestions, type SuggestionState } from './ui/suggest.js';
 import {
   CONFIRM_ACCEPT,
   implementModeConfirmSpec,
+  pastedUrlAnswer,
   pastedUrlConfirmSpec,
   skillConfirmSpec,
   TOGGLE_CANCEL,
@@ -111,6 +112,7 @@ import {
   toggleConfirmSpec,
   type ConfirmSpec,
 } from './ui/dialogspecs.js';
+import type { PastedUrlAnswer } from './agent/pastedurls.js';
 import type { Approvals } from './ui/summary.js';
 import { resolvePr, type PrRef } from './ui/pr.js';
 import type {
@@ -1424,17 +1426,17 @@ export function createController(opts: {
   // pasted error, a log line, a link that merely starts or ends the prompt — is asked about rather
   // than fetched, since a GET on a confirm or tracking link has already acted. A URL the prompt IS
   // a request for (agent/pastedurls.ts's shape gate) needs no dialog unless the mode is 'always'.
-  // A "no" also refuses the turn's own fetch_url calls on those links.
+  // Only the row that says not to open them refuses the turn's own fetch_url calls on those links.
   const decidePastedUrls = async (
     prompt: string,
     front: InputFrontEnd,
-  ): Promise<boolean | 'abort' | undefined> => {
+  ): Promise<PastedUrlAnswer | 'abort' | undefined> => {
     const cfg = config();
     if (!cfg) return undefined;
     const urls = urlsToConfirm(prompt, { pasteFetch: cfg.pasteFetch, mode: snapshot.mode });
     if (!urls) return undefined;
     const choice = await ask(front, pastedUrlConfirmSpec(urls));
-    return choice === 'abort' ? 'abort' : choice === CONFIRM_ACCEPT;
+    return choice === 'abort' ? 'abort' : pastedUrlAnswer(choice);
   };
 
   // Which mode /implement hands the plan to (#561). Asked only from plan mode, where the old answer

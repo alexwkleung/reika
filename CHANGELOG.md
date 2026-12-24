@@ -63,9 +63,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   "why did I get this email https://…", "https://… is returning a 500" — gets the confirm dialog
   first, since opening an unsubscribe or confirm link already does something. The verb list is
   English-only and requires the verb at the start of the message, so a prompt in another language
-  asks first. Declining that dialog also stops the model from fetching the same link with `fetch_url`
-  for the rest of the turn. New `REIKA_PASTE_FETCH=always` asks about every pasted link, a bare one
-  included (#1309).
+  asks first. The dialog's new third row, `Send, but don't open the link`, also stops the model from
+  fetching the link with `fetch_url` for the rest of the turn; `Send as typed` leaves it free to.
+  New `REIKA_PASTE_FETCH=always` asks about every pasted link, a bare one
+  included (#1309, #1331).
 
 - The web page's mode menu now says what each mode is for under its name, and the terminal's mode
   banners open in the same words. `Agent mode.` was the whole of agent's banner; it now says reads,

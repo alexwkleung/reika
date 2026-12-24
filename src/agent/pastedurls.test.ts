@@ -154,6 +154,17 @@ describe('isUrlTheRequest — shape gate', () => {
     yes('read https://example.com/docs and https://example.org/other');
   });
 
+  it('after a sentence that asks for the page', () => {
+    yes('can you read this pdf and tell me what it contains? https://example.com/report.pdf');
+    yes('read this pdf https://example.com/report.pdf');
+    yes('summarize the article: https://example.com/post');
+    // The link is not the page the sentence is about, or the sentence never ended.
+    no('check this page and fix the call to https://api.example.com/confirm?t=1');
+    no('check this page. it broke after the deploy: https://ci.example.com/build/42');
+    no('read this email and tell me why I got it: https://example.com/unsubscribe?t=abc123');
+    no('why did I get this pdf? https://example.com/report.pdf');
+  });
+
   it('a URL inside an error, a log line, or a commit body is not a request', () => {
     no('TypeError: fetch failed at https://api.example.com/v1/users?token=abc — what happened?');
     no('GET https://example.com/confirm?t=123 404\nwhat is wrong with this route');
@@ -219,7 +230,7 @@ describe('expandPastedUrls — incidental links (#448)', () => {
   });
 
   it('a decline in the dialog leaves it silently — the dialog was the line', async () => {
-    const r = await expandPastedUrls(incidental, { ...ask, incidental: false });
+    const r = await expandPastedUrls(incidental, { ...ask, incidental: 'as-typed' });
     expect(extractUrl).not.toHaveBeenCalled();
     expect(r.notices).toEqual([]);
   });
@@ -227,7 +238,7 @@ describe('expandPastedUrls — incidental links (#448)', () => {
   it('a confirmed fetch opens the host policy, since a human vouched for the address', async () => {
     await expandPastedUrls('why is http://localhost:3000/api 500ing?', {
       ...ask,
-      incidental: true,
+      incidental: 'fetch',
     });
     expect(extractUrl).toHaveBeenCalledWith(
       'http://localhost:3000/api',
@@ -256,7 +267,7 @@ describe('expandPastedUrls — incidental links (#448)', () => {
     const yes = await expandPastedUrls('https://example.com/docs', {
       mode: 'always',
       cwd: '/tmp',
-      incidental: true,
+      incidental: 'fetch',
     });
     expect(yes.fetched).toEqual(['https://example.com/docs']);
   });
@@ -271,7 +282,7 @@ describe('expandPastedUrls — incidental links (#448)', () => {
     await expandPastedUrls('read http://localhost:3000/api', {
       mode: 'always',
       cwd: '/tmp',
-      incidental: true,
+      incidental: 'fetch',
     });
     expect(extractUrl).toHaveBeenCalledWith(
       'http://localhost:3000/api',
@@ -285,7 +296,7 @@ describe('expandPastedUrls — incidental links (#448)', () => {
       const r = await expandPastedUrls('read https://user:hunter2@example.com/private', {
         mode,
         cwd: '/tmp',
-        incidental: true,
+        incidental: 'fetch',
       });
       expect(extractUrl).not.toHaveBeenCalled();
       expect(r.blocks).toEqual([]);

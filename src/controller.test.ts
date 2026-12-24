@@ -43,6 +43,7 @@ vi.mock('./agent/warm.js', () => ({
 }));
 import {
   CONFIRM_ACCEPT,
+  PASTED_LINK_KEEP_CLOSED,
   CONFIRM_DECLINE,
   TOGGLE_CANCEL,
   TOGGLE_OFF,
@@ -97,14 +98,14 @@ vi.mock('./ui/identity.js', async importOriginal => {
 });
 
 // A confirmed pasted link would be fetched; the test only needs to see that it was asked to.
-const pasteFetches = vi.hoisted(() => ({ incidental: [] as (boolean | undefined)[] }));
+const pasteFetches = vi.hoisted(() => ({ incidental: [] as (string | undefined)[] }));
 vi.mock('./agent/pastedurls.js', async importOriginal => {
   const real = await importOriginal<typeof PastedUrls>();
   return {
     ...real,
     expandPastedUrls: (...args: Parameters<typeof real.expandPastedUrls>) => {
       pasteFetches.incidental.push(args[1].incidental);
-      return args[1].incidental === true
+      return args[1].incidental === 'fetch'
         ? Promise.resolve({ blocks: ['<url href="stub">the page</url>'], notices: [], fetched: [] })
         : real.expandPastedUrls(...args);
     },
@@ -3153,15 +3154,22 @@ describe('controller.submit', () => {
       const ask = asking(CONFIRM_ACCEPT);
       await controller.submit(incidental, { ...front, ask });
       expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Pasted link' }));
-      expect(pasteFetches.incidental).toEqual([true]);
+      expect(pasteFetches.incidental).toEqual(['fetch']);
       expect(session!.submit.mock.calls[0][0]).toMatch(/^<url href="stub">/);
     });
 
-    it('leaves the link when declined', async () => {
+    it("carries the don't-open row as its own answer", async () => {
+      const { controller } = ready();
+      const { front } = inputFront();
+      await controller.submit(incidental, { ...front, ask: asking(PASTED_LINK_KEEP_CLOSED) });
+      expect(pasteFetches.incidental).toEqual(['keep-closed']);
+    });
+
+    it('leaves the link when sent as typed', async () => {
       const { controller, session } = ready();
       const { front } = inputFront();
       await controller.submit(incidental, { ...front, ask: asking(CONFIRM_DECLINE) });
-      expect(pasteFetches.incidental).toEqual([false]);
+      expect(pasteFetches.incidental).toEqual(['as-typed']);
       expect(session!.submit.mock.calls[0][0]).toBe(incidental);
     });
 
@@ -3178,9 +3186,9 @@ describe('controller.submit', () => {
       const { controller } = ready();
       const { front } = inputFront();
       const ask = asking(CONFIRM_ACCEPT);
-      await controller.submit(incidental, { ...front, ask }, { fetchUrls: false });
+      await controller.submit(incidental, { ...front, ask }, { fetchUrls: 'as-typed' });
       expect(ask).not.toHaveBeenCalled();
-      expect(pasteFetches.incidental).toEqual([false]);
+      expect(pasteFetches.incidental).toEqual(['as-typed']);
     });
   });
 

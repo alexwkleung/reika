@@ -77,6 +77,10 @@ const VERB_FILLERS = new Set([
   'article',
   'doc',
   'docs',
+  'pdf',
+  'paper',
+  'document',
+  'website',
   'issue',
   'pr',
   'at',
@@ -91,6 +95,11 @@ const VERB_FILLERS = new Set([
   'plus',
   'then',
 ]);
+// The link after the sentence that asks for it: "read this pdf and tell me what it contains? https://…".
+// The sentence must name the page as the verb's object, go on only with "and"/"then", and end before
+// the link: in "check this page and fix the call to https://…" the link is something else.
+const LINK_AFTER_REQUEST_RE =
+  /^\s*(?:this|that|the)\s+(?:link|page|url|site|website|article|docs?|document|pdf|paper)(?:,?\s+(?:and|then)\s[^.?!:]*)?[.?!:]\s*$/;
 // Stripped from the remaining text to tell "nothing but the link" from a prompt that merely starts
 // or ends with one: a courtesy word, a joiner or punctuation around a lone link still leaves the
 // link alone.
@@ -143,7 +152,9 @@ export function isUrlTheRequest(input: string, url: string): boolean {
     (a, b) => b.length - a.length,
   )[0];
   if (verb === undefined) return false;
-  return restWords.slice(verb.split(' ').length).every(w => VERB_FILLERS.has(w));
+  if (restWords.slice(verb.split(' ').length).every(w => VERB_FILLERS.has(w))) return true;
+  // The verb opens the line, so its first occurrence is the one matched above.
+  return LINK_AFTER_REQUEST_RE.test(line.slice(line.indexOf(verb) + verb.length));
 }
 
 // A URL carrying credentials (`https://user:pass@host/…`) is never auto-fetched: the receipt a
@@ -157,6 +168,10 @@ function credentialedHost(url: string): string | undefined {
     return undefined;
   }
 }
+
+// The confirm dialog's answer. 'as-typed' only skips the harness's fetch: the prompt goes out
+// unchanged and the model may still open the link. 'keep-closed' refuses the model's fetch too.
+export type PastedUrlAnswer = 'as-typed' | 'fetch' | 'keep-closed';
 
 export type PastedUrlPlan = {
   // The fetch candidates: the first MAX_PASTED_URLS found, minus any carrying credentials.
@@ -222,10 +237,10 @@ export async function expandPastedUrls(
   opts: {
     mode: PasteFetchMode;
     // The confirm dialog's answer when it was asked (the URLs did not clear the shape gate, or
-    // the mode is 'always'): true to fetch them anyway, false to leave them. Undefined when
+    // the mode is 'always'): 'fetch' to fetch them anyway, the others to leave them. Undefined when
     // nobody was asked — the gate cleared and mode is not 'always', or headless — in which case
     // 'apply' fetches and 'ask'/'always' leave them with a receipt saying so.
-    incidental?: boolean;
+    incidental?: PastedUrlAnswer;
     // Fired once with how many URLs are about to be fetched, before the requests go out — the
     // submit blocks on a network round trip here, and an unnarrated wait reads as a frozen TUI.
     // Reports the count only; the caller owns the wording.
@@ -251,12 +266,12 @@ export async function expandPastedUrls(
   const { urls } = plan;
   if (urls.length === 0) return { blocks: [], notices, fetched: [] };
 
-  const confirmed = opts.incidental === true;
+  const confirmed = opts.incidental === 'fetch';
   // Under 'always' even a bare link is asked about, so the shape gate never skips the question.
   const request = plan.request && opts.mode !== 'always';
   const fetching = request || confirmed || (opts.incidental === undefined && opts.mode === 'apply');
   if (!fetching) {
-    // A decline in the dialog needs no line — the dialog was the line. Headless under 'ask' has
+    // Leaving the link in the dialog needs no line — the dialog was the line. Headless under 'ask' has
     // nobody to ask, so the receipt names the way to get the fetch.
     if (opts.incidental === undefined) {
       const why =
