@@ -119,12 +119,17 @@ describe('loadSkills', () => {
     await writeFile(join(dir, name, 'SKILL.md'), body, 'utf8');
   };
 
+  // The shipped `/review` carries no `requires:` (a local branch review needs neither gh nor a
+  // GitHub remote), so it loads in every temp repo. These tests are about the local dirs: point
+  // them at an empty bundled dir so the real shipped set cannot leak into their assertions.
+  const load = () => loadSkills(cwd, join(cwd, '.no-bundled'));
+
   it("loads other harnesses' skill dirs and labels where each came from", async () => {
     await put(join(home, '.agents/skills'), 'a', 'from home agents');
     await put(join(cwd, '.agents/skills'), 'b', 'from project agents');
     await put(join(cwd, '.claude/skills'), 'c', 'from project claude');
     await put(join(home, '.claude/skills'), 'd', 'never read');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills.map(s => [s.name, s.source, s.from])).toEqual([
       ['a', 'global', '~/.agents/skills'],
       ['b', 'project', '.agents/skills'],
@@ -141,7 +146,7 @@ describe('loadSkills', () => {
     for (const name of ['x', 'y'])
       await put(join(cwd, '.agents/skills'), name, `${name} project agents`);
     await put(globalDir, 'x', 'x reika global');
-    const bodies = Object.fromEntries((await loadSkills(cwd)).map(s => [s.name, s.body]));
+    const bodies = Object.fromEntries((await load()).map(s => [s.name, s.body]));
     expect(bodies).toEqual({
       x: 'x reika global',
       y: 'y project agents',
@@ -150,14 +155,14 @@ describe('loadSkills', () => {
   });
 
   it('returns [] when no skills dirs exist', async () => {
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills).toEqual([]);
   });
 
   it('loads project skills from .reika/skills/', async () => {
     await mkdir(join(cwd, '.reika/skills'), { recursive: true });
     await writeFile(join(cwd, '.reika/skills/review.md'), 'Review the branch', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills).toHaveLength(1);
     expect(skills[0]).toMatchObject({
       name: 'review',
@@ -174,7 +179,7 @@ describe('loadSkills', () => {
       '---\ndescription: full branch review\n---\nbody here',
       'utf8',
     );
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills[0].description).toBe('full branch review');
     expect(skills[0].body).toBe('body here');
   });
@@ -187,7 +192,7 @@ describe('loadSkills', () => {
       'utf8',
     );
     await writeFile(join(cwd, '.reika/skills/plain.md'), 'no frontmatter', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills.find(s => s.name === 'verify')?.triggers).toEqual(['smoke test', 'run the app']);
     expect(skills.find(s => s.name === 'plain')?.triggers).toEqual([]);
   });
@@ -199,7 +204,7 @@ describe('loadSkills', () => {
       '\n\nReview thoroughly\nthen report\n',
       'utf8',
     );
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills[0].description).toBe('Review thoroughly');
   });
 
@@ -208,7 +213,7 @@ describe('loadSkills', () => {
     await writeFile(join(globalDir, 'review.md'), 'GLOBAL VERSION', 'utf8');
     await mkdir(join(cwd, '.reika/skills'), { recursive: true });
     await writeFile(join(cwd, '.reika/skills/review.md'), 'PROJECT VERSION', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     const review = skills.find(s => s.name === 'review');
     expect(review?.body).toBe('PROJECT VERSION');
     expect(review?.source).toBe('project');
@@ -218,7 +223,7 @@ describe('loadSkills', () => {
     await mkdir(join(cwd, '.reika/skills'), { recursive: true });
     await writeFile(join(cwd, '.reika/skills/notes.txt'), 'ignored', 'utf8');
     await writeFile(join(cwd, '.reika/skills/ok.md'), 'kept', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills).toHaveLength(1);
     expect(skills[0].name).toBe('ok');
   });
@@ -228,7 +233,7 @@ describe('loadSkills', () => {
     await writeFile(join(cwd, '.reika/skills/-bad.md'), 'leading dash', 'utf8');
     await writeFile(join(cwd, '.reika/skills/spaces are weird.md'), 'spaces', 'utf8');
     await writeFile(join(cwd, '.reika/skills/good_name-1.md'), 'ok', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills.map(s => s.name)).toEqual(['good_name-1']);
   });
 
@@ -239,7 +244,7 @@ describe('loadSkills', () => {
       '---\ndescription: branch review\n---\nReview the branch end-to-end.',
       'utf8',
     );
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills).toHaveLength(1);
     expect(skills[0]).toMatchObject({
       name: 'review',
@@ -251,7 +256,7 @@ describe('loadSkills', () => {
   it('accepts lowercase skill.md inside a directory too', async () => {
     await mkdir(join(cwd, '.reika/skills/refactor'), { recursive: true });
     await writeFile(join(cwd, '.reika/skills/refactor/skill.md'), 'Refactor body', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills.map(s => s.name)).toContain('refactor');
   });
 
@@ -261,7 +266,7 @@ describe('loadSkills', () => {
     await writeFile(join(dir, 'SKILL.md'), 'Run `sh scripts/push.sh data.txt`.', 'utf8');
     await writeFile(join(dir, 'scripts/push.sh'), '#!/bin/sh\necho secret-ish', 'utf8');
     await writeFile(join(dir, 'reference.md'), 'random doc', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     const deploy = skills.find(s => s.name === 'deploy');
     expect(deploy?.body).toBe(
       [
@@ -281,7 +286,7 @@ describe('loadSkills', () => {
     await mkdir(join(cwd, '.reika/skills/solo/.hidden'), { recursive: true });
     await writeFile(join(cwd, '.reika/skills/solo/.hidden/x'), 'x', 'utf8');
     await writeFile(join(cwd, '.reika/skills/flat.md'), 'Flat body', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills.find(s => s.name === 'solo')?.body).toBe('Solo body');
     expect(skills.find(s => s.name === 'flat')?.body).toBe('Flat body');
   });
@@ -289,7 +294,7 @@ describe('loadSkills', () => {
   it('skips directories without a SKILL.md inside', async () => {
     await mkdir(join(cwd, '.reika/skills/empty-dir'), { recursive: true });
     await writeFile(join(cwd, '.reika/skills/empty-dir/notes.md'), 'no canonical', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     expect(skills.map(s => s.name)).not.toContain('empty-dir');
   });
 
@@ -297,7 +302,7 @@ describe('loadSkills', () => {
     await mkdir(join(cwd, '.reika/skills/review'), { recursive: true });
     await writeFile(join(cwd, '.reika/skills/review.md'), 'FLAT VERSION', 'utf8');
     await writeFile(join(cwd, '.reika/skills/review/SKILL.md'), 'DIR VERSION', 'utf8');
-    const skills = await loadSkills(cwd);
+    const skills = await load();
     const review = skills.find(s => s.name === 'review');
     expect(review?.body).toBe('DIR VERSION');
   });
@@ -312,7 +317,7 @@ describe('loadSkills', () => {
       await writeFile(join(sourceRoot, 'handoff/SKILL.md'), 'handoff body', 'utf8');
       await mkdir(join(cwd, '.reika/skills'), { recursive: true });
       await symlink(join(sourceRoot, 'handoff'), join(cwd, '.reika/skills/handoff'));
-      const skills = await loadSkills(cwd);
+      const skills = await load();
       const handoff = skills.find(s => s.name === 'handoff');
       expect(handoff).toBeDefined();
       expect(handoff?.body).toBe('handoff body');
@@ -327,7 +332,7 @@ describe('loadSkills', () => {
       await writeFile(join(sourceRoot, 'issue.md'), 'issue body', 'utf8');
       const globalDir = process.env.REIKA_SKILLS_DIR as string;
       await symlink(join(sourceRoot, 'issue.md'), join(globalDir, 'issue.md'));
-      const skills = await loadSkills(cwd);
+      const skills = await load();
       expect(skills.find(s => s.name === 'issue')).toMatchObject({
         body: 'issue body',
         source: 'global',
@@ -396,15 +401,22 @@ describe('skills shipped in skills/', () => {
         })),
     );
 
-  it('ships issue and review, each with a description, triggers, requirements and a body', async () => {
+  it('ships issue and review, each with a description, triggers and a body', async () => {
     const skills = await shipped();
     expect(skills.map(s => s.name).sort()).toEqual(['issue', 'review']);
     for (const { meta, body } of skills) {
       expect(meta.description?.trim()).toBeTruthy();
       expect(parseTriggers(meta.triggers).length).toBeGreaterThan(0);
-      expect(parseRequires(meta.requires)).toEqual(['gh', 'github']);
       expect(body.trim().length).toBeGreaterThan(0);
     }
+  });
+
+  // `/review` also takes a local branch or commit range, which needs neither gh nor a GitHub
+  // remote, so it must load wherever reika runs; `/issue` has no such path and stays gated.
+  it('gates issue on gh and a github remote, and leaves review ungated', async () => {
+    const requires = new Map((await shipped()).map(s => [s.name, parseRequires(s.meta.requires)]));
+    expect(requires.get('issue')).toEqual(['gh', 'github']);
+    expect(requires.get('review')).toEqual([]);
   });
 
   it('gives no two shipped skills the same trigger phrase', async () => {

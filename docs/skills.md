@@ -42,15 +42,18 @@ ln -s ~/.claude/skills ~/.agents/skills
 
 ### Skills Reika ships with
 
-| Skill     | What it does                                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------- |
-| `/issue`  | Reads a GitHub issue with `gh` (title + comments, since bodies are often empty), then works on it |
-| `/review` | Reads a PR and its linked issue with `gh`, pages the diff, and reviews it in the terminal         |
+| Skill     | What it does                                                                                             |
+| --------- | -------------------------------------------------------------------------------------------------------- |
+| `/issue`  | Reads a GitHub issue with `gh` (title + comments, since bodies are often empty), then works on it        |
+| `/review` | Reviews a pull request (with its linked issue and CI), a local branch, or a commit range in the terminal |
 
-They only appear where they can work: `gh` must be on your `PATH`, and the current repo must have a
-`github.com` remote. Otherwise they are left out of the command list and never offered by plain-English
-routing. Reika only checks that `gh` exists and does not run it at startup, so a `gh` that is installed
-but logged out still shows the skills, and the first call says what is wrong.
+`/issue` only appears where it can work: `gh` must be on your `PATH`, and the current repo must have a
+`github.com` remote. Otherwise it is left out of the command list and never offered by plain-English
+routing. `/review` needs neither to be listed, because it also reviews a local branch or commit range;
+its pull-request path says so when `gh` is missing, and a pull request in another repo (by URL or
+`owner/repo#412`) needs no `github.com` remote, only a bare number does. Reika only checks
+that `gh` exists and does not run it at startup, so a `gh` that is installed but logged out is not
+noticed either — the first call says so.
 
 To change one, copy it into your global or project skills directory under the same name; your copy
 replaces the bundled one. A skill of your own can declare the same requirements with a `requires:`

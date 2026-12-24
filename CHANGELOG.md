@@ -68,6 +68,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- `/review` now reviews a local branch, a commit range or one commit, not only a pull request, and
+  takes a pull request URL or another repository's pull request (`owner/repo#412`) as well as a
+  number in this repo. Linked issues are fetched by URL, so they work across repositories too. It is
+  now listed in every repo: a local review needs neither `gh` nor a `github.com` remote (#1353).
+
 - A reasoning block cut off mid-thought is now carried forward up to 8 times in a row without a
   tool call or an answer, up from 5 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
   previous one is still stopped at once (#1352).
