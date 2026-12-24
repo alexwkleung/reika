@@ -218,6 +218,13 @@ describe('grepTool spill (REIKA_SPILL)', () => {
     expect(saved.split('\n').filter(l => /:\d+: /.test(l)).length).toBe(150);
     expect(payload.startsWith(saved)).toBe(true);
   });
+
+  it('returns exactly the cap plainly, since nothing was held back', async () => {
+    await writeFile(join(cwd, 'a.txt'), 'needle\n'.repeat(100), 'utf8');
+    const result = await grepTool.run({ pattern: 'needle' }, { cwd, ignore: ignore() });
+    expect(result.summary).toBe('Found 100 matches for /needle/');
+    expect(result.payload).not.toContain('saved to');
+  });
 });
 
 describe('grepTool whole-file pre-test', () => {
@@ -339,6 +346,22 @@ describe('compilePattern', () => {
     expect(c.note).toContain('case-insensitive');
     expect(c.note).toContain('read (?is) as flags');
     expect(c.re.test('HELLO\nWORLD')).toBe(true);
+  });
+
+  it('accepts m and repeated flags in the group instead of throwing', () => {
+    for (const lead of ['(?m)', '(?im)', '(?ims)', '(?ii)']) {
+      const { re, preRe, note } = compilePattern(`${lead}^import`);
+      expect(re.test('import x'), lead).toBe(true);
+      expect(preRe.test('a\nimport x'), lead).toBe(true);
+      expect(note, lead).not.toContain('literal text');
+    }
+  });
+
+  it('reads an escaped backslash before p{ as literal text, not a property escape', () => {
+    const { re, note } = compilePattern('\\\\p{L}');
+    expect(re.test('use \\p{L} here')).toBe(true);
+    expect(note).toBe('');
+    expect(compilePattern('\\\\\\p{L}').re.flags).toContain('u');
   });
 });
 
