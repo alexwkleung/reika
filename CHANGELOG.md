@@ -9,7 +9,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - `! <command>` in the input box runs one shell command and stays in the current mode, in the
   terminal and the web page. The model sees the output with your next prompt, as it does for `/shell`.
-  Chat mode doesn't have it.
+  Chat mode doesn't have it (#1338).
 
 - `REIKA_PARALLEL_SUBAGENTS=1` runs two or more subagents called in one round at the same time
   instead of one after another, when their endpoint is not a local one. They are read-only while they
