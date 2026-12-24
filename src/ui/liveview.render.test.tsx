@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { debugLog } from '../debug.js';
 import { render } from 'ink-testing-library';
 import { Text } from 'ink';
 import { createController, emptyLive, type Controller } from '../controller.js';
@@ -349,6 +350,7 @@ describe('useLiveView', () => {
     const log = join(dir, 'debug.log');
     process.env.REIKA_DEBUG = '1';
     process.env.REIKA_DEBUG_FILE = log;
+    process.env.REIKA_DEBUG_FRAMES = '1';
     try {
       const { controller, ev } = liveController();
       const { app } = await mount(controller);
@@ -367,6 +369,30 @@ describe('useLiveView', () => {
       expect(frames[1]).toMatch(
         new RegExp(`stream-frame gap=${STREAM_FLUSH_MS} cost=\\d+ lag=${STREAM_FLUSH_MS} chars=2$`),
       );
+      app.unmount();
+    } finally {
+      delete process.env.REIKA_DEBUG;
+      delete process.env.REIKA_DEBUG_FILE;
+      delete process.env.REIKA_DEBUG_FRAMES;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes no stream-frame line under REIKA_DEBUG alone (#1342)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reika-streamframe-'));
+    const log = join(dir, 'debug.log');
+    process.env.REIKA_DEBUG = '1';
+    process.env.REIKA_DEBUG_FILE = log;
+    try {
+      const { controller, ev } = liveController();
+      const { app, now } = await mount(controller);
+      ev().onContentDelta!('a');
+      await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
+      expect(now().view.content).toBe('a');
+      debugLog('still on');
+      const text = readFileSync(log, 'utf8');
+      expect(text).toContain('still on');
+      expect(text).not.toContain('stream-frame');
       app.unmount();
     } finally {
       delete process.env.REIKA_DEBUG;

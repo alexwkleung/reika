@@ -3,7 +3,7 @@ import type { Controller, LiveTurn } from '../controller.js';
 import type { LiveUsage } from '../agent/liveusage.js';
 import type { Usage } from '../types.js';
 import { prefillLabel } from '../display/format.js';
-import { debugLog } from '../debug.js';
+import { debugFramesEnabled, debugLog } from '../debug.js';
 
 // The TUI's view of the controller's live turn (#584): the state and its clearing rules are the
 // controller's; what is left here is display timing.
@@ -123,9 +123,9 @@ export function useLiveView(controller: Controller): LiveViewHandle {
   const lastOutputAtRef = useRef(0);
   const flushTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastFlushAtRef = useRef(0);
-  // Measurement only (the `stream-frame` REIKA_DEBUG line): when the last frame was painted, and
-  // the arrival of the oldest text no frame has drawn yet — the two numbers that say whether the
-  // cadence is even and whether anything is being held back.
+  // Measurement only (the `stream-frame` line, REIKA_DEBUG_FRAMES): when the last frame was
+  // painted, and the arrival of the oldest text no frame has drawn yet — the two numbers that say
+  // whether the cadence is even and whether anything is being held back.
   const lastPaintedAtRef = useRef<number | null>(null);
   const firstPendingAtRef = useRef<number | null>(null);
   const hideTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -167,7 +167,7 @@ export function useLiveView(controller: Controller): LiveViewHandle {
         // it drew had been waiting (bounded by the cadence: 0ms on a slow model, ≤STREAM_FLUSH_MS
         // on a fast one), and how many characters the frame carried. Read it to compare the flush
         // settings on a real stream rather than trusting the arithmetic; nothing branches on it.
-        if (painted) {
+        if (painted && debugFramesEnabled()) {
           const at = Date.now();
           const was = lastPaintedAtRef.current;
           debugLog(

@@ -150,8 +150,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   model's reply reads as steady text instead of arriving in visible clumps at an uneven rhythm. Text
   that arrives after the frame was due shows at once, and the streamed text is joined once per frame
   rather than once per token, which took the stutter a long answer picked up on a fast engine out of
-  the frame times. `REIKA_DEBUG=1` now logs a `stream-frame` line per painted frame (`gap=`, `cost=`,
-  `lag=`, `chars=`) and `evals/streamframe-report.ts` totals them (#1264).
+  the frame times. `REIKA_DEBUG_FRAMES=1`, beside `REIKA_DEBUG`, logs a `stream-frame` line per
+  painted frame (`gap=`, `cost=`, `lag=`, `chars=`) and `evals/streamframe-report.ts` totals them
+  (#1264).
 
 - Muted grey text — hints, timers, placeholders and the `Worked for …` line — is lighter, so it
   stays readable on the web page's code and control backgrounds and in the user bubble instead of
