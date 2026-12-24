@@ -2,6 +2,7 @@ import { isAbsolute, relative } from 'node:path';
 import type {
   ApprovalAnswer,
   ApprovalRequest,
+  ToolCall,
   AskedQuestion,
   AutoApproveMode,
   BackgroundOutcome,
@@ -24,6 +25,15 @@ import { callModel } from '../provider/client.js';
 import type { ModelResponse } from '../provider/client.js';
 import { latchesFor } from '../provider/latches.js';
 import { observeNoteSlot, reasoningCharsBehindNote } from './noteslotmonitor.js';
+import {
+  PARALLEL_READ_ONLY_FRAME,
+  PARALLEL_READ_ONLY_NOTE,
+  type ParallelRun,
+  parallelSubagentCalls,
+  queueApprovals,
+  readOnlySubagentTools,
+  runSubagentsInParallel,
+} from './parallelsubagents.js';
 import { isLocalEngine } from '../provider/templatekwargs.js';
 import { estimateRequestTokens, estimateTokens } from '../provider/tokens.js';
 import {
@@ -153,6 +163,7 @@ import {
 } from './subagentreport.js';
 import { changesSince, snapshotTree } from '../tools/_treediff.js';
 import { changeLabel } from '../display/format.js';
+import type { SubagentRow } from '../display/subagentrows.js';
 import {
   COMPACTION_REPORT_RETRY,
   compactionNotePrefill,
@@ -1635,6 +1646,9 @@ async function runTurnRounds(opts: {
   // committed, so its live region is empty for the duration — the subagent's streaming callbacks
   // are forwarded into it, and this tells the UI to draw them at the nested indent.
   onSubagent?: (active: boolean) => void;
+  // The subagents running side by side (#1140), a fresh array at every change; null when all have
+  // finished. Never set for one that streams into the live region.
+  onSubagentRows?: (rows: SubagentRow[] | null) => void;
   // A compaction report round (#280) is running: the model is writing its note into the live
   // region. Same shape as onSubagent — the UI nests the stream and relabels the spinner — because
   // the note is a side conversation the same way a subagent is: its reasoning never enters history.
@@ -1681,6 +1695,8 @@ async function runTurnRounds(opts: {
   // is what the parent receives as the digest — is a report and never `(reached max turns…)`.
   // Set by makeSpawnSubagent; the parent turn's cap keeps its honest-exhaustion message.
   reportAtCap?: boolean;
+  // A subagent running beside others (#1140): its tools are read-only and its prompt says so.
+  readOnlySubagent?: boolean;
   // Every shrink event the turn performs — a batch-age shed or a compaction fold — with the
   // session-cumulative counts after it. The UI shows the counts as ambient status chips (the
   // gauge sawtooth already shows the events; a counter says how many teeth) and the transcript
@@ -1804,7 +1820,11 @@ async function runTurnRounds(opts: {
     ),
   });
   const baseSystem = opts.reportAtCap
-    ? `${promptForMode}\n\n${SUBAGENT_REPORT_FRAME}`
+    ? [
+        promptForMode,
+        SUBAGENT_REPORT_FRAME,
+        ...(opts.readOnlySubagent ? [PARALLEL_READ_ONLY_FRAME] : []),
+      ].join('\n\n')
     : promptForMode;
   // In plan mode the system is recomputed each round with a fresh, pinned exploration ledger
   // (never enters history, so compaction can't evict it). Other modes leave this untouched.
@@ -4374,6 +4394,44 @@ async function runTurnRounds(opts: {
       subagentCalls.inRound = 0;
     }
     const subagentInRound = roundHasSubagent && subagentCalls.rounds <= MAX_SUBAGENTS_PER_TURN;
+    const parallelCalls =
+      subagentInRound &&
+      opts.tools.some(t => t.name === 'subagent') &&
+      !toolCalls.some(c => agedArgEcho(c.args))
+        ? parallelSubagentCalls(
+            toolCalls,
+            opts.config.subagentBaseURL ?? opts.config.baseURL,
+            c =>
+              INSPECTION_TOOLS.has(c.name) ||
+              (c.name === 'bash' && isInspectionEscape(String(c.args.command ?? ''))),
+          )
+        : null;
+    let parallelRuns: Map<ToolCall, ParallelRun> | undefined;
+    if (parallelCalls && !opts.signal?.aborted) {
+      opts.onToolStart?.('subagent');
+      const wallStart = Date.now();
+      const requestApproval =
+        opts.requestApproval &&
+        queueApprovals<ApprovalRequest, ApprovalAnswer>(opts.requestApproval, false, opts.signal);
+      parallelRuns = await runSubagentsInParallel(
+        parallelCalls,
+        opts.onMessage,
+        rows => opts.onSubagentRows?.(rows),
+        (task, hold) =>
+          makeSpawnSubagent(
+            { ...withoutLiveCallbacks(opts), onMessage: hold, requestApproval },
+            subagentCalls,
+            decodeThroughput,
+            genReserve,
+            true,
+          )({ task }),
+      );
+      const durations = [...parallelRuns.values()].map(run => run.durationMs);
+      debugLog(
+        `[reika:debug] round=${i} parallel-subagents n=${durations.length} ` +
+          `wallMs=${Date.now() - wallStart} sumMs=${durations.reduce((a, b) => a + b, 0)}\n`,
+      );
+    }
     // Reasons the user typed while declining this round's calls, sent after its results (below).
     const roundDeclineFeedback: string[] = [];
     for (const call of toolCalls) {
@@ -4568,7 +4626,8 @@ async function runTurnRounds(opts: {
         // Live in-flight row (#509). After the spill-stats bookkeeping and the typecheck baseline
         // above — both harness work that happens before the command runs — so the row's lifetime is
         // exactly the call's.
-        opts.onToolStart?.(call.name);
+        const parallelRun = parallelRuns?.get(call);
+        if (!parallelRun) opts.onToolStart?.(call.name);
         const callStart = Date.now();
         try {
           const result = await tool.run(call.args, {
@@ -4594,7 +4653,9 @@ async function runTurnRounds(opts: {
               }),
             requestQuestion,
             onProgress: opts.onToolProgress && (chunk => opts.onToolProgress!(chunk, tool.name)),
-            spawnSubagent: makeSpawnSubagent(opts, subagentCalls, decodeThroughput, genReserve),
+            spawnSubagent: parallelRun
+              ? async () => parallelRun.result()
+              : makeSpawnSubagent(opts, subagentCalls, decodeThroughput, genReserve),
             background,
             bashTimeoutMs: opts.config.bashTimeoutMs,
             bashIdleMs: opts.config.bashIdleMs,
@@ -4649,7 +4710,7 @@ async function runTurnRounds(opts: {
         }
         // Read after the catch, not inside the try: a tool that threw still ran for that long, and
         // the row said so while it did.
-        callDurationMs = Date.now() - callStart;
+        callDurationMs = parallelRun?.durationMs ?? Date.now() - callStart;
       }
       // Ground an `absent` edit failure (#72 follow-up). An old_string that matches nothing — not even
       // ignoring whitespace — while the file's bytes are NOT in context is confabulation: the model
@@ -5120,11 +5181,31 @@ async function subagentChanges(
   return changesFromHistory(subHistory);
 }
 
+// What a parallel subagent must not reach: the parent's live region is one slot, and a decode rate
+// measured beside other requests would teach the parent's learner a wrong one. Token counts stay.
+function withoutLiveCallbacks(opts: RunTurnOpts): RunTurnOpts {
+  return {
+    ...opts,
+    onLiveUsage: undefined,
+    onDecodeRate: undefined,
+    onContentDelta: undefined,
+    onReasoningDelta: undefined,
+    onPromptProgress: undefined,
+    onToolProgress: undefined,
+    onPhase: undefined,
+    onReasoningStatus: undefined,
+    onReasoningReset: undefined,
+    onSubagent: undefined,
+    onSubagentRows: undefined,
+  };
+}
+
 function makeSpawnSubagent(
   parent: RunTurnOpts,
   budget: SubagentBudget,
   parentDecodeRate: DecodeRate,
   parentGenReserve: GenReserve,
+  readOnly = false,
 ) {
   return async (sub: { task: string }): Promise<ToolResult> => {
     // `rounds` was advanced at dispatch for this round, so the cap reads as "more rounds than
@@ -5164,9 +5245,11 @@ function makeSpawnSubagent(
     // No `subagent` (no recursion) and no `ask_user`: a subagent runs underneath a tool call the
     // parent is already blocked on, so a question from down here would stack a second prompt on the
     // user with no context for where it came from. It degrades to "decide it yourself" instead.
-    const subTools = parent.tools.filter(
-      t => t.name !== 'subagent' && t.name !== 'ask_user' && t.name !== 'background_task',
-    );
+    const subTools = readOnly
+      ? readOnlySubagentTools(parent.tools)
+      : parent.tools.filter(
+          t => t.name !== 'subagent' && t.name !== 'ask_user' && t.name !== 'background_task',
+        );
     const subHistory: Message[] = [];
     // The tok/s chip sits beside the token counts, and onUsage already reports the subagent's, so
     // the rate has to follow it. On the same engine the two learners are one measurement, so the
@@ -5178,7 +5261,7 @@ function makeSpawnSubagent(
 
     // Before the run, so the parent's own uncommitted edits are the baseline rather than reported
     // as the subagent's. Null outside a repo or past the dirty-entry cap.
-    const before = await snapshotTree(parent.bundle.cwd, '').catch(() => null);
+    const before = readOnly ? null : await snapshotTree(parent.bundle.cwd, '').catch(() => null);
 
     parent.onSubagent?.(true);
     try {
@@ -5200,7 +5283,7 @@ function makeSpawnSubagent(
         priorDecodeRate: sameEngine ? parentDecodeRate.get() : undefined,
         genReserve: sameEngine ? parentGenReserve : undefined,
         onDecodeRate: rate => {
-          if (sameEngine && rate != null) parentDecodeRate.adopt(rate);
+          if (sameEngine && !readOnly && rate != null) parentDecodeRate.adopt(rate);
           parent.onDecodeRate?.(rate);
         },
         onMessage: msg => parent.onMessage({ ...msg, nested: true } as Message),
@@ -5222,6 +5305,7 @@ function makeSpawnSubagent(
         onReasoningStatus: parent.onReasoningStatus,
         onReasoningReset: parent.onReasoningReset,
         reportAtCap: true,
+        readOnlySubagent: readOnly,
       });
     } finally {
       parent.onSubagent?.(false);
@@ -5239,7 +5323,7 @@ function makeSpawnSubagent(
     // What the task named that the subagent never opened — the parent's cue to re-spawn for the
     // remainder instead of reading it into its own context. See subagentreport.ts.
     const coverage = buildCoverageNote(sub.task, subHistory);
-    const changed = await subagentChanges(before, subHistory);
+    const changed = readOnly ? null : await subagentChanges(before, subHistory);
     return {
       summary:
         (usedDifferentModel
@@ -5249,6 +5333,7 @@ function makeSpawnSubagent(
       payload:
         (result || '(no output)') +
         (coverage ? `\n\n${coverage}` : '') +
+        (readOnly ? `\n\n${PARALLEL_READ_ONLY_NOTE}` : '') +
         (changed ? `\n\n${buildChangedFilesNote(changed)}` : ''),
     };
   };

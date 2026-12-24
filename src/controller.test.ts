@@ -1705,6 +1705,7 @@ describe('controller live turn state', () => {
       plan: null,
       usage: null,
       subagent: false,
+      subagents: null,
       note: false,
       typechecking: false,
       recovering: false,

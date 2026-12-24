@@ -24,3 +24,24 @@ export const subagentTool: Tool = {
     return await ctx.spawnSubagent({ task });
   },
 };
+
+// #1140: offered only under REIKA_PARALLEL_SUBAGENTS=1, so with it off the tool list in the round-0
+// prefix is byte-identical. The loop reads `edits`; `run` is the same.
+export const parallelSubagentTool: Tool = {
+  ...subagentTool,
+  description:
+    `${subagentTool.description} Independent explorations can go in one round as several subagent ` +
+    'calls: they may run at the same time, and are then read-only.',
+  parameters: {
+    ...subagentTool.parameters,
+    properties: {
+      ...subagentTool.parameters.properties,
+      edits: {
+        type: 'boolean',
+        description:
+          'Set true when the task edits files or runs commands that are not read-only (tests, ' +
+          'builds). The subagents of that round then run one after another.',
+      },
+    },
+  },
+};

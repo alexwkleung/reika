@@ -14,6 +14,7 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   plan: null,
   usage: null,
   subagent: false,
+  subagents: null,
   note: false,
   typechecking: false,
   recovering: false,

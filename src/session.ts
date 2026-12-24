@@ -69,6 +69,7 @@ export type SessionEvents = Partial<
     | 'onRateLimitWait'
     | 'onPhase'
     | 'onSubagent'
+    | 'onSubagentRows'
     | 'onCompactionNote'
     | 'onTypecheck'
     | 'onRecovering'

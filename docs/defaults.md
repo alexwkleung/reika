@@ -87,6 +87,7 @@ rather than experiments, and are covered in [Tools](tools.md) and [Configuration
 | Prefilling while you type      | `REIKA_WARM=1`               | **Unmeasured.** Expected to help a slow local engine; a small needless cost on a paid API.                                   | #81          |
 | Editing by line position       | `REIKA_EDIT_POSITION=1`      | **Unmeasured.** Waiting on 3+ runs per arm on two models.                                                                    | #1132        |
 | Planning mid-turn              | `REIKA_TRIGGERED_PLAN=1`     | **Unmeasured.** Waiting on 3+ runs per arm on two models.                                                                    | #1136, #1155 |
+| Parallel subagents on an API   | `REIKA_PARALLEL_SUBAGENTS=1` | **Unmeasured.** Waiting on runs that show the time saved and whether models set `edits` correctly.                           | #1140        |
 | Engine logprobs                | `REIKA_ENTROPY=1`            | **Measurement only.** Nothing reads the numbers yet; they are being observed before anything is built on them.               | #134         |
 | Spill size log                 | `REIKA_SPILL_STATS=1`        | **Measurement only.** Records how often and how big over-cap tool output is in real use, sizes only.                         |              |
 

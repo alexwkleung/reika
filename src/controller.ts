@@ -303,6 +303,8 @@ export type LiveTurn = {
   plan: EventArg<'onPlanProgress'> | null;
   usage: NonNullable<EventArg<'onLiveUsage'>> | null;
   subagent: EventArg<'onSubagent'>;
+  // Subagents running side by side (#1140), a row each; null when none are.
+  subagents: EventArg<'onSubagentRows'> | null;
   note: EventArg<'onCompactionNote'>;
   typechecking: EventArg<'onTypecheck'>;
   recovering: EventArg<'onRecovering'>;
@@ -338,6 +340,7 @@ export function emptyLive(): LiveTurn {
     plan: null,
     usage: null,
     subagent: false,
+    subagents: null,
     note: false,
     typechecking: false,
     recovering: false,
@@ -1061,6 +1064,10 @@ export function createController(opts: {
           // The nested task message draws the call's row above itself, so the live one ends here.
           setLive({ subagent, ...(subagent ? { pending: null } : {}) });
           front.events?.onSubagent?.(subagent);
+        },
+        onSubagentRows: subagents => {
+          setLive({ subagents });
+          front.events?.onSubagentRows?.(subagents);
         },
         onCompactionNote: note => {
           setLive({ note });

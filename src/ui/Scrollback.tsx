@@ -299,7 +299,7 @@ function useScrollbackLog(messages: Message[]): { log: LogItem[]; held: HeldTurn
 // the viewport (build/ink.js: `outputHeight >= stdout.rows`). So the active stream
 // blocks plus the fixed chrome must stay strictly under it: reserve the chrome
 // (input/status/working + the Box margins) and a safety margin.
-function liveRegionRows(extraChromeRows = 0): number {
+export function liveRegionRows(extraChromeRows = 0): number {
   const rows = process.stdout.rows || 24;
   const CHROME = 8;
   const SAFETY = 2;
@@ -1007,7 +1007,7 @@ function MessageView({
 // fails, a one-row shift at the swap).
 const TOOLS_WITH_BLOCK = new Set(['bash', 'edit', 'write']);
 
-function pendingToolGap(tool: string, prev: LogItem | undefined): number {
+export function pendingToolGap(tool: string, prev: LogItem | undefined): number {
   if (!prev || 'workedMs' in prev) return 0;
   if (prev.role === 'system' || ('nested' in prev && prev.nested)) return 1;
   return prev.role === 'tool' && (hasBlockUnderSummary(prev) || TOOLS_WITH_BLOCK.has(tool)) ? 1 : 0;

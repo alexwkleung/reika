@@ -3,11 +3,13 @@ import { homedir } from 'node:os';
 import type { Message } from '../types.js';
 import { clearIdentity, setIdentity } from '../ui/identity.js';
 import { scrubDisplay, scrubOutput } from '../ui/scrub.js';
+import { emptyLive } from '../controller.js';
 import type { WireDialog, WireState } from './protocol.js';
 import {
   createStreamScrubber,
   scrubCompletion,
   scrubDialog,
+  scrubLive,
   scrubMessage,
   scrubState,
   UNSCRUBBED_KEYS,
@@ -338,4 +340,14 @@ describe('createStreamScrubber', () => {
     expect(scrubber.raw).toBe(`${HOME}/a b`);
     expect(scrubber.text()).toBe('~/a');
   });
+});
+
+it('scrubs a parallel subagent row (#1140)', () => {
+  anon();
+  const row = { task: LEAK, call: { name: 'bash', target: LEAK }, calls: 1, since: 5 };
+  const text = { content: '', reasoning: '', tool: '' };
+  const sent = scrubLive({ ...emptyLive(), subagents: [row] }, text, CWD);
+  const clean = scrubDisplay(LEAK, CWD);
+  expect(clean).not.toContain('Mona');
+  expect(sent.subagents).toEqual([{ ...row, task: clean, call: { name: 'bash', target: clean } }]);
 });
