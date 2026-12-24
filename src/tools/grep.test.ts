@@ -556,6 +556,32 @@ describe('rg engine', () => {
     },
   );
 
+  it.skipIf(!rgInstalled)(
+    'aligns \\w, \\d and \\b with the JS engine on non-ASCII lines',
+    async () => {
+      // Rust's regexes are Unicode-aware by default: `^\w+$` matches `café`, `^\d+$` matches
+      // Arabic-Indic digits, and `\b` treats `é` as a word char. JS's shorthands are ASCII-only, so
+      // the rg path passes --no-unicode for these patterns and both engines agree on every line.
+      await writeFile(join(cwd, 'words.txt'), 'café\néfoo\nhello\n123\n١٢٣\n', 'utf8');
+      const run = (args: Record<string, unknown>) => grepTool.run(args, { cwd, ignore: ignore() });
+      const cases: Record<string, unknown>[] = [
+        { pattern: '^\\w+$', include: 'words.txt' },
+        { pattern: '^\\d+$', include: 'words.txt' },
+        { pattern: '\\bfoo\\b', include: 'words.txt' },
+      ];
+      for (const args of cases) {
+        const js = await withEngine('js', () => run(args));
+        const rg = await withEngine('rg', () => run(args));
+        expect(rg.summary, JSON.stringify(args)).toBe(js.summary);
+        expect(rg.payload, JSON.stringify(args)).toBe(js.payload);
+      }
+      const word = await withEngine('rg', () => run({ pattern: '^\\w+$', include: 'words.txt' }));
+      expect(word.payload).toBe(
+        'words.txt:1- café\nwords.txt:2- éfoo\nwords.txt:3: hello\nwords.txt:4: 123\nwords.txt:5- ١٢٣',
+      );
+    },
+  );
+
   it.skipIf(!rgInstalled)('matches the JS engine on the zero-result notes', async () => {
     await mkdir(join(cwd, '.github/workflows'), { recursive: true });
     await writeFile(join(cwd, '.github/workflows/ci.yml'), 'name: ci\n');

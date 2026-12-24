@@ -597,6 +597,21 @@ function rgStartUsable(relStart: string): boolean {
 
 // The model's single-string include mapped onto `rg -g` globs, or null when that would change the
 // semantics and the JS walk should answer instead.
+// True when the pattern uses \w, \W, \d, \D, \b or \B (the ASCII-in-JS shorthands) and none of
+// the escapes whose Unicode meaning JS shares or requires. Scans escapes rather than regexing so an
+// escaped backslash (`\\w`) is read as the literal text it is.
+function asciiShorthandOnly(pattern: string): boolean {
+  let usesAscii = false;
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] !== '\\') continue;
+    const next = pattern[++i];
+    if (next === undefined) break;
+    if ('wWdDbB'.includes(next)) usesAscii = true;
+    else if ('pPsS'.includes(next)) return false;
+  }
+  return usesAscii;
+}
+
 export function rgIncludeGlobs(include: string): string[] | null {
   const globs: string[] = [];
   for (const part of splitTopLevel(include.trim())) {
@@ -697,6 +712,11 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
   for (const g of opts.includeGlobs) args.push('-g', g);
   if (opts.caseInsensitive) args.push('-i');
   if (opts.literal) args.push('-F');
+  // Rust regexes default to Unicode-aware \w/\d/\b while JS's are ASCII-only, and the JS engine
+  // is the documented dialect (`^\w+$` must not match `café`). Align them unless the pattern also
+  // uses \p/\P (needs Unicode mode) or \s/\S (JS's \s is Unicode whitespace, so ASCII-only
+  // would diverge the other way).
+  if (!opts.literal && asciiShorthandOnly(opts.pattern)) args.push('--no-unicode');
   args.push('-e', opts.pattern, '--', opts.pathArg);
 
   if (opts.signal?.aborted) return Promise.resolve('aborted');
