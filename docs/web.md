@@ -44,7 +44,9 @@ points it at another. Without any of those it opens a tab in your default browse
 - **The input box** works like the terminal's: `/` for commands and `@` for files, both with
   completion, and ↑ and ↓ for the lines you sent. Shift+Enter, or a line ending in `\`, starts a new
   line instead of sending. A large paste is parked behind a marker, as in the terminal. While a turn
-  runs, Enter queues the line, and Esc in an empty box stops the turn.
+  runs, Enter queues the line, and Esc in an empty box stops the turn. A line starting with `!`, as in
+  `! git status`, runs that one [shell command](usage.md#shell) and stays in the current mode, in any
+  mode but chat.
 - **Images** go in by pasting (⌘V or Ctrl+V) or dropping a PNG, JPEG, WebP or GIF of up to 32 MB
   on the box, up to 8 per message. Each one lands as an `[Image N]` marker in the text with a chip
   under it, and is read straight away, the same way the terminal reads a pasted image: described by

@@ -70,6 +70,21 @@ model server on the machine or your network, and see
 [Keeping everything on your machine](privacy.md#keeping-everything-on-your-machine) for the settings
 that stop the features that would otherwise reach out.
 
+### Updating and uninstalling
+
+Reika never checks for updates, so a new version arrives only when you ask for it. `reika --version`
+prints the one you have, and the [changelog](../CHANGELOG.md) lists what each release changed. Use the
+tool you installed with:
+
+| Installed with | Update                                  | Uninstall                       |
+| -------------- | --------------------------------------- | ------------------------------- |
+| npm            | `npm i -g @alexwkleung/reika@latest`    | `npm rm -g @alexwkleung/reika`  |
+| pnpm           | `pnpm add -g @alexwkleung/reika@latest` | `pnpm rm -g @alexwkleung/reika` |
+| Homebrew       | `brew update && brew upgrade reika`     | `brew uninstall reika`          |
+
+Uninstalling leaves `~/.config/reika/` in place: your settings, skills and saved sessions. Delete the
+folder to remove those too. [Privacy and data](privacy.md#what-reika-keeps-on-disk) lists what is in it.
+
 ## Pick a model
 
 ### Local
@@ -110,6 +125,11 @@ export REIKA_MODEL=<model id>                      # as the provider names it
 For a hosted endpoint, the context window and output limit come from the models.dev catalog when the
 provider is listed there; set `REIKA_CONTEXT_WINDOW` when it isn't. Your code goes to that provider,
 since it's the one running the model.
+
+When a provider answers with a rate limit (HTTP 429), Reika waits as long as its `Retry-After` header
+asks, or a few seconds when there is none, and tries again up to twice. The busy line counts down the
+wait, and Esc stops it. The turn fails at once, with a message saying why, if the provider asks for
+more than two minutes or says the account is out of quota or credit.
 
 ## Point Reika at it
 
