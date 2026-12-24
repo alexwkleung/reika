@@ -121,7 +121,7 @@ function renderStyledBlock(token: MarkedToken, ctx: Ctx): string {
     case 'table':
       return renderTable(token, ctx);
     case 'html':
-      return chalk.dim(token.text.trim());
+      return themeChalk(theme.muted)(token.text.trim());
     default:
       return '';
   }
@@ -294,8 +294,9 @@ function renderSpan(token: MarkedToken, ctx: Ctx): string {
       return chalk.bold(renderInline(token.tokens, ctx));
     case 'em':
       return chalk.italic(renderInline(token.tokens, ctx));
+    // Muted, not chalk.dim: how far dim fades is the terminal's choice, and can be unreadable.
     case 'del':
-      return chalk.dim(renderInline(token.tokens, ctx));
+      return themeChalk(theme.muted).strikethrough(renderInline(token.tokens, ctx));
     case 'codespan':
       return themeChalk(ctx.reasoning ? theme.secondary : theme.inlineCode)(
         token.text.replace(/\n/g, ' '),
@@ -307,7 +308,7 @@ function renderSpan(token: MarkedToken, ctx: Ctx): string {
     case 'image':
       return renderLink(token.href, decode(token.text), ctx);
     case 'html':
-      return chalk.dim(token.text);
+      return themeChalk(theme.muted)(token.text);
     default:
       return 'raw' in token ? token.raw : '';
   }
