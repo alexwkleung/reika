@@ -217,7 +217,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   default, and a startup line names it. Before, `REIKA_MAX_TURNS=abc` ended every turn before it
   started, and `30s` was read as 30 milliseconds. This covers `REIKA_MAX_TURNS`,
   `REIKA_SUBAGENT_MAX_TURNS`, `REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`,
-  `REIKA_BASH_TIMEOUT_MS` and `REIKA_BASH_IDLE_MS`.
+  `REIKA_BASH_TIMEOUT_MS` and `REIKA_BASH_IDLE_MS` (#1350).
 
 - `grep` no longer fails the whole search when one directory or file cannot be read; it names
   what it could not read in the result instead. It also finds Unicode character classes like
