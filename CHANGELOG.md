@@ -226,7 +226,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `\p{L}`, saves a spill file when a single block of matches runs past the inline cap, and stops
   when you press Ctrl-C (#1347).
 
-- `glob` names a directory it could not read instead of reporting that no files matched (#1349).
+- `glob` names a directory it could not read instead of reporting that no files matched, and `list`
+  lists everything else instead of failing on it (#1349).
 
 - Fetched pages no longer lose some of their words: a code sample containing `result.author` came back
   as `result.`, and Sphinx docs such as Python's lost the text of links to other functions and
