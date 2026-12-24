@@ -1179,32 +1179,35 @@ export function withdrawalReturn(toolNames: ReadonlySet<string>): string {
   return 'The pause is temporary: reading comes back after a few rounds.';
 }
 
-// The hard tier of the loop ledger, hand-wrapped per mode. The remedy differs (see
-// withdrawalRemedy) but the two escapes that need no tool at all — name the blocker, or stop if the
-// change is done — survive in every mode: they are what keeps a cornered model from being forced
-// into a wrong change. The edit/write branch is spelled out with its original line breaks so agent
-// mode's suffix stays byte-identical.
+// The escape that is neither an edit nor another read, carried by every loop block. `ask_user` is
+// named only when the turn actually has it (#377: a model told to reach for an absent tool reaches
+// for nothing); otherwise the only honest way out is to state what is missing and stop, which needs
+// no tool at all.
+function blockerStep(toolNames: ReadonlySet<string>): string {
+  return toolNames.has('ask_user')
+    ? 'If something is genuinely missing, call ask_user and say what is missing in one line.'
+    : 'If something is genuinely missing, say what is missing and stop.';
+}
+
+// The hard tier of the loop ledger as numbered steps, wrapped per mode. The remedy differs (see
+// withdrawalRemedy) but the two escapes that need no tool at all — stop if the work is complete, or
+// name the blocker — survive in every mode: they are what keeps a cornered model from being forced
+// into a wrong change.
 function withdrawnLedgerLines(toolNames: ReadonlySet<string>): string[] {
-  if (toolNames.has('edit') || toolNames.has('write')) {
-    return [
-      'Reading and searching are now PAUSED. Make the edit the task requires with the edit/write',
-      'tools, state specifically what is still blocking you, or — if the change is already complete —',
-      'say so and stop.',
-      ...(positionalPauseHint(toolNames) ? [positionalPauseHint(toolNames)] : []),
-      withdrawalReturn(toolNames),
-    ];
-  }
-  if (toolNames.has('bash')) {
-    return [
-      'Reading and searching are now PAUSED. Make the change the task requires by running the',
-      'command that applies it, state specifically what is still blocking you, or — if the change',
-      'is already complete — say so and stop.',
-      withdrawalReturn(toolNames),
-    ];
-  }
+  const remedy = withdrawalRemedy(toolNames);
+  // "using what you have already read" only adds anything when the remedy names a tool to act
+  // with; chat mode's remedy already says it in full.
+  const act =
+    toolNames.has('edit') || toolNames.has('write') || toolNames.has('bash')
+      ? `${remedy}, using what you have already read.`
+      : `${remedy}.`;
   return [
-    'Reading and searching are now PAUSED. Answer from what you already have, state specifically',
-    'what is still blocking you, or — if the change is already complete — say so and stop.',
+    'Reading and searching are now PAUSED.',
+    'Do this next — the first that applies:',
+    `1. ${act}`,
+    '2. If the work is already complete, say so and stop.',
+    `3. ${blockerStep(toolNames)}`,
+    ...(positionalPauseHint(toolNames) ? [positionalPauseHint(toolNames)] : []),
     withdrawalReturn(toolNames),
   ];
 }
@@ -1217,8 +1220,8 @@ export function buildWithdrawalDirective(toolNames: ReadonlySet<string>): string
   return (
     `(reika: this is deliberate, not a fault. ${withdrawnToolsPhrase(toolNames)} are paused ` +
     'because the work has repeated without making progress. Sending this call again now gets ' +
-    `this same reply, so do not retry it. ${withdrawalRemedy(toolNames)}, state what is ` +
-    `specifically blocking you, or — if the change is already complete — say so and stop. ` +
+    `this same reply, so do not retry it. ${withdrawalRemedy(toolNames)}. If the work is already ` +
+    `complete, say so and stop. ${blockerStep(toolNames)} ` +
     (positionalPauseHint(toolNames) ? `${positionalPauseHint(toolNames)} ` : '') +
     `${withdrawalReturn(toolNames)})`
   );
@@ -1286,7 +1289,7 @@ export function holdWithdrawal(opts: {
 // generically). The per-payload nudge (flagRepeatedCall) can't break a period >= 2 loop on a one-round
 // liveness window — it ages out before the loop returns to that call — so the signal must live in
 // the system suffix, which is regenerated each round and never ages. Emitted ONLY while a loop is
-// active, so a healthy turn never sees it. The "or state what is blocking you" escape is load-bearing:
+// active, so a healthy turn never sees it. The blocker escape (`blockerStep`) is load-bearing:
 // it gives a cornered model an out that isn't a premature wrong edit (e.g. naming a symbol its
 // searches can't find — exactly the observed 0-match grep loop). `withdrawn` adds the harder line
 // once we've escalated to pulling the inspection tools.
@@ -1312,14 +1315,22 @@ export function buildAgentLoopLedger(
     lines.push(...withdrawnLedgerLines(toolNames));
   } else if (files) {
     lines.push(
-      'Re-reading them returns identical bytes — it will not surface anything new. Stop gathering and',
-      'either make the change the task needs, or state specifically what is still blocking you.',
+      'Re-reading them returns identical bytes — it will not surface anything new.',
+      `${withdrawalRemedy(toolNames)}, using the text you already have. If you need lines you do`,
+      `not have, read those first. ${blockerStep(toolNames)}`,
     );
   } else {
+    // Chat mode's remedy already says "from what you already have", so the "decide" lead-in would
+    // only repeat it.
     lines.push(
-      'Repeating them will not surface anything new. Decide from what you already have: make the change',
-      'the task needs, or state specifically what is blocking you — for example, a symbol your searches',
-      'cannot find.',
+      toolNames.has('edit') || toolNames.has('write') || toolNames.has('bash')
+        ? 'Repeating them will not surface anything new. Decide from what you already have.'
+        : 'Repeating them will not surface anything new.',
+      `${withdrawalRemedy(toolNames)}. ${blockerStep(toolNames)}`,
+      // The observed 0-match grep loop: the escape needs a concrete case, or a cornered model keeps
+      // searching for a symbol that was never there.
+      'For example, if a symbol your searches cannot find is what is missing, say so instead of',
+      'searching again.',
     );
   }
   return lines.join('\n');
@@ -4574,7 +4585,9 @@ async function runTurnRounds(opts: {
         // Name the refusal honestly: a read-only bash call is "shell inspection", not "bash" (only
         // read-only bash is paused; a build/git bash would have run).
         const label = refusedBashGrep ? 'shell inspection' : call.name;
-        summary = `${label} paused — make the edit or say what's blocking you`;
+        summary = toolNames.has('ask_user')
+          ? `${label} paused — make the edit with what you have, or call ask_user and say what is missing`
+          : `${label} paused — make the edit with what you have, or say what is missing`;
         payload = buildWithdrawalDirective(toolNames);
         debugLog(
           `[reika:debug] round=${i} refused ${call.name}${
