@@ -21,10 +21,11 @@ The local check is one call:
 
     git status --short; git branch -a --list main master origin/main origin/master
 
-`BASE` is `origin/main` when the output lists it, else `main`, else
-`origin/master`, else `master`. A local `main` is often behind, and then the diff
-shows other people's merged work as part of this change. `git diff --merge-base
-BASE` covers the branch's commits and its uncommitted edits together.
+`BASE` is `origin/main` when the output lists it (a remote prints as
+`remotes/origin/main`), else `main`, else `origin/master`, else `master`. A local
+`main` is often behind, and then the diff shows other people's merged work as
+part of this change. `git diff --merge-base BASE` covers the branch's commits and
+its uncommitted edits together.
 
 A `??` line in that output is a new file git does not track, and no `git diff`
 shows it. Unless you are reviewing a branch that is not checked out, those files
@@ -75,7 +76,9 @@ in your reply saying what the issue asks for — not what the PR does, the
 requirement. Later tool output can push the issue text out of your context; that
 sentence is what stays.
 
-Then make the next `bash` call for the change itself:
+Then make the next `bash` call for the change itself, unless your first call
+already returned the diff (a single commit's `git show`, or `git diff HEAD` for
+uncommitted edits):
 
     gh pr diff PR                   # a pull request
     git diff <range>                # a local range or branch
@@ -91,6 +94,10 @@ Then a call for the file list:
     gh pr diff PR --name-only              # a pull request
     git diff --name-only <range>           # a local range or branch
     git show --name-only --format= <sha>   # one commit; for a merge commit add -m to both
+
+`<range>` is whatever command fetched the diff, flags included. Dropping
+`--merge-base` for a plain `git diff --name-only BASE` lists other people's merged
+work on a stale `main` — the case the merge base is there to avoid.
 
 Treat that list as complete. A file not on it is not part of this change, no
 matter what you remember reading in the diff. Check it for tests: if the change
