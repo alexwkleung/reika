@@ -13,7 +13,8 @@ import {
 import { theme, themeChalk } from './theme.js';
 
 describe('renderReasoningMarkdown', () => {
-  const code = (row: string) => `  ${themeChalk(theme.secondary)(row)}`;
+  const grey = (text: string) => themeChalk(theme.secondary)(text);
+  const code = (row: string) => `  ${grey(row)}`;
   const level = chalk.level;
   beforeEach(() => {
     chalk.level = 3;
@@ -36,12 +37,12 @@ describe('renderReasoningMarkdown', () => {
     ]);
   });
 
-  it('keeps the code style inside a list and a quote, and nothing else', () => {
+  it('keeps the code style inside a list and a quote', () => {
     expect(renderReasoningMarkdown('- **run**\n  ```sh\n  ls\n  ```', 60)).toBe(
       `  • run\n    ${code('ls')}`,
     );
     expect(renderReasoningMarkdown('> `a` then\n> ```\n> b\n> ```', 60)).toBe(
-      `│ a then\n│\n│ ${code('b')}`,
+      `│ ${grey('a')} then\n│\n│ ${code('b')}`,
     );
   });
 
@@ -55,14 +56,28 @@ describe('renderReasoningMarkdown', () => {
     }
   });
 
-  it("gives reasoning the reply's structure with no styling left in it", () => {
+  it('greys inline code and drops every other style around it', () => {
+    expect(renderReasoningMarkdown('**bold `a` text** and *`b`* [x `c`](http://e.com)', 80)).toBe(
+      `bold ${grey('a')} text and ${grey('b')} x ${grey('c')} (http://e.com)`,
+    );
+  });
+
+  it('keeps the grey on both rows of inline code that wraps', () => {
+    const out = renderReasoningMarkdown('see `one two three four five six seven` ok', 24);
+    const rows = out.split('\n');
+    expect(rows.length).toBe(2);
+    for (const row of rows) expect(row).toContain(grey('|').split('|')[0]);
+    expect(out.endsWith(' ok')).toBe(true);
+  });
+
+  it("gives reasoning the reply's structure with no styling but the code grey", () => {
     const out = renderReasoningMarkdown(
       '**Plan**\n\n# Head\n\n- read `a.ts`\n- see [docs](http://example.com)\n\n> *q*\n\n| a |\n|---|\n| `b` |\n\n---',
       60,
     );
-    expect(out).toBe(stripAnsi(out));
+    expect(out.replaceAll(grey('a.ts'), 'a.ts').replaceAll(grey('b'), 'b')).toBe(stripAnsi(out));
     expect(out).toContain('Plan');
-    expect(out).toContain('• read a.ts');
+    expect(out).toContain(`• read ${grey('a.ts')}`);
     expect(out).not.toMatch(/\*\*|`|\]\(/);
   });
 

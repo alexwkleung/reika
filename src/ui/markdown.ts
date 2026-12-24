@@ -16,7 +16,7 @@ import { contentWidth, dropWrapWhitespace, wrapStyledRows } from './layout.js';
 type Ctx = {
   width: number;
   listDepth: number;
-  // Set for a reasoning render, which is flat but for its code blocks. A clickable link would be its
+  // Set for a reasoning render, which is flat but for its code. A clickable link would be its
   // text alone there, and in flat grey the URL is the only cue that it was a link at all.
   reasoning: boolean;
 };
@@ -68,7 +68,22 @@ function renderBlock(token: MarkedToken, ctx: Ctx): string {
   if (token.type === 'code') return renderReasoningCode(token.text, ctx);
   const block = renderStyledBlock(token, ctx);
   // A list or a quote may hold a code block, and its other children were stripped on the way up.
-  return token.type === 'list' || token.type === 'blockquote' ? block : stripAnsi(block);
+  return token.type === 'list' || token.type === 'blockquote' ? block : flattenButInlineCode(block);
+}
+
+// Drops every style but the grey an inline code span takes in a thought.
+function flattenButInlineCode(block: string): string {
+  const [open, close] = themeChalk(theme.secondary)('|').split('|') as [string, string];
+  if (!open) return stripAnsi(block);
+  return block
+    .split(open)
+    .map((part, i) => {
+      if (i === 0) return stripAnsi(part);
+      const end = part.indexOf(close);
+      if (end === -1) return stripAnsi(part);
+      return open + stripAnsi(part.slice(0, end)) + close + stripAnsi(part.slice(end));
+    })
+    .join('');
 }
 
 // With no fence lines drawn and the page's monospace cue missing in a terminal, a flat code block
@@ -281,7 +296,9 @@ function renderSpan(token: MarkedToken, ctx: Ctx): string {
     case 'del':
       return chalk.dim(renderInline(token.tokens, ctx));
     case 'codespan':
-      return themeChalk(theme.inlineCode)(token.text.replace(/\n/g, ' '));
+      return themeChalk(ctx.reasoning ? theme.secondary : theme.inlineCode)(
+        token.text.replace(/\n/g, ' '),
+      );
     case 'br':
       return '\n';
     case 'link':
@@ -369,7 +386,7 @@ export function renderInlineMarkdown(text: string): string {
 }
 
 // Reasoning gets the reply's structure (bullets, link text, no fence lines) without its styling, so
-// the Thinking block stays flat muted text; only a code block is set apart. Links keep their URL.
+// the Thinking block stays flat muted text; only code is set apart, by one grey. Links keep their URL.
 export function renderReasoningMarkdown(text: string, width: number): string {
   return renderDocument(text, { width, listDepth: 0, reasoning: true });
 }
