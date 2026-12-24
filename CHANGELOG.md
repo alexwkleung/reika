@@ -71,7 +71,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - `/review` now reviews a local branch, a commit range or one commit, not only a pull request, and
   takes a pull request URL or another repository's pull request (`owner/repo#412`) as well as a
   number in this repo. Linked issues are fetched by URL, so they work across repositories too. It is
-  now listed in every repo: a local review needs neither `gh` nor a `github.com` remote.
+  now listed in every repo: a local review needs neither `gh` nor a `github.com` remote (#1353).
 
 - In the web page, the mode and model menus are tidier: the check mark lines up with the option's
   name, and the menu keeps one width whichever option is selected. The mode, model and attach
