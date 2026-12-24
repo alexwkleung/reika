@@ -24,6 +24,11 @@ import { createPrefixWarmer } from './agent/warm.js';
 import { imageReadLabel, readImageAttachment, type ImageRead } from './agent/imageattach.js';
 import { expandTypedAnswer } from './agent/answerinput.js';
 import { isWarmableInput } from './ui/warmtrigger.js';
+import {
+  isShellShortcut,
+  shellShortcutCommand,
+  shellShortcutRefusal,
+} from './display/shellline.js';
 import { resolveReplyCommand, unknownCommandText } from './agent/replycommands.js';
 import { copyReceipt, pickCopyText } from './agent/copycommand.js';
 import { writeClipboardText } from './ui/clipboard.js';
@@ -535,7 +540,9 @@ export type Controller = {
   submitPrompt(text: string, input: SubmitPromptInput, front: TurnFrontEnd): Promise<void>;
   // A shell-mode command: raw bash, no model. Echoed and shown, and held for the next prompt,
   // which is how the model sees it.
-  runShell(command: string, front: ShellFrontEnd): Promise<void>;
+  // `typed` is the line as entered when that is not the command itself (`! ls`): the echo shows
+  // it, and ↑ after a resume is rebuilt from the echo.
+  runShell(command: string, front: ShellFrontEnd, typed?: string): Promise<void>;
   // A slash-invoked MCP tool (#265), shown as a shell message and never in the model history.
   runMcpCommand(raw: string, command: McpCommand, args: string): Promise<void>;
   // Stops the turn, shell command or MCP call that is running, or the prompt still being expanded.
@@ -1458,6 +1465,8 @@ export function createController(opts: {
     front: InputFrontEnd,
     carried: SubmitAnswers = {},
   ): Promise<SubmitAnswers | 'abort'> => {
+    // A shell command, not a prompt: a link or a skill's words in it are its arguments.
+    if (isShellShortcut(prompt, snapshot.mode)) return {};
     const skill =
       carried.skill !== undefined ? carried.skill : await decideSkillRoute(prompt, front);
     if (skill === 'abort') return 'abort';
@@ -1505,6 +1514,13 @@ export function createController(opts: {
       await runCommand(trimmed, front);
       return;
     }
+    const refusal = shellShortcutRefusal(trimmed, snapshot.mode, front.images);
+    if (refusal) {
+      // Left in the box to fix. A replayed line has left it, so ↑ is the way back to that one.
+      if (carried) recordHistory(trimmed);
+      append({ role: 'system', content: refusal, tone: 'warn' });
+      return;
+    }
     // Held while a turn runs, another line is being prepared or the session boots, and replayed
     // through here once idle; the receipt records what was queued.
     if (!session || held) {
@@ -1548,6 +1564,11 @@ export function createController(opts: {
     }
     if (snapshot.mode === 'shell') {
       await controller.runShell(expandPastes(trimmed, front.pastes), front.shell);
+      return;
+    }
+    if (isShellShortcut(trimmed, snapshot.mode)) {
+      const command = expandPastes(shellShortcutCommand(trimmed), front.pastes);
+      await controller.runShell(command, front.shell, trimmed);
       return;
     }
     await controller.submitPrompt(
@@ -2060,12 +2081,12 @@ export function createController(opts: {
         front,
       );
     },
-    runShell: async (command, front) => {
+    runShell: async (command, front, typed) => {
       const s = session;
       if (!s || stopped) return;
       // Shell mode is "raw bash, no model": the echo and the `shell` message are UI-only. The model
       // sees the run through the held copy, attached to the next prompt.
-      append({ role: 'user', content: command, meta: true });
+      append({ role: 'user', content: typed ?? command, meta: true });
       setStatus('busy');
       setLive({ tool: null });
       front.onStart?.();

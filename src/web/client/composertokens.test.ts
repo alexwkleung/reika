@@ -17,6 +17,11 @@ describe('composerTokens', () => {
     ]);
   });
 
+  it('bubbles the ! of a line that will run as a shell command', () => {
+    expect(composerTokens('! ls', true)).toEqual([{ text: '!', token: 'shell' }, { text: ' ls' }]);
+    expect(composerTokens('! ls')).toEqual([{ text: '! ls' }]);
+  });
+
   it('leaves a path, a mid-line slash and a half-typed marker alone', () => {
     expect(composerTokens('/Users/octocat/a.ts is broken')).toEqual([
       { text: '/Users/octocat/a.ts is broken' },

@@ -5,7 +5,7 @@ import { hasPasteMarker } from '../../display/pastes.js';
 // TUI's `isWarmEdge`, minus the bare-image-path check, which needs Node: the server applies the
 // whole rule again, so a looser edge here only costs a no-op message.
 function looksLikePrompt(text: string): boolean {
-  if (text === '' || text.startsWith('/') || text.startsWith('@')) return false;
+  if (text === '' || /^[/@!]/.test(text)) return false;
   return !hasPasteMarker(text);
 }
 

@@ -190,6 +190,10 @@
   background: var(--chip);
   box-shadow: 0 0 0 3px var(--chip);
 }
+.composer-token--shell {
+  --chip: color-mix(in oklab, var(--reika-success) 15%, var(--reika-code-bg));
+  color: var(--reika-success);
+}
 .composer-token--file {
   --chip: color-mix(in oklab, var(--reika-link) 15%, var(--reika-code-bg));
   color: color-mix(in oklab, var(--reika-link) 85%, white);

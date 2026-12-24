@@ -2430,6 +2430,55 @@ describe('controller shell runs', () => {
     expect(session!.submit.mock.calls[0][0]).toBe('a task');
   });
 
+  const line = (images: { marker: string }[] = []) => ({
+    turn: {},
+    pastes: [],
+    images,
+    exit: vi.fn(),
+    ask: vi.fn(async () => 0),
+    pickModel: vi.fn(),
+    pickSession: vi.fn(),
+    shell: {},
+    onStage: vi.fn(),
+    onTaken: vi.fn(),
+  });
+
+  it('runs a ! line as a shell command and stays in the mode', async () => {
+    const { controller, session } = inCwd('plan');
+    const front = line();
+    await controller.submit('! echo https://example.com', front as never);
+    expect(controller.mode).toBe('plan');
+    expect(session!.submit).not.toHaveBeenCalled();
+    // The link is the command's argument, not one to ask about.
+    expect(front.ask).not.toHaveBeenCalled();
+    expect(controller.messages).toEqual([
+      { role: 'user', content: '! echo https://example.com', meta: true },
+      expect.objectContaining({ role: 'shell', command: 'echo https://example.com' }),
+    ]);
+    expect(controller.getSnapshot().history).toEqual(['! echo https://example.com']);
+    await controller.submit('what was that', line() as never);
+    expect(session!.submit.mock.calls[0][0]).toContain('$ echo https://example.com');
+  });
+
+  it('queues a ! line behind a running turn', async () => {
+    const { controller } = inCwd('agent');
+    controller.setStatus('busy');
+    await controller.submit('! echo hi', line() as never);
+    expect(controller.messages.some(m => m.role === 'shell')).toBe(false);
+    expect(controller.getSnapshot().queue.map(q => q.content)).toEqual(['! echo hi']);
+  });
+
+  it('refuses a ! line in chat and leaves it in the box', async () => {
+    const { controller, session } = inCwd('chat');
+    const front = line();
+    await controller.submit('! echo hi', front as never);
+    expect(front.onTaken).not.toHaveBeenCalled();
+    expect(session!.submit).not.toHaveBeenCalled();
+    expect(controller.messages).toEqual([
+      expect.objectContaining({ role: 'system', tone: 'warn' }),
+    ]);
+  });
+
   it('prints an error when the command cannot run, and still goes idle', async () => {
     const { controller } = inCwd();
     shellFailure.next = new Error('spawn /bin/sh ENOENT');

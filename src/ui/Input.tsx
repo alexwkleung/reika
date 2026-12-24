@@ -420,7 +420,7 @@ export function Input({
           buffer, so the text jumps a column left for one keystroke and back on the next. The extra
           right padding keeps the wrap (and the cursor cell) off the border. */}
       <Box flexShrink={0}>
-        <Text>{promptText}</Text>
+        <Text color={!disabled && mode === 'shell' ? theme.success : undefined}>{promptText}</Text>
       </Box>
       {showPlaceholder ? (
         <Box>
