@@ -218,7 +218,10 @@ process.stdin.on('end', () => {
     expect(recorded.bytes).toEqual(Array.from(png));
   });
 
-  it('refuses bytes that are not a known image before invoking tesseract', async () => {
+  it.each([
+    ['a path', 'listpaths.png\n'],
+    ['a path that starts like a GIF', 'GIF8.png\n/repo/other.png\n'],
+  ])('refuses text holding %s before invoking tesseract', async (_name, content) => {
     const binDir = await makeTempDir();
     const marker = join(binDir, 'ran');
     await writeFakeTesseract(
@@ -228,7 +231,7 @@ process.stdin.on('end', () => {
     process.env.PATH = `${binDir}${delimiter}${originalPath ?? ''}`;
 
     // Tesseract reads stdin that is not an image as a list of file paths to OCR.
-    const text = new TextEncoder().encode(`${join(binDir, 'listpaths.png')}\n`);
+    const text = new TextEncoder().encode(content);
     expect(await tesseractOcr()(text)).toEqual({
       ok: false,
       reason: 'failed',

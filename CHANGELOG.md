@@ -32,7 +32,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   now use the local `tesseract` CLI when it is installed, with `REIKA_OCR_LANGS` BCP-47 tags mapped
   to Tesseract language codes (including English and CJK). When `tesseract` is missing, OCR reports
   that it is unavailable and suggests installing `tesseract-ocr` or setting `REIKA_VISION_MODEL`;
-  `REIKA_VISION_MODEL` and `REIKA_VISION=native` keep their existing priority (#1239).
+  `REIKA_VISION_MODEL` and `REIKA_VISION=native` keep their existing priority (#1239, #1301).
 
 - With `REIKA_VISION_MODEL` set, the model can look at an image file it finds while working: `read`
   on a `.png`, `.jpg`, `.gif` or `.webp` returns the vision model's description of it instead of
@@ -233,10 +233,6 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - Pasting a link to a PDF now attaches its text and keeps the PDF in a temp file the model can copy
   from. Before, it was reported as having nothing to extract, and the model had to fetch it again
   (#1308).
-
-- Tesseract OCR now refuses bytes that are not a recognized image before running
-  tesseract. A text file attached under an image extension could otherwise be read as
-  a list of paths and OCR other files on the machine (#1301).
 
 - Searching for the same pattern in a second folder, or with another `include` filter, no longer
   tells the model it repeated the first search when both found the same number of matches (#1300).
