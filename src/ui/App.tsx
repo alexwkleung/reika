@@ -64,6 +64,7 @@ import { ResumeSelect } from './ResumeSelect.js';
 import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
 import { type ModelTarget } from './models.js';
 import { nextMode } from '../agent/modes.js';
+import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../display/shellline.js';
 import { acceptSuggestion, type SuggestionState } from './suggest.js';
 import { buildSummary, hasActivity } from './summary.js';
 import { QueuedList } from './QueuedList.js';
@@ -925,6 +926,10 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       notice("Can't attach an image in shell mode.", 'warn');
       return;
     }
+    if (isShellShortcut(inputValueRef.current, controller.mode)) {
+      notice(SHELL_SHORTCUT_IMAGE_REFUSAL, 'warn');
+      return;
+    }
     // A second ctrl-v mid-paste would race a duplicate marker in. Ref, not state: the handler
     // closes over its render's state, so a fast double-press would read a stale `false`.
     if (pasteBusyRef.current) return;
@@ -1446,7 +1451,12 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             }
             suggesting={!!suggestionState && suggestionState.items.length > 0}
             history={history}
-            mode={mode}
+            // The `$` prompt says the line goes to the shell; an answer being typed never does.
+            mode={
+              !approvalTyping && questionTyping === null && isShellShortcut(inputValue, mode)
+                ? 'shell'
+                : mode
+            }
             value={inputValue}
             onChange={onInputChange}
             onSubmit={onSubmit}
