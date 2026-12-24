@@ -9,8 +9,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - `REIKA_PARALLEL_SUBAGENTS=1` runs two or more subagents called in one round at the same time
   instead of one after another, when their endpoint is not a local one. They are read-only while they
-  do, and the terminal shows a live row for each. A round that needs to edit files still runs in
-  order. Off by default (#1310).
+  do, and the terminal and the web page show a live row for each. A round that needs to edit files
+  still runs in order. Off by default (#1310).
 
 - New editing keys in the input box: Ctrl+B and Ctrl+F move one character, Ctrl+D deletes the
   character under the cursor, and Alt+D deletes the word after it. `/help` now lists every key,
