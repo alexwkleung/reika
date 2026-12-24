@@ -315,6 +315,7 @@ async function runHeadlessTurn(
     for (const notice of session.mcpNotices) io.stderr(`reika: ${notice}\n`);
     // The same startup line the TUI shows for a REIKA_MODE_MODELS entry it could not use (#616).
     for (const problem of config.modeModelErrors ?? []) io.stderr(`reika: ${problem}\n`);
+    for (const problem of config.envNumberErrors ?? []) io.stderr(`reika: ${problem}\n`);
     if (config.projectEnvNotice) io.stderr(`reika: ${config.projectEnvNotice}\n`);
     for (const line of sandboxWritePathLines(config)) io.stderr(`reika: ${line.content}\n`);
 

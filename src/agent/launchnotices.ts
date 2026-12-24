@@ -16,7 +16,7 @@ export type LaunchFacts = {
 const OFFLINE_NOTICE =
   'No network — search and fetch_url tools are off for this session. Restart Reika once you are back online to get them back.';
 
-type LaunchConfig = Pick<Config, 'modeModelErrors' | 'projectEnvNotice'> &
+type LaunchConfig = Pick<Config, 'modeModelErrors' | 'envNumberErrors' | 'projectEnvNotice'> &
   Partial<Pick<Config, 'sandbox' | 'sandboxWritePaths' | 'sandboxWritePathErrors'>>;
 
 // The extra sandbox-writable paths (#1135), said at launch because they widen what an unprompted
@@ -89,6 +89,7 @@ export function buildLaunchNotices(input: {
   // A REIKA_MODE_MODELS entry that named nothing the config has (#616): the mode keeps the
   // session's model, which reads as the feature not working unless the typo is named.
   for (const problem of config.modeModelErrors ?? []) say(problem, 'warn');
+  for (const problem of config.envNumberErrors ?? []) say(problem, 'warn');
   if (config.projectEnvNotice) say(config.projectEnvNotice, 'warn');
   for (const line of sandboxWritePathLines(config)) say(line.content, line.tone, line.emphasis);
   // The healthy MCP summary is the only good news (#265). Keying on the failure wording instead
