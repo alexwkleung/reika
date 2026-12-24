@@ -201,6 +201,36 @@ runs that haven't been sent yet.
 `reika web` serves the same session to a browser tab on this machine, and `reika web --window` opens
 it in an app window. It's experimental; see [Web front end](web.md).
 
+## Watching a session
+
+`reika debug` follows a running session's debug log from a second terminal and says in plain words how
+each round went. The session has to be started with `REIKA_DEBUG=1`, which is what writes the log.
+
+```sh
+REIKA_DEBUG=1 reika      # in one terminal
+reika debug              # in another; asks which session if several are running
+reika debug --list       # recent sessions, running ones marked
+reika debug 0888d8       # one session by its id, running or finished
+reika debug --raw        # the log's own lines
+```
+
+```text
+turn 1 · agent mode · lfm2.5-24b-a2b
+r7   ✓ cache 86% reused · 8s prefill · context 19k of 20k · wrote 51 at 35 tok/s
+r7   ↳ Read src/config.ts (shell)
+r8   · context nearly full: trimmed 10 old results
+r8   ! cache lost (old results were trimmed): re-reading 10k tokens, about 32s
+r8   · cache 20% reused · 28s prefill · context 13k of 20k · wrote 486 at 34 tok/s
+```
+
+`r8` is the round. `✓` is a round with nothing wrong, `!` is worth knowing, `✗` means something was cut,
+paused, stopped or failed, `·` is neutral, and `↳` is a tool call. "Context 19k of 20k" counts up to the
+point where Reika starts trimming, which is below the model's window. A server that doesn't report its
+cache or prefill time gets a line without them. A subagent's rounds are indented under its parent's.
+
+It only reads the log, so it can't slow down or change the session, and ctrl-c stops the watching, not
+the session. A log written to `REIKA_DEBUG_FILE` isn't listed.
+
 ## Headless mode
 
 `reika -p "<prompt>"` runs one turn with no TUI and prints the reply to stdout. It's for scripts,

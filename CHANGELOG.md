@@ -7,6 +7,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- `reika debug` follows a running session's debug log from a second terminal and says in plain words
+  how each round went: how much of the cache was reused, how full the context is, and when something
+  was trimmed, cut, paused or refused. `--list` shows recent sessions, an id opens a finished one, and
+  `--raw` prints the log itself. The session has to be started with `REIKA_DEBUG=1`. See
+  [Watching a session](docs/usage.md#watching-a-session) (#1345).
+
 - `! <command>` in the input box runs one shell command and stays in the current mode, in the
   terminal and the web page. The model sees the output with your next prompt, as it does for `/shell`.
   Chat mode doesn't have it (#1338).
