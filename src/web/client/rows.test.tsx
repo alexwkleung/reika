@@ -376,6 +376,9 @@ describe('the transcript', () => {
       { role: 'tool', callId: 's', summary: 'Subagent completed (10 chars)' },
     ]);
     expect(html.match(/class="nest"/g)).toHaveLength(1);
+    // The parent's row sits above the block, not inside it.
+    expect(html.match(/Delegating…/g)).toHaveLength(1);
+    expect(html.indexOf('Delegating…')).toBeLessThan(html.indexOf('class="nest"'));
     const block = html.slice(html.indexOf('class="nest"'));
     expect(text(block.slice(0, block.indexOf('Subagent completed')))).toContain('Worked for 4s');
   });

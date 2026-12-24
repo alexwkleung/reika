@@ -5215,12 +5215,9 @@ function makeSpawnSubagent(
         onPromptProgress: parent.onPromptProgress,
         onRateLimitWait: parent.onRateLimitWait,
         onToolProgress: parent.onToolProgress,
-        // `onToolStart` is the one callback deliberately NOT forwarded (#509). The parent's live row
-        // is a single slot keyed to its own round: forwarding a nested start would overwrite the
-        // parent's "Delegating…" with one of the subagent's verbs, and the nested tool message that
-        // follows would clear the slot outright — leaving the subagent's own call row unmarked for
-        // the rest of the run. The parent's row covers the whole subagent; the nested stream below it
-        // already shows what the subagent is doing.
+        // `onToolStart` is the one callback deliberately NOT forwarded (#509): the live row is a
+        // single slot for the parent's own round. Its "Delegating…" row is committed above the
+        // nested task message instead, and the nested stream shows what the subagent is doing.
         onPhase: parent.onPhase,
         onReasoningStatus: parent.onReasoningStatus,
         onReasoningReset: parent.onReasoningReset,

@@ -184,6 +184,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A subagent's `↳ Delegating…` row now sits above the task it was given, in the terminal and the web
+  page. It used to appear under the task, then disappear after the subagent's first tool result
+  (#1326).
+
 - A command that only mentions `npx` (`grep -rn npx src/`, `which npx`) or asks its version
   (`npx --version`) no longer asks for approval as a remote package execution. And the approval for
   an `ssh` command behind a wrapper (`timeout 5 ssh host 'rm -rf /data'`) now says what runs on the

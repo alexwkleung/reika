@@ -1770,6 +1770,18 @@ describe('controller live turn state', () => {
     });
   });
 
+  it('ends the subagent call’s live row once the subagent starts', async () => {
+    const { controller, turn } = live();
+    const seen: unknown[] = [];
+    await turn(opts => {
+      opts.events!.onToolStart!('subagent');
+      seen.push(controller.live.pending?.name);
+      opts.events!.onSubagent!(true);
+      seen.push(controller.live.pending);
+    });
+    expect(seen).toEqual(['subagent', null]);
+  });
+
   it('starts a fresh tool block for a chunk from another tool', async () => {
     const { controller, changes, turn } = live();
     let mid = emptyLive();
