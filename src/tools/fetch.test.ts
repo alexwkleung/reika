@@ -673,6 +673,32 @@ describe('extractUrl — response hardening (#544)', () => {
     }
   });
 
+  // Defuddle 0.19.4 silently dropped the first two, so a README's `result.author` read `result.`.
+  it.each([
+    [
+      'a code token that reads as a byline',
+      '<div class="highlight highlight-source-js"><pre>// Parse the page, then read the content and the metadata that came back with it from the result\n<span class="pl-smi">console</span><span class="pl-kos">.</span><span class="pl-en">log</span><span class="pl-kos">(</span><span class="pl-s1">result</span><span class="pl-kos">.</span><span class="pl-c1">author</span><span class="pl-kos">)</span><span class="pl-kos">;</span></pre></div>',
+      /^console\.log\(result\.author\);$/m,
+    ],
+    [
+      'the text of a cross-reference link',
+      '<p>Refer to <a class="reference internal" href="#rst-roles"><span class="std std-ref">Roles</span></a> for more information.</p>',
+      /Refer to \[Roles\]\(\S*#rst-roles\) for more information/,
+    ],
+    [
+      'the depth of a nested list',
+      '<ul>\n<li><code>options</code> An object that sets how the command is run.\n<ul>\n<li><code>env</code> The environment the command is given.</li>\n</ul>\n</li>\n<li><code>callback</code> Called with the output once the command ends.</li>\n</ul>',
+      /^- `options` .*\n\t- `env` .*\n- `callback` /m,
+    ],
+  ])('keeps %s', async (_, html, expected) => {
+    const prose = '<p>Enough prose for the extractor to take this as the article.</p>'.repeat(5);
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      mockOk(`<html><body><article>${prose}${html}${prose}</article></body></html>`),
+    );
+    const result = await extractUrl('https://example.com/guide');
+    expect(result.ok ? result.content : result.error).toMatch(expected);
+  });
+
   it('returns an untyped body that is not markup as it is', async () => {
     (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(mockOk('{"a": 1}'));
     expect(await extractUrl('https://example.com/x')).toMatchObject({
