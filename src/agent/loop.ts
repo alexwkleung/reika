@@ -5264,6 +5264,8 @@ function makeSpawnSubagent(
     const before = readOnly ? null : await snapshotTree(parent.bundle.cwd, '').catch(() => null);
 
     parent.onSubagent?.(true);
+    // Its rounds count from 0 like the parent's, so the log needs the edges to tell them apart.
+    debugLog('[reika:debug] subagent start\n');
     try {
       await runTurn({
         userInput: sub.task,
@@ -5308,6 +5310,7 @@ function makeSpawnSubagent(
         readOnlySubagent: readOnly,
       });
     } finally {
+      debugLog('[reika:debug] subagent end\n');
       parent.onSubagent?.(false);
       if (!sameEngine) parent.onDecodeRate?.(parentDecodeRate.get());
       // The subagent's last phase was its report round ('thinking'); the parent is still
