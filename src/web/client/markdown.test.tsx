@@ -5,6 +5,12 @@ import { InlineMarkdown, Markdown, safeHref } from './Markdown.js';
 const md = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
 
 describe('Markdown', () => {
+  it('finishes open markup in live text only', () => {
+    const live = renderToStaticMarkup(<Markdown text="see **the loo" live />);
+    expect(live).toContain('<strong>the loo</strong>');
+    expect(md('see **the loo')).toContain('**the loo');
+  });
+
   it('renders headings, emphasis, inline code, hr and quotes', () => {
     const html = md('# Title\n\nSome *em*, **strong**, ~~gone~~ and `a<b>`.\n\n---\n\n> quoted');
     expect(html).toContain('<h1 class="md-heading">Title</h1>');
