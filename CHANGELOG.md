@@ -58,6 +58,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- When an approved command can leave the sandbox, the agent prompt now splits the two web routes:
+  read a page with `fetch_url`, which needs no approval, or save a file with `curl`, which asks
+  first and then runs with the network. `fetch_url` refuses non-PDF files, so a model asked to save
+  an STL, zip or image used to try `curl` in the sandbox first and only then ask to run it (#1306).
+
 - A pasted link is now fetched without asking only when the prompt is nothing but the link, or a
   read verb opens it ("summarize https://…"). A link that merely starts or ends a short prompt —
   "why did I get this email https://…", "https://… is returning a 500" — gets the confirm dialog
