@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { debugLog } from '../debug.js';
 import { render } from 'ink-testing-library';
 import { Text, render as renderToStream } from 'ink';
@@ -23,7 +23,18 @@ import {
   viewForLiveChange,
   type LiveViewHandle,
 } from './liveview.js';
-import { createFrameWriter, createSyncedStdout, resetLastFrameAt } from './syncframe.js';
+import { createFrameWriter, createSyncedStdout } from './syncframe.js';
+
+// Ink writes no live frame when CI is set, and reads it once at import.
+const ciEnv = vi.hoisted(() => {
+  const was = process.env.CI;
+  process.env.CI = 'false';
+  return was;
+});
+afterAll(() => {
+  if (ciEnv === undefined) delete process.env.CI;
+  else process.env.CI = ciEnv;
+});
 
 describe('liveview rules', () => {
   it('shows a continuation on the flush, and a clear or a reset at once', () => {
@@ -139,11 +150,9 @@ async function mount(controller: Controller) {
 describe('useLiveView', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: 1_000_000 });
-    resetLastFrameAt();
   });
   afterEach(() => {
     vi.useRealTimers();
-    resetLastFrameAt();
   });
 
   it('publishes streamed text on the frame grid, and a live change between frames without it', async () => {
@@ -207,66 +216,21 @@ describe('useLiveView', () => {
     app.unmount();
   });
 
-  // Ink throttles its one render path to 32ms, leading and trailing: a publish inside that window
-  // is deferred to the trailing edge, which reads as a 60ms stall in the stream followed by two
-  // frames a millisecond apart. Anything else that repaints opens that window, so the flush waits
-  // it out.
-  it('waits for Ink’s render window to clear before publishing', async () => {
+  // Waiting out another repaint before publishing cost a fifth of the frames on a real terminal
+  // (#1354): the spinner ticks every 80ms, and each tick pushed the stream back.
+  it('keeps the grid when something else repaints between frames', async () => {
     const writer = createFrameWriter({ write: () => true });
     const { controller, ev } = liveController();
     const { app, now } = await mount(controller);
     ev().onContentDelta!('a');
     await vi.advanceTimersByTimeAsync(0);
-    expect(now().view.content).toBe('a');
-    // The Working spinner repaints 20ms into the window, before the next delta arrives.
-    await vi.advanceTimersByTimeAsync(20);
-    writer.write('spinner frame');
-    await vi.advanceTimersByTimeAsync(0);
-    ev().onContentDelta!('b');
-    // The grid slot is 13ms away, but Ink's window has not cleared: publishing there would be
-    // deferred by Ink instead of painted.
-    await vi.advanceTimersByTimeAsync(31);
-    expect(now().view.content, 'the window is still open').toBe('a');
-    await vi.advanceTimersByTimeAsync(1);
-    expect(now().view.content).toBe('ab');
-    app.unmount();
-  });
-
-  it('re-checks the window when the timer fires, not only when it is armed', async () => {
-    const writer = createFrameWriter({ write: () => true });
-    const { controller, ev } = liveController();
-    const { app, now } = await mount(controller);
-    ev().onContentDelta!('a');
-    await vi.advanceTimersByTimeAsync(0);
-    // The delta arms the flush for the slot 33ms on; the spinner repaints 20ms into that wait, so
-    // by the time the timer fires the window is open again.
     ev().onContentDelta!('b');
     await vi.advanceTimersByTimeAsync(20);
     writer.write('spinner frame');
-    await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS - 20);
-    expect(now().view.content, 'armed before the spinner repainted').toBe('a');
-    await vi.advanceTimersByTimeAsync(18);
+    await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS - 21);
     expect(now().view.content).toBe('a');
     await vi.advanceTimersByTimeAsync(1);
     expect(now().view.content).toBe('ab');
-    app.unmount();
-  });
-
-  // A repaint faster than the window itself would otherwise defer the stream forever.
-  it('gives up on the window after MAX_FLUSH_DEFERRALS waits', async () => {
-    const writer = createFrameWriter({ write: () => true });
-    const { controller, ev } = liveController();
-    const { app, now } = await mount(controller);
-    ev().onContentDelta!('a');
-    await vi.advanceTimersByTimeAsync(0);
-    ev().onContentDelta!('b');
-    let repaints = 0;
-    while (now().view.content === 'a' && repaints < 40) {
-      writer.write('x');
-      repaints++;
-      await vi.advanceTimersByTimeAsync(8);
-    }
-    expect(now().view.content, 'held out by a repaint every 8ms').toBe('ab');
     app.unmount();
   });
 
@@ -549,7 +513,8 @@ describe('useLiveView', () => {
         return <Text>{latest.view.content}</Text>;
       }
       const app = renderToStream(<Probe />, { stdout, patchConsole: false });
-      await vi.advanceTimersByTimeAsync(0);
+      // Past the throttle window the mount's own render opened, which would defer the first frame.
+      await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
       ev().onContentDelta!('a');
       await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
       expect(latest!.view.content).toBe('a');

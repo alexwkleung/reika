@@ -35,16 +35,6 @@ export function restoreTextPresentation(text: string): string {
 export const BEGIN_SYNC = '\x1b[?2026h';
 export const END_SYNC = '\x1b[?2026l';
 
-// When a frame last reached the terminal. The stream flush (ui/liveview.ts) paces itself off this:
-// Ink throttles its one render path to 32ms, so a publish that lands inside that window is deferred
-// to the trailing edge, and the flush's own timer cannot say whether something else — the Working
-// spinner, the cursor blink — repainted a moment ago. Only the writer knows.
-let lastFrameAt = 0;
-
-export function lastFrameAtMs(): number {
-  return lastFrameAt;
-}
-
 type FrameWatcher = (at: number) => void;
 const frameWatchers = new Set<FrameWatcher>();
 
@@ -56,18 +46,11 @@ export function onNextFrame(watcher: FrameWatcher): () => void {
   return () => frameWatchers.delete(watcher);
 }
 
-// Per-test reset: the clock is process-wide, and a stamp left by one test would pace the next.
-export function resetLastFrameAt(): void {
-  lastFrameAt = 0;
-  frameWatchers.clear();
-}
-
-// Records that a frame is out and tells whoever is waiting on the next one.
-function stampFrame(): void {
-  lastFrameAt = Date.now();
+function announceFrame(): void {
+  const at = Date.now();
   for (const watcher of [...frameWatchers]) {
     frameWatchers.delete(watcher);
-    watcher(lastFrameAt);
+    watcher(at);
   }
 }
 
@@ -98,9 +81,8 @@ export function createFrameWriter(
     pending = [];
     onFrame?.(frame);
     target.write(BEGIN_SYNC + restoreTextPresentation(frame) + END_SYNC);
-    // Stamped after the write: Ink renders and writes inside one call, so this is the moment the
-    // frame is out, which is what the flush paces itself against.
-    stampFrame();
+    // After the write, so a watcher hears when the frame is out rather than when it was queued.
+    announceFrame();
   };
 
   return {
@@ -150,12 +132,11 @@ export function createSyncedStdout(
   env: NodeJS.ProcessEnv = process.env,
 ): NodeJS.WriteStream {
   if (!target.isTTY) {
-    // A pipe is not a frame and gets no batching, but the stream flush still paces itself off a
-    // stamp and logs its debug line off the next one, so without this a run with its output piped
-    // would write no `stream-frame` line at all and hold one watcher per frame that never fires.
+    // A pipe gets no batching, but the stream flush logs its debug line off the next frame, so
+    // without this a piped run would log none and hold one watcher per frame that never fires.
     return proxiedWrite(target, chunk => {
       const ok = target.write(chunk);
-      stampFrame();
+      announceFrame();
       return ok;
     });
   }
@@ -172,7 +153,7 @@ export function createSyncedStdout(
   } else {
     write = chunk => {
       const ok = target.write(presentable(chunk));
-      stampFrame();
+      announceFrame();
       return ok;
     };
   }
