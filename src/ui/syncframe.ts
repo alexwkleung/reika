@@ -35,6 +35,42 @@ export function restoreTextPresentation(text: string): string {
 export const BEGIN_SYNC = '\x1b[?2026h';
 export const END_SYNC = '\x1b[?2026l';
 
+// When a frame last reached the terminal. The stream flush (ui/liveview.ts) paces itself off this:
+// Ink throttles its one render path to 32ms, so a publish that lands inside that window is deferred
+// to the trailing edge, and the flush's own timer cannot say whether something else — the Working
+// spinner, the cursor blink — repainted a moment ago. Only the writer knows.
+let lastFrameAt = 0;
+
+export function lastFrameAtMs(): number {
+  return lastFrameAt;
+}
+
+type FrameWatcher = (at: number) => void;
+const frameWatchers = new Set<FrameWatcher>();
+
+// Called with the moment a frame reached the terminal, then dropped: one caller, one frame. The
+// stream flush's debug line uses it to say when the frame it published actually painted — the
+// publish only schedules React's render, and Ink writes (or defers) afterwards.
+export function onNextFrame(watcher: FrameWatcher): () => void {
+  frameWatchers.add(watcher);
+  return () => frameWatchers.delete(watcher);
+}
+
+// Per-test reset: the clock is process-wide, and a stamp left by one test would pace the next.
+export function resetLastFrameAt(): void {
+  lastFrameAt = 0;
+  frameWatchers.clear();
+}
+
+// Records that a frame is out and tells whoever is waiting on the next one.
+function stampFrame(): void {
+  lastFrameAt = Date.now();
+  for (const watcher of [...frameWatchers]) {
+    frameWatchers.delete(watcher);
+    watcher(lastFrameAt);
+  }
+}
+
 type Chunk = string | Uint8Array;
 
 export type FrameWriter = {
@@ -62,6 +98,9 @@ export function createFrameWriter(
     pending = [];
     onFrame?.(frame);
     target.write(BEGIN_SYNC + restoreTextPresentation(frame) + END_SYNC);
+    // Stamped after the write: Ink renders and writes inside one call, so this is the moment the
+    // frame is out, which is what the flush paces itself against.
+    stampFrame();
   };
 
   return {
@@ -109,7 +148,11 @@ export function createSyncedStdout(
     process.once('exit', writer.close);
     write = writer.write;
   } else {
-    write = chunk => target.write(presentable(chunk));
+    write = chunk => {
+      const ok = target.write(presentable(chunk));
+      stampFrame();
+      return ok;
+    };
   }
   return new Proxy(target, {
     get(stream, prop) {

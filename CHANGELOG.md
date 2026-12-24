@@ -226,6 +226,14 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A reply streaming in the terminal now keeps a steady ~30 frames a second instead of stalling for
+  about 60ms whenever the Working spinner repainted and then catching up with two frames a
+  millisecond apart. The frame grid is a deadline rather than a gap, so a frame that lands late no
+  longer pushes the rest of the cadence out with it, and the flush waits for the spinner's repaint
+  to clear Ink's 32ms render window instead of publishing inside it. The `stream-frame` line that
+  `REIKA_DEBUG_FRAMES=1` writes now timestamps each frame when it reaches the terminal, so `gap=`
+  is the gap between paints and `cost=` what the frame took to get there.
+
 - A numeric limit Reika cannot read (`REIKA_MAX_TURNS=abc`, `REIKA_BASH_IDLE_MS=30s`) now keeps its
   default, and a startup line names it. Before, `REIKA_MAX_TURNS=abc` ended every turn before it
   started, and `30s` was read as 30 milliseconds. This covers `REIKA_MAX_TURNS`,

@@ -4,16 +4,29 @@ import type { LiveUsage } from '../agent/liveusage.js';
 import type { Usage } from '../types.js';
 import { prefillLabel } from '../display/format.js';
 import { debugFramesEnabled, debugLog } from '../debug.js';
+import { lastFrameAtMs, onNextFrame } from './syncframe.js';
 
 // The TUI's view of the controller's live turn (#584): the state and its clearing rules are the
 // controller's; what is left here is display timing.
 
 // Streamed text repaints at most this often: a frame every 33ms while text is arriving, ~30fps.
 // Was 50ms (~20fps), which on a fast engine left 6–8 tokens per frame — the stream arrived in
-// visible clumps. The grid is anchored to the previous frame's start rather than each frame's own
-// arrival (below), so a frame that is expensive to build and paint does not push the next one out:
-// the cadence is even, and what a frame costs is paid out of the interval it opens.
+// visible clumps. The grid is a deadline rather than a gap (below), so a frame that is expensive to
+// build and paint has its overshoot paid back over the frames after it instead of pushing the whole
+// cadence out, and what a frame costs is paid out of the interval it opens.
 export const STREAM_FLUSH_MS = 33;
+
+// Ink throttles its one render path to this: `throttle(this.onRender, 32, {leading: true,
+// trailing: true})` in ink/build/ink.js. A publish inside that window is deferred to the trailing
+// edge — the frame lands up to a full slot late, and the slot after it then paints a millisecond
+// behind. Nothing else that repaints on its own clock (the Working spinner every 80ms, the cursor
+// blink every 530ms) can be re-timed from here, so the flush checks when a frame last reached the
+// terminal before it publishes, and waits the window out instead of walking into it.
+export const INK_RENDER_WINDOW_MS = 32;
+
+// A repaint that keeps landing in the window (an animation faster than the window itself) must not
+// starve the stream: after this many deferrals the frame is published regardless, and Ink decides.
+export const MAX_FLUSH_DEFERRALS = 2;
 
 // How long the "Typechecking" indicator lingers after a check settles, so a sub-second warm check
 // still reads. Long enough to perceive, short enough not to imply the check is still running.
@@ -122,7 +135,9 @@ export function useLiveView(controller: Controller): LiveViewHandle {
   const shownRef = useRef(view);
   const lastOutputAtRef = useRef(0);
   const flushTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const lastFlushAtRef = useRef(0);
+  // The next frame's deadline on the grid, not the gap since the last frame: a frame that fires 2ms
+  // late leaves the next one 31ms away, so the overshoot is paid back rather than accumulating.
+  const nextFlushAtRef = useRef(0);
   // Measurement only (the `stream-frame` line, REIKA_DEBUG_FRAMES): when the last frame was
   // painted, and the arrival of the oldest text no frame has drawn yet — the two numbers that say
   // whether the cadence is even and whether anything is being held back.
@@ -145,39 +160,74 @@ export function useLiveView(controller: Controller): LiveViewHandle {
       hideTimerRef.current = null;
       return true;
     };
+    // A frame that keeps landing inside Ink's window would be deferred forever, so the guard gives
+    // up after this many waits and lets Ink place the frame.
+    let deferrals = 0;
+    // Debug lines waiting on their frame to reach the terminal, so unmount can drop them.
+    const pendingLogs = new Set<() => void>();
+    // How long until the next frame may be published: the earlier of the grid deadline and the
+    // moment Ink's render window clears, or 0 when both have already passed. A delta arriving after
+    // the grid has elapsed — a slow model, a stalled stream that just resumed — waits 0ms, so
+    // nothing is ever held back longer than the cadence.
+    const flushWait = (now: number): number => {
+      let due = Math.max(now, nextFlushAtRef.current);
+      const painted = lastFrameAtMs();
+      if (painted > 0) due = Math.max(due, painted + INK_RENDER_WINDOW_MS);
+      return Math.max(0, due - now);
+    };
     const scheduleFlush = (): void => {
       if (flushTimerRef.current !== null) return;
-      // Anchored to the previous frame's start, not to this delta's arrival: the frame grid stays
-      // even when a frame is slow to build and paint (the publish runs before the next timer is
-      // armed, and the elapsed time counts toward the interval). A delta arriving after the grid
-      // has already elapsed — a slow model, a stalled stream that just resumed — waits 0ms, so
-      // nothing is ever held back longer than the cadence.
-      const wait = Math.max(0, STREAM_FLUSH_MS - (Date.now() - lastFlushAtRef.current));
-      flushTimerRef.current = setTimeout(() => {
-        flushTimerRef.current = null;
-        const started = Date.now();
-        lastFlushAtRef.current = started;
-        const shown = shownRef.current;
-        const next = viewForFlush(shown, controller.live);
-        const pending = firstPendingAtRef.current;
-        firstPendingAtRef.current = null;
-        const painted = publish(next);
-        // Measurement: the cadence this actually achieved on this terminal — the gap since
-        // the last painted frame, what the frame cost to build and write, how long the oldest text
-        // it drew had been waiting (bounded by the cadence: 0ms on a slow model, ≤STREAM_FLUSH_MS
-        // on a fast one), and how many characters the frame carried. Read it to compare the flush
-        // settings on a real stream rather than trusting the arithmetic; nothing branches on it.
-        if (painted && debugFramesEnabled()) {
-          const at = Date.now();
+      flushTimerRef.current = setTimeout(flush, flushWait(Date.now()));
+    };
+    function flush(): void {
+      flushTimerRef.current = null;
+      const now = Date.now();
+      // Something repainted between the timer being armed and it firing — the spinner ticks every
+      // 80ms, the cursor blinks every 530ms — so publishing now would be deferred by Ink to its
+      // trailing edge instead of painting. Wait for the window to clear.
+      const lastPaint = lastFrameAtMs();
+      if (lastPaint + INK_RENDER_WINDOW_MS > now && deferrals < MAX_FLUSH_DEFERRALS) {
+        deferrals++;
+        scheduleFlush();
+        return;
+      }
+      deferrals = 0;
+      const started = now;
+      // The deadline advances by a slot from where it was, not from this frame's own arrival, so a
+      // late timer is paid back over the next frames. A stall — the deadline a whole slot behind —
+      // re-anchors here instead, or the stream would burst frames to catch up after it.
+      const slot = nextFlushAtRef.current + STREAM_FLUSH_MS;
+      nextFlushAtRef.current = slot <= started ? started + STREAM_FLUSH_MS : slot;
+      const shown = shownRef.current;
+      const next = viewForFlush(shown, controller.live);
+      const pending = firstPendingAtRef.current;
+      firstPendingAtRef.current = null;
+      const painted = publish(next);
+      // Measurement: the cadence this terminal actually saw — `gap` is paint to paint, `cost` what
+      // it took from publishing to reaching the screen, `lag` how long the oldest text this frame
+      // drew had been waiting (0ms on a slow model, ≤STREAM_FLUSH_MS on a fast one, plus at most
+      // MAX_FLUSH_DEFERRALS windows when something else was repainting), and `chars` how many
+      // characters the frame carried. Read it to compare the flush settings on a real stream rather
+      // than trusting the arithmetic; nothing branches on it.
+      if (painted && debugFramesEnabled()) {
+        const lag = pending === null ? 0 : started - pending;
+        const chars = paintedChars(shown, next);
+        // Logged when the frame reaches the terminal, not here: the publish only schedules React's
+        // render, and Ink writes afterwards — a window later if it had to defer. Measuring at the
+        // write is what says whether the terminal saw an even cadence, and whether the frame it saw
+        // was the one this flush drew.
+        const cancel = onNextFrame(at => {
+          pendingLogs.delete(cancel);
           const was = lastPaintedAtRef.current;
           debugLog(
-            `stream-frame gap=${was === null ? '?' : started - was} cost=${at - started}` +
-              ` lag=${pending === null ? 0 : started - pending} chars=${paintedChars(shown, next)}`,
+            `stream-frame gap=${was === null ? '?' : at - was} cost=${at - started}` +
+              ` lag=${lag} chars=${chars}`,
           );
           lastPaintedAtRef.current = at;
-        }
-      }, wait);
-    };
+        });
+        pendingLogs.add(cancel);
+      }
+    }
     // Output arrived: stamp it (the dialog hold's ease reads this) and note the oldest text no
     // frame has drawn yet, so the flush can say how long it waited.
     const noteOutput = (): void => {
@@ -253,6 +303,8 @@ export function useLiveView(controller: Controller): LiveViewHandle {
     return () => {
       unsubscribeLive();
       cancelHide();
+      for (const cancel of pendingLogs) cancel();
+      pendingLogs.clear();
       if (flushTimerRef.current !== null) clearTimeout(flushTimerRef.current);
       flushTimerRef.current = null;
     };

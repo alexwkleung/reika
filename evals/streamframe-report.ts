@@ -3,12 +3,15 @@
 // two questions the flush changes raise, both of which are per-frame timing questions that only a
 // pty run on a real engine can answer:
 //
-//   - Is the cadence even? `gap` is the milliseconds between painted frames, `cost` what a frame
-//     took to build and write. An even grid means `gap` sits on STREAM_FLUSH_MS (33ms) whatever
-//     `cost` is; a `gap` that tracks `cost` is the old trailing timer, where the paint paid for
-//     itself out of the cadence.
-//   - Is anything held back? `lag` is how long the oldest text a frame drew had been waiting: ~0ms
-//     on a slow model (the grid had already elapsed), bounded by the cadence on a fast one.
+//   - Is the cadence even? `gap` is the milliseconds between painted frames, `cost` how long the
+//     frame took from the flush publishing it to reaching the terminal. Both are stamped when the
+//     frame is written, so they are what the terminal saw: an even grid means `gap` sits on
+//     STREAM_FLUSH_MS (33ms) whatever `cost` is; a `gap` that tracks `cost` is the old trailing
+//     timer, where the paint paid for itself out of the cadence, and a `cost` that jumps to ~32ms
+//     is a frame Ink deferred to its trailing edge because something else repainted first.
+//   - Is anything held back? `lag` is how long the oldest text a frame drew had been waiting when
+//     the flush published it: ~0ms on a slow model (the grid had already elapsed), bounded by the
+//     cadence on a fast one. Add `cost` to get the wait the reader sees.
 //
 // Usage (on logs from runs with REIKA_DEBUG=1 REIKA_DEBUG_FRAMES=1):
 //   npx tsx evals/streamframe-report.ts ~/.config/reika/logs/latest.log

@@ -5,6 +5,9 @@ import {
   END_SYNC,
   createFrameWriter,
   createSyncedStdout,
+  lastFrameAtMs,
+  onNextFrame,
+  resetLastFrameAt,
   restoreTextPresentation,
   syncedOutputEnabled,
 } from './syncframe.js';
@@ -71,6 +74,51 @@ describe('createFrameWriter', () => {
     w.write('\x1b[?1004l');
     expect(out.writes).toEqual([BEGIN_SYNC + 'last frame' + END_SYNC, '\x1b[?1004l']);
   });
+
+  // The stream flush paces its next frame off this, so it has to be the moment the bytes went out
+  // rather than the moment they were queued: queued writes are a microtask away from the terminal.
+  it('stamps the moment a frame reached the terminal', async () => {
+    resetLastFrameAt();
+    expect(lastFrameAtMs()).toBe(0);
+    const out = sink();
+    const w = createFrameWriter(out);
+    const before = Date.now();
+    w.write('frame');
+    expect(lastFrameAtMs(), 'queued, not written').toBe(0);
+    await tick();
+    expect(out.writes).toHaveLength(1);
+    expect(lastFrameAtMs()).toBeGreaterThanOrEqual(before);
+    expect(lastFrameAtMs()).toBeLessThanOrEqual(Date.now());
+  });
+});
+
+describe('onNextFrame', () => {
+  // The stream flush's debug line is written from this, so it has to fire on the write and not on
+  // the queueing — and once, or every later frame would be logged against the first one's publish.
+  it('tells a watcher when the next frame reached the terminal, and only once', async () => {
+    resetLastFrameAt();
+    const out = sink();
+    const w = createFrameWriter(out);
+    const seen: number[] = [];
+    onNextFrame(at => seen.push(at));
+    w.write('a');
+    expect(seen, 'queued, not written').toEqual([]);
+    await tick();
+    expect(seen).toEqual([lastFrameAtMs()]);
+    w.write('b');
+    await tick();
+    expect(seen).toHaveLength(1);
+  });
+
+  it('drops a watcher cancelled before its frame', async () => {
+    const out = sink();
+    const w = createFrameWriter(out);
+    const never = vi.fn();
+    onNextFrame(never)();
+    w.write('a');
+    await tick();
+    expect(never).not.toHaveBeenCalled();
+  });
 });
 
 describe('restoreTextPresentation', () => {
@@ -128,8 +176,12 @@ describe('createSyncedStdout', () => {
   it('switched off, writes through unbatched but still restores text presentation', () => {
     const tty = fakeTty();
     const plain = createSyncedStdout(tty as never, { REIKA_SYNC_OUTPUT: '0' });
+    resetLastFrameAt();
     plain.write('\u23FA Bash');
     expect(tty.writes).toEqual(['\u23FA\uFE0E Bash']);
+    // The flush paces itself off the stamp on this path too, so it cannot go stale when batching
+    // is switched off.
+    expect(lastFrameAtMs()).toBeGreaterThan(0);
   });
 
   it('wraps writes and leaves size, TTY-ness and resize events on the real stream', async () => {
