@@ -208,7 +208,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - The status bar no longer takes an extra row and hands it straight back when its chips change
   shape mid-turn (a background task ending, a round starting to report its cached share), or moves
   `esc to stop` to another line a second after it settles. The row it holds while the bar settles
-  now stays for its whole ten seconds.
+  now stays for its whole ten seconds (#1337).
 
 - Task lists in the web page draw as they do in the terminal: the `[ ]` no longer overlaps its text or
   sits on a line above it, and a numbered task keeps its number (#1336).
