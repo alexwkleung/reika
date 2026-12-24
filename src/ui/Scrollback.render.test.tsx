@@ -2624,7 +2624,7 @@ describe('a long thinking stream in the live region', () => {
       expect(lost).toEqual([]);
       const codeRows = [...new Set(frames.flat().filter(r => /const v\d+/.test(r)))];
       expect(codeRows.length).toBeGreaterThan(0);
-      for (const row of codeRows) expect(row).toMatch(/^const v\d+ = load\(\d+\);$/);
+      for (const row of codeRows) expect(row).toMatch(/^  const v\d+ = load\(\d+\);$/);
       expect(frames.at(-1)).toContain('Then the answer: it should be loaded once.');
     } finally {
       restore();
