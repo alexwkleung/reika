@@ -344,6 +344,44 @@ describe('packStatus row dwell', () => {
     const before = packStatus(withChip, 12, null, 0);
     expect(packStatus([chip('aaaa')], 12, before, 1000).rows).toBe(1);
   });
+
+  it('keeps a dwelt row on the tick after it is spread, when the chips do not change', () => {
+    // A chip count change under a bar that is holding a row loses the frame before's breaks, so
+    // the row is held by spreading THIS frame's fit. On the next tick the same chips are packed
+    // again, and the re-measured breaks came out at exactly the fresh fit: the "costs no row"
+    // path took that as permission to hand the dwelt row back, so the bar drew three rows for one
+    // second and two again at the end of every round that lost a chip.
+    const g = (group: string, text: string): Chip => inGroup(group, chip(text));
+    const before = [
+      g('state', 'auto approve'),
+      g('state', '1 background task'),
+      g('engine', 'qwen3.8-27b-q4'),
+      g('context', '15% context (8.4k/57k)'),
+      g('totals', '8.4k↑ 2.0k↓'),
+      g('pr', 'PR #1269'),
+      g(FLOATING_GROUP, 'esc to stop'),
+    ];
+    // The task finished and a round reported: the count changed, so no break can be held.
+    const after = [
+      g('state', 'auto approve'),
+      g('engine', 'qwen3.8-27b-q4'),
+      g('engine', '21 tok/s'),
+      g('context', '82% cached'),
+      g('pr', 'PR #1269'),
+      g(FLOATING_GROUP, 'esc to stop'),
+    ];
+    let pack = packStatus(before, 52, null, 0);
+    expect(pack.rows).toBe(3);
+    pack = packStatus(after, 52, pack, 1000);
+    expect(pack.rows).toBe(3);
+    expect(pack.dwelling).toBe(true);
+    // The same chips a second later: the held row stays, and the bar does not move.
+    const same = packStatus(after, 52, pack, 2000);
+    expect(same.rows).toBe(3);
+    expect(texts(same.lines)).toEqual(texts(pack.lines));
+    // And the row is still given up once the dwell is over.
+    expect(packStatus(after, 52, same, ROW_DWELL_MS).rows).toBe(2);
+  });
 });
 
 // #1316. The key hint is a floating chip, placed on whichever line has room — but the shortest line
@@ -406,6 +444,58 @@ describe('packStatus key hint hold', () => {
     }
     // Without the cache chip the second line is the shorter one; the hint does not follow it there.
     expect(new Set(lines)).toEqual(new Set([0]));
+  });
+
+  it('keeps the hint on a line of its own when a hold rebuilds the breaks', () => {
+    // A held row is spread by breaking the tail, which leaves the hint alone on the last line. A
+    // tick later the chip list has changed under those breaks, so the shape is re-measured from
+    // this frame's fit — where the hint has room beside other chips. With the hint's index past
+    // the last line read as "no line before", the reseat found it a line, and the bar gave the
+    // row back and hopped the hint up to the first line a second after spreading it.
+    const before = [
+      g('state', 'grind'),
+      g('state', 'auto approve'),
+      g('state', '1 background task'),
+      g('engine', 'qwen3-coder-30b-a3b-instruct'),
+      g('engine', '8.4 tok/s'),
+      g('context', '2% context (12k/57k)'),
+      g('context', '89% cached'),
+      g('totals', '12k↑ 123k↓'),
+      g('pr', 'PR #1269 draft'),
+      hint,
+    ];
+    const prev: StatusPack = {
+      lines: [
+        [before[0]!, before[1]!, before[2]!],
+        [before[3]!, before[4]!, hint],
+        [before[5]!, before[6]!, before[7]!, before[8]!],
+      ],
+      rows: 3,
+      neededAt: 6000,
+    };
+    // A round's chips: the fit folds onto two rows, so the tail is spread to hold the third.
+    const after = [
+      g('state', 'vibe'),
+      g('state', 'auto approve'),
+      g('engine', 'test-model'),
+      g('engine', '120 tok/s'),
+      g('engine', 'streaming · 59s'),
+      hint,
+    ];
+    const spread = packStatus(after, 63, prev, 7000);
+    expect(texts(spread.lines)).toEqual([
+      ['vibe', 'auto approve'],
+      ['test-model', '120 tok/s', 'streaming · 59s'],
+      ['esc to stop'],
+    ]);
+    expect(spread.rows).toBe(3);
+    // The same chips again, and on the next tick: the shape holds, the hint stays on its own line.
+    const same = packStatus(after, 63, spread, 7000);
+    expect(texts(same.lines)).toEqual(texts(spread.lines));
+    expect(same.rows).toBe(3);
+    const next = packStatus(after, 63, same, 8000);
+    expect(texts(next.lines)).toEqual(texts(spread.lines));
+    expect(next.rows).toBe(3);
   });
 
   it('moves the hint off its line when the rate chip takes the room, and keeps it there', () => {
