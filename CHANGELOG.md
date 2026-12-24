@@ -47,7 +47,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   now use the local `tesseract` CLI when it is installed, with `REIKA_OCR_LANGS` BCP-47 tags mapped
   to Tesseract language codes (including English and CJK). When `tesseract` is missing, OCR reports
   that it is unavailable and suggests installing `tesseract-ocr` or setting `REIKA_VISION_MODEL`;
-  `REIKA_VISION_MODEL` and `REIKA_VISION=native` keep their existing priority (#1239).
+  `REIKA_VISION_MODEL` and `REIKA_VISION=native` keep their existing priority (#1239, #1301).
 
 - With `REIKA_VISION_MODEL` set, the model can look at an image file it finds while working: `read`
   on a `.png`, `.jpg`, `.gif` or `.webp` returns the vision model's description of it instead of
