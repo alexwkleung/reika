@@ -66,18 +66,30 @@ function floatingAt(lines: Chip[][]): number[] {
 // so the hint hopped between the first and second lines the whole turn (#1316). A line that runs
 // out of room (the rate chip arriving beside the model) is the only thing that moves it, and from
 // there it holds the line it moved to.
+//
+// `keepOwn` keeps a chip that had a line to itself on one (an index past the last line): the row a
+// hold is paying for is part of the shape being held, and seating the chip back onto a line that is
+// merely not full leaves the shape a fresh fit would have drawn, so the frame after re-measures to
+// that fit and moves the chip again. A fresh fit keeps nothing: an own line is a row the bar is
+// paying for, and only a hold has to go on paying it.
 function withFloating(
   lines: Chip[][],
   floating: Chip[],
   width: number,
   at: number[] = [],
+  keepOwn = false,
 ): Chip[][] | null {
   const out = lines.map(line => [...line]);
   for (let i = 0; i < floating.length; i++) {
     const chip = floating[i]!;
     const fits = (line: Chip[] | undefined): line is Chip[] =>
       line !== undefined && lineWidth(line) + SEP.length + chipWidth(chip) <= width;
-    const own = out[at[i] ?? -1];
+    const was = at[i];
+    if (keepOwn && was !== undefined && was >= out.length) {
+      out.push([chip]);
+      continue;
+    }
+    const own = out[was ?? -1];
     const room = fits(own)
       ? own
       : out.filter(line => fits(line)).sort((a, b) => lineWidth(a) - lineWidth(b))[0];
@@ -223,7 +235,7 @@ function heldBreaks(chips: Chip[], width: number, prev: StatusPack): Chip[][] | 
     width,
     prevLines,
   );
-  return held && withFloating(held, floating, width, floatingAt(prev.lines));
+  return held && withFloating(held, floating, width, floatingAt(prev.lines), true);
 }
 
 function heldInOrder(chips: Chip[], width: number, prevLines: Chip[][]): Chip[][] | null {
@@ -305,8 +317,14 @@ export function packStatus(
   const held = heldBreaks(chips, width, prev);
   const heldRows = held ? countRows(held, width) : 0;
   // The old breaks cost nothing here, and a fresh fit would move chips between lines for no row
-  // saved: a chip that hops up when its neighbour shrinks hops back when it grows.
-  if (held && heldRows === freshRows) return { lines: held, rows: heldRows, neededAt: now };
+  // saved: a chip that hops up when its neighbour shrinks hops back when it grows. Only where
+  // they cost no row the bar still had: a held shape re-measured to FEWER rows than the frame
+  // before would give back the row the dwell below is holding, one tick after it was spread —
+  // the chip count changing under a dwelled bar loses the old breaks (so `held` is this frame's
+  // fit, not the frame before's shape) and the row went back a second later.
+  if (held && heldRows === freshRows && heldRows >= prev.rows) {
+    return { lines: held, rows: heldRows, neededAt: now };
+  }
   if (freshRows >= prev.rows) return { lines: fresh, rows: freshRows, neededAt: now };
   const dwell = freshRows === prev.rows - 1 && now - prev.neededAt < ROW_DWELL_MS;
   // A shape the bar fitted itself is held for as long as it can be drawn; one that is only a
