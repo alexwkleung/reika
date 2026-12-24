@@ -494,6 +494,10 @@ describe('rgIncludeGlobs', () => {
     expect(rgIncludeGlobs('src/a.ts')).toBeNull();
     expect(rgIncludeGlobs('!*.ts')).toBeNull();
     expect(rgIncludeGlobs('a\\*.ts')).toBeNull();
+    expect(rgIncludeGlobs('*.@(ts|js)')).toBeNull();
+    expect(rgIncludeGlobs('[!a]*.ts')).toBeNull();
+    expect(rgIncludeGlobs('f{1..3}.ts')).toBeNull();
+    expect(rgIncludeGlobs('*.[jt]s')).toEqual(['*.[jt]s']);
   });
 });
 
@@ -604,6 +608,102 @@ describe('rg engine', () => {
       );
     },
   );
+
+  const both = async (args: Record<string, unknown>) => {
+    const run = () => grepTool.run(args, { cwd, ignore: ignore() });
+    const js = await withEngine('js', run);
+    const rg = await withEngine('rg', run);
+    expect(rg.summary, JSON.stringify(args)).toBe(js.summary);
+    expect(rg.payload, JSON.stringify(args)).toBe(js.payload);
+    return rg;
+  };
+
+  it.skipIf(!rgInstalled)('matches the JS engine where the two dialects differ', async () => {
+    const lines = [
+      'aéb',
+      'éfoo (',
+      'foo',
+      '[a]',
+      'A',
+      'ab,',
+      'x&y',
+      'fn() {',
+      'a{,3}',
+      'x-y',
+      '<b>',
+    ];
+    await writeFile(join(cwd, 'u.txt'), lines.join('\n') + '\n', 'utf8');
+    for (const pattern of [
+      '^\\w.\\w$',
+      '\\bfoo\\s*',
+      '\\Bfoo',
+      '\\b[^x]b',
+      '[[a-z]]',
+      '[a&&b]',
+      '\\Ax|foo',
+      '\\) {',
+      'a{,3}',
+      '[\\w-]y',
+      '[\\<]b',
+      '(?i)É|a',
+      '^[^\\W\\d]+$',
+    ])
+      await both({ pattern });
+  });
+
+  it.skipIf(!rgInstalled)('keeps characters whole across output chunks', async () => {
+    const line = '日本語テキスト'.repeat(400);
+    const text = Array.from({ length: 90 }, (_, i) => `needle ${i} ${line}`).join('\n');
+    await writeFile(join(cwd, 'ja.txt'), text, 'utf8');
+    expect((await both({ pattern: 'needle' })).payload).not.toContain('\uFFFD');
+  });
+
+  it.skipIf(!rgInstalled)('skips a file with a NUL after its last match', async () => {
+    await writeFile(join(cwd, 'late.dat'), 'needle\n' + 'filler\n'.repeat(20000) + '\0\n');
+    await writeFile(join(cwd, 'z.txt'), 'needle\n');
+    expect((await both({ pattern: 'needle' })).payload).toBe('z.txt:1: needle');
+    await both({ pattern: 'needle', path: 'late.dat' });
+  });
+
+  it.skipIf(!rgInstalled)("ignores the user's rg config and .ignore files", async () => {
+    await writeFile(join(cwd, 'a.ts'), 'needle\nNeedle\nneedle\n');
+    await writeFile(join(cwd, 'b.ts'), 'needle\n');
+    await writeFile(join(cwd, '.ignore'), 'b.ts\n');
+    await writeFile(join(cwd, 'rc'), '--ignore-case\n--max-count=1\n');
+    const prev = process.env.RIPGREP_CONFIG_PATH;
+    process.env.RIPGREP_CONFIG_PATH = join(cwd, 'rc');
+    try {
+      expect((await both({ pattern: 'needle', include: '*.ts' })).summary).toContain('Found 3 ');
+    } finally {
+      if (prev === undefined) delete process.env.RIPGREP_CONFIG_PATH;
+      else process.env.RIPGREP_CONFIG_PATH = prev;
+    }
+  });
+
+  it.skipIf(!rgInstalled)(
+    'answers a zero without running the pattern in this process',
+    async () => {
+      // Backtracking on this line takes JS minutes, on the thread that would have to notice ctrl-c.
+      await writeFile(join(cwd, 'a.txt'), 'a'.repeat(34) + '!\n');
+      await writeFile(join(cwd, 'big.txt'), 'x'.repeat(1_000_001));
+      const rg = await withEngine('rg', () =>
+        grepTool.run({ pattern: '^(a+)+$' }, { cwd, ignore: ignore() }),
+      );
+      expect(rg.summary).toBe('Found 0 matches for /^(a+)+$/ — skipped files over 1MB: big.txt');
+    },
+  );
+
+  it.skipIf(!rgInstalled)('returns the same capped page every time', async () => {
+    for (let i = 0; i < 150; i++) await writeFile(join(cwd, `f${i}.ts`), 'needle\n');
+    const page = async () => {
+      const r = await withEngine('rg', () =>
+        grepTool.run({ pattern: 'needle' }, { cwd, ignore: ignore() }),
+      );
+      return r.payload!.split('\n(')[0];
+    };
+    const first = await page();
+    for (let i = 0; i < 3; i++) expect(await page()).toBe(first);
+  });
 
   it.skipIf(!rgInstalled)('matches the JS engine on the zero-result notes', async () => {
     await mkdir(join(cwd, '.github/workflows'), { recursive: true });

@@ -11,6 +11,7 @@ import { onPath } from '../skills/skills.js';
 import { skippedDirsNote } from './glob.js';
 import { buildCappedFooter, buildSpillFooter, spillEnabled, spillResult } from './_spill.js';
 import { recordCapped } from './_spillstats.js';
+import { toRustPattern } from './_rustregex.js';
 
 const MAX_MATCHES = 100;
 // Ceiling on matches collected when spilling (REIKA_SPILL). Without it the walk stops dead at
@@ -45,6 +46,9 @@ export type GrepState = {
   // the model has no permission on would otherwise turn every hit in the tree into a Tool error.
   unreadableDirs: string[];
   unreadableFiles: number;
+  // rg already said nothing matches: walk for the zero notes alone, never running the pattern. A
+  // catastrophic one is slowest exactly when it fails to match, and here it would block the app.
+  notesOnly?: boolean;
   // Where the inline page ends in `out`, and how many matches it holds — set once the emitted
   // count first crosses MAX_MATCHES, at a range boundary so a match's context block is never
   // cut in half. Undefined means everything collected fits inline.
@@ -113,7 +117,9 @@ export const grepTool: Tool = {
       unreadableFiles: 0,
     };
     let usedRg = false;
+    const rgPattern = literal ? pattern : toRustPattern(pattern);
     if (
+      rgPattern !== null &&
       includeGlobs !== null &&
       !filteredTarget &&
       !(st.isFile() && st.size > MAX_FILE_BYTES) &&
@@ -124,7 +130,7 @@ export const grepTool: Tool = {
         const outcome = await rgSearch({
           cwd: ctx.cwd,
           pathArg: relStart || '.',
-          pattern,
+          pattern: rgPattern,
           literal,
           caseInsensitive: flags.includes('i'),
           applyIgnore: ig !== undefined,
@@ -136,7 +142,10 @@ export const grepTool: Tool = {
           signal: ctx.signal,
         });
         if (outcome === 'ok') usedRg = true;
-        else if (outcome === 'fallback') resetGrepState(state, spilling);
+        else if (outcome !== 'aborted') {
+          resetGrepState(state, spilling);
+          state.notesOnly = outcome === 'zero';
+        }
         // 'aborted': state holds what rg emitted; the shared abort branch below reports it.
       }
     }
@@ -256,6 +265,7 @@ async function scanFile(
     state.oversize.push(relFile);
     return;
   }
+  if (state.notesOnly) return;
   const text = await readFile(filePath, 'utf8').catch(() => null);
   if (text === null) {
     state.unreadableFiles++;
@@ -573,9 +583,9 @@ function truncateAroundAt(line: string, byteStart: number): string {
 // ---------------------------------------------------------------------------
 // rg engine: preferred when `rg` is on PATH and the request maps cleanly. The JS engine above is
 // the canonical behavior (notes, zero explanations, spill bookkeeping); rg answers the normal hit
-// case and falls back to JS on anything it cannot answer exactly: a zero result, exit 2 (dialect
-// refused, unreadable path), a spawn error, an include we cannot translate. `REIKA_GREP_ENGINE=js`
-// (or `rg`) forces one; `resetGrepEngineProbe()` exists for tests.
+// case and falls back to JS on anything it cannot answer exactly: exit 2 (dialect refused,
+// unreadable path), a spawn error, a pattern or include we cannot translate. A zero is rg's answer
+// too, with the JS walk adding only the notes. `REIKA_GREP_ENGINE=js` (or `rg`) forces one; `resetGrepEngineProbe()` exists for tests.
 // ---------------------------------------------------------------------------
 
 let rgProbe: Promise<boolean> | undefined;
@@ -598,23 +608,12 @@ function rgStartUsable(relStart: string): boolean {
   return !relStart.split('/').some(seg => seg.length > 0 && shouldSkipDir(seg));
 }
 
+// Glob syntax picomatch and rg read alike. Extglobs (`*.@(ts|js)`), brace ranges and negated classes
+// are not in it: rg would match nothing and its zero would be believed.
+const SHARED_GLOB_RE = /^(?:[\w.\-*?/{},]|\[[\w-]+\])+$/;
+
 // The model's single-string include mapped onto `rg -g` globs, or null when that would change the
 // semantics and the JS walk should answer instead.
-// True when the pattern uses \w, \W, \d, \D, \b or \B (the ASCII-in-JS shorthands) and none of
-// the escapes whose Unicode meaning JS shares or requires. Scans escapes rather than regexing so an
-// escaped backslash (`\\w`) is read as the literal text it is.
-function asciiShorthandOnly(pattern: string): boolean {
-  let usesAscii = false;
-  for (let i = 0; i < pattern.length; i++) {
-    if (pattern[i] !== '\\') continue;
-    const next = pattern[++i];
-    if (next === undefined) break;
-    if ('wWdDbB'.includes(next)) usesAscii = true;
-    else if ('pPsS'.includes(next)) return false;
-  }
-  return usesAscii;
-}
-
 export function rgIncludeGlobs(include: string): string[] | null {
   const globs: string[] = [];
   for (const part of splitTopLevel(include.trim())) {
@@ -636,6 +635,7 @@ export function rgIncludeGlobs(include: string): string[] | null {
       }
       continue;
     }
+    if (!SHARED_GLOB_RE.test(part) || /\{,|,,|,\}|\.\.|\/$/.test(part)) return null;
     globs.push(part.replace(/^\.\//, ''));
   }
   return globs.length > 0 ? globs : null;
@@ -653,9 +653,10 @@ function resetGrepState(state: GrepState, spilling: boolean): void {
   state.unreadableFiles = 0;
   state.inlineEnd = undefined;
   state.inlineCount = undefined;
+  state.notesOnly = undefined;
 }
 
-type RgOutcome = 'ok' | 'fallback' | 'aborted';
+type RgOutcome = 'ok' | 'zero' | 'fallback' | 'aborted';
 
 type RgLine = { isHit: boolean; text: string; start: number };
 
@@ -697,10 +698,17 @@ function normalizeRgPath(raw: unknown): string | null {
 export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
   const { state } = opts;
   const args = [
+    // The user's own rg config (--smart-case, --max-count) must not change what the model is told.
+    '--no-config',
     '--json',
-    '--color',
-    'never',
     '--crlf',
+    // As the JS walk reads files: no BOM sniffing, and a NUL anywhere is seen (mmap skips most).
+    '--encoding',
+    'none',
+    '--no-mmap',
+    // Parallel order changes which matches a capped page shows from one identical call to the next.
+    '--sort',
+    'path',
     '--max-filesize',
     String(MAX_FILE_BYTES),
     '-C',
@@ -708,6 +716,8 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
     '--hidden',
   ];
   if (!opts.applyIgnore) args.push('--no-ignore');
+  // Only the ignore files the JS walk honours; any other would drop files with no note saying so.
+  else args.push('--no-ignore-dot', '--no-ignore-global', '--no-ignore-parent');
   // Skip globs first, include globs last: rg's last matching glob wins, and a directory prune is
   // still honoured after an include (measured).
   args.push('-g', '!**/.*/**');
@@ -715,11 +725,6 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
   for (const g of opts.includeGlobs) args.push('-g', g);
   if (opts.caseInsensitive) args.push('-i');
   if (opts.literal) args.push('-F');
-  // Rust regexes default to Unicode-aware \w/\d/\b while JS's are ASCII-only, and the JS engine
-  // is the documented dialect (`^\w+$` must not match `café`). Align them unless the pattern also
-  // uses \p/\P (needs Unicode mode) or \s/\S (JS's \s is Unicode whitespace, so ASCII-only
-  // would diverge the other way).
-  if (!opts.literal && asciiShorthandOnly(opts.pattern)) args.push('--no-unicode');
   args.push('-e', opts.pattern, '--', opts.pathArg);
 
   if (opts.signal?.aborted) return Promise.resolve('aborted');
@@ -731,7 +736,8 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
       resolve('fallback');
       return;
     }
-    let accepted = 0;
+    // Hits in the file being read; they join state.count only once its `end` says it is not binary.
+    let fileHits = 0;
     let stopped = false;
     let settled = false;
     let currentRel: string | null = null;
@@ -767,6 +773,7 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
     opts.signal?.addEventListener('abort', onAbort, { once: true });
 
     const flushFile = (rel: string): void => {
+      fileHits = 0;
       if (skipFile) {
         entries = new Map();
         skipFile = false;
@@ -797,7 +804,7 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
     };
 
     const closeInline = (): void => {
-      if (state.inlineEnd === undefined && state.count >= MAX_MATCHES) {
+      if (state.inlineEnd === undefined && state.count > MAX_MATCHES) {
         state.inlineEnd = state.out.length;
         state.inlineCount = state.count;
       }
@@ -816,19 +823,20 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
         return;
       }
       if (type === 'end') {
+        // The JS walk skips a file with a NUL anywhere; rg reports hits it found before reaching it.
+        if (typeof data?.binary_offset === 'number') skipFile = true;
         if (currentRel !== null) flushFile(currentRel);
         currentRel = null;
-        if (accepted >= opts.limit) stop();
+        if (state.count >= opts.limit) stop();
         return;
       }
       if (type !== 'match' && type !== 'context') return;
       if (currentRel === null || skipFile || stopped) return;
       const ln = data?.line_number;
       if (typeof ln !== 'number') return;
-      if (accepted >= opts.limit && ln > lastHitLine + CONTEXT) {
-        stop();
-        return;
-      }
+      const full = state.count + fileHits >= opts.limit;
+      // Past the ceiling, read on to `end` (files are under 1MB), which says whether it is binary.
+      if (full && ln > lastHitLine + CONTEXT) return;
       const lines = data?.lines as { text?: string; bytes?: string } | undefined;
       let text =
         typeof lines?.text === 'string'
@@ -838,16 +846,9 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
             : null;
       if (text === null) return;
       text = text.replace(/\r?\n$/, '');
-      // The JS walk skips a file with a NUL byte; keep that rule here rather than reporting hits
-      // in a binary file.
-      if (text.includes('\0')) {
-        skipFile = true;
-        entries = new Map();
-        return;
-      }
-      const isHit = type === 'match' && accepted < opts.limit;
+      const isHit = type === 'match' && !full;
       if (isHit) {
-        accepted++;
+        fileHits++;
         lastHitLine = ln;
       }
       if (entries.has(ln)) {
@@ -860,9 +861,9 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
       entries.set(ln, { isHit, text, start });
     };
 
-    const feed = (chunk: Buffer): void => {
+    const feed = (chunk: string): void => {
       if (stopped) return;
-      buffer += chunk.toString('utf8');
+      buffer += chunk;
       let nl: number;
       while ((nl = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, nl);
@@ -878,6 +879,8 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
       }
     };
 
+    // Decodes across chunk edges; per-chunk decoding turned a split character into U+FFFD.
+    child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', feed);
     child.once('error', () => finish('fallback'));
     child.once('close', code => {
@@ -894,7 +897,7 @@ export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
       // Any error-class exit (2: refused dialect, permission errors, IO) or a refusal is the JS
       // engine's to answer, including the notes it can build and the unreadable-path handling.
       if (!stopped && code !== 0 && code !== 1) return finish('fallback');
-      if (accepted === 0 || state.count === 0) return finish('fallback');
+      if (state.count === 0) return finish('zero');
       closeInline();
       finish('ok');
     });

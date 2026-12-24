@@ -202,12 +202,11 @@ window.
 | `REIKA_GREP_ENGINE` | _auto_  | Engine for the `grep` tool: unset prefers `ripgrep` (`rg`) when it is on `PATH` and falls back to the built-in JavaScript search; `js` or `rg` forces one. |
 
 - **`REIKA_GREP_ENGINE`** — With `rg` installed, `grep` runs it with the same arguments and returns
-  the same lines, caps and spill file as the built-in search, and a slow or runaway pattern runs in
-  the `rg` process instead of in Reika. The built-in search still answers a zero result (it builds
-  the explanatory notes about skipped files and dirs), patterns `rg` refuses (lookaround,
-  backreferences), unreadable paths, and include filters that would change meaning; file order can
-  differ between the two. Unset probes once per session; `js` or `rg` forces one, for A/B runs and
-  evals
+  the same lines, caps and spill file as the built-in search; your own ripgrep config and `.ignore`
+  files do not apply. A pattern `rg` runs cannot block Reika, however slow it is. The built-in search
+  still runs patterns with no exact `rg` equivalent (lookaround, backreferences), include filters
+  that would change meaning, and searches that meet an unreadable path. File order can differ
+  between the two. Unset probes once per session; `js` or `rg` forces one, for A/B runs and evals
 
 ## Web tools
 

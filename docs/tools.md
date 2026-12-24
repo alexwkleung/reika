@@ -21,9 +21,9 @@ The agent has these tools. Optional ones register only when their config is pres
 | `ask_user`              | Ask you a multiple-choice question mid-turn and wait for the answer                                                                                      | no (it _is_ the prompt)      | `REIKA_ASK=0` removes it                                              |
 
 `grep` prefers `ripgrep` (`rg`) when it is on `PATH`: same arguments, line format, match caps and
-spill file as the built-in JavaScript search, which still answers a zero result (it builds the
-explanatory notes), patterns `rg` refuses (lookaround, backreferences), unreadable paths and
-include filters that do not map cleanly. `REIKA_GREP_ENGINE=js` or `rg` forces one engine (see
+spill file as the built-in JavaScript search, which still runs patterns with no exact `rg` equivalent
+(lookaround, backreferences), searches that meet an unreadable path, and include filters that do not
+map cleanly. `REIKA_GREP_ENGINE=js` or `rg` forces one engine (see
 [configuration](configuration.md)).
 
 `edit` has an experimental positional form, off by default (`REIKA_EDIT_POSITION=1`, see
