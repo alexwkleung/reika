@@ -27,9 +27,15 @@ describe('Markdown', () => {
     expect(html).toContain('<ol start="3">');
     expect(html).toMatch(/<li><span>four<\/span><ul><li><span>inner<\/span><\/li><\/ul><\/li>/);
     expect(html).toContain(
-      '<li class="md-task"><span class="md-task-box" aria-label="done">[x] </span>',
+      '<li class="md-task"><span><span class="md-task-box" aria-label="done">[x] </span>done</span>',
     );
     expect(html).toContain('aria-label="not done">[ ] </span>');
+  });
+
+  it("keeps a loose task item's box on the line of its text", () => {
+    expect(md('1. [ ] one\n   - [ ] inner\n\n2. [x] two')).toContain(
+      '<li class="md-task"><p><span class="md-task-box" aria-label="done">[x] </span>two</p></li>',
+    );
   });
 
   it('renders a table inside its own scroll box', () => {
