@@ -1,11 +1,12 @@
 import React from 'react';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { debugLog } from '../debug.js';
 import { render } from 'ink-testing-library';
-import { Text } from 'ink';
+import { Text, render as renderToStream } from 'ink';
 import { createController, emptyLive, type Controller } from '../controller.js';
 import type { Session, SubmitOptions } from '../session.js';
 import type { Config, Message } from '../types.js';
@@ -22,6 +23,18 @@ import {
   viewForLiveChange,
   type LiveViewHandle,
 } from './liveview.js';
+import { createFrameWriter, createSyncedStdout } from './syncframe.js';
+
+// Ink writes no live frame when CI is set, and reads it once at import.
+const ciEnv = vi.hoisted(() => {
+  const was = process.env.CI;
+  process.env.CI = 'false';
+  return was;
+});
+afterAll(() => {
+  if (ciEnv === undefined) delete process.env.CI;
+  else process.env.CI = ciEnv;
+});
 
 describe('liveview rules', () => {
   it('shows a continuation on the flush, and a clear or a reset at once', () => {
@@ -135,8 +148,12 @@ async function mount(controller: Controller) {
 }
 
 describe('useLiveView', () => {
-  beforeEach(() => vi.useFakeTimers({ now: 1_000_000 }));
-  afterEach(() => vi.useRealTimers());
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 1_000_000 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('publishes streamed text on the frame grid, and a live change between frames without it', async () => {
     const { controller, ev } = liveController();
@@ -173,6 +190,47 @@ describe('useLiveView', () => {
     expect(now().view.content).toBe('a');
     await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS - 10);
     expect(now().view.content).toBe('abc');
+    app.unmount();
+  });
+
+  // The grid is a deadline, not a gap: a frame that lands 17ms past its slot does not push the next
+  // one 33ms out from there, or every late frame would carry its lateness into the cadence.
+  it('pays a late frame back out of the next interval', async () => {
+    const { controller, ev } = liveController();
+    const { app, now } = await mount(controller);
+    ev().onContentDelta!('a');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(now().view.content).toBe('a');
+    // A slow model: the next token lands 17ms after the slot it belonged to.
+    await vi.advanceTimersByTimeAsync(50);
+    ev().onContentDelta!('b');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(now().view.content).toBe('ab');
+    // The slot it missed is not carried forward: the frame after it is due at 66ms from the first,
+    // 16ms from here — not 33ms from here.
+    ev().onContentDelta!('c');
+    await vi.advanceTimersByTimeAsync(15);
+    expect(now().view.content).toBe('ab');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(now().view.content).toBe('abc');
+    app.unmount();
+  });
+
+  // Waiting out another repaint before publishing cost a fifth of the frames on a real terminal
+  // (#1354): the spinner ticks every 80ms, and each tick pushed the stream back.
+  it('keeps the grid when something else repaints between frames', async () => {
+    const writer = createFrameWriter({ write: () => true });
+    const { controller, ev } = liveController();
+    const { app, now } = await mount(controller);
+    ev().onContentDelta!('a');
+    await vi.advanceTimersByTimeAsync(0);
+    ev().onContentDelta!('b');
+    await vi.advanceTimersByTimeAsync(20);
+    writer.write('spinner frame');
+    await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS - 21);
+    expect(now().view.content).toBe('a');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(now().view.content).toBe('ab');
     app.unmount();
   });
 
@@ -352,22 +410,124 @@ describe('useLiveView', () => {
     process.env.REIKA_DEBUG_FILE = log;
     process.env.REIKA_DEBUG_FRAMES = '1';
     try {
+      // The line is written when the frame reaches the terminal, so the test paints each frame
+      // through a real frame writer: that write is the paint the line reports.
+      const writer = createFrameWriter({ write: () => true });
       const { controller, ev } = liveController();
       const { app } = await mount(controller);
       // First frame: no earlier frame to measure a gap against.
       ev().onContentDelta!('a');
       await vi.advanceTimersByTimeAsync(0);
+      writer.write('frame');
+      await vi.advanceTimersByTimeAsync(0);
       // A burst inside the window is painted on the grid, so it waited the cadence.
       ev().onContentDelta!('bc');
+      await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
+      writer.write('frame');
+      await vi.advanceTimersByTimeAsync(0);
+      const frames = readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(l => l.includes('stream-frame '));
+      expect(frames).toHaveLength(2);
+      expect(frames[0]).toMatch(/stream-frame gap=\? cost=0 lag=0 chars=1$/);
+      expect(frames[1]).toMatch(
+        new RegExp(`stream-frame gap=${STREAM_FLUSH_MS} cost=0 lag=${STREAM_FLUSH_MS} chars=2$`),
+      );
+      app.unmount();
+    } finally {
+      delete process.env.REIKA_DEBUG;
+      delete process.env.REIKA_DEBUG_FILE;
+      delete process.env.REIKA_DEBUG_FRAMES;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The line is the terminal's cadence, not the flush's: a frame published on the grid that takes
+  // 7ms to reach the screen shows that 7ms in its own cost and in the gap the next one measures.
+  it('reports the gap between paints rather than between publishes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reika-streamframe-'));
+    const log = join(dir, 'debug.log');
+    process.env.REIKA_DEBUG = '1';
+    process.env.REIKA_DEBUG_FILE = log;
+    process.env.REIKA_DEBUG_FRAMES = '1';
+    try {
+      const writer = createFrameWriter({ write: () => true });
+      const { controller, ev } = liveController();
+      const { app } = await mount(controller);
+      ev().onContentDelta!('a');
+      await vi.advanceTimersByTimeAsync(0);
+      writer.write('frame');
+      await vi.advanceTimersByTimeAsync(0);
+      ev().onContentDelta!('b');
+      await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
+      await vi.advanceTimersByTimeAsync(7);
+      writer.write('frame');
+      await vi.advanceTimersByTimeAsync(0);
+      const frames = readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(l => l.includes('stream-frame '));
+      expect(frames).toHaveLength(2);
+      expect(frames[1]).toMatch(
+        new RegExp(
+          `stream-frame gap=${STREAM_FLUSH_MS + 7} cost=7 lag=${STREAM_FLUSH_MS} chars=1$`,
+        ),
+      );
+      app.unmount();
+    } finally {
+      delete process.env.REIKA_DEBUG;
+      delete process.env.REIKA_DEBUG_FILE;
+      delete process.env.REIKA_DEBUG_FRAMES;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Watched from before the publish, not after: a legacy root commits a setState synchronously, and
+  // with the batching switched off (`REIKA_SYNC_OUTPUT=0`) Ink's write lands inside that commit. A
+  // watcher registered after the publish would miss this frame and report the next one's paint, so
+  // every line would read a full cadence of `cost` — the number the report reads as "Ink deferred
+  // this frame".
+  it('logs a frame written inside the publish against that frame, not the next one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reika-streamframe-'));
+    const log = join(dir, 'debug.log');
+    process.env.REIKA_DEBUG = '1';
+    process.env.REIKA_DEBUG_FILE = log;
+    process.env.REIKA_DEBUG_FRAMES = '1';
+    try {
+      const tty = new EventEmitter() as EventEmitter & {
+        isTTY: boolean;
+        columns: number;
+        rows: number;
+        write: (chunk: string) => boolean;
+      };
+      tty.isTTY = true;
+      tty.columns = 120;
+      tty.rows = 40;
+      tty.write = () => true;
+      const stdout = createSyncedStdout(tty as never, { REIKA_SYNC_OUTPUT: '0' });
+      const { controller, ev } = liveController();
+      let latest: LiveViewHandle | undefined;
+      function Probe() {
+        latest = useLiveView(controller);
+        return <Text>{latest.view.content}</Text>;
+      }
+      const app = renderToStream(<Probe />, { stdout, patchConsole: false });
+      // Past the throttle window the mount's own render opened, which would defer the first frame.
+      await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
+      ev().onContentDelta!('a');
+      await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
+      expect(latest!.view.content).toBe('a');
+      ev().onContentDelta!('b');
       await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
       const frames = readFileSync(log, 'utf8')
         .trim()
         .split('\n')
         .filter(l => l.includes('stream-frame '));
       expect(frames).toHaveLength(2);
-      expect(frames[0]).toMatch(/stream-frame gap=\? cost=\d+ lag=0 chars=1$/);
+      expect(frames[0]).toMatch(/stream-frame gap=\? cost=0 .*chars=1$/);
       expect(frames[1]).toMatch(
-        new RegExp(`stream-frame gap=${STREAM_FLUSH_MS} cost=\\d+ lag=${STREAM_FLUSH_MS} chars=2$`),
+        new RegExp(`stream-frame gap=${STREAM_FLUSH_MS} cost=0 .*chars=1$`),
       );
       app.unmount();
     } finally {
