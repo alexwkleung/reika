@@ -13,6 +13,12 @@ export function debugEnabled(): boolean {
   return !!process.env.REIKA_DEBUG;
 }
 
+// Its own opt-in: at up to 30 lines a second the frame lines were most of a log, and used up the
+// sweep's size cap that older logs share (#1342).
+export function debugFramesEnabled(): boolean {
+  return debugEnabled() && process.env.REIKA_DEBUG_FRAMES === '1';
+}
+
 // The name a session's files share: its debug log here, its auto-save under history/ (#761), so a
 // log found after the fact pairs with the transcript of the run that wrote it.
 export function sessionStem(startedAt: Date): string {
