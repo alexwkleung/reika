@@ -131,12 +131,34 @@ export function syncedOutputEnabled(env: NodeJS.ProcessEnv = process.env): boole
 
 // The stream Ink renders to. Everything but `write` — `columns`, `rows`, `isTTY`, the resize
 // listeners — is the real stream's, so the components that size themselves off it see the same
-// values whichever handle they hold.
+// values whichever handle they hold. That is what this wrapper is, here and below.
+function proxiedWrite(
+  target: NodeJS.WriteStream,
+  write: (chunk: Chunk) => boolean,
+): NodeJS.WriteStream {
+  return new Proxy(target, {
+    get(stream, prop) {
+      if (prop === 'write') return write;
+      const value = Reflect.get(stream, prop);
+      return typeof value === 'function' ? value.bind(stream) : value;
+    },
+  });
+}
+
 export function createSyncedStdout(
   target: NodeJS.WriteStream,
   env: NodeJS.ProcessEnv = process.env,
 ): NodeJS.WriteStream {
-  if (!target.isTTY) return target;
+  if (!target.isTTY) {
+    // A pipe is not a frame and gets no batching, but the stream flush still paces itself off a
+    // stamp and logs its debug line off the next one, so without this a run with its output piped
+    // would write no `stream-frame` line at all and hold one watcher per frame that never fires.
+    return proxiedWrite(target, chunk => {
+      const ok = target.write(chunk);
+      stampFrame();
+      return ok;
+    });
+  }
   // The kill switch drops the frame batching, not the presentation fix: without it the dialog
   // marker would be a bare `⏺` some terminals draw as an emoji.
   let write: (chunk: Chunk) => boolean;
@@ -154,11 +176,5 @@ export function createSyncedStdout(
       return ok;
     };
   }
-  return new Proxy(target, {
-    get(stream, prop) {
-      if (prop === 'write') return write;
-      const value = Reflect.get(stream, prop);
-      return typeof value === 'function' ? value.bind(stream) : value;
-    },
-  });
+  return proxiedWrite(target, write);
 }

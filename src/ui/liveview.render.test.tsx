@@ -1,11 +1,12 @@
 import React from 'react';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { debugLog } from '../debug.js';
 import { render } from 'ink-testing-library';
-import { Text } from 'ink';
+import { Text, render as renderToStream } from 'ink';
 import { createController, emptyLive, type Controller } from '../controller.js';
 import type { Session, SubmitOptions } from '../session.js';
 import type { Config, Message } from '../types.js';
@@ -22,7 +23,7 @@ import {
   viewForLiveChange,
   type LiveViewHandle,
 } from './liveview.js';
-import { createFrameWriter, resetLastFrameAt } from './syncframe.js';
+import { createFrameWriter, createSyncedStdout, resetLastFrameAt } from './syncframe.js';
 
 describe('liveview rules', () => {
   it('shows a continuation on the flush, and a clear or a reset at once', () => {
@@ -508,6 +509,60 @@ describe('useLiveView', () => {
         new RegExp(
           `stream-frame gap=${STREAM_FLUSH_MS + 7} cost=7 lag=${STREAM_FLUSH_MS} chars=1$`,
         ),
+      );
+      app.unmount();
+    } finally {
+      delete process.env.REIKA_DEBUG;
+      delete process.env.REIKA_DEBUG_FILE;
+      delete process.env.REIKA_DEBUG_FRAMES;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Watched from before the publish, not after: a legacy root commits a setState synchronously, and
+  // with the batching switched off (`REIKA_SYNC_OUTPUT=0`) Ink's write lands inside that commit. A
+  // watcher registered after the publish would miss this frame and report the next one's paint, so
+  // every line would read a full cadence of `cost` — the number the report reads as "Ink deferred
+  // this frame".
+  it('logs a frame written inside the publish against that frame, not the next one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reika-streamframe-'));
+    const log = join(dir, 'debug.log');
+    process.env.REIKA_DEBUG = '1';
+    process.env.REIKA_DEBUG_FILE = log;
+    process.env.REIKA_DEBUG_FRAMES = '1';
+    try {
+      const tty = new EventEmitter() as EventEmitter & {
+        isTTY: boolean;
+        columns: number;
+        rows: number;
+        write: (chunk: string) => boolean;
+      };
+      tty.isTTY = true;
+      tty.columns = 120;
+      tty.rows = 40;
+      tty.write = () => true;
+      const stdout = createSyncedStdout(tty as never, { REIKA_SYNC_OUTPUT: '0' });
+      const { controller, ev } = liveController();
+      let latest: LiveViewHandle | undefined;
+      function Probe() {
+        latest = useLiveView(controller);
+        return <Text>{latest.view.content}</Text>;
+      }
+      const app = renderToStream(<Probe />, { stdout, patchConsole: false });
+      await vi.advanceTimersByTimeAsync(0);
+      ev().onContentDelta!('a');
+      await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
+      expect(latest!.view.content).toBe('a');
+      ev().onContentDelta!('b');
+      await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
+      const frames = readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(l => l.includes('stream-frame '));
+      expect(frames).toHaveLength(2);
+      expect(frames[0]).toMatch(/stream-frame gap=\? cost=0 .*chars=1$/);
+      expect(frames[1]).toMatch(
+        new RegExp(`stream-frame gap=${STREAM_FLUSH_MS} cost=0 .*chars=1$`),
       );
       app.unmount();
     } finally {

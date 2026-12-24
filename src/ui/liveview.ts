@@ -202,22 +202,26 @@ export function useLiveView(controller: Controller): LiveViewHandle {
       const next = viewForFlush(shown, controller.live);
       const pending = firstPendingAtRef.current;
       firstPendingAtRef.current = null;
-      const painted = publish(next);
       // Measurement: the cadence this terminal actually saw — `gap` is paint to paint, `cost` what
       // it took from publishing to reaching the screen, `lag` how long the oldest text this frame
       // drew had been waiting (0ms on a slow model, ≤STREAM_FLUSH_MS on a fast one, plus at most
       // MAX_FLUSH_DEFERRALS windows when something else was repainting), and `chars` how many
       // characters the frame carried. Read it to compare the flush settings on a real stream rather
       // than trusting the arithmetic; nothing branches on it.
-      if (painted && debugFramesEnabled()) {
-        const lag = pending === null ? 0 : started - pending;
-        const chars = paintedChars(shown, next);
-        // Logged when the frame reaches the terminal, not here: the publish only schedules React's
-        // render, and Ink writes afterwards — a window later if it had to defer. Measuring at the
-        // write is what says whether the terminal saw an even cadence, and whether the frame it saw
-        // was the one this flush drew.
-        const cancel = onNextFrame(at => {
-          pendingLogs.delete(cancel);
+      //
+      // Watched from before the publish, not after: a legacy root commits a setState synchronously,
+      // and the unbatched writer (`REIKA_SYNC_OUTPUT=0`) writes inside that commit, so a watcher
+      // registered afterwards misses this frame and reports the next one's paint — a `cost` of a
+      // full cadence, which is what the report reads as a frame Ink deferred. Logged when the frame
+      // reaches the terminal, not here: the batched publish only schedules React's render, and Ink
+      // writes afterwards — a window later if it had to defer.
+      const logging = debugFramesEnabled();
+      const lag = pending === null ? 0 : started - pending;
+      const chars = logging ? paintedChars(shown, next) : 0;
+      let cancel: (() => void) | null = null;
+      if (logging) {
+        cancel = onNextFrame(at => {
+          if (cancel) pendingLogs.delete(cancel);
           const was = lastPaintedAtRef.current;
           debugLog(
             `stream-frame gap=${was === null ? '?' : at - was} cost=${at - started}` +
@@ -226,6 +230,13 @@ export function useLiveView(controller: Controller): LiveViewHandle {
           lastPaintedAtRef.current = at;
         });
         pendingLogs.add(cancel);
+      }
+      const painted = publish(next);
+      if (!painted && cancel) {
+        // Nothing went to the terminal, so the watcher would otherwise claim the next repaint —
+        // the spinner's, say — as this frame.
+        cancel();
+        pendingLogs.delete(cancel);
       }
     }
     // Output arrived: stamp it (the dialog hold's ease reads this) and note the oldest text no

@@ -164,9 +164,16 @@ describe('createSyncedStdout', () => {
     return stream;
   }
 
-  it('returns the stream itself off a TTY', () => {
+  // Off a TTY the bytes are the caller's: no mode-2026 framing, no presentation rewrite. The write
+  // is still stamped, since the stream flush paces itself off the stamp and logs its debug line off
+  // the next paint — a piped run would otherwise log no `stream-frame` line at all.
+  it('leaves a pipe unbuffered and unrewritten, and stamps its writes', () => {
     const pipe = fakeTty(false);
-    expect(createSyncedStdout(pipe as never, {})).toBe(pipe);
+    resetLastFrameAt();
+    const plain = createSyncedStdout(pipe as never, {});
+    plain.write('\u23FA Bash');
+    expect(pipe.writes).toEqual(['\u23FA Bash']);
+    expect(lastFrameAtMs()).toBeGreaterThan(0);
     expect(syncedOutputEnabled({})).toBe(true);
     expect(syncedOutputEnabled({ REIKA_SYNC_OUTPUT: '0' })).toBe(false);
   });
