@@ -1,11 +1,13 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import type { Ignore } from 'ignore';
 import picomatch from 'picomatch';
 import type { Tool } from '../types.js';
 import { missingArgsResult } from './_args.js';
 import { resolveUserPath } from './_paths.js';
-import { isFilteredTarget, shouldSkipDir } from './_walk.js';
+import { isFilteredTarget, shouldSkipDir, SKIP_DIRS } from './_walk.js';
+import { onPath } from '../skills/skills.js';
 import { skippedDirsNote } from './glob.js';
 import { buildCappedFooter, buildSpillFooter, spillEnabled, spillResult } from './_spill.js';
 import { recordCapped } from './_spillstats.js';
@@ -28,7 +30,7 @@ const OVERSIZE_LISTED = 3;
 const NULL_BYTE_RE = /\x00/;
 const LINE_SPLIT_RE = /\r?\n/;
 
-type GrepState = {
+export type GrepState = {
   count: number;
   out: string[];
   scanned: number;
@@ -76,10 +78,11 @@ export const grepTool: Tool = {
     if (ctx.signal?.aborted) {
       return { summary: `Grep aborted: /${String(args.pattern)}/ (not run)` };
     }
-    const { pattern, note, re, preRe } = compilePattern(String(args.pattern));
+    const { pattern, note, re, preRe, literal, flags } = compilePattern(String(args.pattern));
     const startPath = String(args.path ?? '.');
     const include = args.include ? String(args.include) : undefined;
     let suffix: IncludeMatcher | undefined;
+    let includeGlobs: string[] | null = [];
     if (include) {
       try {
         suffix = includeMatcher(include);
@@ -88,13 +91,15 @@ export const grepTool: Tool = {
           summary: `Grep failed: invalid include "${include}" (${(e as Error).message})`,
         };
       }
+      includeGlobs = rgIncludeGlobs(include);
     }
     const start = resolveUserPath(ctx.cwd, startPath);
     const st = await stat(start).catch(() => null);
     if (!st) return { summary: `Grep failed: path not found: ${startPath}` };
     // Same explicit-target rule as `list`: a grep aimed straight at an ignored path (build output,
     // a sibling repo) should search it instead of reporting a silent 0 matches. See _walk.ts.
-    const ig = isFilteredTarget(ctx.cwd, start, ctx.ignore) ? undefined : ctx.ignore;
+    const filteredTarget = isFilteredTarget(ctx.cwd, start, ctx.ignore);
+    const ig = filteredTarget ? undefined : ctx.ignore;
     const spilling = spillEnabled();
     const state: GrepState = {
       count: 0,
@@ -107,7 +112,37 @@ export const grepTool: Tool = {
       unreadableDirs: [],
       unreadableFiles: 0,
     };
-    await walk(start, ctx.cwd, ig, suffix, re, preRe, state, ctx.signal);
+    let usedRg = false;
+    if (
+      includeGlobs !== null &&
+      !filteredTarget &&
+      !(st.isFile() && st.size > MAX_FILE_BYTES) &&
+      (await rgPreferred())
+    ) {
+      const relStart = relative(ctx.cwd, start);
+      if (!relStart.startsWith('..') && rgStartUsable(relStart)) {
+        const outcome = await rgSearch({
+          cwd: ctx.cwd,
+          pathArg: relStart || '.',
+          pattern,
+          literal,
+          caseInsensitive: flags.includes('i'),
+          applyIgnore: ig !== undefined,
+          ig,
+          suffix,
+          includeGlobs,
+          limit: state.limit,
+          state,
+          signal: ctx.signal,
+        });
+        if (outcome === 'ok') usedRg = true;
+        else if (outcome === 'fallback') resetGrepState(state, spilling);
+        // 'aborted': state holds what rg emitted; the shared abort branch below reports it.
+      }
+    }
+    if (!usedRg && !ctx.signal?.aborted) {
+      await walk(start, ctx.cwd, ig, suffix, re, preRe, state, ctx.signal);
+    }
     // Ctrl-c during a walk stops at the next directory/file check; hand back what was found rather
     // than discarding it or pretending the search finished.
     if (ctx.signal?.aborted) {
@@ -235,6 +270,9 @@ async function scanFile(
   if (!preRe.test(text)) return;
   // CRLF files: split on the pair, or every line keeps a trailing \r and `foo$` never matches.
   const lines = text.split(LINE_SPLIT_RE);
+  // A trailing newline yields a trailing '' element that is not a real line; keeping it let a
+  // match near EOF emit a phantom empty context row (and rg never has one).
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
 
   // Collect matching line indices, respecting the global match cap.
   const hits: number[] = [];
@@ -395,7 +433,14 @@ function splitTopLevel(text: string): string[] {
   return parts;
 }
 
-type Compiled = { pattern: string; note: string; re: RegExp; preRe: RegExp };
+type Compiled = {
+  pattern: string;
+  note: string;
+  re: RegExp;
+  preRe: RegExp;
+  literal: boolean;
+  flags: string;
+};
 
 // A pattern sent in another tool's dialect is read in that dialect and the summary says so:
 // `(?i)` (PCRE's case flag, an invalid group in JS) becomes the i flag, and a pattern that does
@@ -428,6 +473,8 @@ export function compilePattern(raw: string): Compiled {
       note: note + caseNote + flagNote,
       re: new RegExp(pattern, flags),
       preRe: new RegExp(pattern, flags + 'm'),
+      literal: false,
+      flags,
     };
   } catch (e) {
     const reason = (e as Error).message.replace(/^Invalid regular expression: \/.*\/[a-z]*: /, '');
@@ -437,6 +484,8 @@ export function compilePattern(raw: string): Compiled {
       note: `${caseNote}${flagNote} (not a valid regex: ${reason}; searched as literal text)`,
       re: new RegExp(literal, flags),
       preRe: new RegExp(literal, flags + 'm'),
+      literal: true,
+      flags,
     };
   }
 }
@@ -492,11 +541,339 @@ function truncateHead(line: string): string {
 
 // A hit past column LINE_TRUNC (minified code, a long JSON line) would be cut off by a head
 // truncation, so the shown slice starts a little before the match instead.
-function truncateAroundMatch(line: string, re: RegExp): string {
+function truncateAround(line: string, at: number): string {
   if (line.length <= LINE_TRUNC) return line;
-  const at = line.search(re);
   if (at < LINE_TRUNC - MATCH_LEAD) return truncateHead(line);
   const from = at - MATCH_LEAD;
   const to = from + LINE_TRUNC;
   return '…' + line.slice(from, to) + (to < line.length ? '…' : '');
+}
+
+function truncateAroundMatch(line: string, re: RegExp): string {
+  if (line.length <= LINE_TRUNC) return line;
+  const at = line.search(re);
+  return at < 0 ? truncateHead(line) : truncateAround(line, at);
+}
+
+// Same, from rg's byte offset of the first submatch — used instead of re-running a model-supplied
+// regex on the line (the rg path never executes that pattern in JS once compiled).
+function truncateAroundAt(line: string, byteStart: number): string {
+  if (line.length <= LINE_TRUNC) return line;
+  const buf = Buffer.from(line, 'utf8');
+  const at =
+    buf.length === line.length
+      ? byteStart
+      : buf.subarray(0, Math.min(byteStart, buf.length)).toString('utf8').length;
+  return truncateAround(line, at);
+}
+
+// ---------------------------------------------------------------------------
+// rg engine: preferred when `rg` is on PATH and the request maps cleanly. The JS engine above is
+// the canonical behavior (notes, zero explanations, spill bookkeeping); rg answers the normal hit
+// case and falls back to JS on anything it cannot answer exactly: a zero result, exit 2 (dialect
+// refused, unreadable path), a spawn error, an include we cannot translate. `REIKA_GREP_ENGINE=js`
+// (or `rg`) forces one; `resetGrepEngineProbe()` exists for tests.
+// ---------------------------------------------------------------------------
+
+let rgProbe: Promise<boolean> | undefined;
+
+export function resetGrepEngineProbe(): void {
+  rgProbe = undefined;
+}
+
+function rgPreferred(): Promise<boolean> {
+  const mode = process.env.REIKA_GREP_ENGINE?.trim();
+  if (mode === 'js') return Promise.resolve(false);
+  if (mode === 'rg') return Promise.resolve(true);
+  return (rgProbe ??= onPath('rg'));
+}
+
+// A start path that is itself hidden or a build dir is left to the JS walk: rg's skip globs are
+// path-wide, so excluding `dist/` or a dot dir would exclude the directory the model named.
+function rgStartUsable(relStart: string): boolean {
+  if (!relStart) return true;
+  return !relStart.split('/').some(seg => seg.length > 0 && shouldSkipDir(seg));
+}
+
+// The model's single-string include mapped onto `rg -g` globs, or null when that would change the
+// semantics and the JS walk should answer instead.
+export function rgIncludeGlobs(include: string): string[] | null {
+  const globs: string[] = [];
+  for (const part of splitTopLevel(include.trim())) {
+    if (part === '*' || part === '**' || part === '**/*') return null;
+    if (part.startsWith('!') || part.includes('\\')) return null;
+    if (!picomatch.scan(part).isGlob) {
+      if (part.startsWith('.')) {
+        if (!/^\.[\w.-]+$/.test(part)) return null;
+        globs.push(`*${part}`);
+      } else if (part.includes('/')) {
+        // JS accepts a literal path at any depth (`endsWith`); rg -g anchors it to the root.
+        return null;
+      } else if (part.includes('.')) {
+        globs.push(part);
+      } else {
+        if (!/^[\w-]+$/.test(part)) return null;
+        // A bare word is either the whole name (`Dockerfile`, `Makefile`) or an extension (`ts`).
+        globs.push(part, `*.${part}`);
+      }
+      continue;
+    }
+    globs.push(part.replace(/^\.\//, ''));
+  }
+  return globs.length > 0 ? globs : null;
+}
+
+function resetGrepState(state: GrepState, spilling: boolean): void {
+  state.count = 0;
+  state.out = [];
+  state.scanned = 0;
+  state.excluded = 0;
+  state.limit = spilling ? SPILL_MAX_MATCHES : MAX_MATCHES;
+  state.oversize = [];
+  state.skippedDirs = new Set();
+  state.unreadableDirs = [];
+  state.unreadableFiles = 0;
+  state.inlineEnd = undefined;
+  state.inlineCount = undefined;
+}
+
+type RgOutcome = 'ok' | 'fallback' | 'aborted';
+
+type RgLine = { isHit: boolean; text: string; start: number };
+
+type RgOptions = {
+  cwd: string;
+  pathArg: string;
+  pattern: string;
+  literal: boolean;
+  caseInsensitive: boolean;
+  applyIgnore: boolean;
+  ig: Ignore | undefined;
+  suffix: IncludeMatcher | undefined;
+  includeGlobs: string[];
+  limit: number;
+  state: GrepState;
+  signal?: AbortSignal;
+};
+
+function rgFileSkipped(rel: string, opts: Pick<RgOptions, 'ig' | 'suffix'>): boolean {
+  const segs = rel.split('/');
+  for (let i = 0; i < segs.length - 1; i++) if (shouldSkipDir(segs[i])) return true;
+  if (opts.suffix && !opts.suffix(rel)) return true;
+  if (opts.ig && opts.ig.ignores(rel)) return true;
+  return false;
+}
+
+function normalizeRgPath(raw: unknown): string | null {
+  const obj = raw as { text?: string; bytes?: string } | undefined;
+  const text =
+    typeof obj?.text === 'string'
+      ? obj.text
+      : typeof obj?.bytes === 'string'
+        ? Buffer.from(obj.bytes, 'base64').toString('utf8')
+        : null;
+  if (text === null) return null;
+  return text.startsWith('./') ? text.slice(2) : text;
+}
+
+export function rgSearch(opts: RgOptions): Promise<RgOutcome> {
+  const { state } = opts;
+  const args = [
+    '--json',
+    '--color',
+    'never',
+    '--crlf',
+    '--max-filesize',
+    String(MAX_FILE_BYTES),
+    '-C',
+    String(CONTEXT),
+    '--hidden',
+  ];
+  if (!opts.applyIgnore) args.push('--no-ignore');
+  // Skip globs first, include globs last: rg's last matching glob wins, and a directory prune is
+  // still honoured after an include (measured).
+  args.push('-g', '!**/.*/**');
+  for (const d of SKIP_DIRS) args.push('-g', `!${d}/`);
+  for (const g of opts.includeGlobs) args.push('-g', g);
+  if (opts.caseInsensitive) args.push('-i');
+  if (opts.literal) args.push('-F');
+  args.push('-e', opts.pattern, '--', opts.pathArg);
+
+  if (opts.signal?.aborted) return Promise.resolve('aborted');
+  return new Promise<RgOutcome>(resolve => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn('rg', args, { cwd: opts.cwd, stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      resolve('fallback');
+      return;
+    }
+    let accepted = 0;
+    let stopped = false;
+    let settled = false;
+    let currentRel: string | null = null;
+    let skipFile = false;
+    let entries = new Map<number, RgLine>();
+    let lastHitLine = -1;
+    let buffer = '';
+
+    const finish = (outcome: RgOutcome): void => {
+      if (settled) return;
+      settled = true;
+      opts.signal?.removeEventListener('abort', onAbort);
+      resolve(outcome);
+    };
+    const stop = (): void => {
+      if (stopped) return;
+      stopped = true;
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        /* already gone */
+      }
+      const t = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          /* already gone */
+        }
+      }, 1500);
+      t.unref?.();
+    };
+    const onAbort = (): void => stop();
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
+
+    const flushFile = (rel: string): void => {
+      if (skipFile) {
+        entries = new Map();
+        skipFile = false;
+        return;
+      }
+      if (entries.size === 0) return;
+      const sorted = [...entries.entries()].sort((a, b) => a[0] - b[0]);
+      let i = 0;
+      while (i < sorted.length) {
+        let j = i + 1;
+        while (j < sorted.length && sorted[j][0] === sorted[j - 1][0] + 1) j++;
+        const block = sorted.slice(i, j);
+        // Same inline-cut rule as scanFile: checked before a block, at block boundaries only.
+        if (state.inlineEnd === undefined && state.count >= MAX_MATCHES) {
+          state.inlineEnd = state.out.length;
+          state.inlineCount = state.count;
+        }
+        if (state.out.length > 0) state.out.push('--');
+        for (const [ln, e] of block) {
+          const line = e.isHit ? truncateAroundAt(e.text, e.start) : truncateHead(e.text);
+          state.out.push(`${rel}:${ln}${e.isHit ? ':' : '-'} ${line}`);
+          if (e.isHit) state.count++;
+        }
+        i = j;
+      }
+      state.scanned++;
+      entries = new Map();
+    };
+
+    const closeInline = (): void => {
+      if (state.inlineEnd === undefined && state.count >= MAX_MATCHES) {
+        state.inlineEnd = state.out.length;
+        state.inlineCount = state.count;
+      }
+    };
+
+    const processEvent = (ev: unknown): void => {
+      const type = (ev as { type?: string }).type;
+      const data = (ev as { data?: Record<string, unknown> }).data;
+      if (type === 'begin') {
+        if (currentRel !== null) flushFile(currentRel);
+        const rel = normalizeRgPath(data?.path);
+        currentRel = rel;
+        skipFile = rel === null || rgFileSkipped(rel, opts);
+        entries = new Map();
+        lastHitLine = -1;
+        return;
+      }
+      if (type === 'end') {
+        if (currentRel !== null) flushFile(currentRel);
+        currentRel = null;
+        if (accepted >= opts.limit) stop();
+        return;
+      }
+      if (type !== 'match' && type !== 'context') return;
+      if (currentRel === null || skipFile || stopped) return;
+      const ln = data?.line_number;
+      if (typeof ln !== 'number') return;
+      if (accepted >= opts.limit && ln > lastHitLine + CONTEXT) {
+        stop();
+        return;
+      }
+      const lines = data?.lines as { text?: string; bytes?: string } | undefined;
+      let text =
+        typeof lines?.text === 'string'
+          ? lines.text
+          : typeof lines?.bytes === 'string'
+            ? Buffer.from(lines.bytes, 'base64').toString('utf8')
+            : null;
+      if (text === null) return;
+      text = text.replace(/\r?\n$/, '');
+      // The JS walk skips a file with a NUL byte; keep that rule here rather than reporting hits
+      // in a binary file.
+      if (text.includes('\0')) {
+        skipFile = true;
+        entries = new Map();
+        return;
+      }
+      const isHit = type === 'match' && accepted < opts.limit;
+      if (isHit) {
+        accepted++;
+        lastHitLine = ln;
+      }
+      if (entries.has(ln)) {
+        const prev = entries.get(ln)!;
+        if (isHit && !prev.isHit) entries.set(ln, { isHit: true, text, start: 0 });
+        return;
+      }
+      const sm = (data?.submatches as Array<{ start?: number }> | undefined)?.[0];
+      const start = typeof sm?.start === 'number' ? sm.start : 0;
+      entries.set(ln, { isHit, text, start });
+    };
+
+    const feed = (chunk: Buffer): void => {
+      if (stopped) return;
+      buffer += chunk.toString('utf8');
+      let nl: number;
+      while ((nl = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        if (line.trim().length > 0) {
+          try {
+            processEvent(JSON.parse(line));
+          } catch {
+            /* a torn frame is dropped, same rule as the SSE decoder */
+          }
+        }
+        if (stopped) return;
+      }
+    };
+
+    child.stdout?.on('data', feed);
+    child.once('error', () => finish('fallback'));
+    child.once('close', code => {
+      if (!stopped && buffer.trim().length > 0) {
+        try {
+          processEvent(JSON.parse(buffer));
+        } catch {
+          /* ignore torn tail */
+        }
+        buffer = '';
+      }
+      if (currentRel !== null) flushFile(currentRel);
+      if (opts.signal?.aborted) return finish('aborted');
+      // Any error-class exit (2: refused dialect, permission errors, IO) or a refusal is the JS
+      // engine's to answer, including the notes it can build and the unreadable-path handling.
+      if (!stopped && code !== 0 && code !== 1) return finish('fallback');
+      if (accepted === 0 || state.count === 0) return finish('fallback');
+      closeInline();
+      finish('ok');
+    });
+  });
 }

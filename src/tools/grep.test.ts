@@ -3,7 +3,17 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
-import { compilePattern, grepTool, includeMatcher, normalizePattern } from './grep.js';
+import { spawnSync } from 'node:child_process';
+import {
+  compilePattern,
+  grepTool,
+  includeMatcher,
+  normalizePattern,
+  resetGrepEngineProbe,
+  rgIncludeGlobs,
+  rgSearch,
+  type GrepState,
+} from './grep.js';
 import { resetSpillDir } from './_spill.js';
 
 let cwd: string;
@@ -442,5 +452,130 @@ describe('grep abort', () => {
     controller.abort();
     const result = await pending;
     expect(result.summary).toMatch(/^Grep aborted after \d+ match(es)? for \/needle\//);
+  });
+});
+
+describe('rgIncludeGlobs', () => {
+  it('maps the common include shapes onto rg -g', () => {
+    expect(rgIncludeGlobs('*.ts')).toEqual(['*.ts']);
+    expect(rgIncludeGlobs('*.ts,*.tsx')).toEqual(['*.ts', '*.tsx']);
+    expect(rgIncludeGlobs('*.{ts, tsx}')).toEqual(['*.{ts,tsx}']);
+    expect(rgIncludeGlobs('.ts')).toEqual(['*.ts']);
+    expect(rgIncludeGlobs('ts')).toEqual(['ts', '*.ts']);
+    expect(rgIncludeGlobs('Dockerfile')).toEqual(['Dockerfile', '*.Dockerfile']);
+    expect(rgIncludeGlobs('**/*.css')).toEqual(['**/*.css']);
+    expect(rgIncludeGlobs('*')).toBeNull();
+  });
+
+  it('returns null for filters that would change meaning', () => {
+    expect(rgIncludeGlobs('src/a.ts')).toBeNull();
+    expect(rgIncludeGlobs('!*.ts')).toBeNull();
+    expect(rgIncludeGlobs('a\\*.ts')).toBeNull();
+  });
+});
+
+const rgInstalled = spawnSync('rg', ['--version']).status === 0;
+
+function emptyState(limit = 100): GrepState {
+  return {
+    count: 0,
+    out: [],
+    scanned: 0,
+    excluded: 0,
+    limit,
+    oversize: [],
+    skippedDirs: new Set(),
+    unreadableDirs: [],
+    unreadableFiles: 0,
+  };
+}
+
+async function withEngine<T>(engine: 'js' | 'rg', fn: () => Promise<T>): Promise<T> {
+  const prev = process.env.REIKA_GREP_ENGINE;
+  process.env.REIKA_GREP_ENGINE = engine;
+  try {
+    return await fn();
+  } finally {
+    if (prev === undefined) delete process.env.REIKA_GREP_ENGINE;
+    else process.env.REIKA_GREP_ENGINE = prev;
+    resetGrepEngineProbe();
+  }
+}
+
+describe('rg engine', () => {
+  it.skipIf(!rgInstalled)('answers a simple search and fills the state in JS order', async () => {
+    await writeFile(join(cwd, 'a.ts'), ['one', 'needle', 'two'].join('\n'), 'utf8');
+    const state = emptyState();
+    const outcome = await rgSearch({
+      cwd,
+      pathArg: '.',
+      pattern: 'needle',
+      literal: false,
+      caseInsensitive: false,
+      applyIgnore: true,
+      ig: ignore(),
+      suffix: undefined,
+      includeGlobs: [],
+      limit: state.limit,
+      state,
+    });
+    expect(outcome).toBe('ok');
+    expect(state.count).toBe(1);
+    expect(state.out).toEqual(['a.ts:1- one', 'a.ts:2: needle', 'a.ts:3- two']);
+  });
+
+  it.skipIf(!rgInstalled)(
+    'matches the JS engine on context, include, truncation and dialect',
+    async () => {
+      await writeFile(
+        join(cwd, 'a.css'),
+        ['pad', 'pad', '.target { color: red; }', 'pad', 'pad'].join('\n'),
+        'utf8',
+      );
+      await writeFile(
+        join(cwd, 'long.js'),
+        'x'.repeat(500) + 'NEEDLE_FAR' + 'y'.repeat(500) + '\n',
+      );
+      await writeFile(join(cwd, 'u.txt'), 'café 123\n', 'utf8');
+      await writeFile(join(cwd, 'crlf.txt'), 'hello world\r\nfoo bar\r\n', 'utf8');
+      const run = (args: Record<string, unknown>) => grepTool.run(args, { cwd, ignore: ignore() });
+      for (const args of [
+        { pattern: '\\.target' },
+        { pattern: 'NEEDLE_FAR' },
+        { pattern: '\\p{L}+', include: 'u.txt' },
+        { pattern: 'world$' },
+        { pattern: 'sidebar', include: '*.css' },
+        { pattern: 'NEEDLE_FAR', include: '*.js,*.txt' },
+        { pattern: 'foo(?=bar)', include: 'crlf.txt' },
+      ]) {
+        const js = await withEngine('js', () => run(args));
+        const rg = await withEngine('rg', () => run(args));
+        expect(rg.summary, JSON.stringify(args)).toBe(js.summary);
+        expect(rg.payload, JSON.stringify(args)).toBe(js.payload);
+      }
+    },
+  );
+
+  it.skipIf(!rgInstalled)('matches the JS engine on the zero-result notes', async () => {
+    await mkdir(join(cwd, '.github/workflows'), { recursive: true });
+    await writeFile(join(cwd, '.github/workflows/ci.yml'), 'name: ci\n');
+    await writeFile(join(cwd, 'a.ts'), '');
+    const js = await withEngine('js', () =>
+      grepTool.run({ pattern: 'nothing' }, { cwd, ignore: ignore() }),
+    );
+    const rg = await withEngine('rg', () =>
+      grepTool.run({ pattern: 'nothing' }, { cwd, ignore: ignore() }),
+    );
+    expect(rg.summary).toBe(js.summary);
+    expect(rg.payload).toBe(js.payload);
+  });
+
+  it.skipIf(!rgInstalled)('falls back to the JS engine for rg-unsupported dialect', async () => {
+    await writeFile(join(cwd, 'a.txt'), 'foobar\nbaz\n', 'utf8');
+    const rg = await withEngine('rg', () =>
+      grepTool.run({ pattern: 'foo(?=bar)' }, { cwd, ignore: ignore() }),
+    );
+    expect(rg.summary).toBe('Found 1 matches for /foo(?=bar)/');
+    expect(rg.payload).toBe('a.txt:1: foobar\na.txt:2- baz');
   });
 });
