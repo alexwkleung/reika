@@ -440,7 +440,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - A subagent's compaction note now streams in its own blue "Compaction note" block, in the terminal
   and the web page, as the main agent's does. It used to stream as an ordinary reply and change into
-  the block only when it finished (#1359).
+  the block only when it finished. The busy line also says when a subagent is typechecking its edits
+  or recovering from a loop, instead of "Subagent working" throughout (#1359).
 
 ### Security
 

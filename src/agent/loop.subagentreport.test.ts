@@ -416,6 +416,59 @@ describe('subagent bounded return (#340)', () => {
     expect(events.indexOf('subagent:false')).toBeGreaterThan(start + 4);
   });
 
+  it("forwards a subagent's typecheck pulse", async () => {
+    await writeFile(join(cwd, 'tsconfig.json'), '{}', 'utf8');
+    const events: string[] = [];
+    h.scripted.push(
+      subagentResponse('write c.ts'),
+      {
+        content: '',
+        toolCalls: [{ id: 'w1', name: 'write', args: { path: 'c.ts', content: 'export {};\n' } }],
+      },
+      final('sub report'),
+      final('done'),
+    );
+    await runTurn({
+      userInput: 'go',
+      history: [],
+      bundle: makeBundle(cwd),
+      config: makeConfig(),
+      tools: [writeTool, subagentTool],
+      payloads: new PayloadStore(),
+      onMessage: () => {},
+      onSubagent: a => events.push(`subagent:${a}`),
+      onTypecheck: a => events.push(`typecheck:${a}`),
+    });
+    expect(events.slice(0, 3)).toEqual(['subagent:true', 'typecheck:true', 'typecheck:false']);
+    expect(events.at(-1)).toBe('subagent:false');
+  });
+
+  it("forwards a subagent's recovery pulse, and clears it when the recovery request fails", async () => {
+    const events: string[] = [];
+    const thought = Array.from({ length: 60 }, (_, i) => `step${i} of the same analysis`).join(' ');
+    h.scripted.push(subagentResponse('look at src/a.ts'));
+    for (let i = 0; i < 12; i++) {
+      h.scripted.push({ ...readResponse(`f${i}.ts`, `r${i}`), reasoning: thought });
+    }
+    await runTurn({
+      userInput: 'go',
+      history: [],
+      bundle: makeBundle(cwd),
+      config: makeConfig({ subagentMaxTurns: 15 }),
+      tools: [readTool, subagentTool],
+      payloads: new PayloadStore(),
+      onMessage: () => {},
+      onSubagent: a => events.push(`subagent:${a}`),
+      onRecovering: a => {
+        events.push(`recovering:${a}`);
+        if (a) vi.mocked(callModel).mockRejectedValueOnce(new Error('server went away'));
+      },
+    }).catch(() => {});
+    const on = events.indexOf('recovering:true');
+    expect(on).toBeGreaterThan(events.indexOf('subagent:true'));
+    expect(events.slice(on + 1, on + 3)).toEqual(['recovering:false', 'subagent:false']);
+  });
+
   // #346: a subagent call is exclusive in its round. The observed hedge — "call subagent
   // (mandatory first call) and read a few core files in parallel" — truncated the report itself on
   // the next round's cap. Sibling inspection calls are held; the report is the round's only payload.
