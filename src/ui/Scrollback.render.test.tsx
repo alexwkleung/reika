@@ -1043,7 +1043,7 @@ describe('Scrollback pending tool row', () => {
     expect(frameFor({ ...read, durationMs: 1_000 })).not.toContain('· ');
   });
 
-  it('keeps what a read described after its timer, or under the row when that is too long', () => {
+  it('keeps what a read described before its timer, or under the row when that is too long', () => {
     const read: Message = {
       role: 'tool',
       callId: 't1',
@@ -1051,7 +1051,7 @@ describe('Scrollback pending tool row', () => {
       durationMs: 60_000,
       rowNote: 'described page 2',
     };
-    expect(frameFor(read)).toContain('of 9 · 1m 00s · described page 2');
+    expect(frameFor(read)).toContain('of 9 · described page 2 · 1m 00s');
     const rowNote = `described pages ${Array.from({ length: 40 }, (_, i) => i * 2 + 1).join(', ')}`;
     const rows = frameFor({ ...read, rowNote }).split('\n');
     const at = rows.findIndex(l => l.includes('1m 00s'));

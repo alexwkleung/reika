@@ -231,8 +231,8 @@ function ToolRow({ m, groupedReads }: { m: Of<'tool'>; groupedReads: boolean }) 
         <span className="tool-summary-text">
           <Parts parts={summaryParts(elidedReadSummary(m.summary ?? '', groupedReads))} />
         </span>
-        {duration ? <span className="tool-duration">{duration}</span> : null}
         {m.rowNote ? <span className="tool-duration">{` · ${m.rowNote}`}</span> : null}
+        {duration ? <span className="tool-duration">{duration}</span> : null}
       </div>
       {m.diff ? (
         <div className="tool-block">

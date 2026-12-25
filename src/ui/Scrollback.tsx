@@ -1168,7 +1168,7 @@ function renderMessage(
     // are the only thing left to scan. The verb comes back for the stack that caused the ambiguity,
     // and only there — a lone read's row stays byte-identical to what it was.
     const summary = scrubOutput(elidedReadSummary(msg.summary ?? '', !!ctx.groupedReads));
-    // After the timer when it all fits on the row, else on rows of its own under the summary.
+    // Before the timer when it all fits on the row, else on rows of its own under it.
     const note = msg.rowNote ? scrubOutput(msg.rowNote) : '';
     const noteWidth = contentWidth(indent) - TOOL_MARKER.length;
     const noteFits = stringWidth(`${summary}${duration} · ${note}`) <= noteWidth;
@@ -1197,7 +1197,7 @@ function renderMessage(
               stat={!!msg.diff}
             />
           </Text>
-          <Text color={theme.muted}>{duration + noteText}</Text>
+          <Text color={theme.muted}>{noteFits ? noteText + duration : duration + noteText}</Text>
         </Text>
         {msg.diff ? (
           <Box flexDirection="column" marginTop={1} marginLeft={4}>

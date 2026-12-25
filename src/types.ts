@@ -270,7 +270,7 @@ export type ToolResult = {
   // ('diverged') from a genuinely-absent anchor ('absent'). See tools/edit.ts and agent/loop.ts
   // buildEditRecoveryLedger.
   editFailure?: EditFailure;
-  // What the call did beyond its summary, drawn after the row's timer ("described page 2").
+  // What the call did beyond its summary, drawn before the row's timer ("described page 2").
   // Display-only, like `diff`: in `summary` it would make a repeated call look like a new one.
   rowNote?: string;
 };
