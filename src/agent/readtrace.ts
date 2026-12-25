@@ -67,7 +67,19 @@ export const FILE_OVERLAP_DEPTH = 4;
 // chunks after one trim is one pass, not one per chunk. Any landed edit, in any file, restarts it.
 export const DEPTH_WITHOUT_PROGRESS = 5;
 
-type FetchedRange = { lo: number; hi: number; msg?: Message; epoch: number };
+type FetchedRange = { lo: number; hi: number; msg?: Message; epoch: number; round: number };
+
+// The most rounds that fetched any one line of [lo, hi], this round included. Rounds, not fetches:
+// the calls of one parallel batch are all written before any result is seen, so overlapping slices
+// there are poor slicing, not re-reading. The maximum is reached where some range starts.
+function deepestCoverage(lo: number, hi: number, round: number, earlier: FetchedRange[]): number {
+  const starts = [lo, ...earlier.map(r => r.lo).filter(a => a > lo && a <= hi)];
+  const depths = starts.map(line => {
+    const covering = earlier.filter(r => line >= r.lo && line <= r.hi);
+    return new Set([round, ...covering.map(r => r.round)]).size;
+  });
+  return Math.max(...depths);
+}
 
 type FileEntry = {
   hash: string;
@@ -206,9 +218,7 @@ export class ReadTrace {
   }
 
   // The per-file coverage depth (#341). A changed hash resets the file: the model edited it, so
-  // re-reading is a refetch, never a loop. Depth of the new range = 1 + the most earlier ranges
-  // stacked on any one line of it; the maximum is attained at a range boundary, so it is enough
-  // to sample the new range's start and each earlier range's start that falls inside it. A
+  // re-reading is a refetch, never a loop. Depth is `deepestCoverage` of the new range. A
   // `narrowed` read is recorded (later reads see its range) but never deepens: it is the sanctioned
   // descent into a capped page, already bounded per region by MAX_NARROWINGS, and the #184
   // transcript (300 → 70 → 35 → 18 at one offset) would otherwise be depth 4 by construction.
@@ -239,23 +249,13 @@ export class ReadTrace {
     f.lastVia = via;
     if (cls !== 'narrowed' && cls !== 'regrounded') {
       const since = f.ranges.filter(r => r.epoch === this.epoch);
-      const sincePoints = [lo, ...since.map(r => r.lo).filter(a => a >= lo && a <= hi)];
-      let sinceDepth = 1;
-      for (const p of sincePoints) {
-        const stacked = 1 + since.filter(r => p >= r.lo && p <= r.hi).length;
-        if (stacked > sinceDepth) sinceDepth = stacked;
-      }
+      const sinceDepth = deepestCoverage(lo, hi, round, since);
       if (sinceDepth >= f.depthSinceProgress || sinceDepth >= DEPTH_WITHOUT_PROGRESS) {
         f.depthSinceProgress = Math.max(f.depthSinceProgress, sinceDepth);
         f.lastProgressRound = round;
       }
       const held = f.ranges.filter(r => !r.msg || !this.isGone(r.msg));
-      const points = [lo, ...held.map(r => r.lo).filter(a => a >= lo && a <= hi)];
-      let depth = 1;
-      for (const p of points) {
-        const stacked = 1 + held.filter(r => p >= r.lo && p <= r.hi).length;
-        if (stacked > depth) depth = stacked;
-      }
+      const depth = deepestCoverage(lo, hi, round, held);
       if (depth > f.depth) {
         f.depth = depth;
         f.lastRound = round;
@@ -264,7 +264,7 @@ export class ReadTrace {
         f.lastRound = round;
       }
     }
-    f.ranges.push({ lo, hi, epoch: this.epoch });
+    f.ranges.push({ lo, hi, epoch: this.epoch, round });
   }
 
   // An edit, a write or a command that changed the tree landed: re-reads before it led somewhere.
