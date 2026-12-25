@@ -71,7 +71,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - When Reika pauses a looping model's reading, the pause now lasts two rounds instead of four, and
   the notice says that when reading comes back the model should fetch only the lines its edit needs
   and make the edit in that same round. The dropped rounds only repeated the same refusal line in
-  the scrollback.
+  the scrollback (#1357).
 
 - When a model loops and Reika pauses reading, the message it sees gives clearer next steps: each
   way out is its own numbered step, and when the turn has `ask_user` it names that tool instead of
