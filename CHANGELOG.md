@@ -12,6 +12,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
   (#1362).
 
+### Fixed
+
+- OCR language tags now accept a three-letter language code with a region (`eng-US`) and
+  map `zho` like `zh`, so `zho-TW` and `zho-Hant` select Traditional Chinese. The message for a
+  missing tesseract now says to restart reika after installing it, since the miss is remembered for
+  the session (#1302).
+
 ## [0.20.0] - 2026-12-25
 
 This release contains lots of small QoL changes and fixes.
