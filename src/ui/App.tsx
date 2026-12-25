@@ -57,6 +57,7 @@ import {
   backgroundWaitLabel,
   mcpStartupLine,
   outputUnderRow,
+  callProgressLabel,
   prefillLabel,
   rateLimitLabel,
 } from '../display/format.js';
@@ -172,6 +173,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     backgroundRunning,
     looping: reasoningSpin,
     promptProgress,
+    callProgress,
     rateLimitWait,
   } = liveView.view;
   const streamingTool = streamingToolBlock?.output ?? '';
@@ -1140,6 +1142,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       : undefined;
 
   const prefilling = prefillLabel(promptProgress ?? undefined);
+  const writingCall = callProgressLabel(callProgress);
   const rateLimited = rateLimitWait > 0 ? rateLimitLabel(rateLimitWait) : undefined;
   const statusWidth = useContentWidth();
   const statusProps: StatusProps = {
@@ -1336,11 +1339,13 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
               // recovery (#916): the scrollback already records the recovery, and the wait is longer.
               // A rate-limit wait is a wait with a clock, so it outranks the prefill estimate; the
               // two cannot overlap anyway (the wait is before the response, the prefill after it).
+              // A call being written outranks recovery and the spin hint: their reasoning has ended.
               label={
                 typechecking
                   ? 'Typechecking'
                   : (rateLimited ??
                     prefilling ??
+                    writingCall ??
                     (backgroundWait > 0
                       ? backgroundWaitLabel(backgroundWait)
                       : recovering
@@ -1364,9 +1369,9 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
                     ? theme.info
                     : prefilling
                       ? theme.prefill
-                      : recovering || noteLive || backgroundWait > 0
+                      : !writingCall && (recovering || noteLive || backgroundWait > 0)
                         ? theme.info
-                        : reasoningSpin
+                        : !writingCall && reasoningSpin
                           ? theme.warning
                           : subagentLive || subagentPanel
                             ? theme.subagent

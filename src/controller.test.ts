@@ -1713,6 +1713,7 @@ describe('controller live turn state', () => {
       backgroundWait: 0,
       backgroundRunning: 0,
       promptProgress: null,
+      callProgress: null,
       rateLimitWait: 0,
       looping: false,
     });

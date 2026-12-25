@@ -66,6 +66,7 @@ export type SessionEvents = Partial<
     | 'onContentDelta'
     | 'onReasoningDelta'
     | 'onPromptProgress'
+    | 'onToolCallProgress'
     | 'onRateLimitWait'
     | 'onPhase'
     | 'onSubagent'

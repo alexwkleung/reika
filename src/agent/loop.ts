@@ -3,6 +3,7 @@ import type {
   ApprovalAnswer,
   ApprovalRequest,
   ToolCall,
+  ToolCallProgress,
   AskedQuestion,
   AutoApproveMode,
   BackgroundOutcome,
@@ -1687,6 +1688,8 @@ async function runTurnRounds(opts: {
   onContentDelta?: (text: string) => void;
   onReasoningDelta?: (text: string) => void;
   onPromptProgress?: (progress: PromptProgress | undefined) => void;
+  // Ephemeral, human-only: the call the model is writing, once it has taken a second.
+  onToolCallProgress?: (progress: ToolCallProgress | undefined) => void;
   // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when it
   // is over. Progress, so it drives the busy label rather than the scrollback; nothing here is
   // remembered once the wait ends.
@@ -3604,6 +3607,7 @@ async function runTurnRounds(opts: {
       stopCallArgs,
       onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
       onPromptProgress: opts.onPromptProgress,
+      onToolCallProgress: opts.onToolCallProgress,
       onRateLimitWait: opts.onRateLimitWait,
       signal: callAbort.signal,
       calibration,
@@ -5337,6 +5341,7 @@ function withoutLiveCallbacks(opts: RunTurnOpts): RunTurnOpts {
     onContentDelta: undefined,
     onReasoningDelta: undefined,
     onPromptProgress: undefined,
+    onToolCallProgress: undefined,
     onToolProgress: undefined,
     onPhase: undefined,
     onReasoningStatus: undefined,
@@ -5447,6 +5452,7 @@ function makeSpawnSubagent(
         onContentDelta: parent.onContentDelta,
         onReasoningDelta: parent.onReasoningDelta,
         onPromptProgress: parent.onPromptProgress,
+        onToolCallProgress: parent.onToolCallProgress,
         onRateLimitWait: parent.onRateLimitWait,
         onToolProgress: parent.onToolProgress,
         // `onToolStart` is the one callback deliberately NOT forwarded (#509): the live row is a

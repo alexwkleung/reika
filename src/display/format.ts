@@ -1,7 +1,7 @@
 // Imported by the browser client too (src/web/client), so its runtime imports must stay Node-free.
 import type { McpServerConfig } from '../mcp/config.js';
 import { MCP_TOOL_PREFIX } from '../mcp/toolprefix.js';
-import type { PromptProgress } from '../types.js';
+import type { PromptProgress, ToolCallProgress } from '../types.js';
 
 // Args whose values are already shown in full elsewhere (the diff view) and only bloat the header,
 // so an edit reads "Edit(path=…)". Path stays; it's the one bit the diff header doesn't make
@@ -66,6 +66,12 @@ export function prefillLabel(progress: PromptProgress | undefined): string | und
       ? ` · ~${formatDurationMs(remainingMs)} left`
       : '';
   return `Processing context ${percent}%${estimate}`;
+}
+
+// `Writing tool call: bash · 4.2k chars`, for the busy line while a long call is generated.
+export function callProgressLabel(progress: ToolCallProgress | null): string | undefined {
+  if (!progress) return undefined;
+  return `Writing tool call: ${progress.name} · ${kFormat(progress.chars)} chars`;
 }
 
 // Compact token counts: `999`, `1.2k`, `126k`, `1.3M`, `2.5B`. Lives here rather than in the
