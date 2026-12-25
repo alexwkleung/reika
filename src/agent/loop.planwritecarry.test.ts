@@ -44,6 +44,7 @@ afterAll(() => {
   process.env = PRIOR;
 });
 const { runTurn } = await import('./loop.js');
+const { MAX_CONSECUTIVE_CONTINUATIONS } = await import('./continuation.js');
 
 function healthy(n: number, seed = 0): string {
   return Array.from(
@@ -231,16 +232,17 @@ describe('plan write length carry', () => {
 
   it('stops carrying after the ladder budget and falls through to the steered retry', async () => {
     exploreToCeiling();
-    // Five carries (REIKA_CONTINUE_MAX default), a sixth cut refused on count, then the steered
-    // retry — which never carries, since it is the last attempt.
-    for (let k = 0; k < 7; k++) h.stream.push(distinct(200, k + 1));
-    for (let k = 0; k < 7; k++) h.scripted.push({ content: '', toolCalls: undefined });
+    // One carry per ladder step (REIKA_CONTINUE_MAX default), one more cut refused on count, then
+    // the steered retry — which never carries, since it is the last attempt.
+    for (let k = 0; k < MAX_CONSECUTIVE_CONTINUATIONS + 2; k++) h.stream.push(distinct(200, k + 1));
+    for (let k = 0; k < MAX_CONSECUTIVE_CONTINUATIONS + 2; k++)
+      h.scripted.push({ content: '', toolCalls: undefined });
     const messages = await runPlan(cwd);
 
     const carried = notices(messages).filter(n =>
       n.startsWith('Plan write hit the length ceiling'),
     );
-    expect(carried).toHaveLength(5);
+    expect(carried).toHaveLength(MAX_CONSECUTIVE_CONTINUATIONS);
     expect(notices(messages).some(n => n.includes('tighter steer'))).toBe(true);
     expect(h.calls.at(-1)!.history).toHaveLength(1);
   });

@@ -1007,6 +1007,17 @@ describe('mode and model switches', () => {
     expect(session.submit).not.toHaveBeenCalled();
   });
 
+  it('refuses a ! line in chat, so it stays in the tab', async () => {
+    const { controller, session, bridge } = setup('chat');
+    expect(bridge.handle({ type: 'submit', text: '! ls', mode: 'chat' })).toMatchObject({
+      ok: false,
+      conflict: true,
+    });
+    await flush();
+    expect(controller.messages).toEqual([]);
+    expect(session.submit).not.toHaveBeenCalled();
+  });
+
   it('picks a listed model, pinned as /model pins it, and closes an open picker', async () => {
     const { controller, session, bridge, events } = setup();
     bridge.handle({ type: 'submit', text: '/model' });

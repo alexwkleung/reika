@@ -1,4 +1,5 @@
 import { IMPLEMENT_MODES, type ImplementMode } from '../agent/turncommands.js';
+import type { PastedUrlAnswer } from '../agent/pastedurls.js';
 import type { SkillMatch } from '../skills/skillmatch.js';
 
 // The dialogs' rows and specs, apart from the Ink components that draw them: headless asks the
@@ -20,6 +21,8 @@ export const APPROVAL_FEEDBACK_INDEX = 3;
 // nobody meant); a wrong default that doesn't costs a keystroke.
 export const CONFIRM_DECLINE = 0;
 export const CONFIRM_ACCEPT = 1;
+// The pasted-link confirm's third row: a "no" the model's own fetch_url must respect too.
+export const PASTED_LINK_KEEP_CLOSED = 2;
 
 // What the harness is asking about. Three askers share the dialog: a strongly matched skill
 // (#425), a pasted link the prompt is not obviously about (#448), and the mode /implement runs in
@@ -34,6 +37,8 @@ export type ConfirmSpec = {
   // The footer's "y = <accept>" word, for a yes/no ask whose accepting row is CONFIRM_ACCEPT. A
   // pick among peers has no "yes", so it binds no y/n.
   accept?: string;
+  // Where `n` lands when row 0 is not itself a "no", and its footer word. Row 0 when absent.
+  decline?: { index: number; label: string };
 };
 
 export function skillConfirmSpec(match: SkillMatch): ConfirmSpec {
@@ -49,6 +54,11 @@ export function skillConfirmSpec(match: SkillMatch): ConfirmSpec {
 // A long URL wraps the frame; the user just typed it, so the head is enough to recognize it.
 const URL_DISPLAY_CHARS = 90;
 
+export function pastedUrlAnswer(choice: number): PastedUrlAnswer {
+  if (choice === CONFIRM_ACCEPT) return 'fetch';
+  return choice === PASTED_LINK_KEEP_CLOSED ? 'keep-closed' : 'as-typed';
+}
+
 export function pastedUrlConfirmSpec(urls: string[]): ConfirmSpec {
   const n = urls.length;
   return {
@@ -57,8 +67,15 @@ export function pastedUrlConfirmSpec(urls: string[]): ConfirmSpec {
     details: urls.map(u =>
       u.length > URL_DISPLAY_CHARS ? `${u.slice(0, URL_DISPLAY_CHARS)}…` : u,
     ),
-    options: ['Send as typed', `Fetch ${n > 1 ? `${n} links` : 'the link'}`],
+    // Row 0 adds nothing the user did not type, so it leaves the model free to open the link; the
+    // refusal is a row of its own that says so.
+    options: [
+      'Send as typed',
+      `Fetch ${n > 1 ? `${n} links` : 'the link'}`,
+      `Send, but don't open the ${n > 1 ? 'links' : 'link'}`,
+    ],
     accept: 'fetch',
+    decline: { index: PASTED_LINK_KEEP_CLOSED, label: "don't open" },
   };
 }
 

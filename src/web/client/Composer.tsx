@@ -16,6 +16,7 @@ import {
   type WireState,
 } from '../protocol.js';
 import { isLargePaste, type PastedText } from '../../display/pastes.js';
+import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../../display/shellline.js';
 import { isTypingEdge } from './typingedge.js';
 import type { Mode } from '../../types.js';
 import {
@@ -158,7 +159,12 @@ export function Composer({
   const attached = useImageChips({
     send,
     upload,
-    refusal: mode === 'shell' ? "Can't attach an image in shell mode." : null,
+    refusal:
+      mode === 'shell'
+        ? "Can't attach an image in shell mode."
+        : isShellShortcut(text, mode)
+          ? SHELL_SHORTCUT_IMAGE_REFUSAL
+          : null,
     setError,
   });
   const { chips, setChips, letGo, discard } = attached;
@@ -221,7 +227,7 @@ export function Composer({
   }, [text]);
   // The placeholder changes with the turn ("Queue a message · Esc stops") and may wrap differently,
   // and a narrower window rewraps the text: both change the height the box needs.
-  const tokens = composerTokens(text);
+  const tokens = composerTokens(text, isShellShortcut(text, mode));
   const placeholder = placeholderFor(mode, busy, locked, upload ? PASTE_KEY : null);
   useLayoutEffect(fitBox, [placeholder]);
   useEffect(() => {

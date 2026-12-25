@@ -14,12 +14,14 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   plan: null,
   usage: null,
   subagent: false,
+  subagents: null,
   note: false,
   typechecking: false,
   recovering: false,
   backgroundWait: 0,
   backgroundRunning: 0,
   promptProgress: null,
+  rateLimitWait: 0,
   looping: false,
   ...over,
 });
@@ -83,6 +85,31 @@ describe('LiveTurn', () => {
     expect(text(html)).toContain('Compaction note');
   });
 
+  it('draws a row per parallel subagent in the pending row’s place, on the server’s clock', () => {
+    const skew = 3_600_000;
+    const now = Date.now() + skew;
+    const row = { task: 'trace the gate', calls: 2, since: now - 8000 };
+    const read = { name: 'read', target: 'loop.ts' };
+    const subagents = [
+      { ...row, call: read, ended: { at: now - 4000, failed: false } },
+      { ...row, call: read, ended: { at: now - 4000, failed: true } },
+      { ...row, call: read },
+    ];
+    const pending = { name: 'subagent', since: now - 8000, call: 1 };
+    const html = draw(live({ subagents, pending }), true, true, skew);
+    expect(html.match(/Delegating…/g)).toHaveLength(1);
+    expect(text(html)).toContain('Delegating… 2/3 finished in parallel (read-only)');
+    expect(text(html)).toContain('✓trace the gate2 calls · 4s · done');
+    expect(text(html)).toContain('2trace the gate2 calls · 4s · failed');
+    expect(text(html)).toContain('3trace the gate2 calls · 8s · Reading loop.ts');
+    expect(html).toContain('subagents--under-block');
+    expect(draw(live({ subagents: subagents.slice(2) }))).not.toContain('under-block');
+    // A dialog hides the pending call, not the others still running.
+    expect(draw(live({ subagents }))).toContain('subagent-row--running');
+    expect(draw(live({ subagents }), false)).toBe('');
+    expect(busyLabel(live({ subagents })).text).toBe('Subagents working');
+  });
+
   it('indents a subagent’s stream', () => {
     expect(draw(live({ subagent: true, content: 'x' }))).toContain('class="live nest"');
   });
@@ -135,6 +162,13 @@ describe('busyLabel', () => {
     ).toMatch(/^Processing context 41%/);
     expect(busyLabel(live({ recovering: true, looping: true })).text).toBe(
       'Recovering from a loop',
+    );
+    expect(busyLabel(live({ rateLimitWait: 12_000, looping: true }))).toEqual({
+      text: 'Rate limited, retrying in 12s',
+      tone: 'info',
+    });
+    expect(busyLabel(live({ rateLimitWait: 12_000, typechecking: true })).text).toBe(
+      'Typechecking',
     );
     expect(busyLabel(live({ looping: true })).text).toBe('Thinking — may be looping');
     // The ordinary turn, thinking or running tools, rotates the working verbs.

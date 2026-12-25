@@ -22,6 +22,7 @@ const config = { pasteFetch: 'off', skillAuto: 'ask', model: 'test-model' } as u
 
 const opts = (over: Partial<SubmitInputOptions> = {}): SubmitInputOptions => ({
   cwd: process.cwd(),
+  mode: 'agent',
   skills: [verify],
   config,
   ...over,
@@ -60,6 +61,15 @@ describe('urlsToConfirm', () => {
 
   it('does not ask when the link is the request', () => {
     expect(urlsToConfirm('summarize https://example.com/docs', ctx)).toBeNull();
+  });
+
+  it("asks about every link under 'always', a bare one included (#1307)", () => {
+    expect(urlsToConfirm('https://example.com/docs', { ...ctx, pasteFetch: 'always' })).toEqual([
+      'https://example.com/docs',
+    ]);
+    expect(
+      urlsToConfirm('read https://example.com/docs', { ...ctx, pasteFetch: 'always' }),
+    ).toEqual(['https://example.com/docs']);
   });
 
   it('does not ask in shell mode, for a slash command, or with fetching off', () => {
@@ -153,6 +163,28 @@ describe('buildSubmitInput', () => {
       opts({ images, config: { ...config, vision: 'native' } as Config }),
     );
     expect(out.nativeImages).toEqual([{ marker: '[Image 1]', ...native }]);
+  });
+
+  it('carries a declined pasted link into the turn, and only an explicit one (#1307)', async () => {
+    const prompt = 'why did I get this email https://example.com/unsubscribe?t=abc123';
+    const declined = await buildSubmitInput(
+      prompt,
+      opts({ config: { ...config, pasteFetch: 'ask' } as Config, fetchUrls: 'keep-closed' }),
+    );
+    expect(declined.declinedUrls).toEqual(['https://example.com/unsubscribe?t=abc123']);
+    // "Send as typed" adds no restriction the user did not type.
+    const asTyped = await buildSubmitInput(
+      prompt,
+      opts({ config: { ...config, pasteFetch: 'ask' } as Config, fetchUrls: 'as-typed' }),
+    );
+    expect(asTyped.declinedUrls).toBeUndefined();
+    expect(asTyped.modelText).toBe(prompt);
+    // Nobody asked (headless under 'ask'): the link is left alone, not declined.
+    const unasked = await buildSubmitInput(
+      prompt,
+      opts({ config: { ...config, pasteFetch: 'ask' } as Config }),
+    );
+    expect(unasked.declinedUrls).toBeUndefined();
   });
 });
 

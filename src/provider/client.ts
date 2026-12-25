@@ -78,6 +78,9 @@ export async function callModel(opts: {
   // Prefill progress from a local engine (#912), then `undefined` once the wait is over. Requested
   // only when set, so warm and probe calls stay byte-identical.
   onPromptProgress?: (progress: PromptProgress | undefined) => void;
+  // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when it
+  // is over. Progress, so it drives the busy label and nothing else is remembered.
+  onRateLimitWait?: (msLeft: number) => void;
   signal?: AbortSignal;
   // Learned char→token calibration, used to size the fit-to-window payload cap.
   calibration?: number;
@@ -221,6 +224,7 @@ export async function callModel(opts: {
       apiKey: opts.config.apiKey,
       body: req,
       signal: opts.signal,
+      onRateLimitWait: opts.onRateLimitWait,
     });
 
     for await (const chunk of stream) {

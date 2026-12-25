@@ -1,9 +1,16 @@
 import { commandTail } from '../../display/commandtail.js';
 import { CommandChip } from './MessageRow.js';
 import { useEffect, useRef, useState } from 'react';
-import { backgroundWaitLabel, prefillLabel, toolTimer, toolVerb } from '../../display/format.js';
+import {
+  backgroundWaitLabel,
+  prefillLabel,
+  rateLimitLabel,
+  toolTimer,
+  toolVerb,
+} from '../../display/format.js';
 import { planWindow } from '../../display/planwindow.js';
 import { foldedLiveFields } from '../../display/reasoningfold.js';
+import { subagentRowDetail, subagentsHeader } from '../../display/subagentrows.js';
 import { shimmerBase, shimmerRamp } from '../../display/shimmer.js';
 import {
   BRAILLE_SPINNER,
@@ -37,12 +44,16 @@ type PlanStep = NonNullable<WireLive['plan']>[number];
 export function busyLabel(live: WireLive): { text: string | null; tone: string } {
   const prefill = prefillLabel(live.promptProgress ?? undefined);
   if (live.typechecking) return { text: 'Typechecking', tone: 'info' };
+  // A rate-limit wait is a wait with a clock, so it outranks the prefill estimate; the two cannot
+  // overlap anyway (the wait is before the response, the prefill after it).
+  if (live.rateLimitWait > 0) return { text: rateLimitLabel(live.rateLimitWait), tone: 'info' };
   if (prefill) return { text: prefill, tone: 'prefill' };
   if (live.backgroundWait > 0)
     return { text: backgroundWaitLabel(live.backgroundWait), tone: 'info' };
   if (live.recovering) return { text: 'Recovering from a loop', tone: 'info' };
   if (live.looping) return { text: 'Thinking — may be looping', tone: 'warning' };
   if (live.note) return { text: 'Writing compaction note', tone: 'info' };
+  if (live.subagents) return { text: 'Subagents working', tone: 'subagent' };
   if (live.subagent) return { text: 'Subagent working', tone: 'subagent' };
   return { text: null, tone: 'accent' };
 }
@@ -200,7 +211,38 @@ export function PlanList({ steps }: { steps: PlanStep[] }) {
   );
 }
 
-// A clock for the pending row: ticks only while a call is pending, at the delay and then each
+// Subagents running side by side (#1140), in the pending row's place: a row each, as the TUI's
+// SubagentProgress draws them, since their messages are held until each one finishes.
+function SubagentPanel({ rows, now }: { rows: NonNullable<WireLive['subagents']>; now: number }) {
+  // Tight under its calls, but apart from a finished subagent's block above it.
+  const underBlock = rows.some(row => row.ended);
+  return (
+    <div className={`subagents${underBlock ? ' subagents--under-block' : ''}`}>
+      <div className="tool-summary live-pending">
+        <span className="tool-marker" aria-hidden="true">
+          {GLYPH.toolResult}
+        </span>
+        <span className="tool-summary-text">{subagentsHeader(rows)}</span>
+      </div>
+      <ol className="subagent-rows">
+        {rows.map((row, i) => {
+          const state = row.ended ? (row.ended.failed ? 'failed' : 'done') : 'running';
+          return (
+            <li key={i} className={`subagent-row subagent-row--${state}`}>
+              <span className="subagent-mark" aria-hidden="true">
+                {state === 'done' ? GLYPH.check : i + 1}
+              </span>
+              <span className="subagent-task">{row.task}</span>
+              <span className="subagent-detail">{subagentRowDetail(row, now)}</span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+// A clock for the pending row: ticks only while a call (or subagent panel) is up, at the delay and then each
 // second for the elapsed chip.
 function useNow(active: boolean, interval: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -230,7 +272,12 @@ export function LiveTurn({
   const pending = busy ? live.pending : null;
   const due = pending ? pending.since + PENDING_ROW_DELAY_MS : 0;
   const before = due > serverTime(Date.now(), clockOffset);
-  const now = serverTime(useNow(!!pending, before ? PENDING_ROW_DELAY_MS : 1000), clockOffset);
+  // Kept under a dialog, unlike the pending row: the other subagents are still running.
+  const subagents = busy ? live.subagents : null;
+  const now = serverTime(
+    useNow(!!pending || !!subagents, before ? PENDING_ROW_DELAY_MS : 1000),
+    clockOffset,
+  );
   const plan =
     planShown && live.plan && live.plan.length > 0 ? <PlanList steps={live.plan} /> : null;
   // The checklist outlives its turn (controller onTurnEnd), so what is left shows before the next.
@@ -260,7 +307,9 @@ export function LiveTurn({
       aria-label="Running turn"
       aria-live="off"
     >
-      {showPending && pending ? (
+      {subagents ? (
+        <SubagentPanel rows={subagents} now={now} />
+      ) : showPending && pending ? (
         <div className="tool-summary live-pending">
           <span className="tool-marker" aria-hidden="true">
             {GLYPH.toolResult}
@@ -272,14 +321,14 @@ export function LiveTurn({
       {commandBlock ? <CommandChip command={commandBlock} /> : null}
       {live.note ? (
         <div className="row">
-          <NoteBlock note={folded.content} reasoning={folded.reasoning || undefined} />
+          <NoteBlock note={folded.content} reasoning={folded.reasoning || undefined} live />
         </div>
       ) : // One row, as the committed message is: `.reasoning + .prose` spaces the reply under its
       // Thinking, where two rows put a row's margin between them and the commit moved it up.
       folded.reasoning.trim() || folded.content.trim() ? (
         <div className="row">
           {folded.reasoning.trim() ? <ReasoningBlock text={folded.reasoning} live /> : null}
-          {folded.content.trim() ? <Prose text={folded.content} /> : null}
+          {folded.content.trim() ? <Prose text={folded.content} live /> : null}
         </div>
       ) : null}
       {tool && tool.output && !commandBlock && !holding ? (

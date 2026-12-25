@@ -1,4 +1,5 @@
 import type { ImageAttachment } from './attachments.js';
+import type { PastedUrlAnswer } from './pastedurls.js';
 import type { ImplementMode } from './turncommands.js';
 
 // What the user answered before a prompt was sent, each taken at keypress while they were present.
@@ -6,8 +7,8 @@ import type { ImplementMode } from './turncommands.js';
 export type SubmitAnswers = {
   // The skill confirm (#425): the skill to apply, or null for "send as typed".
   skill?: string | null;
-  // The pasted-link confirm (#448): fetch the links this prompt carries, or leave them.
-  fetchUrls?: boolean;
+  // The pasted-link confirm (#448): what to do with the links this prompt carries.
+  fetchUrls?: PastedUrlAnswer;
   // /implement's mode picker (#561).
   implementMode?: ImplementMode;
 };

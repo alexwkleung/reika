@@ -1,12 +1,13 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   mapOcrLangToTesseract,
   parseTesseractResult,
   resetTesseractCache,
   resolveTesseractLangs,
+  TESSERACT_NOT_AN_IMAGE_DETAIL,
   TESSERACT_UNAVAILABLE_DETAIL,
   tesseractArgs,
   tesseractOcr,
@@ -215,6 +216,28 @@ process.stdin.on('end', () => {
     const recorded = JSON.parse(await readFile(record, 'utf8'));
     expect(recorded.argv).toEqual(['stdin', 'stdout', '-l', 'eng+jpn']);
     expect(recorded.bytes).toEqual(Array.from(png));
+  });
+
+  it.each([
+    ['a path', 'listpaths.png\n'],
+    ['a path that starts like a GIF', 'GIF8.png\n/repo/other.png\n'],
+  ])('refuses text holding %s before invoking tesseract', async (_name, content) => {
+    const binDir = await makeTempDir();
+    const marker = join(binDir, 'ran');
+    await writeFakeTesseract(
+      binDir,
+      `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'yes');`,
+    );
+    process.env.PATH = `${binDir}${delimiter}${originalPath ?? ''}`;
+
+    // Tesseract reads stdin that is not an image as a list of file paths to OCR.
+    const text = new TextEncoder().encode(content);
+    expect(await tesseractOcr()(text)).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail: TESSERACT_NOT_AN_IMAGE_DETAIL,
+    });
+    await expect(readFile(marker, 'utf8')).rejects.toThrow();
   });
 
   it('maps empty output and non-zero exit statuses from the process', async () => {

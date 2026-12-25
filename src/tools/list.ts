@@ -3,7 +3,7 @@ import { join, relative } from 'node:path';
 import { resolveUserPath } from './_paths.js';
 import type { Ignore } from 'ignore';
 import type { Tool } from '../types.js';
-import { isFilteredTarget, shouldSkipDir } from './_walk.js';
+import { isFilteredTarget, shouldSkipDir, unreadableDirsText } from './_walk.js';
 
 const MAX_ENTRIES = 500;
 
@@ -12,6 +12,7 @@ type ListState = {
   // Entries dropped by .gitignore / build-dir rules. Counted so a listing that comes back empty
   // says why instead of reading as "this directory is empty".
   hidden: number;
+  unreadableDirs: string[];
 };
 
 export const listTool: Tool = {
@@ -51,7 +52,7 @@ export const listTool: Tool = {
     const relToCwd = relative(ctx.cwd, start);
     // Empty for cwd however it was named: `ignore` throws on an absolute path.
     const base = relToCwd.startsWith('..') ? path : relToCwd;
-    const state: ListState = { out: [], hidden: 0 };
+    const state: ListState = { out: [], hidden: 0, unreadableDirs: [] };
     await walk(start, base, unfiltered ? undefined : ctx.ignore, depth, state);
     // Name the directory the same way its entries are named, so the summary and the payload
     // can't disagree about what path the model should pass back.
@@ -59,7 +60,11 @@ export const listTool: Tool = {
     const truncated = state.out.length >= MAX_ENTRIES;
     const hiddenNote =
       state.hidden > 0 ? ` (${state.hidden} hidden by .gitignore/build-dir rules)` : '';
+    const unreadable =
+      state.unreadableDirs.length > 0 ? unreadableDirsText(state.unreadableDirs) : '';
     if (state.out.length === 0) {
+      // A subdirectory is listed before it is entered, so with no entries it is `path` that failed.
+      if (unreadable) return { summary: `List failed: ${unreadable}` };
       return {
         summary: `Listed 0 entries in ${rel}${hiddenNote}`,
         payload:
@@ -74,7 +79,7 @@ export const listTool: Tool = {
       ? `\n…(stopped at ${MAX_ENTRIES} entries — call list on a subdirectory for the rest)`
       : '';
     return {
-      summary: `Listed ${state.out.length}${truncated ? '+' : ''} entries in ${rel}${hiddenNote}`,
+      summary: `Listed ${state.out.length}${truncated ? '+' : ''} entries in ${rel}${hiddenNote}${unreadable && ` — ${unreadable}`}`,
       payload: state.out.join('\n') + more,
     };
   },
@@ -88,7 +93,11 @@ async function walk(
   state: ListState,
 ): Promise<void> {
   if (depthLeft <= 0 || state.out.length >= MAX_ENTRIES) return;
-  const entries = await readdir(dir, { withFileTypes: true });
+  // One unreadable subdirectory is named and stepped over, or it would cost the whole listing.
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => {
+    state.unreadableDirs.push(base || '.');
+    return [];
+  });
   for (const entry of entries) {
     if (state.out.length >= MAX_ENTRIES) return;
     const relEntry = join(base, entry.name);

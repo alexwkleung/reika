@@ -24,15 +24,17 @@
 .md li > ol {
   margin: 0.15em 0;
 }
+/* The box hangs in the item's own padding, after the bullet or number, as the TUI draws it. Both
+   lengths must match, and hold three monospace characters and a gap. */
 .md .md-task {
-  list-style: none;
+  padding-left: 2.3em;
 }
 .md .md-task-box {
   font-family: var(--reika-mono);
   color: var(--reika-secondary);
-  margin-left: -1.5em;
+  margin-left: -2.3em;
   display: inline-block;
-  width: 1.5em;
+  width: 2.3em;
   white-space: pre;
 }
 .md-heading {

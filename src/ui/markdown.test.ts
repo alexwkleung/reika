@@ -1,28 +1,83 @@
 import chalk from 'chalk';
 import stripAnsi from 'strip-ansi';
 import stringWidth from 'string-width';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { highlightCode, resolveLanguage } from './highlight.js';
 import {
-  hideDanglingMarkers,
   openFenceBefore,
   renderInlineMarkdown,
   renderMarkdown,
   renderReasoningMarkdown,
 } from './markdown.js';
-import { theme } from './theme.js';
+import { theme, themeChalk } from './theme.js';
 
 describe('renderReasoningMarkdown', () => {
-  it("gives reasoning the reply's structure with no styling left in it", () => {
+  const grey = (text: string) => themeChalk(theme.secondary)(text);
+  const code = (row: string) => `  ${grey(row)}`;
+  const level = chalk.level;
+  beforeEach(() => {
+    chalk.level = 3;
+  });
+  afterEach(() => {
+    chalk.level = level;
+  });
+
+  it('sets a code block apart by an indent and one grey, with no highlighter colors', () => {
     const out = renderReasoningMarkdown(
-      '**Plan**\n\n- read `a.ts`\n- see [docs](http://example.com)\n\n```ts\nconst x = 1;\n```',
+      'Check:\n```ts\nif (x) {\n\n  return "a";\n}\n```\nThen go on.',
       60,
     );
-    expect(out).toBe(stripAnsi(out));
+    expect(out.split('\n').filter(Boolean)).toEqual([
+      'Check:',
+      code('if (x) {'),
+      code('  return "a";'),
+      code('}'),
+      'Then go on.',
+    ]);
+  });
+
+  it('keeps the code style inside a list and a quote', () => {
+    expect(renderReasoningMarkdown('- **run**\n  ```sh\n  ls\n  ```', 60)).toBe(
+      `  • run\n    ${code('ls')}`,
+    );
+    expect(renderReasoningMarkdown('> `a` then\n> ```\n> b\n> ```', 60)).toBe(
+      `│ ${grey('a')} then\n│\n│ ${code('b')}`,
+    );
+  });
+
+  it('wraps an indented code block inside the width it was given', () => {
+    const out = renderReasoningMarkdown('```\n' + 'word '.repeat(30) + '\n```', 40);
+    const rows = stripAnsi(out).split('\n');
+    expect(rows.length).toBeGreaterThan(3);
+    for (const row of rows) {
+      expect(row).toMatch(/^ {2}\S/);
+      expect(row.length).toBeLessThanOrEqual(40);
+    }
+  });
+
+  it('greys inline code and drops every other style around it', () => {
+    expect(renderReasoningMarkdown('**bold `a` text** and *`b`* [x `c`](http://e.com)', 80)).toBe(
+      `bold ${grey('a')} text and ${grey('b')} x ${grey('c')} (http://e.com)`,
+    );
+  });
+
+  it('keeps the grey on both rows of inline code that wraps', () => {
+    const out = renderReasoningMarkdown('see `one two three four five six seven` ok', 24);
+    const rows = out.split('\n');
+    expect(rows.length).toBe(2);
+    for (const row of rows) expect(row).toContain(grey('|').split('|')[0]);
+    expect(out.endsWith(' ok')).toBe(true);
+  });
+
+  it("gives reasoning the reply's structure with no styling but the code grey", () => {
+    const out = renderReasoningMarkdown(
+      '**Plan**\n\n# Head\n\n- read `a.ts`\n- see [docs](http://example.com)\n\n> *q*\n\n| a |\n|---|\n| `b` |\n\n---',
+      60,
+    );
+    expect(out.replaceAll(grey('a.ts'), 'a.ts').replaceAll(grey('b'), 'b')).toBe(stripAnsi(out));
     expect(out).toContain('Plan');
-    expect(out).toContain('• read a.ts');
+    expect(out).toContain(`• read ${grey('a.ts')}`);
     expect(out).not.toMatch(/\*\*|`|\]\(/);
-    expect(out).toContain('const x = 1;');
   });
 
   it("keeps a link's URL even where the terminal takes OSC 8 hyperlinks", () => {
@@ -33,83 +88,6 @@ describe('renderReasoningMarkdown', () => {
     } finally {
       vi.unstubAllEnvs();
     }
-  });
-});
-
-describe('hideDanglingMarkers', () => {
-  it('holds back an unclosed bold or code opener on the last line', () => {
-    expect(hideDanglingMarkers('Let me check **the loo')).toBe('Let me check the loo');
-    expect(hideDanglingMarkers('**done** and `foo')).toBe('**done** and foo');
-    expect(hideDanglingMarkers('1. *Step')).toBe('1. Step');
-  });
-
-  it('holds back a trailing half-streamed marker', () => {
-    expect(hideDanglingMarkers('check *')).toBe('check ');
-    expect(hideDanglingMarkers('check **')).toBe('check ');
-    expect(hideDanglingMarkers('*')).toBe('');
-  });
-
-  it('holds back a last line that would read as a setext underline', () => {
-    expect(hideDanglingMarkers('Established:\n-')).toBe('Established:\n');
-    expect(hideDanglingMarkers('Established:\n- ')).toBe('Established:\n');
-    expect(hideDanglingMarkers('Still open\n==')).toBe('Still open\n');
-    expect(hideDanglingMarkers('Established:\n- a')).toBe('Established:\n- a');
-    expect(hideDanglingMarkers('```\nx\n-')).toBe('```\nx\n-');
-  });
-
-  it('keeps a paragraph line from rendering as a heading while a bullet streams', () => {
-    const level = chalk.level;
-    chalk.level = 3; // under vitest it is 0, which would strip the heading's bold
-    try {
-      const live = (s: string) => renderMarkdown(hideDanglingMarkers(s), 60);
-      expect(live('Established:\n-')).toBe(live('Established:'));
-      expect(live('Established:')).not.toContain('\u001b[1m');
-    } finally {
-      chalk.level = level;
-    }
-  });
-
-  it('leaves balanced markers, arithmetic and list markers alone', () => {
-    for (const s of ['**a** and *b* and `c`', '2 * 3 = 6', '* item', '  * nested item']) {
-      expect(hideDanglingMarkers(s)).toBe(s);
-    }
-  });
-
-  it('does not count stars inside a code span', () => {
-    expect(hideDanglingMarkers('use `a ** b` here')).toBe('use `a ** b` here');
-    expect(hideDanglingMarkers('use `**kwargs')).toBe('use **kwargs');
-  });
-
-  it('shows only the text of a link still streaming', () => {
-    expect(hideDanglingMarkers('see [the docs](https://ex')).toBe('see the docs');
-    expect(hideDanglingMarkers('see [the do')).toBe('see the do');
-    expect(hideDanglingMarkers('see [the docs]')).toBe('see the docs');
-    expect(hideDanglingMarkers('see [docs](http://x.y) now')).toBe('see [docs](http://x.y) now');
-    expect(hideDanglingMarkers('read arr[i')).toBe('read arr[i');
-  });
-
-  it('only touches the last line', () => {
-    expect(hideDanglingMarkers('an **odd line\nnext **one')).toBe('an **odd line\nnext one');
-  });
-
-  it('hides a fence line until its newline, at either end of the block', () => {
-    const block = 'Plan:\n```ts\nxxx\n```\ndone';
-    for (let i = 1; i <= block.length; i++) {
-      const out = renderReasoningMarkdown(hideDanglingMarkers(block.slice(0, i)), 60);
-      expect(out, JSON.stringify(block.slice(0, i))).not.toContain('`');
-    }
-    expect(hideDanglingMarkers('a\n``ts')).toBe('a\n');
-    expect(hideDanglingMarkers('a\n```\nx\n``')).toBe('a\n```\nx\n');
-  });
-
-  it('leaves a code span that opens a line alone', () => {
-    expect(hideDanglingMarkers('``a`b`` is code')).toBe('``a`b`` is code');
-    expect(hideDanglingMarkers('`foo')).toBe('foo');
-  });
-
-  it('leaves the text alone inside an open fence', () => {
-    const s = '```py\ndef f(**kwargs';
-    expect(hideDanglingMarkers(s)).toBe(s);
   });
 });
 
@@ -236,6 +214,30 @@ describe('renderMarkdown links', () => {
       expect(out).toBe(`see \u001b]8;;https://example.com/a+b\u0007${text}\u001b]8;;\u0007 here`);
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('renderMarkdown struck and raw HTML text', () => {
+  const savedLevel = chalk.level;
+  beforeEach(() => {
+    chalk.level = 3;
+  });
+  afterEach(() => {
+    chalk.level = savedLevel;
+  });
+
+  it('strikes deleted text through in the muted grey, never dim', () => {
+    const out = renderMarkdown('- [ ] ~~old step~~ new step', 80);
+    expect(out).toContain(themeChalk(theme.muted).strikethrough('old step'));
+    expect(out).not.toContain('\u001b[2m');
+  });
+
+  it('draws raw HTML in the muted grey, inline and as a block', () => {
+    for (const md of ['press <kbd>x', '<div>x</div>']) {
+      const out = renderMarkdown(md, 80);
+      expect(out).toContain(themeChalk(theme.muted)('|').split('|')[0]);
+      expect(out).not.toContain('\u001b[2m');
     }
   });
 });

@@ -131,13 +131,11 @@ async function readOffered(commands: string[]): Promise<boolean[]> {
   return h.offered.map(names => names.includes('read'));
 }
 
-const loop = [
-  'cat app.ts',
-  'cat -n app.ts',
-  `cat ${join(cwd, 'app.ts')}`,
-  'cat app.ts',
-  'cat -n app.ts',
-];
+// Three reads is all `ReadTrace` needs to confirm a repeat (dup-live ≥2) and the withdrawal lands
+// on round 3 whatever the length: the hold is WITHDRAW_HOLD_ROUNDS, so the loop must end early
+// enough for a compliance step after it to land inside the hold — the `apply` test asserts the lift
+// comes before the cap, which only proves anything while the cap is still ahead.
+const loop = ['cat app.ts', 'cat -n app.ts', `cat ${join(cwd, 'app.ts')}`];
 
 describe('withdrawal holds until progress (#808)', () => {
   it('stays withdrawn while the model complies without changing anything, then lifts at the cap', async () => {

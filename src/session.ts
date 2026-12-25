@@ -66,8 +66,10 @@ export type SessionEvents = Partial<
     | 'onContentDelta'
     | 'onReasoningDelta'
     | 'onPromptProgress'
+    | 'onRateLimitWait'
     | 'onPhase'
     | 'onSubagent'
+    | 'onSubagentRows'
     | 'onCompactionNote'
     | 'onTypecheck'
     | 'onRecovering'
@@ -120,6 +122,9 @@ export type SubmitOptions = {
   // Images the model is shown directly on a native-vision profile, for the first turn only: vibe's
   // implement phase gets none, since by then the image is history's note, not live bytes.
   nativeImages?: NativeImage[];
+  // Pasted links the user declined in the confirm dialog (#1307): the turn's fetch_url refuses
+  // them, instead of treating them as sourced because they came from the user's own prompt.
+  declinedUrls?: string[];
   // Overrides the mode's tool list: an eval fixture runs plan tools under the agent prompt.
   tools?: Tool[];
   // `/compact` (issue #481): a harness-driven compaction — compaction-note round + fold — with no
@@ -342,6 +347,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         userDisplay: submit.display,
         userSkill: submit.skill,
         nativeImages: submit.nativeImages,
+        declinedUrls: submit.declinedUrls,
         history,
         bundle,
         config: resolveProfile(cfg, profile),

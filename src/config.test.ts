@@ -43,6 +43,7 @@ const ENV_KEYS = [
   'REIKA_PLAN_EXPERIMENT',
   'REIKA_AUTO_APPROVE',
   'REIKA_SKILL_AUTO',
+  'REIKA_PASTE_FETCH',
   'REIKA_CDP_SEARCH',
   'REIKA_VISION',
   'REIKA_KIMI_VISION',
@@ -52,6 +53,12 @@ const ENV_KEYS = [
   'REIKA_MCP_SERVERS',
   'REIKA_MCP',
   'REIKA_MODE_MODELS',
+  'REIKA_MAX_TURNS',
+  'REIKA_SUBAGENT_MAX_TURNS',
+  'REIKA_MAX_SEARCHES_PER_TURN',
+  'REIKA_MAX_FETCHES_PER_TURN',
+  'REIKA_BASH_TIMEOUT_MS',
+  'REIKA_BASH_IDLE_MS',
 ];
 
 let saved: Record<string, string | undefined>;
@@ -764,6 +771,37 @@ describe('REIKA_SKILL_AUTO (#425)', () => {
   });
 });
 
+describe('REIKA_PASTE_FETCH (#448, #1307)', () => {
+  beforeEach(() => {
+    process.env.REIKA_MODEL = 'm';
+  });
+
+  it('unset is ask', () => {
+    expect(loadConfig().pasteFetch).toBe('ask');
+    process.env.REIKA_PASTE_FETCH = 'ASK ';
+    expect(loadConfig().pasteFetch).toBe('ask');
+  });
+
+  it("apply, and the pre-#448 spelling '1', are apply", () => {
+    for (const v of ['apply', '1', 'true']) {
+      process.env.REIKA_PASTE_FETCH = v;
+      expect(loadConfig().pasteFetch, v).toBe('apply');
+    }
+  });
+
+  it('always asks about every pasted link', () => {
+    process.env.REIKA_PASTE_FETCH = 'Always';
+    expect(loadConfig().pasteFetch).toBe('always');
+  });
+
+  it('off/0 and any typo are off — a typo costs a fetch, not makes one', () => {
+    for (const v of ['off', '0', 'false', 'alwys']) {
+      process.env.REIKA_PASTE_FETCH = v;
+      expect(loadConfig().pasteFetch, v).toBe('off');
+    }
+  });
+});
+
 describe('REIKA_CDP_SEARCH', () => {
   beforeEach(() => {
     process.env.REIKA_MODEL = 'm';
@@ -946,6 +984,49 @@ describe('REIKA_MODE_MODELS (#616)', () => {
     const cfg = loadConfig();
     expect(cfg.modeProfiles).toEqual({ plan: 'kimi' });
     expect(cfg.modeModelErrors).toHaveLength(1);
+  });
+});
+
+describe('numeric limits (#1161)', () => {
+  const LIMITS = [
+    ['REIKA_MAX_TURNS', 'maxTurns', 400],
+    ['REIKA_SUBAGENT_MAX_TURNS', 'subagentMaxTurns', 30],
+    ['REIKA_MAX_SEARCHES_PER_TURN', 'maxSearchesPerTurn', 30],
+    ['REIKA_MAX_FETCHES_PER_TURN', 'maxFetchesPerTurn', 30],
+    ['REIKA_BASH_TIMEOUT_MS', 'bashTimeoutMs', 1_800_000],
+    ['REIKA_BASH_IDLE_MS', 'bashIdleMs', 300_000],
+  ] as const;
+
+  beforeEach(() => {
+    process.env.REIKA_MODEL = 'm';
+  });
+
+  it.each(LIMITS)('%s keeps its default and says so when unreadable', (name, field, fallback) => {
+    for (const raw of ['abc', '30m', '1e3', '2.5']) {
+      process.env[name] = raw;
+      const cfg = loadConfig();
+      expect(cfg[field], raw).toBe(fallback);
+      expect(cfg.envNumberErrors, raw).toHaveLength(1);
+      expect(cfg.envNumberErrors?.[0]).toContain(`${name}: '${raw}'`);
+    }
+  });
+
+  it.each(LIMITS)('%s reads a number, and an empty value as unset', (name, field, fallback) => {
+    process.env[name] = ' 12 ';
+    expect(loadConfig()).toMatchObject({ [field]: 12, envNumberErrors: [] });
+    process.env[name] = '';
+    expect(loadConfig()).toMatchObject({ [field]: fallback, envNumberErrors: [] });
+  });
+
+  it('refuses a round cap below 1 but keeps 0 where it means off', () => {
+    process.env.REIKA_MAX_TURNS = '0';
+    process.env.REIKA_BASH_IDLE_MS = '0';
+    process.env.REIKA_MAX_FETCHES_PER_TURN = '0';
+    const cfg = loadConfig();
+    expect(cfg).toMatchObject({ maxTurns: 400, bashIdleMs: 0, maxFetchesPerTurn: 0 });
+    expect(cfg.envNumberErrors).toEqual([
+      "REIKA_MAX_TURNS: '0' is not a whole number of 1 or more, so the default 400 is used.",
+    ]);
   });
 });
 

@@ -3,7 +3,7 @@ import type { Tool, ToolContext, ToolResult } from '../types.js';
 import { commandTail } from '../display/commandtail.js';
 import { buildCappedFooter, buildSpillFooter, spillEnabled, spillResult } from './_spill.js';
 import { detectDangerousPatterns } from './_danger.js';
-import { scanHeredocs } from './_heredoc.js';
+import { scanHeredocs, heredocSubstitutionMisparse } from './_heredoc.js';
 import { remoteUrlRisk } from './_exfil.js';
 import { declineSummary } from '../approval.js';
 import {
@@ -73,6 +73,12 @@ export const bashTool: Tool = {
     const duplicate =
       ctx.background?.alreadyRunning(command) ?? ctx.background?.sleepRefusal(command);
     if (duplicate) return { summary: duplicate };
+    // macOS `/bin/sh` (bash 3.2) would mis-parse this one (#446), so it is refused here and not
+    // after `clearBashCommand`: an approval modal for a command that cannot run as written is its
+    // own small lie, and under `bypass` there is no modal to be wrong about it — the mangle would
+    // just happen. The refusal carries the same remedy the after-the-fact hint does.
+    const misparse = heredocSubstitutionRefusal(command);
+    if (misparse) return { summary: misparse };
     const cleared = await clearBashCommand(command, ctx);
     if ('declined' in cleared) return cleared.declined;
     const { sandbox } = cleared;
@@ -774,6 +780,14 @@ export function rgMissingHint(command: string, code: number | null): string {
 // hint would then tell the model its broken command is correct and blame a platform it is not on.
 const UNPAIRED_QUOTE_RE = /unexpected EOF while looking for matching/;
 
+// One remedy for both halves of the bug: the refusal that stops the command before it runs
+// (`heredocSubstitutionRefusal`, below) and the hint that names it afterwards. The exit-2 spelling
+// is only the half a non-zero status can be caught on; the other half exits 0 and is why the
+// refusal exists at all.
+const HEREDOC_SUBSTITUTION_REMEDY =
+  'Write the text to a file and pass the file instead of embedding it: `gh pr create ' +
+  '--body-file`, `git commit -F`, or a heredoc outside the $(…).';
+
 export function heredocSubstitutionHint(
   command: string,
   code: number | null,
@@ -785,15 +799,51 @@ export function heredocSubstitutionHint(
   if (code === null || code === 0) return '';
   if (
     !UNPAIRED_QUOTE_RE.test(output) ||
-    !scanHeredocs(command).heredocs.some(h => h.inSubstitution)
+    // Only a heredoc the pre-scan reads past: one inside a `$(…)`, closed by its `)`. A backtick
+    // region that scan skips whole, apostrophe and all (measured: `` `cat <<'EOF'` `` with `it's` in
+    // the body prints it), so a failure in a command holding one has another cause, and this
+    // remedy would not fix it.
+    !scanHeredocs(command).heredocs.some(h => h.closer === ')')
   )
     return '';
   return (
     '\n\n(reika: macOS /bin/sh is bash 3.2, which reads the inside of a $(…) as ordinary shell ' +
     'text rather than treating a <<EOF body as opaque — so an apostrophe in the body (ordinary ' +
     "English: `it's`) is scanned as an unpaired quote and the command substitution fails to parse. " +
-    'Write the text to a file and pass the file instead of embedding it: `gh pr create ' +
-    '--body-file`, `git commit -F`, or a heredoc outside the $(…).)'
+    HEREDOC_SUBSTITUTION_REMEDY +
+    ')'
+  );
+}
+
+// The same bug refused BEFORE the command runs, so the two readings of the body (`_heredoc.ts`'s
+// `heredocSubstitutionMisparse`) are compared rather than the wreckage inspected: the exit-2 half
+// costs a round to diagnose, and the exit-0 half is the one nothing can catch afterwards — the body
+// runs as shell, its backticks with it, and the call comes back a success with its text mangled.
+// PR #1318's `gh pr create` returned 0 with a whole `pnpm test` run pasted into the PR body, and the
+// only reason it was noticed is that the model checked the body length itself.
+//
+// Replayed over the saved history, the way the other guards here are: of the 19,143 distinct bash
+// calls in `~/.config/reika/history`, 46 put a heredoc inside a substitution, and the guard flags 34
+// of them — every one of which arrives damaged when the command is run under /bin/sh with stub
+// binaries on PATH (20 as a syntax error, the rest silent: some closing the substitution early and
+// running the rest of the body, some simply producing nothing) — and leaves the 12 that parse
+// alone. 0 false stops, 0 misses. 1,500 bodies drawn from punctuation soup on top of that: 0 false
+// stops, and the misses are the leading-`#` and backtick-soup shapes, which are left to the hint
+// above rather than chased with rules the parser does not have. Darwin only, for the hint's reason:
+// on a Linux where `/bin/sh` is bash 5 the command parses, and refusing it there would be a stop it
+// never earned.
+export function heredocSubstitutionRefusal(
+  command: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (platform !== 'darwin') return undefined;
+  if (!heredocSubstitutionMisparse(command)) return undefined;
+  return (
+    'Bash refused (macOS /bin/sh would mis-parse this): a `<<EOF` body inside a `$(…)` is read by ' +
+    "bash 3.2's pre-scan as ordinary shell text, so a quote or a paren in the body moves the " +
+    "substitution's closing paren — the command either fails to parse or, worse, runs the rest of " +
+    'the body as shell and exits 0 with the text mangled. ' +
+    HEREDOC_SUBSTITUTION_REMEDY
   );
 }
 

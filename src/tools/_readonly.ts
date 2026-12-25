@@ -256,7 +256,7 @@ function blankHarmlessRedirects(raw: string, masked: string): { raw: string; mas
 
 // Every separator that starts a new command, including the ones the shell takes without surrounding
 // whitespace: `;`, `&`, `|`, and a bare newline. A missing one lets a second command ride along.
-const SEPARATOR_RE = /[;&|\r\n]+/g;
+export const SEPARATOR_RE = /[;&|\r\n]+/g;
 
 // The recognized commands that can still be asked to WRITE, and the argument that asks. Enumerated
 // per command rather than globally because the same spelling reads elsewhere — `grep -o` is

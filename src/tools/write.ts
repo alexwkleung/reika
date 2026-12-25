@@ -7,6 +7,7 @@ import {
   resolveUserPath,
 } from './_paths.js';
 import type { Tool } from '../types.js';
+import { missingArgsResult } from './_args.js';
 import { buildWriteDiff } from './_diff.js';
 import { surfaceImportedDeps } from './_deps.js';
 import { groundUrls } from './_urls.js';
@@ -25,6 +26,8 @@ export const writeTool: Tool = {
     required: ['path', 'content'],
   },
   async run(args, ctx) {
+    const missing = missingArgsResult('Write', args, ['path', 'content']);
+    if (missing) return missing;
     const path = String(args.path);
     const content = String(args.content ?? '');
     const full = resolveUserPath(ctx.cwd, path);

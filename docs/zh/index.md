@@ -77,6 +77,9 @@ docs:
   - title: 平台
     details: macOS、Linux 与 Windows
     link: /zh/platforms
+  - title: 故障排查（英文）
+    details: 常见问题与解决办法
+    link: /zh/troubleshooting
   - title: 局限（英文）
     details: 模型仍会遇到困难的地方，以及什么有帮助
     link: /zh/limitations

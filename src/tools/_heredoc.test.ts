@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   expandingHeredocBodies,
   hasHeredocOperator,
+  heredocSubstitutionMisparse,
   scanHeredocs,
   scanQuotes,
   stripHeredocs,
@@ -191,6 +192,115 @@ describe('scanHeredocs reads heredocs the way /bin/sh does', () => {
     expect(hasHeredocOperator(cmd)).toBe(true);
     expect(stripHeredocs(cmd)).toBe(cmd);
     expect(expandingHeredocBodies(cmd)).toEqual([cmd]);
+  });
+});
+
+// The bash 3.2 pre-scan question (#446): does the closer that scan picks for a `$(…)` holding a
+// heredoc differ from the closer the real parse picks? Every cell below was measured against
+// /bin/sh (3.2.57) directly, which is the only authority for it — the flagged ones are the ones
+// that came back mangled or with `unexpected EOF while looking for matching`.
+describe('heredocSubstitutionMisparse', () => {
+  const body = (lines: string[], delimiter = 'EOF') =>
+    `echo "$(cat <<'${delimiter}'\n${lines.join('\n')}\n${delimiter}\n)"`;
+
+  it('fires on the paren the bogus quote hides, and on the unpaired apostrophe', () => {
+    // PR #1318's shape, word for word: `round's` opens the scan's "quote", the `(` of `(the chip`
+    // is swallowed, and the `)` of `hold).` closes the substitution — the rest of the body then
+    // parses as shell, its backticks run, and the command still exits 0.
+    expect(
+      heredocSubstitutionMisparse(
+        body([
+          "With no tok/s chip a round's numbers flip which line is shorter.",
+          "- **`restick`** holds (the cache chip coming or going, `#948`'s row hold).",
+        ]),
+      ),
+    ).toBe(true);
+    // An odd apostrophe leaves the scan with no closer at all: `unexpected EOF while looking for
+    // matching`, exit 2.
+    expect(heredocSubstitutionMisparse(body(["it's an apostrophe", 'plain prose.']))).toBe(true);
+    // A paren that pairs outside the body's quote region moves the balance the same way.
+    expect(heredocSubstitutionMisparse(body(["a round's (numbers", "`#948`'s hold)."]))).toBe(true);
+    expect(heredocSubstitutionMisparse(body(['see (the chip', 'nothing else.']))).toBe(true);
+    expect(heredocSubstitutionMisparse(body(['see the chip)', 'nothing else.']))).toBe(true);
+  });
+
+  it('stays quiet on the bodies that happen to survive, which is most of them', () => {
+    // The paren closed before the apostrophe, and after it, both parse: only the hidden one is read
+    // across. This is the coin-flip half of the bug, and refusing the survivors would cost a round
+    // on every ordinary PR body.
+    expect(heredocSubstitutionMisparse(body(["a round's numbers", "(chip) `#948`'s hold."]))).toBe(
+      false,
+    );
+    expect(heredocSubstitutionMisparse(body(["a round's numbers", "`#948`'s (chip)."]))).toBe(
+      false,
+    );
+    expect(
+      heredocSubstitutionMisparse(body(["a round's numbers", "no paren `#948`'s hold."])),
+    ).toBe(false);
+    expect(heredocSubstitutionMisparse(body(["it's and that's", 'plain prose.']))).toBe(false);
+    expect(heredocSubstitutionMisparse(body(["it's", "that's"]))).toBe(false);
+    expect(heredocSubstitutionMisparse(body(['no quotes at all', '`echo HI` only.']))).toBe(false);
+    expect(heredocSubstitutionMisparse(body(['see `(x)` here', 'plain.']))).toBe(false);
+  });
+
+  it("reads the scan's narrower comment and backtick rules, which were measured", () => {
+    // `#` opens a comment in that scan only after whitespace: `(#521)` keeps its parens and
+    // `( #521)` loses one. Reading it with the parser's rule (`WORD_END_RE`, which holds `(`) would
+    // stop every body that cites an issue inside parentheses — `(#365)` is in most PR bodies here.
+    expect(heredocSubstitutionMisparse(body(['docs (#521)', 'plain.']))).toBe(false);
+    expect(heredocSubstitutionMisparse(body(['docs ( #521)', 'plain.']))).toBe(true);
+    // A backtick region is skipped whole, counting no paren and reading no quote inside it, so
+    // `` `(x` `` is fine and only an unpaired backtick breaks the scan.
+    expect(heredocSubstitutionMisparse(body(['a `(x` b', 'plain.']))).toBe(false);
+    expect(heredocSubstitutionMisparse(body(['a `)x` b', 'plain.']))).toBe(false);
+    expect(heredocSubstitutionMisparse(body(['a ` b', 'plain.']))).toBe(true);
+  });
+
+  it('says nothing where there is no heredoc inside a substitution to mis-read', () => {
+    // Outside a `$(…)` the body is a heredoc on every shell, bash 3.2 included.
+    expect(heredocSubstitutionMisparse("git commit -F - <<'EOF'\nit's (a) body\nEOF")).toBe(false);
+    expect(heredocSubstitutionMisparse('gh pr create --body-file /tmp/body.md')).toBe(false);
+    // A here-string is not a heredoc: the `<` after `<<` is the third one, not a marker.
+    expect(heredocSubstitutionMisparse('x=$(cat <<< "it\'s")')).toBe(false);
+    // The delimiter form does not change the scan's reading, so the same body is caught under all
+    // three spellings a model writes.
+    for (const delim of ['EOF', 'MSG']) {
+      expect(heredocSubstitutionMisparse(body(["it's", 'prose'], delim))).toBe(true);
+    }
+    expect(heredocSubstitutionMisparse('echo "$(cat <<EOF\nit\'s\nEOF\n)"')).toBe(true);
+  });
+
+  it('stays quiet when the walk itself cannot place the body', () => {
+    // `uncertain` is the walk saying it could not follow the parse, so there is no second reading to
+    // hold against it. A stop on a guess is a round the command may not have deserved.
+    expect(heredocSubstitutionMisparse('echo $((1<<2)) && echo "$(cat <<EOF\nit\'s\nEOF\n)"')).toBe(
+      false,
+    );
+  });
+
+  it('asks only what the pre-scan reads: a `$(…)`, from its own `(`, never a backtick region', () => {
+    // The scan for a closing backtick skips its region whole, quotes and all — measured, a heredoc
+    // inside backticks prints `it's` intact — so there is no second reading to hold against it.
+    expect(heredocSubstitutionMisparse('echo "`cat <<\'EOF\'\nplain\nEOF\n`"')).toBe(false);
+    expect(heredocSubstitutionMisparse("echo \"`cat <<'EOF'\nit's\nEOF\n`\"")).toBe(false);
+    // A `$(…)` inside backticks has a pre-scan of its own, and it begins at that `(`: so the plain
+    // one parses and the apostrophe one is the exit-2 shape again (the substitution comes back
+    // empty, its error on stderr).
+    expect(heredocSubstitutionMisparse('echo "`cat "$(cat <<\'EOF\'\nplain\nEOF\n)"`"')).toBe(
+      false,
+    );
+    expect(heredocSubstitutionMisparse('echo "`cat "$(cat <<\'EOF\'\nit\'s\nEOF\n)"`"')).toBe(true);
+    // The same from the other side: an earlier heredoc's body is behind the parser by the time the
+    // `$(…)` is reached, so its apostrophe — or a stray backtick — is not in front of that scan.
+    // Both commands print both bodies under /bin/sh.
+    expect(
+      heredocSubstitutionMisparse("cat <<'A'\nit's (x)\nA\necho \"$(cat <<'EOF'\nplain\nEOF\n)\""),
+    ).toBe(false);
+    expect(
+      heredocSubstitutionMisparse(
+        "cat <<'A'\nuse `code` and a stray ` here\nA\necho \"$(cat <<'EOF'\nplain\nEOF\n)\"",
+      ),
+    ).toBe(false);
   });
 });
 

@@ -5,12 +5,7 @@ import chalk from 'chalk';
 import stringWidth from 'string-width';
 import { supportsHyperlink } from 'supports-hyperlinks';
 import type { Message, PlanChecks } from '../types.js';
-import {
-  hideDanglingMarkers,
-  openFenceBefore,
-  renderMarkdown,
-  renderReasoningMarkdown,
-} from './markdown.js';
+import { openFenceBefore, renderMarkdown, renderReasoningMarkdown } from './markdown.js';
 import { glyphs } from './glyphs.js';
 import { theme, themeChalk } from './theme.js';
 import { scrubGeneration } from './identity.js';
@@ -27,6 +22,7 @@ import {
   turnEndLabel,
 } from '../display/format.js';
 import { contentWidth, hangingWrap, wrapLines } from './layout.js';
+import { completeLiveMarkdown } from '../display/livemarkdown.js';
 import { foldedAssistantFields, foldedLiveFields } from '../display/reasoningfold.js';
 import { OUTPUT_TAIL_LINES } from '../display/commandtail.js';
 import { fitResultLabel, resultLabel } from '../display/searchresults.js';
@@ -299,7 +295,7 @@ function useScrollbackLog(messages: Message[]): { log: LogItem[]; held: HeldTurn
 // the viewport (build/ink.js: `outputHeight >= stdout.rows`). So the active stream
 // blocks plus the fixed chrome must stay strictly under it: reserve the chrome
 // (input/status/working + the Box margins) and a safety margin.
-function liveRegionRows(extraChromeRows = 0): number {
+export function liveRegionRows(extraChromeRows = 0): number {
   const rows = process.stdout.rows || 24;
   const CHROME = 8;
   const SAFETY = 2;
@@ -489,7 +485,7 @@ function streamingContentRows(text: string, width: number, bound: number): LiveR
   const pre = markdownTail(text, bound * 4);
   // A pre-trimmed tail starts mid-message, so its first row gets the indent, not the marker.
   const prose = markProse(
-    renderMarkdown(scrubDisplay(hideDanglingMarkers(pre.text)), width - CALL_MARKER_MEASURED),
+    renderMarkdown(scrubDisplay(completeLiveMarkdown(pre.text)), width - CALL_MARKER_MEASURED),
     !pre.truncated,
   );
   return { rows: displayRows(prose, width), cut: pre.truncated };
@@ -499,7 +495,7 @@ function streamingContentRows(text: string, width: number, bound: number): LiveR
 // columns narrower. Same pre-trim and measuring as streamingContentRows.
 function streamingNoteRows(text: string, width: number, bound: number): LiveRows {
   const pre = markdownTail(text, bound * 4);
-  return { rows: noteBodyRows(hideDanglingMarkers(pre.text), width), cut: pre.truncated };
+  return { rows: noteBodyRows(completeLiveMarkdown(pre.text), width), cut: pre.truncated };
 }
 
 function noteBodyRows(text: string, width: number): string[] {
@@ -980,10 +976,24 @@ function MessageView({
   // the terminal wraps that one character down to column 0 on its own (the stray `=`/`n`/`|` in
   // issue #167). Blocks that size themselves off process.stdout.columns (the bubble, the reasoning
   // bar, the diff view) already pay for the padding; this covers the ones that let Ink wrap.
-  return (
+  const row = (
     <Box flexDirection="column" width={contentWidth(indent)} marginLeft={indent}>
       {inner}
     </Box>
+  );
+  if (!nested || msg.role !== 'user') return row;
+  // A subagent's task opens its block, so the parent's row commits with it: the live region is
+  // always below <Static>, and drawn there the row landed under the task it announces.
+  return (
+    <>
+      <Box marginTop={pendingToolGap('subagent', prev)}>
+        <Text color={theme.secondary}>
+          <Text color={theme.tool}>{TOOL_MARKER}</Text>
+          {`${toolVerb('subagent')}…`}
+        </Text>
+      </Box>
+      {row}
+    </>
   );
 }
 
@@ -993,7 +1003,7 @@ function MessageView({
 // fails, a one-row shift at the swap).
 const TOOLS_WITH_BLOCK = new Set(['bash', 'edit', 'write']);
 
-function pendingToolGap(tool: string, prev: LogItem | undefined): number {
+export function pendingToolGap(tool: string, prev: LogItem | undefined): number {
   if (!prev || 'workedMs' in prev) return 0;
   if (prev.role === 'system' || ('nested' in prev && prev.nested)) return 1;
   return prev.role === 'tool' && (hasBlockUnderSummary(prev) || TOOLS_WITH_BLOCK.has(tool)) ? 1 : 0;
@@ -1360,7 +1370,7 @@ export function streamingReasoningRows(
 ): LiveRows {
   const pre = markdownTail(text, bound * 4);
   return {
-    rows: reasoningLines(hideDanglingMarkers(pre.text), indent, columns),
+    rows: reasoningLines(completeLiveMarkdown(pre.text), indent, columns),
     cut: pre.truncated,
   };
 }

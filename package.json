@@ -1,6 +1,6 @@
 {
   "name": "@alexwkleung/reika",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Coding agent CLI for local and hosted models, designed around small local models first.",
   "license": "Apache-2.0",
   "author": "Alex Leung",
@@ -81,7 +81,7 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.7",
     "chalk": "^5.6.2",
-    "defuddle": "^0.19.4",
+    "defuddle": "^0.19.13",
     "diff": "^9.0.0",
     "dotenv": "^16.4.5",
     "esbuild": "^0.28.2",

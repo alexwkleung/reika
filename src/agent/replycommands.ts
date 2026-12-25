@@ -85,6 +85,7 @@ export function helpText(keys: readonly string[] = TUI_HELP_KEYS): string {
     '  /new, /clear       reset conversation, tokens, mode',
     '  /cd <path>         change cwd (re-indexes repo map)',
     '  /shell             enter shell mode (raw bash, no model)',
+    '  ! <command>        run one shell command and stay in this mode (not in chat)',
     '  /chat              enter chat mode (no filesystem/shell tools; isolated)',
     '  /plan              enter plan mode (read-only exploration; ends with a written plan)',
     '  /vibe              enter vibe mode (every prompt plans first, then implements)',

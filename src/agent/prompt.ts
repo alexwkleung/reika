@@ -313,11 +313,14 @@ function sandboxSentence(
         (writePaths.some(p => p.prefix) ? ' (a trailing * matches any name starting that way)' : '')
       : '';
   // fetch_url is named as the way to read a page because it never prompts: said bare, "approved
-  // commands keep the network" would turn every web read into a curl and a modal.
+  // commands keep the network" would turn every web read into a curl and a modal. The save half is
+  // named too — fetch_url refuses non-PDF files (an STL, a zip, an image), so a model asked to save
+  // one otherwise reasons that curl fails in the sandbox and only then asks, when curl asks first.
   const approved = approval
-    ? ' Commands that ask the user for approval first (package installs, curl, git push) run ' +
-      'outside the sandbox once approved' +
-      (canFetch ? ', but read a web page with fetch_url, which needs no approval.' : '.')
+    ? ' Commands that ask for approval first (package installs, curl, git push) run outside the ' +
+      'sandbox once approved; ' +
+      (canFetch ? 'to read a web page use fetch_url, which needs no approval; ' : '') +
+      'to save a file use curl, which asks first and then runs with the network.'
     : '';
   const route = [
     canFetch ? 'use fetch_url for a web page' : '',

@@ -394,6 +394,10 @@ export type ToolContext = {
   // #548). A thunk so only a fetch pays for the scan. Undefined means unknown, which the exfil
   // check reads as unsourced.
   sourcedUrls?: () => ReadonlySet<string>;
+  // Links the user declined in the pasted-link confirm (#1307), canonicalised. A "no" there covers
+  // the model's own fetch_url on them for the rest of the turn, so a sourced URL the user just
+  // refused is not fetched silently on the model's say-so. Per-turn like groundedUrls.
+  declinedUrls?: ReadonlySet<string>;
   requestApproval?: (req: ApprovalRequest) => Promise<boolean>;
   // Put a question to the user and wait for their answer (tools/ask.ts). Resolves null when the
   // user dismisses it. Undefined when there is no one to ask — a subagent, a test, a non-interactive
@@ -525,14 +529,15 @@ export type SkillAutoMode = 'off' | 'ask' | 'apply';
 // Whichever way CDP is chosen it outranks SearXNG: a bare HTTP client is the shape engines
 // CAPTCHA, a browser on a persistent profile keeps being served.
 export type CdpSearchMode = 'auto' | 'on' | 'off';
-// Pasted-URL fetching (#448), the same three values with the same split. A URL that IS the
-// request (short prompt, link at the start or end or after a read verb) is fetched under 'ask' and
-// 'apply' alike; one that merely appears in the prompt — inside a pasted error, a log line — is
-// what the mode decides. 'off' fetches nothing (an airgapped machine). 'ask' (default) — the TUI
-// opens the confirm dialog; headless, with nobody to ask, leaves it and says so. 'apply' — the TUI
-// still asks, and headless fetches it too, with the private-host policy kept since nobody vouched
-// for the address.
-export type PasteFetchMode = 'off' | 'ask' | 'apply';
+// Pasted-URL fetching (#448, #1307), the same shape as the skill mode with one extra value. A URL
+// the prompt reads as a request for — the prompt is nothing but the link(s), or a read verb comes
+// right before it — is fetched under 'ask' and 'apply' alike; every other link is what the mode
+// decides. 'off' fetches nothing (an airgapped machine). 'ask' (default) — the TUI opens the
+// confirm dialog; headless, with nobody to ask, leaves it and says so. 'apply' — the TUI still
+// asks, and headless fetches it too, with the private-host policy kept since nobody vouched for the
+// address. 'always' asks about every link, a bare one included (headless leaves them all, with the
+// same receipt).
+export type PasteFetchMode = 'off' | 'ask' | 'apply' | 'always';
 
 // How a pasted image reaches the model (REIKA_VISION, per-profile as REIKA_<NAME>_VISION).
 //   'describe' — read it into text first: a vision model (REIKA_VISION_MODEL) or system OCR
@@ -616,6 +621,8 @@ export type Config = {
   // has, worded for the startup scrollback. Fail-open: the entry is dropped and the mode keeps the
   // session's model — this line is what keeps that from being invisible.
   modeModelErrors?: string[];
+  // Numeric limits that could not be read and fell back to their default, worded for startup.
+  envNumberErrors?: string[];
   // Security-relevant keys the cwd .env set and loadConfig ignored, worded for the startup notice.
   projectEnvNotice?: string;
   maxTokens?: number;

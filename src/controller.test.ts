@@ -43,6 +43,7 @@ vi.mock('./agent/warm.js', () => ({
 }));
 import {
   CONFIRM_ACCEPT,
+  PASTED_LINK_KEEP_CLOSED,
   CONFIRM_DECLINE,
   TOGGLE_CANCEL,
   TOGGLE_OFF,
@@ -97,14 +98,14 @@ vi.mock('./ui/identity.js', async importOriginal => {
 });
 
 // A confirmed pasted link would be fetched; the test only needs to see that it was asked to.
-const pasteFetches = vi.hoisted(() => ({ incidental: [] as (boolean | undefined)[] }));
+const pasteFetches = vi.hoisted(() => ({ incidental: [] as (string | undefined)[] }));
 vi.mock('./agent/pastedurls.js', async importOriginal => {
   const real = await importOriginal<typeof PastedUrls>();
   return {
     ...real,
     expandPastedUrls: (...args: Parameters<typeof real.expandPastedUrls>) => {
       pasteFetches.incidental.push(args[1].incidental);
-      return args[1].incidental === true
+      return args[1].incidental === 'fetch'
         ? Promise.resolve({ blocks: ['<url href="stub">the page</url>'], notices: [], fetched: [] })
         : real.expandPastedUrls(...args);
     },
@@ -1705,12 +1706,14 @@ describe('controller live turn state', () => {
       plan: null,
       usage: null,
       subagent: false,
+      subagents: null,
       note: false,
       typechecking: false,
       recovering: false,
       backgroundWait: 0,
       backgroundRunning: 0,
       promptProgress: null,
+      rateLimitWait: 0,
       looping: false,
     });
     expect(emptyLive()).not.toBe(emptyLive());
@@ -1734,6 +1737,7 @@ describe('controller live turn state', () => {
       ev.onRecovering!(true);
       ev.onBackgroundWait!(2);
       ev.onPromptProgress!({ processed: 10, total: 100 } as never);
+      ev.onRateLimitWait!(5000);
       mid = controller.live;
     });
     expect(changes).toEqual([
@@ -1742,6 +1746,7 @@ describe('controller live turn state', () => {
       { type: 'delta', channel: 'content', text: 'Hi' },
       { type: 'live' },
       { type: 'delta', channel: 'tool', text: 'put' },
+      { type: 'live' },
       { type: 'live' },
       { type: 'live' },
       { type: 'live' },
@@ -1763,7 +1768,20 @@ describe('controller live turn state', () => {
       typechecking: true,
       recovering: true,
       promptProgress: { processed: 10, total: 100 },
+      rateLimitWait: 5000,
     });
+  });
+
+  it('ends the subagent call’s live row once the subagent starts', async () => {
+    const { controller, turn } = live();
+    const seen: unknown[] = [];
+    await turn(opts => {
+      opts.events!.onToolStart!('subagent');
+      seen.push(controller.live.pending?.name);
+      opts.events!.onSubagent!(true);
+      seen.push(controller.live.pending);
+    });
+    expect(seen).toEqual(['subagent', null]);
   });
 
   it('starts a fresh tool block for a chunk from another tool', async () => {
@@ -2410,6 +2428,55 @@ describe('controller shell runs', () => {
       {},
     );
     expect(session!.submit.mock.calls[0][0]).toBe('a task');
+  });
+
+  const line = (images: { marker: string }[] = []) => ({
+    turn: {},
+    pastes: [],
+    images,
+    exit: vi.fn(),
+    ask: vi.fn(async () => 0),
+    pickModel: vi.fn(),
+    pickSession: vi.fn(),
+    shell: {},
+    onStage: vi.fn(),
+    onTaken: vi.fn(),
+  });
+
+  it('runs a ! line as a shell command and stays in the mode', async () => {
+    const { controller, session } = inCwd('plan');
+    const front = line();
+    await controller.submit('! echo https://example.com', front as never);
+    expect(controller.mode).toBe('plan');
+    expect(session!.submit).not.toHaveBeenCalled();
+    // The link is the command's argument, not one to ask about.
+    expect(front.ask).not.toHaveBeenCalled();
+    expect(controller.messages).toEqual([
+      { role: 'user', content: '! echo https://example.com', meta: true },
+      expect.objectContaining({ role: 'shell', command: 'echo https://example.com' }),
+    ]);
+    expect(controller.getSnapshot().history).toEqual(['! echo https://example.com']);
+    await controller.submit('what was that', line() as never);
+    expect(session!.submit.mock.calls[0][0]).toContain('$ echo https://example.com');
+  });
+
+  it('queues a ! line behind a running turn', async () => {
+    const { controller } = inCwd('agent');
+    controller.setStatus('busy');
+    await controller.submit('! echo hi', line() as never);
+    expect(controller.messages.some(m => m.role === 'shell')).toBe(false);
+    expect(controller.getSnapshot().queue.map(q => q.content)).toEqual(['! echo hi']);
+  });
+
+  it('refuses a ! line in chat and leaves it in the box', async () => {
+    const { controller, session } = inCwd('chat');
+    const front = line();
+    await controller.submit('! echo hi', front as never);
+    expect(front.onTaken).not.toHaveBeenCalled();
+    expect(session!.submit).not.toHaveBeenCalled();
+    expect(controller.messages).toEqual([
+      expect.objectContaining({ role: 'system', tone: 'warn' }),
+    ]);
   });
 
   it('prints an error when the command cannot run, and still goes idle', async () => {
@@ -3136,15 +3203,22 @@ describe('controller.submit', () => {
       const ask = asking(CONFIRM_ACCEPT);
       await controller.submit(incidental, { ...front, ask });
       expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Pasted link' }));
-      expect(pasteFetches.incidental).toEqual([true]);
+      expect(pasteFetches.incidental).toEqual(['fetch']);
       expect(session!.submit.mock.calls[0][0]).toMatch(/^<url href="stub">/);
     });
 
-    it('leaves the link when declined', async () => {
+    it("carries the don't-open row as its own answer", async () => {
+      const { controller } = ready();
+      const { front } = inputFront();
+      await controller.submit(incidental, { ...front, ask: asking(PASTED_LINK_KEEP_CLOSED) });
+      expect(pasteFetches.incidental).toEqual(['keep-closed']);
+    });
+
+    it('leaves the link when sent as typed', async () => {
       const { controller, session } = ready();
       const { front } = inputFront();
       await controller.submit(incidental, { ...front, ask: asking(CONFIRM_DECLINE) });
-      expect(pasteFetches.incidental).toEqual([false]);
+      expect(pasteFetches.incidental).toEqual(['as-typed']);
       expect(session!.submit.mock.calls[0][0]).toBe(incidental);
     });
 
@@ -3161,9 +3235,9 @@ describe('controller.submit', () => {
       const { controller } = ready();
       const { front } = inputFront();
       const ask = asking(CONFIRM_ACCEPT);
-      await controller.submit(incidental, { ...front, ask }, { fetchUrls: false });
+      await controller.submit(incidental, { ...front, ask }, { fetchUrls: 'as-typed' });
       expect(ask).not.toHaveBeenCalled();
-      expect(pasteFetches.incidental).toEqual([false]);
+      expect(pasteFetches.incidental).toEqual(['as-typed']);
     });
   });
 

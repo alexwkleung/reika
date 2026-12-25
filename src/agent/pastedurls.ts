@@ -11,11 +11,14 @@
 // commit body — each carries links nobody meant to open, and a GET on a tracking, confirm or
 // unsubscribe link has already acted by the time it "reads". The fetch also lands in the user
 // message, the most privileged slot there is. So the trigger is the SHAPE of the prompt, not the
-// presence of a URL: a short prompt with the link at its start or end, or after a read verb, is
-// the case the feature exists for and fetches unprompted; anything else is asked about first
-// (the TUI's confirm dialog, cf. the skill confirm #425) or, headless, left alone.
+// presence of a URL: only a prompt that is nothing but the link(s), or names a read verb right
+// before the link, is the case the feature exists for and fetches unprompted; anything else is
+// asked about first (the TUI's confirm dialog, cf. the skill confirm #425) or, headless, left
+// alone. A link merely at the start or end of a short prompt is NOT enough (#1307): that is the
+// shape an unsubscribe or confirm link arrives in ("why did I get this email https://…").
 import type { PasteFetchMode } from '../types.js';
-import { extractUrl } from '../tools/fetch.js';
+import { extractUrl, parseSavedPage, savePdf } from '../tools/fetch.js';
+import { spillEnabled } from '../tools/_spill.js';
 import { extractUrls } from '../tools/_urls.js';
 
 // Two per prompt, matching the grounder's cap — a pasted wall of links must not fan out a wall of
@@ -33,16 +36,17 @@ const MAX_PASTED_URL_CHARS = 8000;
 
 // Non-URL words. A request is short; a pasted error that happens to contain a link runs long.
 const REQUEST_MAX_WORDS = 20;
-// Verbs a URL follows when the prompt is about reading it. Not prepositions ("the error from
-// https://…" is the incidental shape), not "GET"/"POST" (a log line's shape), and not "see" —
-// "see https://… for details" is how an error message ends.
+// Verbs a request may open with before a URL. English-only on purpose: a prompt in another
+// language gets the confirm dialog first, which is the safe direction. Not prepositions ("the
+// error from https://…" is the incidental shape), not "GET"/"POST" (a log line's shape), not
+// "see" — "see https://… for details" is how an error message ends — and not the loose
+// "use"/"follow"/"open", which carry more prose than request now that the verb opens it.
 const READ_VERBS = [
   'read',
   'fetch',
   'look at',
   'check',
   'check out',
-  'open',
   'summarize',
   'summarise',
   'review',
@@ -50,15 +54,17 @@ const READ_VERBS = [
   'explain',
   'describe',
   'compare',
-  'follow',
   'implement',
-  'use',
   'what does',
   "what's at",
   "what's on",
   'what is at',
   'what is on',
 ];
+// Courtesy words a request may open with before the verb: "please read https://…", "can you
+// summarize https://…". Same set the bare-link test allows around the URL.
+const COURTESY_WORDS = new Set(['ok', 'okay', 'hey', 'hi', 'please', 'pls']);
+const COURTESY_PHRASES = ['can you', 'could you', 'would you'];
 // Words allowed between the verb and the URL: "read this link https://…", "summarize the page at".
 const VERB_FILLERS = new Set([
   'this',
@@ -71,6 +77,10 @@ const VERB_FILLERS = new Set([
   'article',
   'doc',
   'docs',
+  'pdf',
+  'paper',
+  'document',
+  'website',
   'issue',
   'pr',
   'at',
@@ -78,11 +88,23 @@ const VERB_FILLERS = new Set([
   'on',
   'of',
   'in',
+  // Joiners, so a read verb covers every link in "read https://a and https://b".
+  'and',
+  'or',
+  'vs',
+  'plus',
+  'then',
 ]);
-// Stripped from the head before the "URL at the start" test and from the tail before the "URL at
-// the end" test: "please https://… " and "https://… please" are the URL alone.
+// The link after the sentence that asks for it: "read this pdf and tell me what it contains? https://…".
+// The sentence must name the page as the verb's object, go on only with "and"/"then", and end before
+// the link: in "check this page and fix the call to https://…" the link is something else.
+const LINK_AFTER_REQUEST_RE =
+  /^\s*(?:this|that|the)\s+(?:link|page|url|site|website|article|docs?|document|pdf|paper)(?:,?\s+(?:and|then)\s[^.?!:]*)?[.?!:]\s*$/;
+// Stripped from the remaining text to tell "nothing but the link" from a prompt that merely starts
+// or ends with one: a courtesy word, a joiner or punctuation around a lone link still leaves the
+// link alone.
 const LEAD_RE = /^(?:(?:ok|okay|hey|hi|please|pls|can you|could you|would you)\b\s*[,:]?\s*)*$/;
-const TAIL_RE = /^(?:[\s.,;:!?)\]'"`>]|please|pls|thanks|thx|ty)*$/;
+const TAIL_RE = /^(?:[\s.,;:!?()[\]'"`>]|please|pls|thanks|thx|ty)*$/;
 // What may join two URLs that are the whole prompt: "https://a and https://b".
 const JOINER_RE = /\b(?:and|or|vs|plus|then)\b|&/g;
 
@@ -95,29 +117,44 @@ export function isUrlTheRequest(input: string, url: string): boolean {
     .reduce((s, u) => s.replaceAll(u, ' '), input)
     .toLowerCase();
   if (wordCount(rest) > REQUEST_MAX_WORDS) return false;
-  // Nothing but links (and what joins them): the links are the prompt.
+  // Nothing but links (and what joins them): the links are the prompt. A link at the start or end
+  // of a prompt that says other things is not enough — "why did I get this email https://…" is how
+  // an unsubscribe link arrives, and "https://… is returning a 500" is a question about a failure.
   const joined = rest.replace(JOINER_RE, ' ').trim();
   if (LEAD_RE.test(joined) || TAIL_RE.test(joined)) return true;
-  const before = input.slice(0, at).toLowerCase();
-  const after = input.slice(at + url.length).toLowerCase();
-  // Positional rules want a one-line prompt: a pasted log is lines, and a link on the last one
-  // is the unsubscribe-at-the-bottom shape, not a request.
-  const oneLine = !input.trim().includes('\n');
-  if (oneLine && LEAD_RE.test(before.trim())) return true;
-  if (oneLine && TAIL_RE.test(after)) return true;
   // The verb rule reads the URL's own line only: a verb two lines up is not about this link.
-  // Fillers come off one at a time, checking at each step, so "look at" survives its own "at".
-  const line = before.slice(before.lastIndexOf('\n') + 1);
+  // Earlier URLs on the line are blanked so "read https://a and https://b" clears for both. The
+  // verb must OPEN the request (courtesy words aside) and only fillers/joiners may stand between
+  // it and the link; a line that merely ends in one — "the client will follow https://…" — is not
+  // a request.
+  const before = input.slice(0, at);
+  const rawLine = before.slice(before.lastIndexOf('\n') + 1);
+  let line = rawLine.toLowerCase();
+  for (const u of extractUrls(input)) line = line.replaceAll(u.toLowerCase(), ' ');
   const words = line
     .replace(/[:\-–—,]+/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
+  let i = 0;
   for (;;) {
-    const tail = words.join(' ');
-    if (READ_VERBS.some(v => tail === v || tail.endsWith(` ${v}`))) return true;
-    if (words.length === 0 || !VERB_FILLERS.has(words[words.length - 1])) return false;
-    words.pop();
+    if (words[i] !== undefined && COURTESY_WORDS.has(words[i])) {
+      i++;
+      continue;
+    }
+    if (COURTESY_PHRASES.includes(`${words[i] ?? ''} ${words[i + 1] ?? ''}`)) {
+      i += 2;
+      continue;
+    }
+    break;
   }
+  const restWords = words.slice(i);
+  const verb = READ_VERBS.filter(v => v.split(' ').every((w, j) => restWords[j] === w)).sort(
+    (a, b) => b.length - a.length,
+  )[0];
+  if (verb === undefined) return false;
+  if (restWords.slice(verb.split(' ').length).every(w => VERB_FILLERS.has(w))) return true;
+  // The verb opens the line, so its first occurrence is the one matched above.
+  return LINK_AFTER_REQUEST_RE.test(line.slice(line.indexOf(verb) + verb.length));
 }
 
 // A URL carrying credentials (`https://user:pass@host/…`) is never auto-fetched: the receipt a
@@ -131,6 +168,10 @@ function credentialedHost(url: string): string | undefined {
     return undefined;
   }
 }
+
+// The confirm dialog's answer. 'as-typed' only skips the harness's fetch: the prompt goes out
+// unchanged and the model may still open the link. 'keep-closed' refuses the model's fetch too.
+export type PastedUrlAnswer = 'as-typed' | 'fetch' | 'keep-closed';
 
 export type PastedUrlPlan = {
   // The fetch candidates: the first MAX_PASTED_URLS found, minus any carrying credentials.
@@ -176,20 +217,42 @@ export type PastedUrlExpansion = {
   fetched: string[];
 };
 
+function pdfName(url: string): string {
+  return new URL(url).pathname.split('/').pop() || url;
+}
+
+// The summary leads the block because it names the saved files, and the cut below drops the footer
+// that repeats them.
+function pdfBlock(url: string, summary: string, payload: string): string {
+  const textPath = parseSavedPage(summary)?.path;
+  const rest = textPath ? `the full text is in ${textPath}` : 'call fetch_url for the full text';
+  const cut = payload.length > MAX_PASTED_URL_CHARS ? `\n…(truncated — ${rest})` : '';
+  return `<url href="${url}">\n${summary}\n\n${payload.slice(0, MAX_PASTED_URL_CHARS)}${cut}\n</url>`;
+}
+
 const EMPTY: PastedUrlExpansion = { blocks: [], notices: [], fetched: [] };
 
 export async function expandPastedUrls(
   input: string,
   opts: {
     mode: PasteFetchMode;
-    // The confirm dialog's answer when the URLs did not clear the shape gate: true to fetch them
-    // anyway, false to leave them. Undefined when nobody was asked — the gate cleared, or headless
-    // — in which case 'apply' fetches and 'ask' leaves them with a receipt saying so.
-    incidental?: boolean;
+    // The confirm dialog's answer when it was asked (the URLs did not clear the shape gate, or
+    // the mode is 'always'): 'fetch' to fetch them anyway, the others to leave them. Undefined when
+    // nobody was asked — the gate cleared and mode is not 'always', or headless — in which case
+    // 'apply' fetches and 'ask'/'always' leave them with a receipt saying so.
+    incidental?: PastedUrlAnswer;
     // Fired once with how many URLs are about to be fetched, before the requests go out — the
     // submit blocks on a network round trip here, and an unnarrated wait reads as a frozen TUI.
     // Reports the count only; the caller owns the wording.
     onStart?: (count: number) => void;
+    // Fired before a PDF's text is extracted: a scan goes through OCR, which takes seconds.
+    onPdf?: (name: string) => void;
+    signal?: AbortSignal;
+    cwd: string;
+    sandbox?: boolean;
+    ocrLangs?: string[];
+    // False in chat, which has no tool to open a saved file with, so no path is named (#377).
+    canOpenFiles?: boolean;
   },
 ): Promise<PastedUrlExpansion> {
   if (opts.mode === 'off') return EMPTY;
@@ -203,17 +266,22 @@ export async function expandPastedUrls(
   const { urls } = plan;
   if (urls.length === 0) return { blocks: [], notices, fetched: [] };
 
-  const confirmed = opts.incidental === true;
-  const fetching =
-    plan.request || confirmed || (opts.incidental === undefined && opts.mode === 'apply');
+  const confirmed = opts.incidental === 'fetch';
+  // Under 'always' even a bare link is asked about, so the shape gate never skips the question.
+  const request = plan.request && opts.mode !== 'always';
+  const fetching = request || confirmed || (opts.incidental === undefined && opts.mode === 'apply');
   if (!fetching) {
-    // A decline in the dialog needs no line — the dialog was the line. Headless under 'ask' has
+    // Leaving the link in the dialog needs no line — the dialog was the line. Headless under 'ask' has
     // nobody to ask, so the receipt names the way to get the fetch.
     if (opts.incidental === undefined) {
+      const why =
+        opts.mode === 'always'
+          ? 'REIKA_PASTE_FETCH=always asks about every pasted link, and there is nobody to ask here'
+          : "the prompt doesn't read as a request to open " + (urls.length > 1 ? 'them' : 'it');
       notices.push({
         // "Pasted link not fetched" takes the info color; the explanation stays muted.
         emphasis: 'lead',
-        text: `Pasted link${urls.length > 1 ? 's' : ''} not fetched — the prompt doesn't read as a request to open ${urls.length > 1 ? 'them' : 'it'} (REIKA_PASTE_FETCH=apply fetches anyway).`,
+        text: `Pasted link${urls.length > 1 ? 's' : ''} not fetched — ${why} (REIKA_PASTE_FETCH=apply fetches anyway).`,
         tone: 'info',
       });
     }
@@ -226,8 +294,11 @@ export async function expandPastedUrls(
   // about is a request, and "why is http://localhost:3000 500ing" is the ordinary case it would
   // otherwise break for no gain — but the provenance of a link inside a pasted log line is the
   // log, so an incidental URL keeps the policy unless a human confirmed the fetch.
-  const allowPrivate = plan.request || confirmed;
-  const results = await Promise.all(urls.map(url => extractUrl(url, { allowPrivate })));
+  const allowPrivate = request || confirmed;
+  const keepPdf = spillEnabled();
+  const results = await Promise.all(
+    urls.map(url => extractUrl(url, { allowPrivate, keepPdf, signal: opts.signal })),
+  );
 
   const blocks: string[] = [];
   const fetched: string[] = [];
@@ -243,6 +314,25 @@ export async function expandPastedUrls(
           : `Couldn't reach ${url} — ${res.error}`,
         tone: 'warn',
       });
+      continue;
+    }
+    if (res.pdf) {
+      if (opts.signal?.aborted) break;
+      opts.onPdf?.(pdfName(url));
+      const saved = await savePdf(url, res.pdf, {
+        cwd: opts.cwd,
+        sandbox: opts.sandbox,
+        ocrLangs: opts.ocrLangs,
+        signal: opts.signal,
+        ...(opts.canOpenFiles === false ? { toolNames: new Set<string>() } : {}),
+      });
+      if (saved.payload === undefined) {
+        notices.push({ text: saved.summary, tone: 'warn' });
+        continue;
+      }
+      blocks.push(pdfBlock(url, saved.summary, saved.payload));
+      fetched.push(url);
+      notices.push({ text: saved.summary, tone: 'info' });
       continue;
     }
     const content = res.content.slice(0, MAX_PASTED_URL_CHARS);

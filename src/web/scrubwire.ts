@@ -288,6 +288,9 @@ export function scrubLive(
     content: streamed.content,
     reasoning: streamed.reasoning,
     tool: live.tool ? { name: live.tool.name, output: streamed.tool } : null,
+    subagents: live.subagents
+      ? (scrubLeaves(live.subagents, display) as LiveTurn['subagents'])
+      : null,
     plan: live.plan ? (scrubLeaves(live.plan, display) as LiveTurn['plan']) : null,
   };
 }

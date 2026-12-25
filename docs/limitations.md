@@ -16,8 +16,9 @@ context window holds. The model reads, the window fills, older output is dropped
 same files again to get back to where it was. You see it as:
 
 - the same files read over and over, often through `cat` or `sed`;
-- calls that come back as `read paused — make the edit or say what's blocking you`: Reika has
-  spotted the repetition and paused reading for a few rounds;
+- calls that come back as
+  `read paused — make the edit with what you have, or call ask_user and say what is missing`: Reika
+  has spotted the repetition and paused reading for a few rounds;
 - a turn that ends with the model saying it's stopping rather than guess, because it no longer has
   the exact text it would need to edit.
 

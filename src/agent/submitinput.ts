@@ -6,7 +6,7 @@ import {
   type NativeImage,
   type NativeImageBytes,
 } from './attachments.js';
-import { expandPastedUrls, planPastedUrls } from './pastedurls.js';
+import { type PastedUrlAnswer, expandPastedUrls, planPastedUrls } from './pastedurls.js';
 import { matchSkill, shouldConfirmInject, type SkillMatch } from '../skills/skillmatch.js';
 import { imageReader, pasteIsNative } from '../ocr/select.js';
 import { expandPastes, type PastedText } from '../display/pastes.js';
@@ -29,14 +29,17 @@ export function skillToConfirm(
   return match && shouldConfirmInject(match, ctx.contextWindow) ? match : null;
 }
 
-// The links to ask about before fetching (#448), or null: ones the prompt is not about.
+// The links to ask about before fetching (#448), or null: ones the prompt is not about. Under
+// 'always' that is every link, a bare one included (#1307).
 export function urlsToConfirm(
   prompt: string,
   ctx: { pasteFetch: PasteFetchMode; mode: Mode },
 ): string[] | null {
   if (ctx.pasteFetch === 'off' || prompt.startsWith('/') || ctx.mode === 'shell') return null;
   const plan = planPastedUrls(prompt);
-  return plan.urls.length === 0 || plan.request ? null : plan.urls;
+  if (plan.urls.length === 0) return null;
+  if (ctx.pasteFetch === 'always') return plan.urls;
+  return plan.request ? null : plan.urls;
 }
 
 // A wait worth narrating: the submit blocks on these, and an unlabelled one reads as a dead Enter.
@@ -55,6 +58,7 @@ export type SubmitNotice = { content: string; tone: 'info' | 'warn'; emphasis?: 
 
 export type SubmitInputOptions = {
   cwd: string;
+  mode: Mode;
   skills: Skill[];
   // Resolved onto the active profile: it picks the image reader and says whether the model sees.
   config: Config;
@@ -63,7 +67,7 @@ export type SubmitInputOptions = {
   // Skills already suggested this session, updated here. Absent, an unapplied match says nothing.
   skillHints?: Set<string>;
   // The pasted-link confirm's answer; undefined when nobody was asked.
-  fetchUrls?: boolean;
+  fetchUrls?: PastedUrlAnswer;
   images?: ImageAttachment[];
   pastes?: PastedText[];
   onStage?: (stage: SubmitStage) => void;
@@ -77,6 +81,9 @@ export type SubmitInput = {
   display: string;
   skill?: string;
   nativeImages?: NativeImage[];
+  // The pasted links the user said no to in the dialog (#1307): the turn's fetch_url refuses them
+  // too, saying the user declined. Absent when nothing was declined.
+  declinedUrls?: string[];
   // Receipts for the scrollback, in the order the steps ran. Never part of the model's context.
   notices: SubmitNotice[];
 };
@@ -107,6 +114,12 @@ export async function buildSubmitInput(
     mode: opts.config.pasteFetch,
     incidental: opts.fetchUrls,
     onStart: count => opts.onStage?.({ kind: 'fetch-urls', count }),
+    onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
+    signal: opts.signal,
+    cwd: opts.cwd,
+    sandbox: opts.config.sandbox,
+    ocrLangs: opts.config.ocrLangs,
+    canOpenFiles: opts.mode !== 'chat',
   });
   notices.push(
     ...urls.notices.map(n => ({
@@ -167,11 +180,15 @@ export async function buildSubmitInput(
   }
   // Last, so a paste marker stood in for its text through every match above.
   modelText = expandPastes(modelText, opts.pastes ?? []);
+  // "Don't open the link" is the user's answer about the link, not just this fetch, so the turn's
+  // own fetch_url calls on it are refused too (#1307). "Send as typed" refuses nothing.
+  const declinedUrls = opts.fetchUrls === 'keep-closed' ? planPastedUrls(prompt).urls : [];
   return {
     modelText,
     display: expansion.display,
     ...(skill ? { skill } : {}),
     ...(nativeImages.length > 0 ? { nativeImages } : {}),
+    ...(declinedUrls.length > 0 ? { declinedUrls } : {}),
     notices,
   };
 }

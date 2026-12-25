@@ -75,13 +75,14 @@ vi.mock('../agent/loop.js', () => ({ runTurn: async () => {} }));
 // The MCP handshake is the whole of what the pre-session frame waits on, so holding it open is what
 // lets the "says what it is waiting for" test below see that frame. Everything else stays real.
 let mcpDelayMs = 0;
+let managerOverride: Awaited<ReturnType<typeof ManagerModule.connectMcpServers>> | null = null;
 vi.mock('../mcp/manager.js', async () => {
   const actual = await vi.importActual<typeof ManagerModule>('../mcp/manager.js');
   return {
     ...actual,
     connectMcpServers: async (servers: Parameters<typeof actual.connectMcpServers>[0]) => {
       if (mcpDelayMs > 0) await new Promise(r => setTimeout(r, mcpDelayMs));
-      return actual.connectMcpServers(servers);
+      return managerOverride ?? actual.connectMcpServers(servers);
     },
   };
 });
@@ -181,6 +182,36 @@ describe('MCP in the TUI', () => {
     await submit(app, '/mini:echo bye');
     await waitFor(app, 'echo: bye');
     app.unmount();
+  });
+
+  // The process exits explicitly once this work settles, so a server still running then would be
+  // killed instead of getting its chance to flush (#594).
+  it('hands over its leaving work at unmount, settled only once the server is gone', async () => {
+    const servers = [{ ...CONFIG.mcpServers![0] }];
+    const { connectMcpServers } = await import('../mcp/manager.js');
+    const manager = await connectMcpServers(servers);
+    let letServerGo!: () => void;
+    const held = new Promise<void>(resolve => (letServerGo = resolve));
+    const close = vi.fn(() => held.then(() => manager.close()));
+    managerOverride = { ...manager, close };
+    try {
+      const onLeave = vi.fn<(work: Promise<unknown>) => void>();
+      const app = render(<App onLeave={onLeave} />);
+      await waitFor(app, 'MCP: mini (2 tools)');
+      expect(onLeave).not.toHaveBeenCalled();
+      app.unmount();
+      await vi.waitFor(() => expect(onLeave).toHaveBeenCalledOnce());
+      let settled = false;
+      const work = onLeave.mock.calls[0][0].then(() => (settled = true));
+      await tick();
+      expect(close).toHaveBeenCalledOnce();
+      expect(settled).toBe(false);
+      letServerGo();
+      await work;
+    } finally {
+      letServerGo();
+      managerOverride = null;
+    }
   });
 
   it('explains a bad argument list instead of calling the server', async () => {

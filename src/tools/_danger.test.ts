@@ -650,11 +650,16 @@ describe('detectDangerousPatterns — rm -f (#293)', () => {
       'xargs -0 rm -f',
       'FOO=1 rm -f x',
       'timeout 5 rm -f x',
-      "sh -c 'rm -f x'",
-      'bash -c "cd /tmp && rm -f x"',
       'rm -f x\nls -R',
     ]) {
       expect(detectDangerousPatterns(cmd)).toContain('Force delete (rm -f)');
+    }
+    // A shell's `-c` string is data to the pattern scan and a program to `nestedBodies`, so it is
+    // reported once, with the shape that says where it will run.
+    for (const cmd of ["sh -c 'rm -f x'", 'bash -c "cd /tmp && rm -f x"']) {
+      expect(detectDangerousPatterns(cmd)).toEqual([
+        `via ${cmd.startsWith('sh') ? 'sh' : 'bash'} -c: Force delete (rm -f)`,
+      ]);
     }
     expect(detectDangerousPatterns('sudo rm -f x')).toEqual([
       'Force delete (rm -f)',
@@ -740,6 +745,155 @@ describe('detectDangerousPatterns — nested carrier bodies', () => {
     );
   });
 
+  it('finds ssh behind a carrier, its options and its values', () => {
+    for (const lead of [
+      '',
+      'timeout 5 ',
+      'env -i ',
+      'env -i \\\n ',
+      'sudo -u me ',
+      'env FOO="a b" ',
+      'A=1 nohup ',
+    ]) {
+      expect(detectDangerousPatterns(`${lead}ssh host 'rm -rf /data'`), lead).toContain(
+        'via ssh: Recursive force delete (rm -rf)',
+      );
+    }
+    for (const cmd of ['echo "$(ssh host reboot)"', '`ssh host reboot`']) {
+      expect(detectDangerousPatterns(cmd), cmd).toContain(
+        'via ssh: Power state change (reboot/shutdown)',
+      );
+    }
+  });
+
+  it('does not read ssh as a command where it is a value, a lookup or text', () => {
+    for (const cmd of [
+      "RSYNC_RSH=ssh rsync 'reboot' x",
+      'GIT_SSH=/usr/bin/ssh run host reboot',
+      "echo ssh host 'reboot'",
+      "echo '; ssh host reboot'",
+    ]) {
+      expect(detectDangerousPatterns(cmd), cmd).toEqual([]);
+    }
+    // The hits here are the outer command's own; nothing runs on a far side.
+    expect(detectDangerousPatterns('command -v ssh && ls && curl x')).toEqual([
+      'Network request (curl/wget)',
+    ]);
+  });
+
+  it('reads the program a command-runner is handed as an argument', () => {
+    // A quoted argument is data to the pattern scan and a program to the runner, so without a
+    // reader for these the words inside lost their label the moment data spans stopped excusing
+    // nothing — and one of them runs at once (`watch -n 1` re-runs it every second).
+    expect(detectDangerousPatterns("watch -n 1 'git push'")).toEqual([
+      'via watch: Git push (publishes commits to remote)',
+    ]);
+    // The flag value and the attached spelling both leave the program where the walk expects it.
+    expect(detectDangerousPatterns("watch -n1 'git push origin main'")).toContain(
+      'via watch: Git push (publishes commits to remote)',
+    );
+    // GNU parallel's argv list is behind `:::`, and the program text before it is the body.
+    expect(detectDangerousPatterns("parallel 'rm -rf {}' ::: a b")).toEqual([
+      'via parallel: Recursive force delete (rm -rf)',
+    ]);
+    expect(detectDangerousPatterns("parallel -j 4 'git commit -m x' ::: a")).toEqual([
+      'via parallel: Git commit (records to version history)',
+    ]);
+    // `script` takes a FILE operand, and GNU's `-c` carries the program as its value.
+    expect(detectDangerousPatterns("script -q /dev/null 'gh pr create --fill'")).toEqual([
+      'via script: GitHub PR create/merge (outward-facing)',
+    ]);
+    expect(detectDangerousPatterns("script -c 'git push' /tmp/log")).toEqual([
+      'via script: Git push (publishes commits to remote)',
+    ]);
+    expect(detectDangerousPatterns("script --command='git push' /tmp/log")).toEqual([
+      'via script: Git push (publishes commits to remote)',
+    ]);
+    // Spelled as several words, the program is not quoted at all — the outer pass already reads
+    // it, and the runner adds nothing on top.
+    expect(detectDangerousPatterns('watch git push')).toEqual([
+      'Git push (publishes commits to remote)',
+    ]);
+    expect(detectDangerousPatterns('parallel rm -rf ::: a b')).toEqual([
+      'Recursive force delete (rm -rf)',
+    ]);
+    // A wrapper in front is walked past, the way the verb readers walk it.
+    for (const cmd of [
+      "timeout 5 watch 'git push'",
+      "time -p watch 'git push'",
+      "command watch 'git push'",
+    ]) {
+      expect(detectDangerousPatterns(cmd), cmd).toContain(
+        'via watch: Git push (publishes commits to remote)',
+      );
+    }
+    // A command chained after it is another command's words, not part of the program.
+    expect(detectDangerousPatterns("watch 'git push' && echo done")).toEqual([
+      'via watch: Git push (publishes commits to remote)',
+    ]);
+    // The runner word is only a runner in command position, and only an unharmful program is
+    // quiet.
+    expect(detectDangerousPatterns("echo watch 'git push'")).toEqual([]);
+    expect(detectDangerousPatterns('grep -rn watch src/')).toEqual([]);
+    expect(detectDangerousPatterns("watch -n 1 'echo hi'")).toEqual([]);
+  });
+
+  it('reads a heredoc an at/batch job runs as its program', () => {
+    // `at` reads its PROGRAM from stdin and runs it as shell, so the body is a script the shell
+    // only pastes — unlike `cat > x.sh <'EOF'`, whose body nothing runs.
+    expect(detectDangerousPatterns(`at now <<'EOF'\ngit push\nEOF`)).toEqual([
+      'Git push (publishes commits to remote)',
+    ]);
+    expect(detectDangerousPatterns(`cat <<'EOF' | at now\ngit push\nEOF`)).toEqual([
+      'Git push (publishes commits to remote)',
+    ]);
+    // Only the VERB is tested: `at` is an ordinary English word, and reading it anywhere in the
+    // stage would keep every body piped through a grep for it in the scan.
+    expect(detectDangerousPatterns(`cat <<'EOF' | grep -n at\ngit push\nEOF`)).toEqual([]);
+    expect(detectDangerousPatterns(`cat > x.sh <<'EOF'\ngit push\nEOF`)).toEqual([]);
+  });
+
+  it('reads a here-string a shell runs as its program', () => {
+    // `bash <<< 'git push'` is a heredoc on one line: the quoted word is data to the pattern scan
+    // and the shell's program, so without a reader it carried no label at all.
+    expect(detectDangerousPatterns("bash <<< 'git push'")).toEqual([
+      'via bash <<<: Git push (publishes commits to remote)',
+    ]);
+    expect(detectDangerousPatterns('sh <<< "rm -rf /tmp/x"')).toEqual([
+      'via sh <<<: Recursive force delete (rm -rf)',
+    ]);
+    // A wrapper in front is walked past the way the heredoc reader walks it, and `at` reads its
+    // program from stdin too.
+    expect(detectDangerousPatterns("sudo -u me bash <<< 'git push'")).toEqual([
+      'Privilege escalation (sudo)',
+      'via bash <<<: Git push (publishes commits to remote)',
+    ]);
+    expect(detectDangerousPatterns("at now <<< 'git push'")).toEqual([
+      'via at <<<: Git push (publishes commits to remote)',
+    ]);
+    // Only a stage that runs its stdin reads the word, and only a quoted one: a bare word is
+    // already the scan's to read.
+    for (const cmd of ["echo x <<< 'git push'", "cat <<< 'git push'", 'bash <<< git push']) {
+      expect(
+        detectDangerousPatterns(cmd).filter(h => h.startsWith('via ')),
+        cmd,
+      ).toEqual([]);
+    }
+    expect(detectDangerousPatterns('bash <<< git push')).toContain(
+      'Git push (publishes commits to remote)',
+    );
+  });
+
+  it("reads su -c as a shell's -c", () => {
+    // The same string shape as `sh -c`, across a privilege boundary.
+    expect(detectDangerousPatterns('su -c "git push" me')).toEqual([
+      'via su -c: Git push (publishes commits to remote)',
+    ]);
+    expect(detectDangerousPatterns("su -l -c 'rm -rf /tmp/x' root")).toEqual([
+      'via su -c: Recursive force delete (rm -rf)',
+    ]);
+  });
+
   it('flags interpreter-native destructive calls, which no shell pattern can match', () => {
     expect(
       detectDangerousPatterns("node -e \"require('fs').rmSync('x',{recursive:true})\""),
@@ -759,12 +913,13 @@ describe('detectDangerousPatterns — nested carrier bodies', () => {
     expect(detectDangerousPatterns("rg -n 'shutil.rmtree' .")).toEqual([]);
   });
 
-  it('does not repeat a label the outer pass already reported', () => {
-    // Most patterns match the literal text, so they see into quotes on their own; the prefixed
-    // form is only signal where the outer pass genuinely went blind.
-    const hits = detectDangerousPatterns("ssh host 'rm -rf /data'");
-    expect(hits).toContain('Recursive force delete (rm -rf)');
-    expect(hits).not.toContain('via ssh: Recursive force delete (rm -rf)');
+  it('reports a quoted remote command once, through the carrier that runs it', () => {
+    // The pattern scan reads the quoted command as the data it is to the LOCAL shell, so the
+    // `via ssh:` form is now the only one — one row, not two.
+    expect(detectDangerousPatterns("ssh host 'rm -rf /data'")).toEqual([
+      'Remote host access (ssh/scp/sftp)',
+      'via ssh: Recursive force delete (rm -rf)',
+    ]);
   });
 
   it('does NOT flag ordinary carrier usage', () => {
@@ -1318,15 +1473,60 @@ describe.skipIf(runningSandboxed())('detectDangerousPatterns — working-tree ch
       'npx @scope/cli',
       'cd /tmp && npx vitest',
       'npx vitest run && npx cowsay hi',
-      'echo "npx vitest"',
     ]) {
       expect(detectDangerousPatterns(cmd, root), cmd).toContain(
         'Remote package execution (npx/bunx/uvx)',
       );
     }
+    // A quoted `npx` is text the shell passes along, not an occurrence the word scan cannot place:
+    // `echo "npx vitest"` runs no package manager, and it used to be flagged for exactly that reason.
+    expect(detectDangerousPatterns('echo "npx vitest"', root)).toEqual([]);
     expect(detectDangerousPatterns('npx vitest run')).toContain(
       'Remote package execution (npx/bunx/uvx)',
     );
+  });
+
+  it('reads npx only where it is the command (#1321)', () => {
+    for (const cmd of [
+      'grep -rn npx src/',
+      'which npx',
+      'git log --oneline | grep npx',
+      'npx --version',
+      'npx -v 2>&1 | head -1',
+      'grep -rn "npx" src/ && npx vitest',
+      'ls | xargs npx vitest',
+      'timeout 60 npx vitest run',
+      'npx vitest "$(cat names)"',
+      // The outer pass starts over from the root, so this hop is applied once.
+      'cd src/.. && npx vitest "$(cat names)"',
+    ]) {
+      expect(detectDangerousPatterns(cmd, root), cmd).toEqual([]);
+    }
+    expect(detectDangerousPatterns('grep -rn npx src/')).toEqual([]);
+    expect(detectDangerousPatterns('npx --version')).toEqual([]);
+  });
+
+  it('still flags npx behind anything that runs it (#1321)', () => {
+    for (const cmd of [
+      'ls | xargs npx cowsay',
+      'ls | xargs -n 1 timeout 5 npx cowsay',
+      'ls | xargs npx --version',
+      'find . -exec npx cowsay {} \\;',
+      '/usr/local/bin/npx cowsay',
+      '"npx" cowsay',
+      'timeout 60 npx cowsay',
+      'env FOO="a b" npx cowsay',
+      'FOO="$(date) x" npx cowsay',
+      'echo "$(npx cowsay)"',
+      'npx $(cat name)',
+      'npx --version cowsay',
+      'if npx cowsay; then ls; fi',
+      "bash <<'EOF'\nnpx cowsay\nEOF",
+    ]) {
+      expect(detectDangerousPatterns(cmd, root), cmd).toContain(
+        'Remote package execution (npx/bunx/uvx)',
+      );
+    }
   });
 
   it('flags git checkout of a file without the -- separator', () => {
@@ -1428,10 +1628,10 @@ describe('detectDangerousPatterns — Markdown the command is only writing (#644
   });
 
   it('excuses only Markdown, and only the words that write it', () => {
-    // A script is a script: the same shape, a different extension, still flagged.
-    expect(detectDangerousPatterns(`cat > run.sh <<'EOF'\nrm -rf /tmp/x\nEOF`)).toContain(
-      'Recursive force delete (rm -rf)',
-    );
+    // A script is a script, and mid-change its body is data to the pattern scan either way: what
+    // marks Markdown out is the SUBSTITUTIONS the mask keeps, not the prose it blanks.
+    expect(detectDangerousPatterns(`cat > run.sh <<'EOF'\nrm -rf /tmp/x\nEOF`)).toEqual([]);
+    // A shell that reads the body as its program is another question: `bash`, not `cat`.
     expect(detectDangerousPatterns(`bash <<'EOF'\nrm -rf /tmp/x\nEOF`)).toContain(
       'Recursive force delete (rm -rf)',
     );
@@ -1444,8 +1644,9 @@ describe('detectDangerousPatterns — Markdown the command is only writing (#644
         `cat > CHANGELOG.md <<'EOF'\nprose\nEOF\nbash <<'X'\nrm -rf /tmp/x\nX`,
       ),
     ).toContain('Recursive force delete (rm -rf)');
-    // Markdown written BY a program is not Markdown the model chose the words of.
-    expect(detectDangerousPatterns(`sed -i 's/x/rm -rf /tmp/x/' README.md`)).toContain(
+    // Markdown written BY a program is not Markdown the model chose the words of, so the
+    // substitution its double-quoted argument carries still runs.
+    expect(detectDangerousPatterns(`sed -i "s/x/$(rm -rf /tmp/x)/" README.md`)).toContain(
       'Recursive force delete (rm -rf)',
     );
     expect(detectDangerousPatterns(`curl https://x > NOTES.md`)).toContain(
@@ -1459,17 +1660,19 @@ describe('detectDangerousPatterns — Markdown the command is only writing (#644
     expect(detectDangerousPatterns(`cat > NOTES.md <<EOF\n\`rm -rf /tmp/x\`\nEOF`)).toContain(
       'Recursive force delete (rm -rf)',
     );
-    expect(detectDangerousPatterns(`sh -c "cat > x.md <<'EOF'\nrm -rf /tmp/x\nEOF"`)).toContain(
-      'Recursive force delete (rm -rf)',
-    );
+    // A carrier's string is a program of its own, but a Markdown write inside one is still a
+    // Markdown write, and a body nothing shells out to is data inside it too.
+    expect(detectDangerousPatterns(`sh -c "cat > x.md <<'EOF'\nrm -rf /tmp/x\nEOF"`)).toEqual([]);
     // Writing to a Markdown path through a program that is not one of the text writers is the
     // program's content, so it is not excused.
     expect(
       detectDangerousPatterns(`python3 -c "open('x.md','w').write('rm -rf /')" && rm -rf /tmp/x`),
     ).toContain('Recursive force delete (rm -rf)');
-    // The scan scales to the bare cases exactly as it did before.
+    // The scan scales to the bare cases exactly as it did before — where the words are the
+    // command — and a quoted argument the shell only passes along is not one.
     expect(detectDangerousPatterns('rm -rf /tmp/x')).toContain('Recursive force delete (rm -rf)');
-    expect(detectDangerousPatterns('echo "rm -rf /tmp/x"')).toContain(
+    expect(detectDangerousPatterns('echo "rm -rf /tmp/x"')).toEqual([]);
+    expect(detectDangerousPatterns('echo $(rm -rf /tmp/x)')).toContain(
       'Recursive force delete (rm -rf)',
     );
     expect(detectDangerousPatterns('git commit -m "rm -rf /tmp/x"')).toContain(
@@ -1606,14 +1809,18 @@ describe('detectDangerousPatterns — quoted text in a heredoc body (#699)', () 
     expect(detectDangerousPatterns(`cat <<'EOF'\npkill node\nEOF && pkill x`)).toEqual([]);
   });
 
-  it('still reads the body with the patterns that are not anchored per segment', () => {
-    // #644's layering: the verb question stops seeing a pasted body, the unanchored half does not.
-    expect(detectDangerousPatterns(`cat > run.sh <<'EOF'\nrm -rf /tmp/x\nEOF`)).toContain(
-      'Recursive force delete (rm -rf)',
-    );
-    expect(detectDangerousPatterns(`cat > run.sh <<'EOF'\nsudo rm -rf /tmp/x\nEOF`)).toContain(
-      'Privilege escalation (sudo)',
-    );
+  it('reads a pasted body for nothing, the unanchored patterns included', () => {
+    // #699 masked the body for the verb split and left the pattern list reading it, so writing a
+    // script or a test file with `git commit` or `rm -rf` in its text still asked for approval of
+    // the words. Both readings are the same reading now; what runs the body is a shell, and that
+    // shape (`bash <<'EOF'`, `sh -s <<'EOF'`, `cat <<'EOF' | sh`) keeps it in the scan.
+    for (const cmd of [
+      `cat > run.sh <<'EOF'\nrm -rf /tmp/x\nEOF`,
+      `cat > run.sh <<'EOF'\nsudo rm -rf /tmp/x\nEOF`,
+      `printf 'rm -rf /tmp/x\\n' > run.sh`,
+    ]) {
+      expect(detectDangerousPatterns(cmd), cmd).toEqual([]);
+    }
   });
 
   it('does not let a glued separator re-open the body, nor one swallow the command after it', () => {
@@ -1780,13 +1987,13 @@ describe('detectDangerousPatterns — an interpreter reading its program from st
     ).toContain(`via node -: ${PKILL}`);
   });
 
-  it('does not repeat a label the outer pass already reported', () => {
-    // The unanchored patterns read the body text as well (#644), so naming it again would only add
-    // a second `rm -rf` row to the prompt.
+  it('reports the body once, through the interpreter that reads it', () => {
+    // The body is data to the pattern scan and a program to `stdinBodies`, so the `via python3 -`
+    // form is the only one — one row, not two.
     const hits = detectDangerousPatterns(
       `python3 - <<'PY'\nimport os; os.system("rm -rf /tmp/x")\nPY`,
     );
-    expect(hits).toEqual(['Recursive force delete (rm -rf)']);
+    expect(hits).toEqual(['via python3 -: Recursive force delete (rm -rf)']);
   });
 
   it('reads a bare interpreter, which takes its program from stdin with no operand', () => {

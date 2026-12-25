@@ -24,15 +24,18 @@ export function sniffImageMime(bytes: Uint8Array): string {
   return sniffKnownImageMime(bytes) ?? 'image/png';
 }
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
 // Null for bytes that are none of the formats below: an upload is refused on that rather than
 // sent on as a PNG it is not (#979).
 export function sniffKnownImageMime(bytes: Uint8Array): string | null {
   const b = bytes;
-  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)
-    return 'image/png';
+  // PNG and GIF are matched in full, as tesseract does: text it does not take for an image, it
+  // reads as a list of files to open, and a shorter `GIF8` check let `GIF8.png` through (#1242).
+  if (PNG_SIGNATURE.every((byte, i) => b[i] === byte)) return 'image/png';
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
-  if (b.length >= 4 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38)
-    return 'image/gif';
+  const head = String.fromCharCode(...b.subarray(0, 6));
+  if (head === 'GIF87a' || head === 'GIF89a') return 'image/gif';
   if (
     b.length >= 12 &&
     b[0] === 0x52 &&

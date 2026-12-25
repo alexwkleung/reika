@@ -46,6 +46,22 @@ export function untranslatedSource(file: string): string | null {
 
 const headingCache = new Map<string, Set<string>>();
 
+// GitHub slugifies the rendered heading text: emphasis markers are gone, while an underscore in a
+// word or a code span is literal (`ask_user`, snake_case) and stays. Word-boundary underscores are
+// stripped; code spans keep their content as written.
+function headingText(raw: string): string {
+  const plain = (s: string): string =>
+    s
+      .replace(/\*/g, '')
+      .replace(/(^|[^A-Za-z0-9_])_+/g, '$1')
+      .replace(/_+(?![A-Za-z0-9_])/g, '');
+  return raw
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .split(/(`[^`]*`)/g)
+    .map(part => (part.startsWith('`') && part.endsWith('`') ? part.slice(1, -1) : plain(part)))
+    .join('');
+}
+
 function headingSlugs(file: string): Set<string> {
   file = untranslatedSource(file) ?? file;
   const cached = headingCache.get(file);
@@ -56,8 +72,7 @@ function headingSlugs(file: string): Set<string> {
     if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
     const m = !inFence && /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
     if (!m) continue;
-    const text = m[1].replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[`*_]/g, '');
-    slugs.add(slug(text));
+    slugs.add(slug(headingText(m[1])));
   }
   headingCache.set(file, slugs);
   return slugs;

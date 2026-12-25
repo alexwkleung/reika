@@ -242,8 +242,10 @@ describe('Scrollback nested (subagent) messages', () => {
         nested: true,
       },
     ]);
-    const rows = frame.split('\n').filter(l => l.trim());
+    const [delegating, ...rows] = frame.split('\n').filter(l => l.trim());
 
+    // The parent's row, at its own level, above the task it hands over.
+    expect(delegating).toMatch(/^ {3}↳ Delegating…$/);
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
       expect(row).toMatch(new RegExp(`^ {${1 + INDENT}}▎`));
@@ -602,6 +604,27 @@ describe('Scrollback nested (subagent) messages', () => {
       framePlusApp([{ role: 'assistant', content: NOTE, reasoning, compactionNote: true }]),
     );
     expect(live).toEqual(committed);
+  });
+
+  it("streams a subagent's compaction note where it will commit", () => {
+    const reasoning = 'deriving it';
+    const live = noteRows(
+      liveFrame({
+        streamingReasoning: reasoning,
+        streaming: NOTE,
+        streamingNote: true,
+        streamingNested: true,
+      }),
+    );
+    const note: Message = {
+      role: 'assistant',
+      content: NOTE,
+      reasoning,
+      compactionNote: true,
+      nested: true,
+    };
+    expect(live.join('\n')).toContain('Compaction note');
+    expect(live).toEqual(noteRows(framePlusApp([note])));
   });
 
   // Blank rows count here: a note with no Thinking above it took the block's margin and the body's,
@@ -2622,7 +2645,7 @@ describe('a long thinking stream in the live region', () => {
       expect(lost).toEqual([]);
       const codeRows = [...new Set(frames.flat().filter(r => /const v\d+/.test(r)))];
       expect(codeRows.length).toBeGreaterThan(0);
-      for (const row of codeRows) expect(row).toMatch(/^const v\d+ = load\(\d+\);$/);
+      for (const row of codeRows) expect(row).toMatch(/^  const v\d+ = load\(\d+\);$/);
       expect(frames.at(-1)).toContain('Then the answer: it should be loaded once.');
     } finally {
       restore();
