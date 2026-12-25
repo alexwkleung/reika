@@ -15,8 +15,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 ### Fixed
 
 - OCR language tags now accept a three-letter Tesseract code with a region (`eng-US`) and
-  map `zho` to simplified Chinese. The message for a missing tesseract now says to restart
-  reika after installing it, since the miss is remembered for the session (#1302).
+  map `zho` like `zh`, so `zho-TW` and `zho-Hant` select Traditional Chinese. The message for a
+  missing tesseract now says to restart reika after installing it, since the miss is remembered for
+  the session (#1302).
 
 ## [0.20.0] - 2026-12-25
 

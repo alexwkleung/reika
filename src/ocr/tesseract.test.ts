@@ -83,9 +83,15 @@ describe('mapOcrLangToTesseract', () => {
     expect(mapOcrLangToTesseract('jpn-JP')).toBe('jpn');
   });
 
-  it('maps the zho macro code to simplified Chinese', () => {
+  it('maps the zho macro code like zh, honoring script and region subtags', () => {
     expect(mapOcrLangToTesseract('zho')).toBe('chi_sim');
     expect(mapOcrLangToTesseract('zho-CN')).toBe('chi_sim');
+    expect(mapOcrLangToTesseract('zho-Hans')).toBe('chi_sim');
+    expect(mapOcrLangToTesseract('zho-TW')).toBe('chi_tra');
+    expect(mapOcrLangToTesseract('zho-HK')).toBe('chi_tra');
+    expect(mapOcrLangToTesseract('zho-Hant')).toBe('chi_tra');
+    expect(mapOcrLangToTesseract('zho-Hant-CN')).toBe('chi_tra');
+    expect(mapOcrLangToTesseract('zho-Hans-TW')).toBe('chi_sim');
   });
 
   it('rejects empty, unknown, or unsafe values', () => {
