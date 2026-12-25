@@ -134,6 +134,8 @@ export type Message =
       // duration in it would make two identical commands look like different calls. Absent on a
       // call that never ran (refused, held, bounced) and on transcripts written before #585.
       durationMs?: number;
+      // See ToolResult.rowNote.
+      rowNote?: string;
       nested?: boolean;
     }
   | { role: 'error'; content: string; nested?: boolean }
@@ -268,6 +270,9 @@ export type ToolResult = {
   // ('diverged') from a genuinely-absent anchor ('absent'). See tools/edit.ts and agent/loop.ts
   // buildEditRecoveryLedger.
   editFailure?: EditFailure;
+  // What the call did beyond its summary, drawn after the row's timer ("described page 2").
+  // Display-only, like `diff`: in `summary` it would make a repeated call look like a new one.
+  rowNote?: string;
 };
 
 // See ToolResult.editFailure. 'absent': old_string matches nothing in the file even ignoring

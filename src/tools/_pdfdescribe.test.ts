@@ -118,6 +118,8 @@ describe('figures in a PDF read', () => {
     const { figures, asked } = reader();
     const first = await read({}, figures);
     expect(asked).toEqual([1, 2, 3]);
+    expect(first.rowNote).toBe('described pages 1–3 · pages 4–5 not described');
+    expect(first.summary).not.toContain('described');
     expect(first.payload).toContain(
       'pages 4, 5 have figures that are not described — call read with offset=31 to have them described',
     );
@@ -136,6 +138,7 @@ describe('figures in a PDF read', () => {
     const first = await read({}, figures);
     expect(first.payload).not.toContain('NO FIGURE');
     expect(first.payload).toContain('a pie chart');
+    expect(first.rowNote).toBe('described page 2 · no figure on page 1');
     const again = await read({}, figures);
     expect(again.payload).toBe(first.payload);
     expect(asked).toEqual([1, 2]);
@@ -165,6 +168,7 @@ describe('figures in a PDF read', () => {
     const got = await read({}, figures);
     expect(asked).toEqual([1]);
     expect(got.payload).toContain('│p3');
+    expect(got.rowNote).toBe('pages 1–2 not described (the vision model failed)');
     expect(got.payload).toContain('pages 1, 2 have figures that are not described');
     expect(got.payload).toContain('the vision model failed: could not reach it');
     down = false;
@@ -238,6 +242,7 @@ describe('figures in an attached PDF', () => {
     expect(pages).toEqual([1, 2, 3]);
     expect(got.augmented).toMatch(/chart on page 3\n<\/image>[\s\S]*offset=31[\s\S]*<\/file>/);
     expect(got.notices).toEqual([expect.stringContaining('figures on page 4 not described')]);
+    expect(got.receipts).toEqual(['doc.pdf: described pages 1–3.']);
     const chat = await expandMentions('sum up @doc.pdf', cwd, {
       figures: { ...reader().figures, budget: { used: 1, max: 1 } },
       canRead: false,

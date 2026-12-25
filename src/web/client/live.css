@@ -9,7 +9,7 @@
   color: var(--reika-muted);
   tab-size: 8;
 }
-.live-tool--command {
+.live-tool--under-row {
   margin-left: 2.4em;
 }
 

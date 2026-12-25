@@ -703,6 +703,21 @@ describe('Scrollback live command tail indent', () => {
     return /^ */.exec(row!)![0].length;
   };
 
+  it('draws progress under its call’s row, lined up with the row’s text', () => {
+    const frame = inApp(
+      <Scrollback
+        messages={[]}
+        streaming=""
+        streamingReasoning=""
+        streamingTool={'Describing the figures on page 2'}
+        streamingUnderRow
+        pendingTool="read"
+      />,
+    );
+    const row = frame.split('\n').find(l => l.includes('Reading…'))!;
+    expect(lead(frame, 'Describing')).toBe(row.indexOf('Reading…'));
+  });
+
   it('draws a running command’s tail inside the command margin, where its committed row lands', () => {
     const rows = liveToolFrame('Checking formatting...\nAll matched files are formatted.')
       .split('\n')
@@ -1026,6 +1041,22 @@ describe('Scrollback pending tool row', () => {
     expect(frameFor(read)).toMatch(/vision model · 1m 00s/);
     // Under the threshold it is the row it always was.
     expect(frameFor({ ...read, durationMs: 1_000 })).not.toContain('· ');
+  });
+
+  it('keeps what a read described after its timer, or under the row when that is too long', () => {
+    const read: Message = {
+      role: 'tool',
+      callId: 't1',
+      summary: 'Read a.pdf lines 1-9 of 9',
+      durationMs: 60_000,
+      rowNote: 'described page 2',
+    };
+    expect(frameFor(read)).toContain('of 9 · 1m 00s · described page 2');
+    const rowNote = `described pages ${Array.from({ length: 40 }, (_, i) => i * 2 + 1).join(', ')}`;
+    const rows = frameFor({ ...read, rowNote }).split('\n');
+    const at = rows.findIndex(l => l.includes('1m 00s'));
+    expect(rows[at]).not.toContain('described');
+    expect(rows[at + 1].indexOf('described')).toBe(rows[at].indexOf('↳') + 2);
   });
 
   // Everything the rule excludes leaves the row exactly as it was before the chip existed: a quick

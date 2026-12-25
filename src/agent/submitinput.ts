@@ -116,6 +116,7 @@ export async function buildSubmitInput(
     canRead: opts.mode !== 'chat' && opts.mode !== 'minimal',
   });
   opts.signal?.throwIfAborted();
+  notices.push(...expansion.receipts.map(content => ({ content, tone: 'info' as const })));
   notices.push(...expansion.notices.map(content => ({ content, tone: 'warn' as const })));
   const urls = await expandPastedUrls(prompt, {
     mode: opts.config.pasteFetch,

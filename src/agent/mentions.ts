@@ -29,6 +29,8 @@ export type MentionExpansion = {
   // platform, no text in the image). A silently dropped attachment is indistinguishable from the
   // model ignoring it, so these go to the scrollback rather than nowhere.
   notices: string[];
+  // Lines for work that went well and took a while, so the spinner is not its only trace.
+  receipts: string[];
 };
 
 export async function expandMentions(
@@ -50,12 +52,13 @@ export async function expandMentions(
   const mentions = collectMentions(input);
   const bareImages = collectBareImagePaths(input).filter(p => !mentions.includes(p));
   if (mentions.length === 0 && bareImages.length === 0) {
-    return { augmented: input, display: input, found: [], notices: [] };
+    return { augmented: input, display: input, found: [], notices: [], receipts: [] };
   }
 
   const blocks: string[] = [];
   const found: string[] = [];
   const notices: string[] = [];
+  const receipts: string[] = [];
   for (const written of [...mentions, ...bareImages]) {
     const { mention, full } = await resolveMention(written, cwd);
     if (IMAGE_EXTS.has(extname(full).toLowerCase())) {
@@ -105,6 +108,7 @@ export async function expandMentions(
             },
           );
           if (described.text) figures = `\n${described.text}`;
+          if (described.shown) receipts.push(`${name}: ${described.shown}.`);
           if (described.skipped.length > 0) {
             const plural = described.skipped.length > 1 ? 's' : '';
             notices.push(
@@ -130,9 +134,10 @@ export async function expandMentions(
     }
   }
 
-  if (blocks.length === 0) return { augmented: input, display: input, found: [], notices };
+  if (blocks.length === 0)
+    return { augmented: input, display: input, found: [], notices, receipts };
   const augmented = `${blocks.join('\n\n')}\n\n${input}`;
-  return { augmented, display: input, found, notices };
+  return { augmented, display: input, found, notices, receipts };
 }
 
 // An image mention can't be inlined as text, so it goes through OCR. Failures are reported

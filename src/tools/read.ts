@@ -154,6 +154,7 @@ export const readTool: Tool = {
       summary: `Read ${rel} lines ${offset}-${end} of ${total}${scanned}`,
       payload: (pdf ? `${pdf.note}\n` : '') + numbered + described + more,
       contentHash,
+      ...(figures?.note ? { rowNote: figures.note } : {}),
     };
   },
 };

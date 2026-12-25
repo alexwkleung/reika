@@ -27,7 +27,7 @@ vi.mock('../tools/_pdfread.js', () => ({
 vi.mock('../tools/_pdfdescribe.js', () => ({
   describePdfFigures: async (_pdf: unknown, _window: unknown, reader: FigureReader) => {
     h.readers.push(reader);
-    return { text: 'described here', skipped: [] };
+    return { text: 'described here', skipped: [], note: 'described page 2', shown: '' };
   },
 }));
 
@@ -63,6 +63,7 @@ it('gives every PDF read in a turn the same page budget, and the next turn a new
   try {
     await writeFile(join(cwd, 'doc.pdf'), '%PDF-1.4\nbytes');
     const payloads: (string | undefined)[] = [];
+    const rowNotes: (string | undefined)[] = [];
     const turn = async (reads: number) => {
       for (let i = 1; i <= reads; i++) {
         const args = { path: 'doc.pdf', limit: i };
@@ -85,7 +86,9 @@ it('gives every PDF read in a turn the same page budget, and the next turn a new
         tools: defaultTools(config),
         payloads: new PayloadStore(),
         onMessage: m => {
-          if (m.role === 'tool') payloads.push(m.payload);
+          if (m.role !== 'tool') return;
+          payloads.push(m.payload);
+          rowNotes.push(m.rowNote);
         },
       });
     };
@@ -96,6 +99,7 @@ it('gives every PDF read in a turn the same page budget, and the next turn a new
     expect(second).toBe(first);
     expect(next).not.toBe(first);
     expect(payloads[0]).toContain('described here');
+    expect(rowNotes[0]).toBe('described page 2');
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

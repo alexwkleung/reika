@@ -48,6 +48,10 @@ export type PdfFigures = {
   text: string;
   // Pages with a figure that were not described.
   skipped: number[];
+  // The same for the user, short: 'described pages 1–3 · page 4 not described'.
+  note: string;
+  // Only the part of `note` that went well.
+  shown: string;
 };
 
 export async function describePdfFigures(
@@ -63,7 +67,7 @@ export async function describePdfFigures(
     attached?: { canRead: boolean };
   } = {},
 ): Promise<PdfFigures> {
-  const nothing: PdfFigures = { text: '', skipped: [] };
+  const nothing: PdfFigures = { text: '', skipped: [], note: '', shown: '' };
   if (reader.budget.max <= 0) return nothing;
   // A PDF the model found on the web is not one the user chose to send to a hosted model.
   if (!reader.local && (await isFetchedPdf(pdf.path))) return nothing;
@@ -73,6 +77,8 @@ export async function describePdfFigures(
   const missed = await findFigures(pdf, pages, cache, opts);
 
   const blocks: string[] = [];
+  const seen: number[] = [];
+  const empty: number[] = [];
   const skipped: PdfPage[] = [];
   let described = 0;
   let failure = '';
@@ -101,8 +107,11 @@ export async function describePdfFigures(
       }
       text = outcome.text;
       cache.described.set(page.number, text);
+      if (!text) empty.push(page.number);
     }
-    if (text) blocks.push(imageBlock({ path: pdf.name, page: String(page.number) }, text));
+    if (!text) continue;
+    seen.push(page.number);
+    blocks.push(imageBlock({ path: pdf.name, page: String(page.number) }, text));
   }
 
   const lines: string[] = [];
@@ -125,7 +134,34 @@ export async function describePdfFigures(
     lines.push(`…(${subject} not described${next})`);
   }
   if (missed) lines.push(`…(${missed})`);
-  return { text: lines.join('\n'), skipped: skipped.map(p => p.number) };
+  const left = skipped.map(p => p.number);
+  const shown = [
+    seen.length > 0 && `described ${pageList(seen)}`,
+    empty.length > 0 && `no figure on ${pageList(empty)}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const note = [
+    shown,
+    left.length > 0 &&
+      `${pageList(left)} not described${failure ? ' (the vision model failed)' : ''}`,
+    missed && 'some pages not checked for figures',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return { text: lines.join('\n'), skipped: left, note, shown };
+}
+
+// 'page 2', 'pages 1–3, 5'.
+function pageList(pages: number[]): string {
+  const runs: [number, number][] = [];
+  for (const p of pages) {
+    const last = runs.at(-1);
+    if (last && p === last[1] + 1) last[1] = p;
+    else runs.push([p, p]);
+  }
+  const text = runs.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(', ');
+  return `page${pages.length === 1 ? '' : 's'} ${text}`;
 }
 
 // A page with no text shares its line with the page after it, so one line can cover several.
