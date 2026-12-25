@@ -19,6 +19,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   missing tesseract now says to restart reika after installing it, since the miss is remembered for
   the session (#1302).
 
+### Contributors
+
+- @saurabhbhoir456: OCR language tags accept `eng-US` and `zho` forms (#1302)
+
 ## [0.20.0] - 2026-12-25
 
 This release contains lots of small QoL changes and fixes.
