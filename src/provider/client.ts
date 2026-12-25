@@ -9,6 +9,7 @@ import type {
   Usage,
 } from '../types.js';
 import type { NativeImage } from '../agent/attachments.js';
+import { markCutOffCall } from '../agent/cutoffcall.js';
 import { debugLog } from '../debug.js';
 import type { AgedStats, CapStats } from './toolcall.js';
 import { cacheControlFor, promptCacheKeyFor } from './cachehints.js';
@@ -483,15 +484,20 @@ export async function callModel(opts: {
     endPromptProgress();
   }
 
-  const nativeToolCalls: ToolCall[] = [];
+  const parsedToolCalls: ToolCall[] = [];
   for (const [, acc] of callsByIndex) {
     const name = sanitizeToolName(acc.name);
     const { args, repaired } = tryParseJson(acc.args || '{}');
     if (repaired) {
       process.stderr.write(`[reika] repaired malformed JSON in tool args for ${name}\n`);
     }
-    nativeToolCalls.push({ id: acc.id, name, args });
+    parsedToolCalls.push({ id: acc.id, name, args });
   }
+  // Native calls only: a text dialect's parser needs the closing tag, so it never sees a cut call.
+  const nativeToolCalls =
+    finishReason === 'length'
+      ? markCutOffCall(parsedToolCalls, [...callsByIndex.values()].at(-1)?.args.length ?? 0)
+      : parsedToolCalls;
 
   const resolved = resolveResponseText(
     contentParts.join(''),

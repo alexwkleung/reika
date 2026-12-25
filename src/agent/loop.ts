@@ -71,6 +71,7 @@ import {
   reprocessedTokens,
   sampleTokens,
 } from './prefillcost.js';
+import { CUT_OFF_CALL_DIRECTIVE, cutOffCallSummary, isCutOff } from './cutoffcall.js';
 import { DecodeRate, decodeSample, formatRate } from './decoderate.js';
 import { LiveRound, type LiveUsage } from './liveusage.js';
 import { GenReserve, resolveGenReserve, withGenReserve } from './genreserve.js';
@@ -4465,7 +4466,7 @@ async function runTurnRounds(opts: {
     // front — the siblings are held whichever side of the subagent call they were listed on. Not
     // when the spawn itself would be refused (per-turn cap), which would leave the model with
     // nothing this round.
-    const roundHasSubagent = toolCalls.some(c => c.name === 'subagent');
+    const roundHasSubagent = toolCalls.some(c => c.name === 'subagent' && !isCutOff(c));
     if (roundHasSubagent) {
       subagentCalls.rounds += 1;
       subagentCalls.inRound = 0;
@@ -4476,7 +4477,7 @@ async function runTurnRounds(opts: {
       opts.tools.some(t => t.name === 'subagent') &&
       !toolCalls.some(c => agedArgEcho(c.args))
         ? parallelSubagentCalls(
-            toolCalls,
+            toolCalls.filter(c => !isCutOff(c)),
             opts.config.subagentBaseURL ?? opts.config.baseURL,
             c =>
               INSPECTION_TOOLS.has(c.name) ||
@@ -4513,6 +4514,21 @@ async function runTurnRounds(opts: {
     const roundDeclineFeedback: string[] = [];
     for (const call of toolCalls) {
       if (opts.signal?.aborted) return;
+      // Ahead of every other gate: half a call must not prompt, count as an edit or ground a file.
+      if (isCutOff(call)) {
+        const cutOffMsg: Message = {
+          role: 'tool',
+          callId: call.id,
+          summary: cutOffCallSummary(call),
+          payload: CUT_OFF_CALL_DIRECTIVE,
+        };
+        opts.history.push(cutOffMsg);
+        opts.onMessage(cutOffMsg);
+        debugLog(
+          `[reika:debug] round=${i} cut-off-call tool=${call.name} chars=${call.cutOffAtChars}\n`,
+        );
+        continue;
+      }
       const tool = opts.tools.find(t => t.name === call.name);
       // Loop break: refuse a withdrawn inspection call at dispatch — covers the in-band caller that
       // routes around the omitted tool list. No execution, no content; just the directive. An

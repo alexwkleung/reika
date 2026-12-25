@@ -9,6 +9,8 @@ export type ToolCall = {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  // Set when the reply hit the token limit inside this call: how much of its arguments arrived.
+  cutOffAtChars?: number;
 };
 
 export type PlanChecks = {

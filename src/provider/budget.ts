@@ -60,7 +60,7 @@ export const NATIVE_IMAGE_TOKEN_ALLOWANCE = 2000;
 // backstop firing, or a spiral hitting max_tokens) — not a real final answer. The loop
 // nudges once to recover; a second consecutive truncation means the model is stuck, so it
 // accepts the partial and stops rather than looping. A length-stop that still produced a
-// tool call is left alone — the call closed before the cut, so it's usable.
+// tool call is left alone: dispatch refuses the cut call and says so (agent/cutoffcall.ts).
 export function shouldRetryTruncated(opts: {
   finishReason?: string;
   hasToolCalls: boolean;
