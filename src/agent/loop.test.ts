@@ -374,8 +374,10 @@ describe('withdrawal text follows the turn tool list', () => {
   it("pins agent mode's refusal and ledger bytes", () => {
     // House rule: a change that only adds a new mode must not move the bytes of the existing one,
     // or every measurement taken against the old text silently stops comparing. Moved deliberately
-    // twice: once to say when reading comes back (the pause-is-temporary A/B), and again to port
-    // #1325's numbered steps and ask_user-aware way out.
+    // three times: once to say when reading comes back (the pause-is-temporary A/B), again to port
+    // #1325's numbered steps and ask_user-aware way out, and again to say how to come back (read
+    // only the lines the edit needs, then edit in that round) — the refusal payload is the one text
+    // still in the request at the round the pause lifts.
     expect(buildWithdrawalDirective(AGENT_TOOLS)).toBe(
       '(reika: this is deliberate, not a fault. inspection tools (read/grep/glob/list, and read-only ' +
         'shell commands like grep/cat/tail) are paused because the work has repeated without making ' +
@@ -383,14 +385,15 @@ describe('withdrawal text follows the turn tool list', () => {
         'edit the task requires with the edit/write tools. If the work is already complete, say so ' +
         'and stop. If something is genuinely missing, say what is missing and stop. The pause is ' +
         'temporary: reading comes back once an edit to an existing file lands (a new file does not ' +
-        'count), or after a few rounds.)',
+        'count), or after a few rounds. If you do still need to re-read then, fetch only the lines ' +
+        'the edit needs and make the edit in that same round.)',
     );
     expect(buildAgentLoopLedger([], true, AGENT_TOOLS)).toContain(
       'Reading and searching are now PAUSED.\nDo this next — the first that applies:\n' +
         '1. Make the edit the task requires with the edit/write tools, using what you have already read.\n' +
         '2. If the work is already complete, say so and stop.\n' +
         '3. If something is genuinely missing, say what is missing and stop.\n' +
-        'The pause is temporary: reading comes back once an edit to an existing file lands (a new file does not count), or after a few rounds.',
+        'The pause is temporary: reading comes back once an edit to an existing file lands (a new file does not count), or after a few rounds. If you do still need to re-read then, fetch only the lines the edit needs and make the edit in that same round.',
     );
   });
 

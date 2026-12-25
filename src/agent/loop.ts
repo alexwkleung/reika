@@ -1168,13 +1168,18 @@ export function positionalPauseHint(toolNames: ReadonlySet<string>): string {
 // When reading comes back, said so a cornered model knows the pause is not the end of the turn:
 // inkling-2-mini stopped on its first paused round in 5 of 5 pauses with "the tools are paused, so I
 // cannot re-read", and kept working when told the pause would lift. A FAILED edit also ends the hold
-// (edit recovery needs reads); that is left unsaid, or a junk edit would buy the reads back.
+// (edit recovery needs reads); that is left unsaid, or a junk edit would buy the reads back. The
+// second sentence is aimed at the round the pause lifts: the ledger is gone by then (a refused read
+// is never recorded, so nothing reads as looping), but the refusal's own payload is still the newest
+// tool result, so this is the one text that reaches the model at the moment it re-reads. It is
+// phrased conditionally and names no round — no countdown and no "wait for the pause": a release
+// the model can name is a round it can sit out instead of acting.
 export function withdrawalReturn(toolNames: ReadonlySet<string>): string {
   if (toolNames.has('edit') || toolNames.has('write')) {
-    return 'The pause is temporary: reading comes back once an edit to an existing file lands (a new file does not count), or after a few rounds.';
+    return 'The pause is temporary: reading comes back once an edit to an existing file lands (a new file does not count), or after a few rounds. If you do still need to re-read then, fetch only the lines the edit needs and make the edit in that same round.';
   }
   if (toolNames.has('bash')) {
-    return 'The pause is temporary: reading comes back once a command changes an existing file (a new file does not count), or after a few rounds.';
+    return 'The pause is temporary: reading comes back once a command changes an existing file (a new file does not count), or after a few rounds. If you do still need to re-read then, fetch only the lines the change needs and make it in that same round.';
   }
   return 'The pause is temporary: reading comes back after a few rounds.';
 }
@@ -1257,11 +1262,15 @@ export function shouldWithdrawInspection(opts: {
 
 // Rounds a withdrawal is held after the loop goes quiet (#808). Refused reads are not recorded, so a
 // complying model's loop leaves the recency window and the pause used to lift on the next round —
-// and since coverage depth never resets on an unchanged file, its next read re-flagged it. One round
-// without inspection, then the cycle again, each switch of the tool list a full re-prefill (~22 in
-// one 163-round run). Held until the tree changes instead, capped so a model that has declared
-// itself stuck gets reads back.
-export const WITHDRAW_HOLD_ROUNDS = 4;
+// and since coverage depth never resets on an unchanged file, its next read re-flagged it. That
+// toggle of the tool list cost a full re-prefill each way (~22 in one 163-round run), which is what
+// the hold was for; #927 cut 5 → 4 once `REIKA_WITHDRAW_KEEP_TOOLS` (on by default) kept the list
+// through a pause, and edits during a pause land in its early rounds, so the tail collected nothing
+// but the identical refusal line in the scrollback (`buildWithdrawalDirective` says the same thing
+// each round it is hit). 2 is the minimum that still states the reason and then confirms it: a model
+// that spams `read` sees the directive twice, which is all a text refusal can say. Held until the
+// tree changes as well, capped so a model that has declared itself stuck still gets reads back.
+export const WITHDRAW_HOLD_ROUNDS = 2;
 
 // What ends a hold early: a change to a file that already existed. A new file does not count: told
 // that reading returns once an edit lands, a model wrote `.read-unblock` ("I'll write a small file to
