@@ -10,8 +10,8 @@ import {
   execStream,
   heredocSubstitutionHint,
   heredocSubstitutionRefusal,
+  missingRgHint,
   readOnlyBashTool,
-  rgMissingHint,
   sandboxDenialNotice,
   sandboxNoticed,
   TailWindow,
@@ -28,7 +28,7 @@ import {
   runningSandboxed,
 } from './_sandbox.js';
 import { READ_ONLY_COMMAND_LIST } from './_readonly.js';
-import { planTools } from './index.js';
+import { grindTools, minimalTools, planTools } from './index.js';
 import { resetSpillDir } from './_spill.js';
 
 // Tests run under a throwaway HOME inside temp, which the sandbox allows writing to; a refused
@@ -181,21 +181,6 @@ describe('execStream — exit status', () => {
 // correct. The detector is pinned on the pure function with the platform passed explicitly, so the
 // same cells run everywhere, and the failure is reproduced for real on darwin, where /bin/sh is
 // that bash.
-describe('rgMissingHint (#323)', () => {
-  it('names the grep tool when rg exits 127', () => {
-    const out = rgMissingHint('rg -n "foo" src', 127);
-    expect(out).toContain('grep tool');
-    expect(out).toContain('grep -rn');
-  });
-
-  it('says nothing on another status or when the command does not call rg', () => {
-    expect(rgMissingHint('rg -n foo', 0)).toBe('');
-    expect(rgMissingHint('rg -n foo', 1)).toBe('');
-    expect(rgMissingHint('grep -rn foo', 127)).toBe('');
-    expect(rgMissingHint('echo argb', 127)).toBe('');
-  });
-});
-
 describe('heredocSubstitutionHint (#446)', () => {
   const hint = (command: string, code: number | null, output: string) =>
     heredocSubstitutionHint(command, code, output, 'darwin');
@@ -274,6 +259,99 @@ describe('heredocSubstitutionHint (#446)', () => {
     );
     expect(result.exitCode).toBe(2);
     expect(result.payload).toContain('bash 3.2');
+  });
+});
+
+// A host without ripgrep (#323). Pinned on the pure function with the status and the message passed
+// explicitly, because `rg` IS installed on some machines and not others: a test that drove a real
+// 127 by running `rg` would pass or fail on what happens to be on PATH, which is the one thing this
+// hint exists to stop mattering.
+describe('missingRgHint (#323)', () => {
+  // bash 3.2's spelling, which is what /bin/sh prints on darwin; dash's and xargs's follow below.
+  const missing = 'sh: rg: command not found';
+  // An ordinary agent turn's list: the one shape where naming the grep tool is earned.
+  const agent = ['bash', 'read', 'grep', 'edit', 'write'];
+  const hint = (command: string, code: number | null, output: string, tools?: string[]) =>
+    missingRgHint(command, code, output, tools ? new Set(tools) : undefined);
+
+  it('names the grep tool, and why it beats the shell, at the moment of failure', () => {
+    const out = hint('rg -n "ripgrep" src', 127, missing, agent);
+    expect(out).toContain('grep tool');
+    expect(out).toContain('context');
+    // The second route stays offered: the tool may be narrowed or withdrawn by then.
+    expect(out).toContain('grep -rn');
+  });
+
+  it('covers the same absence in dash, ash and xargs spellings', () => {
+    expect(hint('rg foo .', 127, 'sh: 1: rg: not found', agent)).not.toBe('');
+    expect(
+      hint('git ls-files | xargs rg foo', 127, 'xargs: rg: No such file or directory', agent),
+    ).not.toBe('');
+    // The prefix-less spelling some /bin/sh produce (`rg: not found`): rg is the whole message.
+    expect(hint('rg foo .', 127, 'rg: not found', agent)).not.toBe('');
+  });
+
+  it('points at `grep -rn` alone when the turn offers no grep tool', () => {
+    // The real lists, not a hand-written one: a mode that adds or drops tools without meaning to
+    // must not leave this hint naming a tool the turn does not have.
+    for (const tools of [minimalTools(), grindTools()]) {
+      const out = missingRgHint('rg foo .', 127, missing, new Set(tools.map(t => t.name)));
+      expect(out).toContain('grep -rn');
+      expect(out).not.toContain('grep tool');
+    }
+  });
+
+  it('names no tool when the list is unknown (shell mode holds its output for the next prompt)', () => {
+    // Shell mode runs execStream with no ctx.toolNames and prepends the run to whatever mode the
+    // next prompt is in, so the pointer cannot name a tool it has not seen offered.
+    const out = hint('rg foo .', 127, missing);
+    expect(out).toContain('grep -rn');
+    expect(out).not.toContain('grep tool');
+  });
+
+  it('says nothing on a clean exit, a signal death, or an unrelated status', () => {
+    expect(hint('rg foo .', 0, missing, agent)).toBe('');
+    // null is a signal death, not a status this message can arrive with (cf. sandboxFooter).
+    expect(hint('rg foo .', null, missing, agent)).toBe('');
+    expect(hint('rg foo .', 1, missing, agent)).toBe('');
+  });
+
+  it('says nothing when the word that was missing is not rg', () => {
+    // The sighting that did show up on darwin: /bin/sh has no `mapfile` either.
+    expect(hint('mapfile -t lines < f', 127, 'sh: mapfile: command not found', agent)).toBe('');
+    expect(hint('grep -rn rg src', 127, 'sh: grep: command not found', agent)).toBe('');
+  });
+
+  it('does not blame rg when the 127 came from a sibling in the same command', () => {
+    // `rg` ran — the exit is its neighbour's. The gate is on the message naming the missing word,
+    // not on the status plus the command text, which would tell a model holding ripgrep it is gone.
+    expect(hint('rg -n x . && nosuchcmd', 127, 'sh: nosuchcmd: command not found', agent)).toBe('');
+  });
+
+  it('does not blame rg when the missing word is a name containing rg', () => {
+    // A hyphen is a word boundary, so `\brg\b` matches the rg inside `rg-helper`/`my-rg`. The
+    // missing word must sit in the message's own slot (`: rg:`), not merely appear on the line.
+    expect(hint('./rg-helper', 127, 'sh: ./rg-helper: not found', agent)).toBe('');
+    expect(hint('my-rg foo', 127, 'sh: my-rg: not found', agent)).toBe('');
+  });
+
+  it('reaches the payload of a failing run through execStream', async () => {
+    const result = await execStream(
+      'printf \'%s\\n\' "sh: rg: command not found" >&2\nexit 127\n',
+      { cwd: process.cwd(), toolNames: new Set(['bash', 'grep']) },
+    );
+    expect(result.exitCode).toBe(127);
+    expect(result.payload).toContain('grep tool');
+  });
+
+  it('says only `grep -rn` in the payload of a minimal-mode run', async () => {
+    const result = await execStream(
+      'printf \'%s\\n\' "sh: rg: command not found" >&2\nexit 127\n',
+      { cwd: process.cwd(), toolNames: new Set(minimalTools().map(t => t.name)) },
+    );
+    expect(result.exitCode).toBe(127);
+    expect(result.payload).toContain('grep -rn');
+    expect(result.payload).not.toContain('grep tool');
   });
 });
 

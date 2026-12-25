@@ -14,8 +14,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
-- A `bash` call that uses `rg` and exits 127 now says ripgrep is not installed and points
-  at the grep tool or `grep -rn`, instead of leaving the model to retry blindly (#1303).
+- A `bash` call that fails with `rg: command not found` now says ripgrep is not installed and
+  points at the grep tool, which returns context lines, or at `grep -rn` when the turn does not
+  confirm that tool is offered, instead of leaving the model to retry blindly (#1303).
 
 ### Fixed
 

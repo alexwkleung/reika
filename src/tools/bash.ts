@@ -581,7 +581,7 @@ export function execStream(
       const base =
         (rawOutput + truncated || '(no output)') +
         searchHint(command, rawOutput) +
-        rgMissingHint(command, code) +
+        missingRgHint(command, code, rawOutput, ctx.toolNames) +
         heredocSubstitutionHint(command, code, rawOutput) +
         (argv && sandbox
           ? sandboxFooter(command, code, rawOutput, {
@@ -746,15 +746,47 @@ function searchHint(command: string, output: string): string {
   );
 }
 
-// #323: on a host without ripgrep, `rg` exits 127 and the model spends a round retrying with
-// grep. Steer it to the grep tool, which returns context the bare-match output does not.
-const RG_CMD_RE = /\brg\b/;
+// A host without ripgrep (#323): `rg` is the search instinct a Claude-Code-trained model carries,
+// and on a machine that has none it gets the shell's own `rg: command not found` (exit 127) and
+// spends a round finding that out. Naming the alternative at the failure is the #102 move — and
+// deliberately *not* a bundled binary: 3-4MB per platform to save one round in the intersection of
+// (the model chose rg) × (the host lacks it), and `@vscode/ripgrep` downloads at postinstall, which
+// breaks the offline installs a local-model CLI is built for.
+//
+// Gated on the message rather than on the status alone. 127 only says *some* word was missing, so
+// `rg -n x; typo` — which found nothing wrong with `rg` — would otherwise be told a tool it is
+// holding is absent, the same misattribution `sandboxFooter` refuses to make from a command's name.
+// The remedy follows `ctx.toolNames` the way fetch_url's spill locator does (#377): minimal mode's
+// list is bash alone, where "use the grep tool" points at a tool that turn does not offer.
+const RG_WORD_RE = /\brg\b/;
+// The not-found line, in every spelling /bin/sh produces: bash's `sh: rg: command not found`,
+// dash/ash's `sh: 1: rg: not found`, `xargs`'s `xargs: rg: No such file or directory`, and the
+// prefix-less `rg: not found`. The missing word is matched literally in its `: rg:` (or
+// line-initial) slot — a loose `\brg\b` also matches `rg-helper`/`my-rg` (a hyphen is a word
+// boundary) and would blame a sibling's name on rg, the misattribution the gate exists to stop.
+const RG_MISSING_RE = /(?:^|\n)(?:[^\n]*: )?rg: [^\n]*(?:not found|No such file or directory)/;
 
-export function rgMissingHint(command: string, code: number | null): string {
-  if (code !== 127 || !RG_CMD_RE.test(command)) return '';
+export function missingRgHint(
+  command: string,
+  code: number | null,
+  output: string,
+  toolNames?: ReadonlySet<string>,
+): string {
+  if (code !== 127 || !RG_WORD_RE.test(command) || !RG_MISSING_RE.test(output)) return '';
+  // Only a confirmed grep tool earns the named pointer (#377). Every model-issued bash call carries
+  // the turn's real list (loop.ts passes `toolNames` to its one `tool.run`), so an undefined set
+  // here is not an agent turn: it is shell mode's own `execStream`, whose output is held and shown
+  // to the next prompt's model in whatever mode that is. Unknown therefore reads as absent, the
+  // opposite of fetch.ts/sandboxFooter, where undefined can only mean the un-narrowed agent set.
+  if (toolNames?.has('grep') !== true) {
+    return '\n\n(reika: rg is not installed on this host. Use `grep -rn` through bash instead.)';
+  }
+  // The context-line half is the reason to prefer the tool over the shell's `grep -rn`, which
+  // returns bare matches and is what searchHint above then has to warn about.
   return (
-    "\n\n(reika: `rg` isn't installed here; use the grep tool (regex, gitignore-aware, includes " +
-    'context lines) or `grep -rn`.'
+    '\n\n(reika: rg is not installed on this host. Use the grep tool instead — regex, ' +
+    'gitignore-aware, and it returns a few lines of context around each match rather than bare ' +
+    'matches — or `grep -rn` through bash.)'
   );
 }
 
