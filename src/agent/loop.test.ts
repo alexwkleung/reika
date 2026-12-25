@@ -282,7 +282,8 @@ describe('buildAgentLoopLedger', () => {
     expect(ledger).toContain('packages/ui/src/api/sse.ts');
     expect(ledger).toContain('packages/server/src/http/chat.ts:L201');
     expect(ledger).toContain('identical bytes');
-    expect(ledger).toContain('state specifically what is still blocking you');
+    expect(ledger).toContain('using the text you already have');
+    expect(ledger).toContain('If something is genuinely missing, say what is missing and stop');
   });
 
   it('escalates to a hard pause directive once inspection tools are withdrawn', () => {
@@ -296,7 +297,7 @@ describe('buildAgentLoopLedger', () => {
     expect(hard).toContain('Make the edit');
     // Both name the looping file and keep the blocker escape.
     expect(hard).toContain('chat.ts:L151');
-    expect(hard).toContain('what is still blocking you');
+    expect(hard).toContain('If something is genuinely missing');
   });
 
   it('caps the listed files so a pathological turn cannot bloat the system prompt', () => {
@@ -313,7 +314,7 @@ describe('buildAgentLoopLedger', () => {
 
   it('adds a "complete → say so and stop" out to the withdrawn directive (post-edit loops)', () => {
     const hard = buildAgentLoopLedger([{ path: 'a.ts', offset: 1, repeats: 3 }], true, AGENT_TOOLS);
-    expect(hard).toContain('if the change is already complete');
+    expect(hard).toContain('If the work is already complete, say so and stop');
   });
 
   it('falls back to a generic message for a reasoning loop with no tight read repeat', () => {
@@ -323,7 +324,9 @@ describe('buildAgentLoopLedger', () => {
     const soft = buildAgentLoopLedger([], false, AGENT_TOOLS);
     expect(soft).toContain('repeated the same reasoning and searches');
     expect(soft).not.toContain('identical bytes'); // file-specific phrasing suppressed
-    expect(soft).toContain('a symbol your searches');
+    expect(soft).toContain('Decide from what you already have');
+    expect(soft).toContain('If something is genuinely missing');
+    expect(soft).toContain('a symbol your searches cannot find is what is missing');
     expect(soft).not.toContain('PAUSED');
 
     const hard = buildAgentLoopLedger([], true, AGENT_TOOLS);
@@ -341,8 +344,8 @@ describe('buildAgentLoopLedger', () => {
     expect(hard).not.toContain('edit/write');
     expect(hard).toContain('running the command that applies it');
     // The escapes that need no tool at all survive in every mode.
-    expect(hard).toContain('state specifically what is still blocking you');
-    expect(hard).toContain('if the change is already complete');
+    expect(hard).toContain('If something is genuinely missing, say what is missing and stop');
+    expect(hard).toContain('If the work is already complete, say so and stop');
   });
 });
 
@@ -371,20 +374,40 @@ describe('withdrawal text follows the turn tool list', () => {
   it("pins agent mode's refusal and ledger bytes", () => {
     // House rule: a change that only adds a new mode must not move the bytes of the existing one,
     // or every measurement taken against the old text silently stops comparing. Moved deliberately
-    // once, to say when reading comes back (the pause-is-temporary A/B).
+    // twice: once to say when reading comes back (the pause-is-temporary A/B), and again to port
+    // #1325's numbered steps and ask_user-aware way out.
     expect(buildWithdrawalDirective(AGENT_TOOLS)).toBe(
       '(reika: this is deliberate, not a fault. inspection tools (read/grep/glob/list, and read-only ' +
         'shell commands like grep/cat/tail) are paused because the work has repeated without making ' +
         'progress. Sending this call again now gets this same reply, so do not retry it. Make the ' +
-        'edit the task requires with the edit/write tools, state what is specifically blocking you, ' +
-        'or — if the change is already complete — say so and stop. The pause is temporary: reading ' +
-        'comes back once an edit to an existing file lands (a new file does not count), or after a few rounds.)',
+        'edit the task requires with the edit/write tools. If the work is already complete, say so ' +
+        'and stop. If something is genuinely missing, say what is missing and stop. The pause is ' +
+        'temporary: reading comes back once an edit to an existing file lands (a new file does not ' +
+        'count), or after a few rounds.)',
     );
     expect(buildAgentLoopLedger([], true, AGENT_TOOLS)).toContain(
-      'Reading and searching are now PAUSED. Make the edit the task requires with the edit/write\n' +
-        'tools, state specifically what is still blocking you, or — if the change is already complete —\n' +
-        'say so and stop.\nThe pause is temporary: reading comes back once an edit to an existing file lands (a new file does not count), or after a few rounds.',
+      'Reading and searching are now PAUSED.\nDo this next — the first that applies:\n' +
+        '1. Make the edit the task requires with the edit/write tools, using what you have already read.\n' +
+        '2. If the work is already complete, say so and stop.\n' +
+        '3. If something is genuinely missing, say what is missing and stop.\n' +
+        'The pause is temporary: reading comes back once an edit to an existing file lands (a new file does not count), or after a few rounds.',
     );
+  });
+
+  it('names ask_user only when the turn has it, and never doubles the chat remedy', () => {
+    const withAsk: ReadonlySet<string> = new Set([...AGENT_TOOLS, 'ask_user']);
+    expect(buildWithdrawalDirective(withAsk)).toContain(
+      'call ask_user and say what is missing in one line',
+    );
+    expect(buildWithdrawalDirective(AGENT_TOOLS)).not.toContain('ask_user');
+    expect(buildAgentLoopLedger([], true, withAsk)).toContain('call ask_user');
+    expect(buildAgentLoopLedger([], false, withAsk)).toContain('call ask_user');
+    // Chat mode has no act tool, so the remedy already says "from what you already have".
+    const chat = buildAgentLoopLedger([], false, CHAT_TOOLS).replace(/\n/g, ' ');
+    expect(chat).toContain(
+      'Repeating them will not surface anything new. Answer from what you already have.',
+    );
+    expect(chat).toContain('If something is genuinely missing, say what is missing and stop.');
   });
 
   // A failed edit also lifts the hold; saying so would let a junk edit buy the reads back.

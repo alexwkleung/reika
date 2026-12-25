@@ -60,7 +60,7 @@ The server is probably not using the model's own tool-calling template. On llama
 `--jinja`. Reika reads the common text formats as a fallback, but the native template is far more
 reliable. See [Tool calling](architecture.md#tool-calling).
 
-### `read paused — make the edit or say what's blocking you`
+### `read paused — make the edit with what you have, or call ask_user and say what is missing`
 
 The model kept reading the same thing without making progress, so Reika paused reading for a few rounds.
 You don't need to do anything: it lifts by itself, or as soon as an edit to an existing file lands. If

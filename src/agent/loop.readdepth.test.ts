@@ -13,12 +13,13 @@ import type { Config, Message, Tool } from '../types.js';
 
 const h = vi.hoisted(() => {
   process.env.REIKA_PREFIX_STABLE = '1';
-  return { scripted: [] as ModelResponse[] };
+  return { scripted: [] as ModelResponse[], notes: [] as (string | undefined)[] };
 });
 // The real call path freezes each payload's bytes when it is first sent; without that the
 // fit-to-window cap sizes every payload to the room left and nothing ever needs shedding.
 vi.mock('../provider/client.js', () => ({
-  callModel: vi.fn(async (opts: { history: Message[] }) => {
+  callModel: vi.fn(async (opts: { history: Message[]; trailingNote?: string }) => {
+    h.notes.push(opts.trailingNote);
     for (const m of opts.history)
       if (m.role === 'tool' && m.payload && !m.aged && m.rendered === undefined)
         m.rendered = `${m.summary}\n\n${m.payload}`;
@@ -78,6 +79,7 @@ async function summaries(
   steps: Array<[number, number | undefined, string?] | 'edit'>,
 ): Promise<Message[]> {
   h.scripted.length = 0;
+  h.notes.length = 0;
   steps.forEach((step, n) =>
     h.scripted.push({
       content: '',
@@ -151,6 +153,21 @@ describe('re-reads over trimmed copies with no edit in between', () => {
   it('keeps reading open when an edit lands between passes', async () => {
     const withEdit = [...longer.slice(0, 3), 'edit' as const, ...longer.slice(3)];
     expect(paused(await summaries(withEdit))).toBe(0);
+  });
+
+  it('tells the model to re-run trimmed results once reading comes back, not during the pause', async () => {
+    await summaries(longer);
+    const notes = h.notes.filter((n): n is string => !!n);
+    const both = notes.filter(
+      n =>
+        n.includes('Reading and searching are now PAUSED') &&
+        n.includes('Their output was dropped to make room'),
+    );
+    expect(both.length).toBeGreaterThan(0);
+    for (const n of both) {
+      expect(n).toContain('re-run that call once reading comes back');
+      expect(n).not.toContain('re-run that call — do not answer from memory of');
+    }
   });
 });
 
