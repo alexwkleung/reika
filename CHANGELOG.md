@@ -29,7 +29,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   is now told the call was cut off and to send a shorter one (#1367).
 - A tool call that keeps repeating the same text is now stopped after a few thousand characters and not
   run, instead of being generated until the token limit. It happens at most once per turn, and
-  `REIKA_CONTENT_SPIN=0` turns it off.
+  `REIKA_CONTENT_SPIN=0` turns it off (#1369).
 
 ## [0.20.0] - 2026-12-25
 
