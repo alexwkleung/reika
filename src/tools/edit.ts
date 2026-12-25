@@ -7,6 +7,7 @@ import {
   resolveUserPath,
 } from './_paths.js';
 import type { Tool, EditFailure, ToolContext, ToolResult } from '../types.js';
+import { missingArgsResult } from './_args.js';
 import { gutterLine, lineHash, parseLineRef, positionalEditsEnabled } from './_lineref.js';
 import { buildEditDiff, editDiffStartLine } from './_diff.js';
 import { surfaceImportedDeps } from './_deps.js';
@@ -32,6 +33,8 @@ export const editTool: Tool = {
     required: ['path', 'old_string', 'new_string'],
   },
   async run(args, ctx) {
+    const missing = missingArgsResult('Edit', args, ['path', 'old_string', 'new_string']);
+    if (missing) return missing;
     const oldStr = String(args.old_string ?? '');
     const newStr = String(args.new_string ?? '');
     const target = resolveEditTarget(String(args.path), ctx);
@@ -308,6 +311,8 @@ export const positionalEditTool: Tool = {
           'Edit failed: give either old_string or a position (insert_after, insert_before, start_line/end_line), not both',
       };
     }
+    const missing = missingArgsResult('Edit', args, ['path', 'new_string']);
+    if (missing) return missing;
     const target = resolveEditTarget(String(args.path), ctx);
     const refused = refuseUnconfirmable(target, ctx);
     if (refused) return refused;

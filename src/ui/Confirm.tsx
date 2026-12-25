@@ -55,7 +55,11 @@ export function Confirm({
         <Text color={theme.muted}>
           {[
             `↑↓ or 1-${spec.options.length} navigate`,
-            ...(spec.accept ? [`y/n jump (y = ${spec.accept})`] : []),
+            ...(spec.accept
+              ? [
+                  `y/n jump (y = ${spec.accept}${spec.decline ? `, n = ${spec.decline.label}` : ''})`,
+                ]
+              : []),
             'enter select',
             'esc/ctrl-c abort',
           ].join('  ·  ')}

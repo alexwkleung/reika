@@ -218,7 +218,7 @@ describe('streamingReasoningRows', () => {
     // run onto one wrapped row — and the closing fence then swallowed the prose after it.
     const codeRows = [...new Set(fs.flat().filter(r => /const v\d+/.test(r)))];
     expect(codeRows.length).toBeGreaterThan(0);
-    for (const row of codeRows) expect(row).toMatch(/^const v\d+ = load\(\d+\);$/);
+    for (const row of codeRows) expect(row).toMatch(/^  const v\d+ = load\(\d+\);$/);
     expect(fs.at(-1)).toContain('Then the answer: it should be loaded once.');
   });
 

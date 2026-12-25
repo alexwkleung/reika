@@ -2,6 +2,7 @@ import { isAbsolute, relative } from 'node:path';
 import type {
   ApprovalAnswer,
   ApprovalRequest,
+  ToolCall,
   AskedQuestion,
   AutoApproveMode,
   BackgroundOutcome,
@@ -24,6 +25,15 @@ import { callModel } from '../provider/client.js';
 import type { ModelResponse } from '../provider/client.js';
 import { latchesFor } from '../provider/latches.js';
 import { observeNoteSlot, reasoningCharsBehindNote } from './noteslotmonitor.js';
+import {
+  PARALLEL_READ_ONLY_FRAME,
+  PARALLEL_READ_ONLY_NOTE,
+  type ParallelRun,
+  parallelSubagentCalls,
+  queueApprovals,
+  readOnlySubagentTools,
+  runSubagentsInParallel,
+} from './parallelsubagents.js';
 import { isLocalEngine } from '../provider/templatekwargs.js';
 import { estimateRequestTokens, estimateTokens } from '../provider/tokens.js';
 import {
@@ -92,7 +102,7 @@ import {
   shouldSuppressGrounding,
 } from './groundcheck.js';
 import { withDeclineFeedback } from '../approval.js';
-import { collectSourcedUrls } from '../tools/_exfil.js';
+import { collectSourcedUrls, normalizeUrl } from '../tools/_exfil.js';
 import { groundUrlsForPlan } from '../tools/_urls.js';
 import { resolveUserPath } from '../tools/_paths.js';
 import { referencesSpill } from '../tools/_spill.js';
@@ -101,8 +111,8 @@ import { sandboxExecAvailable } from '../tools/_sandbox.js';
 import type { SandboxWritePath } from '../tools/_sandboxpaths.js';
 import { writeTargets } from '../tools/_writetargets.js';
 import { OWN_ANSWER_DIRECTIVE } from '../tools/ask.js';
-import { imageReadTool, READ_DEFAULT_LIMIT } from '../tools/read.js';
-import { imageReader } from '../ocr/select.js';
+import { imageReadTool, pdfFigureReadTool, READ_DEFAULT_LIMIT } from '../tools/read.js';
+import { figureReader, imageReader } from '../ocr/select.js';
 import { systemOcr } from '../ocr/system.js';
 import { recordFollowed, spillStatsEnabled } from '../tools/_spillstats.js';
 import {
@@ -153,6 +163,7 @@ import {
 } from './subagentreport.js';
 import { changesSince, snapshotTree } from '../tools/_treediff.js';
 import { changeLabel } from '../display/format.js';
+import type { SubagentRow } from '../display/subagentrows.js';
 import {
   COMPACTION_REPORT_RETRY,
   compactionNotePrefill,
@@ -172,6 +183,13 @@ import {
   subagentPressureEnabled,
   underPressure,
 } from './subagentpressure.js';
+import {
+  PRESSURE_LINE_MARKER,
+  contextNoticeEnabled,
+  contextNoticeScope,
+  contextPressureBand,
+  contextPressureNotice,
+} from './contextpressure.js';
 import { foldAfterShed, wouldFold, type CompactionNote } from './compaction.js';
 import {
   ceilingPressure,
@@ -967,6 +985,7 @@ export function promptGates(
   | 'canSearch'
   | 'canEditByPosition'
   | 'canReadImages'
+  | 'canReadPdfFigures'
 > {
   const has = (name: string): boolean => tools.some(t => t.name === name);
   const sandboxed = sandbox && has('bash') && sandboxExecAvailable();
@@ -984,7 +1003,8 @@ export function promptGates(
     canEditByPosition: tools.some(
       t => t.name === 'edit' && 'insert_after' in (t.parameters.properties ?? {}),
     ),
-    canReadImages: tools.includes(imageReadTool),
+    canReadImages: tools.includes(imageReadTool) || tools.includes(pdfFigureReadTool),
+    canReadPdfFigures: tools.includes(pdfFigureReadTool),
   };
 }
 
@@ -1157,43 +1177,51 @@ export function positionalPauseHint(toolNames: ReadonlySet<string>): string {
 // When reading comes back, said so a cornered model knows the pause is not the end of the turn:
 // inkling-2-mini stopped on its first paused round in 5 of 5 pauses with "the tools are paused, so I
 // cannot re-read", and kept working when told the pause would lift. A FAILED edit also ends the hold
-// (edit recovery needs reads); that is left unsaid, or a junk edit would buy the reads back.
+// (edit recovery needs reads); that is left unsaid, or a junk edit would buy the reads back. The
+// second sentence is aimed at the round the pause lifts: the ledger is gone by then (a refused read
+// is never recorded, so nothing reads as looping), but the refusal's own payload is still the newest
+// tool result, so this is the one text that reaches the model at the moment it re-reads. It is
+// phrased conditionally and names no round — no countdown and no "wait for the pause": a release
+// the model can name is a round it can sit out instead of acting.
 export function withdrawalReturn(toolNames: ReadonlySet<string>): string {
   if (toolNames.has('edit') || toolNames.has('write')) {
-    return 'The pause is temporary: reading comes back once an edit to an existing file lands (a new file does not count), or after a few rounds.';
+    return 'The pause is temporary: reading comes back once an edit to an existing file lands (a new file does not count), or after a few rounds. If you do still need to re-read then, fetch only the lines the edit needs and make the edit in that same round.';
   }
   if (toolNames.has('bash')) {
-    return 'The pause is temporary: reading comes back once a command changes an existing file (a new file does not count), or after a few rounds.';
+    return 'The pause is temporary: reading comes back once a command changes an existing file (a new file does not count), or after a few rounds. If you do still need to re-read then, fetch only the lines the change needs and make it in that same round.';
   }
   return 'The pause is temporary: reading comes back after a few rounds.';
 }
 
-// The hard tier of the loop ledger, hand-wrapped per mode. The remedy differs (see
-// withdrawalRemedy) but the two escapes that need no tool at all — name the blocker, or stop if the
-// change is done — survive in every mode: they are what keeps a cornered model from being forced
-// into a wrong change. The edit/write branch is spelled out with its original line breaks so agent
-// mode's suffix stays byte-identical.
+// The escape that is neither an edit nor another read, carried by every loop block. `ask_user` is
+// named only when the turn actually has it (#377: a model told to reach for an absent tool reaches
+// for nothing); otherwise the only honest way out is to state what is missing and stop, which needs
+// no tool at all.
+function blockerStep(toolNames: ReadonlySet<string>): string {
+  return toolNames.has('ask_user')
+    ? 'If something is genuinely missing, call ask_user and say what is missing in one line.'
+    : 'If something is genuinely missing, say what is missing and stop.';
+}
+
+// The hard tier of the loop ledger as numbered steps, wrapped per mode. The remedy differs (see
+// withdrawalRemedy) but the two escapes that need no tool at all — stop if the work is complete, or
+// name the blocker — survive in every mode: they are what keeps a cornered model from being forced
+// into a wrong change.
 function withdrawnLedgerLines(toolNames: ReadonlySet<string>): string[] {
-  if (toolNames.has('edit') || toolNames.has('write')) {
-    return [
-      'Reading and searching are now PAUSED. Make the edit the task requires with the edit/write',
-      'tools, state specifically what is still blocking you, or — if the change is already complete —',
-      'say so and stop.',
-      ...(positionalPauseHint(toolNames) ? [positionalPauseHint(toolNames)] : []),
-      withdrawalReturn(toolNames),
-    ];
-  }
-  if (toolNames.has('bash')) {
-    return [
-      'Reading and searching are now PAUSED. Make the change the task requires by running the',
-      'command that applies it, state specifically what is still blocking you, or — if the change',
-      'is already complete — say so and stop.',
-      withdrawalReturn(toolNames),
-    ];
-  }
+  const remedy = withdrawalRemedy(toolNames);
+  // "using what you have already read" only adds anything when the remedy names a tool to act
+  // with; chat mode's remedy already says it in full.
+  const act =
+    toolNames.has('edit') || toolNames.has('write') || toolNames.has('bash')
+      ? `${remedy}, using what you have already read.`
+      : `${remedy}.`;
   return [
-    'Reading and searching are now PAUSED. Answer from what you already have, state specifically',
-    'what is still blocking you, or — if the change is already complete — say so and stop.',
+    'Reading and searching are now PAUSED.',
+    'Do this next — the first that applies:',
+    `1. ${act}`,
+    '2. If the work is already complete, say so and stop.',
+    `3. ${blockerStep(toolNames)}`,
+    ...(positionalPauseHint(toolNames) ? [positionalPauseHint(toolNames)] : []),
     withdrawalReturn(toolNames),
   ];
 }
@@ -1206,8 +1234,8 @@ export function buildWithdrawalDirective(toolNames: ReadonlySet<string>): string
   return (
     `(reika: this is deliberate, not a fault. ${withdrawnToolsPhrase(toolNames)} are paused ` +
     'because the work has repeated without making progress. Sending this call again now gets ' +
-    `this same reply, so do not retry it. ${withdrawalRemedy(toolNames)}, state what is ` +
-    `specifically blocking you, or — if the change is already complete — say so and stop. ` +
+    `this same reply, so do not retry it. ${withdrawalRemedy(toolNames)}. If the work is already ` +
+    `complete, say so and stop. ${blockerStep(toolNames)} ` +
     (positionalPauseHint(toolNames) ? `${positionalPauseHint(toolNames)} ` : '') +
     `${withdrawalReturn(toolNames)})`
   );
@@ -1243,11 +1271,15 @@ export function shouldWithdrawInspection(opts: {
 
 // Rounds a withdrawal is held after the loop goes quiet (#808). Refused reads are not recorded, so a
 // complying model's loop leaves the recency window and the pause used to lift on the next round —
-// and since coverage depth never resets on an unchanged file, its next read re-flagged it. One round
-// without inspection, then the cycle again, each switch of the tool list a full re-prefill (~22 in
-// one 163-round run). Held until the tree changes instead, capped so a model that has declared
-// itself stuck gets reads back.
-export const WITHDRAW_HOLD_ROUNDS = 4;
+// and since coverage depth never resets on an unchanged file, its next read re-flagged it. That
+// toggle of the tool list cost a full re-prefill each way (~22 in one 163-round run), which is what
+// the hold was for; #927 cut 5 → 4 once `REIKA_WITHDRAW_KEEP_TOOLS` (on by default) kept the list
+// through a pause, and edits during a pause land in its early rounds, so the tail collected nothing
+// but the identical refusal line in the scrollback (`buildWithdrawalDirective` says the same thing
+// each round it is hit). 2 is the minimum that still states the reason and then confirms it: a model
+// that spams `read` sees the directive twice, which is all a text refusal can say. Held until the
+// tree changes as well, capped so a model that has declared itself stuck still gets reads back.
+export const WITHDRAW_HOLD_ROUNDS = 2;
 
 // What ends a hold early: a change to a file that already existed. A new file does not count: told
 // that reading returns once an edit lands, a model wrote `.read-unblock` ("I'll write a small file to
@@ -1275,7 +1307,7 @@ export function holdWithdrawal(opts: {
 // generically). The per-payload nudge (flagRepeatedCall) can't break a period >= 2 loop on a one-round
 // liveness window — it ages out before the loop returns to that call — so the signal must live in
 // the system suffix, which is regenerated each round and never ages. Emitted ONLY while a loop is
-// active, so a healthy turn never sees it. The "or state what is blocking you" escape is load-bearing:
+// active, so a healthy turn never sees it. The blocker escape (`blockerStep`) is load-bearing:
 // it gives a cornered model an out that isn't a premature wrong edit (e.g. naming a symbol its
 // searches can't find — exactly the observed 0-match grep loop). `withdrawn` adds the harder line
 // once we've escalated to pulling the inspection tools.
@@ -1301,14 +1333,22 @@ export function buildAgentLoopLedger(
     lines.push(...withdrawnLedgerLines(toolNames));
   } else if (files) {
     lines.push(
-      'Re-reading them returns identical bytes — it will not surface anything new. Stop gathering and',
-      'either make the change the task needs, or state specifically what is still blocking you.',
+      'Re-reading them returns identical bytes — it will not surface anything new.',
+      `${withdrawalRemedy(toolNames)}, using the text you already have. If you need lines you do`,
+      `not have, read those first. ${blockerStep(toolNames)}`,
     );
   } else {
+    // Chat mode's remedy already says "from what you already have", so the "decide" lead-in would
+    // only repeat it.
     lines.push(
-      'Repeating them will not surface anything new. Decide from what you already have: make the change',
-      'the task needs, or state specifically what is blocking you — for example, a symbol your searches',
-      'cannot find.',
+      toolNames.has('edit') || toolNames.has('write') || toolNames.has('bash')
+        ? 'Repeating them will not surface anything new. Decide from what you already have.'
+        : 'Repeating them will not surface anything new.',
+      `${withdrawalRemedy(toolNames)}. ${blockerStep(toolNames)}`,
+      // The observed 0-match grep loop: the escape needs a concrete case, or a cornered model keeps
+      // searching for a symbol that was never there.
+      'For example, if a symbol your searches cannot find is what is missing, say so instead of',
+      'searching again.',
     );
   }
   return lines.join('\n');
@@ -1345,11 +1385,22 @@ function prefixed(ledger: string): string {
 // Single gate for all four compositions (see buildDroppedPayloadLedger). Routing every call site
 // through one predicate is deliberate: the first version of this change reached only two of the
 // four, and a bare `FLAG && hasDroppedPayloads(...)` at each site is the same mistake waiting to
-// happen. Returns '' when the flag is off or nothing was actually dropped.
-function droppedPayloadLedgerFor(history: Message[], prefixStable: boolean): string {
+// happen. Returns '' when the flag is off or nothing was actually dropped. `paused` is whether
+// inspection is withdrawn this round (agent mode only) — the notice must not tell the model to
+// re-run a call the loop ledger in the same request says is paused.
+function droppedPayloadLedgerFor(
+  history: Message[],
+  prefixStable: boolean,
+  paused = false,
+): string {
   if (!DROPPED_LEDGER) return '';
   const dropped = unsupersededDroppedMessages(history, prefixStable);
-  return dropped.length ? buildDroppedPayloadLedger(dropped.map(m => m.summary)) : '';
+  return dropped.length
+    ? buildDroppedPayloadLedger(
+        dropped.map(m => m.summary),
+        paused,
+      )
+    : '';
 }
 
 // How many dropped calls the notice names, newest first; the rest are counted. Bounded because the
@@ -1364,8 +1415,10 @@ export const DROPPED_LEDGER_MARKER = 'Their output was dropped to make room';
 
 // Names the dropped calls and says the note repeats: sent generically every round, inkling read each
 // copy as a new message from the user ("The user sent a context limit warning again") and concluded
-// its fresh reads were dropped too, then re-read slices it still had in context.
-export function buildDroppedPayloadLedger(summaries: string[]): string {
+// its fresh reads were dropped too, then re-read slices it still had in context. `paused` defers the
+// re-run advice to when reading comes back, so it cannot contradict the withdrawn loop ledger in the
+// same request (which says reading and searching are paused).
+export function buildDroppedPayloadLedger(summaries: string[], paused = false): string {
   const newest = summaries.slice(-DROPPED_LEDGER_MAX_LISTED).reverse();
   const earlier = summaries.length - newest.length;
   const clip = (s: string) =>
@@ -1380,8 +1433,12 @@ export function buildDroppedPayloadLedger(summaries: string[]): string {
     ...(earlier > 0 ? [`- and ${earlier} earlier`] : []),
     'Every other tool result above, including the newest, is still in your context as shown. This is',
     'a context limit, not a failed command, and it does not mean you already handled those results.',
-    'If you still need what one of them returned, re-run that call — do not answer from memory of',
-    'it, and do not re-run calls whose output you still have.',
+    paused
+      ? 'If you still need what one of them returned, re-run that call once reading comes back — do'
+      : 'If you still need what one of them returned, re-run that call — do not answer from memory of',
+    paused
+      ? 'not answer from memory of it, and do not re-run calls whose output you still have.'
+      : 'it, and do not re-run calls whose output you still have.',
   ].join('\n');
 }
 
@@ -1618,16 +1675,26 @@ async function runTurnRounds(opts: {
   // re-prefill. The caller owns the lifetime: it clears its attachment ref the moment the turn
   // sends, so the next turn passes nothing and the image is gone.
   nativeImages?: NativeImage[];
+  // Pasted links the user declined in the confirm dialog (#1307): handed to fetch_url so a "no"
+  // covers the model's own fetch of them for the rest of this turn. Absent when nothing was declined.
+  declinedUrls?: readonly string[];
   onMessage: (msg: Message) => void;
   onContentDelta?: (text: string) => void;
   onReasoningDelta?: (text: string) => void;
   onPromptProgress?: (progress: PromptProgress | undefined) => void;
+  // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when it
+  // is over. Progress, so it drives the busy label rather than the scrollback; nothing here is
+  // remembered once the wait ends.
+  onRateLimitWait?: (msLeft: number) => void;
   onPhase?: (phase: 'thinking' | 'tool') => void;
   // A subagent is running under one of this turn's tool calls (#342): true when it starts, false
   // when it returns. The parent is blocked inside the call with its own assistant message already
   // committed, so its live region is empty for the duration — the subagent's streaming callbacks
   // are forwarded into it, and this tells the UI to draw them at the nested indent.
   onSubagent?: (active: boolean) => void;
+  // The subagents running side by side (#1140), a fresh array at every change; null when all have
+  // finished. Never set for one that streams into the live region.
+  onSubagentRows?: (rows: SubagentRow[] | null) => void;
   // A compaction report round (#280) is running: the model is writing its note into the live
   // region. Same shape as onSubagent — the UI nests the stream and relabels the spinner — because
   // the note is a side conversation the same way a subagent is: its reasoning never enters history.
@@ -1674,6 +1741,8 @@ async function runTurnRounds(opts: {
   // is what the parent receives as the digest — is a report and never `(reached max turns…)`.
   // Set by makeSpawnSubagent; the parent turn's cap keeps its honest-exhaustion message.
   reportAtCap?: boolean;
+  // A subagent running beside others (#1140): its tools are read-only and its prompt says so.
+  readOnlySubagent?: boolean;
   // Every shrink event the turn performs — a batch-age shed or a compaction fold — with the
   // session-cumulative counts after it. The UI shows the counts as ambient status chips (the
   // gauge sawtooth already shows the events; a counter says how many teeth) and the transcript
@@ -1797,7 +1866,11 @@ async function runTurnRounds(opts: {
     ),
   });
   const baseSystem = opts.reportAtCap
-    ? `${promptForMode}\n\n${SUBAGENT_REPORT_FRAME}`
+    ? [
+        promptForMode,
+        SUBAGENT_REPORT_FRAME,
+        ...(opts.readOnlySubagent ? [PARALLEL_READ_ONLY_FRAME] : []),
+      ].join('\n\n')
     : promptForMode;
   // In plan mode the system is recomputed each round with a fresh, pinned exploration ledger
   // (never enters history, so compaction can't evict it). Other modes leave this untouched.
@@ -1811,6 +1884,8 @@ async function runTurnRounds(opts: {
     searches: { used: 0, max: opts.config.maxSearchesPerTurn },
     fetches: { used: 0, max: opts.config.maxFetchesPerTurn },
   };
+  // Holds the turn's budget of PDF pages, so it is made once here. A subagent gets its own.
+  const figures = figureReader(opts.config);
   // Subagent budget this turn — the ToolContext is rebuilt per call, so it lives here. `rounds` is
   // the decision count (rounds that dispatched a subagent), `inRound` the width of the current one.
   const subagentCalls: SubagentBudget = { rounds: 0, inRound: 0 };
@@ -1824,6 +1899,9 @@ async function runTurnRounds(opts: {
   // Track URLs successfully fetched this turn. Stamped onto the final assistant
   // message as `sources` for deterministic citation rendering (no model recall).
   const fetchedUrls = new Set<string>();
+  // Canonicalised links the user declined in the pasted-link confirm (#1307). Per-turn like
+  // fetchedUrls: a later prompt asking for the link is a fresh answer and fetches normally.
+  const declinedUrls = new Set((opts.declinedUrls ?? []).map(normalizeUrl));
   // Dependencies whose installed type surface has been injected this turn, so each imported
   // dep is grounded at most once per turn (tools/_deps.ts). Per-turn like fetchedUrls: a
   // fresh turn may have lost the surface to compaction, so re-grounding then is fine.
@@ -2680,6 +2758,7 @@ async function runTurnRounds(opts: {
               onContentDelta: opts.onContentDelta,
               onReasoningDelta: opts.onReasoningDelta,
               onPromptProgress: opts.onPromptProgress,
+              onRateLimitWait: opts.onRateLimitWait,
               signal: opts.signal,
               calibration,
               maxTokens: window
@@ -2747,7 +2826,7 @@ async function runTurnRounds(opts: {
       // First: this is settled context, not a directive, and the directives below are ordered by how
       // close to generation they need to sit. Order must match buildSteadySystem's composition or
       // the warm prefix diverges from round 0 (warm.test.ts locks the two).
-      const droppedLedger = droppedPayloadLedgerFor(opts.history, prefixStable);
+      const droppedLedger = droppedPayloadLedgerFor(opts.history, prefixStable, withdrawInspection);
       if (droppedLedger) suffixParts.push(droppedLedger);
       const answered = buildQuestionLedger(questionAnswers);
       if (answered) suffixParts.push(answered);
@@ -3029,6 +3108,7 @@ async function runTurnRounds(opts: {
             onOutputDelta: live && (text => live.add(text)),
             onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
             onPromptProgress: opts.onPromptProgress,
+            onRateLimitWait: opts.onRateLimitWait,
             signal: opts.signal,
             calibration,
             maxTokens: computeMaxTokens({
@@ -3299,7 +3379,7 @@ async function runTurnRounds(opts: {
     // The suffix was composed before the shed above, so without this the request that first shows
     // a payload as summary-only is the one request whose note cannot say so.
     if (agedThisRound && !roundSuffix?.includes(DROPPED_LEDGER_MARKER)) {
-      const dropped = droppedPayloadLedgerFor(opts.history, prefixStable);
+      const dropped = droppedPayloadLedgerFor(opts.history, prefixStable, withdrawInspection);
       if (dropped) {
         roundSuffix = roundSuffix ? `${dropped}\n\n${roundSuffix}` : dropped;
         debugLog(
@@ -3310,6 +3390,35 @@ async function runTurnRounds(opts: {
     }
     const sentTools = subagentForceReport && lastSentTools ? lastSentTools : callTools;
     lastSentTools = sentTools;
+    // Context-pressure notice (`agent/contextpressure.ts`): the standing, band-gated line that says
+    // where the window sits BEFORE a shed. Composed here, after the fold/shed above, so the fill it
+    // states is the one this request carries — the suffix was composed before the shed, the same
+    // ordering the dropped ledger's after-shed pass exists for. Rides the trailing note (a
+    // regenerated tail, so the warm prefix and buildSteadySystem need no mirror) and carries a
+    // marker so a re-entry into this round cannot stack a second copy. Deliberately not on the
+    // compaction-note request above: that one is pre-shed with `tool_choice: 'none'`, so read/edit
+    // advice there has nothing to act on.
+    if (window && contextNoticeEnabled() && contextNoticeScope(opts)) {
+      const threshold = compactThreshold(window, minGen());
+      const fill = (rawEstimate(callHistory, sentTools) * compactCalibration) / threshold;
+      const notice = contextPressureNotice({
+        fill,
+        thresholdTokens: threshold,
+        canSubagent: sentTools.some(t => t.name === 'subagent'),
+      });
+      if (notice && !roundSuffix?.includes(PRESSURE_LINE_MARKER)) {
+        // Prefix-stable only: `roundSuffix` is set exactly under `prefixStable` (a windowed session
+        // without REIKA_PREFIX_STABLE composes its ledgers into `system` before the shed, and would
+        // need a post-shed append plus the `buildSteadySystem`/warm mirror the tail needs none of).
+        if (prefixStable) {
+          roundSuffix = roundSuffix ? `${notice}\n\n${roundSuffix}` : notice;
+          debugLog(
+            `[reika:debug] round=${i} context-notice band=${contextPressureBand(fill)} ` +
+              `fill=${fill.toFixed(2)} via=tail\n`,
+          );
+        }
+      }
+    }
     const sentEstimate = rawEstimate(callHistory, sentTools);
     opts.onContextEstimate?.(Math.round(sentEstimate * calibration));
     // Live reasoning-spin hint (human-only): accumulate THIS round's reasoning and, debounced every
@@ -3458,6 +3567,7 @@ async function runTurnRounds(opts: {
       onOutputDelta: live && (text => live.add(text)),
       onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
       onPromptProgress: opts.onPromptProgress,
+      onRateLimitWait: opts.onRateLimitWait,
       signal: callAbort.signal,
       calibration,
       // Per-turn backstop: cap generation to the room actually left in the window so a
@@ -4361,6 +4471,44 @@ async function runTurnRounds(opts: {
       subagentCalls.inRound = 0;
     }
     const subagentInRound = roundHasSubagent && subagentCalls.rounds <= MAX_SUBAGENTS_PER_TURN;
+    const parallelCalls =
+      subagentInRound &&
+      opts.tools.some(t => t.name === 'subagent') &&
+      !toolCalls.some(c => agedArgEcho(c.args))
+        ? parallelSubagentCalls(
+            toolCalls,
+            opts.config.subagentBaseURL ?? opts.config.baseURL,
+            c =>
+              INSPECTION_TOOLS.has(c.name) ||
+              (c.name === 'bash' && isInspectionEscape(String(c.args.command ?? ''))),
+          )
+        : null;
+    let parallelRuns: Map<ToolCall, ParallelRun> | undefined;
+    if (parallelCalls && !opts.signal?.aborted) {
+      opts.onToolStart?.('subagent');
+      const wallStart = Date.now();
+      const requestApproval =
+        opts.requestApproval &&
+        queueApprovals<ApprovalRequest, ApprovalAnswer>(opts.requestApproval, false, opts.signal);
+      parallelRuns = await runSubagentsInParallel(
+        parallelCalls,
+        opts.onMessage,
+        rows => opts.onSubagentRows?.(rows),
+        (task, hold) =>
+          makeSpawnSubagent(
+            { ...withoutLiveCallbacks(opts), onMessage: hold, requestApproval },
+            subagentCalls,
+            decodeThroughput,
+            genReserve,
+            true,
+          )({ task }),
+      );
+      const durations = [...parallelRuns.values()].map(run => run.durationMs);
+      debugLog(
+        `[reika:debug] round=${i} parallel-subagents n=${durations.length} ` +
+          `wallMs=${Date.now() - wallStart} sumMs=${durations.reduce((a, b) => a + b, 0)}\n`,
+      );
+    }
     // Reasons the user typed while declining this round's calls, sent after its results (below).
     const roundDeclineFeedback: string[] = [];
     for (const call of toolCalls) {
@@ -4438,6 +4586,8 @@ async function runTurnRounds(opts: {
       let command: ToolResult['command'];
       let changes: ToolResult['changes'];
       let results: ToolResult['results'];
+      let rowNote: ToolResult['rowNote'];
+      let newFigures = false;
       let exitCode: ToolResult['exitCode'];
       // How long `tool.run` took (#585), for the committed row's ` · 2m 05s`. Stamped here rather
       // than returned by the tool because this is the span every tool shares — and the same span
@@ -4503,7 +4653,9 @@ async function runTurnRounds(opts: {
         // Name the refusal honestly: a read-only bash call is "shell inspection", not "bash" (only
         // read-only bash is paused; a build/git bash would have run).
         const label = refusedBashGrep ? 'shell inspection' : call.name;
-        summary = `${label} paused — make the edit or say what's blocking you`;
+        summary = toolNames.has('ask_user')
+          ? `${label} paused — make the edit with what you have, or call ask_user and say what is missing`
+          : `${label} paused — make the edit with what you have, or say what is missing`;
         payload = buildWithdrawalDirective(toolNames);
         debugLog(
           `[reika:debug] round=${i} refused ${call.name}${
@@ -4555,7 +4707,8 @@ async function runTurnRounds(opts: {
         // Live in-flight row (#509). After the spill-stats bookkeeping and the typecheck baseline
         // above — both harness work that happens before the command runs — so the row's lifetime is
         // exactly the call's.
-        opts.onToolStart?.(call.name);
+        const parallelRun = parallelRuns?.get(call);
+        if (!parallelRun) opts.onToolStart?.(call.name);
         const callStart = Date.now();
         try {
           const result = await tool.run(call.args, {
@@ -4568,6 +4721,7 @@ async function runTurnRounds(opts: {
             resolvedDeps,
             groundedUrls,
             sourcedUrls: () => collectSourcedUrls(opts.history),
+            declinedUrls,
             askedQuestions,
             requestApproval:
               opts.requestApproval &&
@@ -4580,7 +4734,9 @@ async function runTurnRounds(opts: {
               }),
             requestQuestion,
             onProgress: opts.onToolProgress && (chunk => opts.onToolProgress!(chunk, tool.name)),
-            spawnSubagent: makeSpawnSubagent(opts, subagentCalls, decodeThroughput, genReserve),
+            spawnSubagent: parallelRun
+              ? async () => parallelRun.result()
+              : makeSpawnSubagent(opts, subagentCalls, decodeThroughput, genReserve),
             background,
             bashTimeoutMs: opts.config.bashTimeoutMs,
             bashIdleMs: opts.config.bashIdleMs,
@@ -4588,6 +4744,7 @@ async function runTurnRounds(opts: {
             sandboxWritePaths: opts.config.sandboxWritePaths,
             ocrLangs: opts.config.ocrLangs,
             describeImage: opts.config.visionModel ? imageReader(opts.config) : undefined,
+            figures,
             ocrImage: opts.config.visionModel ? undefined : systemOcr(opts.config.ocrLangs),
             unattended: opts.isUnattended?.() ?? opts.config.unattended,
             signal: opts.signal,
@@ -4601,6 +4758,8 @@ async function runTurnRounds(opts: {
           command = result.command;
           changes = result.changes;
           results = result.results;
+          rowNote = result.rowNote;
+          newFigures = result.newFigures === true;
           exitCode = result.exitCode;
           contentHash = result.contentHash;
           toolNotice = result.notice;
@@ -4635,7 +4794,7 @@ async function runTurnRounds(opts: {
         }
         // Read after the catch, not inside the try: a tool that threw still ran for that long, and
         // the row said so while it did.
-        callDurationMs = Date.now() - callStart;
+        callDurationMs = parallelRun?.durationMs ?? Date.now() - callStart;
       }
       // Ground an `absent` edit failure (#72 follow-up). An old_string that matches nothing — not even
       // ignoring whitespace — while the file's bytes are NOT in context is confabulation: the model
@@ -4673,22 +4832,26 @@ async function runTurnRounds(opts: {
         // keys on that message's index — the bytes ground edits only while they are still being sent.
         groundsPath = String(call.args.path ?? '');
         const tracePath = traceReadPath(opts.bundle.cwd, String(call.args.path ?? ''));
-        const traceOffset = Number(call.args.offset ?? 1);
-        traceKey = `${tracePath}\0${traceOffset}`;
         if (!editingStarted) filesReadBeforeEdit.add(tracePath);
-        const { cls, repeats } = readTrace.record(
-          tracePath,
-          traceOffset,
-          contentHash,
-          i,
-          // Resolved exactly as the tool resolves it, so a default-window read followed by an
-          // explicit narrower one is seen as narrowing rather than as a repeat (#184).
-          Math.max(1, Number(call.args.limit ?? READ_DEFAULT_LIMIT)),
-        );
-        debugLog(
-          `[reika:debug] read-trace round=${i} class=${cls} repeats=${repeats}` +
-            `${prevAgedField(cls, traceKey)} ${summary}\n`,
-        );
+        // Paging a PDF for its figures fetches the same lines again. That is what the footer asks
+        // for, and the turn's page budget bounds it, so the read is not traced.
+        if (!newFigures) {
+          const traceOffset = Number(call.args.offset ?? 1);
+          traceKey = `${tracePath}\0${traceOffset}`;
+          const { cls, repeats } = readTrace.record(
+            tracePath,
+            traceOffset,
+            contentHash,
+            i,
+            // Resolved exactly as the tool resolves it, so a default-window read followed by an
+            // explicit narrower one is seen as narrowing rather than as a repeat (#184).
+            Math.max(1, Number(call.args.limit ?? READ_DEFAULT_LIMIT)),
+          );
+          debugLog(
+            `[reika:debug] read-trace round=${i} class=${cls} repeats=${repeats}` +
+              `${prevAgedField(cls, traceKey)} ${summary}\n`,
+          );
+        }
       } else if (shellRead) {
         // A one-file read through the shell deepens the same per-file count as `read` (#801), and
         // grounds the read-first gate like one (#825): its payload carries the file's bytes, and
@@ -4886,6 +5049,7 @@ async function runTurnRounds(opts: {
         ...(results?.length ? { results } : {}),
         ...(exitCode !== undefined ? { exitCode } : {}),
         ...(callDurationMs !== undefined ? { durationMs: callDurationMs } : {}),
+        ...(rowNote ? { rowNote } : {}),
       };
       opts.history.push(toolMsg);
       opts.onMessage(toolMsg);
@@ -5088,6 +5252,11 @@ function commitAgentLoopStop(
 
 type RunTurnOpts = Parameters<typeof runTurn>[0];
 
+// Every `on…` callback a turn takes. The subagent's call must name each one, so a new callback fails
+// the typecheck until somebody decides whether a subagent forwards it: a missing one is otherwise
+// silent, as the compaction note's was.
+type TurnCallbackName = Extract<keyof RunTurnOpts, `on${string}`>;
+
 // What the subagent changed on disk (#1137): the tree diff around the run when there is one, which
 // gives net counts and catches what no tool result names; otherwise the subagent's own records.
 // changesSince's null means both "nothing changed" and "git could not answer", so it falls back to
@@ -5106,11 +5275,34 @@ async function subagentChanges(
   return changesFromHistory(subHistory);
 }
 
+// What a parallel subagent must not reach: the parent's live region is one slot, and a decode rate
+// measured beside other requests would teach the parent's learner a wrong one. Token counts stay.
+function withoutLiveCallbacks(opts: RunTurnOpts): RunTurnOpts {
+  return {
+    ...opts,
+    onLiveUsage: undefined,
+    onDecodeRate: undefined,
+    onContentDelta: undefined,
+    onReasoningDelta: undefined,
+    onPromptProgress: undefined,
+    onToolProgress: undefined,
+    onPhase: undefined,
+    onReasoningStatus: undefined,
+    onReasoningReset: undefined,
+    onSubagent: undefined,
+    onCompactionNote: undefined,
+    onTypecheck: undefined,
+    onRecovering: undefined,
+    onSubagentRows: undefined,
+  };
+}
+
 function makeSpawnSubagent(
   parent: RunTurnOpts,
   budget: SubagentBudget,
   parentDecodeRate: DecodeRate,
   parentGenReserve: GenReserve,
+  readOnly = false,
 ) {
   return async (sub: { task: string }): Promise<ToolResult> => {
     // `rounds` was advanced at dispatch for this round, so the cap reads as "more rounds than
@@ -5150,9 +5342,11 @@ function makeSpawnSubagent(
     // No `subagent` (no recursion) and no `ask_user`: a subagent runs underneath a tool call the
     // parent is already blocked on, so a question from down here would stack a second prompt on the
     // user with no context for where it came from. It degrades to "decide it yourself" instead.
-    const subTools = parent.tools.filter(
-      t => t.name !== 'subagent' && t.name !== 'ask_user' && t.name !== 'background_task',
-    );
+    const subTools = readOnly
+      ? readOnlySubagentTools(parent.tools)
+      : parent.tools.filter(
+          t => t.name !== 'subagent' && t.name !== 'ask_user' && t.name !== 'background_task',
+        );
     const subHistory: Message[] = [];
     // The tok/s chip sits beside the token counts, and onUsage already reports the subagent's, so
     // the rate has to follow it. On the same engine the two learners are one measurement, so the
@@ -5164,9 +5358,11 @@ function makeSpawnSubagent(
 
     // Before the run, so the parent's own uncommitted edits are the baseline rather than reported
     // as the subagent's. Null outside a repo or past the dirty-entry cap.
-    const before = await snapshotTree(parent.bundle.cwd, '').catch(() => null);
+    const before = readOnly ? null : await snapshotTree(parent.bundle.cwd, '').catch(() => null);
 
     parent.onSubagent?.(true);
+    // Its rounds count from 0 like the parent's, so the log needs the edges to tell them apart.
+    debugLog('[reika:debug] subagent start\n');
     try {
       await runTurn({
         userInput: sub.task,
@@ -5176,6 +5372,9 @@ function makeSpawnSubagent(
         tools: subTools,
         payloads: parent.payloads,
         signal: parent.signal,
+        // A "no" in the pasted-link dialog covers every fetch_url in the turn, the subagent's too
+        // (#1307), so the answer follows the call down.
+        declinedUrls: parent.declinedUrls,
         requestApproval: parent.requestApproval,
         isUnattended: parent.isUnattended,
         onUsage: parent.onUsage,
@@ -5183,7 +5382,7 @@ function makeSpawnSubagent(
         priorDecodeRate: sameEngine ? parentDecodeRate.get() : undefined,
         genReserve: sameEngine ? parentGenReserve : undefined,
         onDecodeRate: rate => {
-          if (sameEngine && rate != null) parentDecodeRate.adopt(rate);
+          if (sameEngine && !readOnly && rate != null) parentDecodeRate.adopt(rate);
           parent.onDecodeRate?.(rate);
         },
         onMessage: msg => parent.onMessage({ ...msg, nested: true } as Message),
@@ -5196,19 +5395,36 @@ function makeSpawnSubagent(
         onContentDelta: parent.onContentDelta,
         onReasoningDelta: parent.onReasoningDelta,
         onPromptProgress: parent.onPromptProgress,
+        onRateLimitWait: parent.onRateLimitWait,
         onToolProgress: parent.onToolProgress,
-        // `onToolStart` is the one callback deliberately NOT forwarded (#509). The parent's live row
-        // is a single slot keyed to its own round: forwarding a nested start would overwrite the
-        // parent's "Delegating…" with one of the subagent's verbs, and the nested tool message that
-        // follows would clear the slot outright — leaving the subagent's own call row unmarked for
-        // the rest of the run. The parent's row covers the whole subagent; the nested stream below it
-        // already shows what the subagent is doing.
+        // `onToolStart` is the one callback deliberately NOT forwarded (#509): the live row is a
+        // single slot for the parent's own round. Its "Delegating…" row is committed above the
+        // nested task message instead, and the nested stream shows what the subagent is doing.
+        onToolStart: undefined,
         onPhase: parent.onPhase,
         onReasoningStatus: parent.onReasoningStatus,
         onReasoningReset: parent.onReasoningReset,
+        onCompactionNote: parent.onCompactionNote,
+        onTypecheck: parent.onTypecheck,
+        onRecovering: parent.onRecovering,
+        // A subagent has no `subagent` and no `background_task`, so these never fire.
+        onSubagent: undefined,
+        onSubagentRows: undefined,
+        onBackgroundWait: undefined,
+        onBackgroundRunning: undefined,
+        // The parent's own context gauge, shrink counts, learned rates and plan checklist.
+        onContextEstimate: undefined,
+        onShrink: undefined,
+        onCalibration: undefined,
+        onPrefillRate: undefined,
+        onPlanProgress: undefined,
         reportAtCap: true,
-      });
+        readOnlySubagent: readOnly,
+      } satisfies RunTurnOpts & Record<TurnCallbackName, unknown>);
     } finally {
+      // A request that throws ends the run between a recovery round's start and its clear.
+      parent.onRecovering?.(false);
+      debugLog('[reika:debug] subagent end\n');
       parent.onSubagent?.(false);
       if (!sameEngine) parent.onDecodeRate?.(parentDecodeRate.get());
       // The subagent's last phase was its report round ('thinking'); the parent is still
@@ -5224,7 +5440,7 @@ function makeSpawnSubagent(
     // What the task named that the subagent never opened — the parent's cue to re-spawn for the
     // remainder instead of reading it into its own context. See subagentreport.ts.
     const coverage = buildCoverageNote(sub.task, subHistory);
-    const changed = await subagentChanges(before, subHistory);
+    const changed = readOnly ? null : await subagentChanges(before, subHistory);
     return {
       summary:
         (usedDifferentModel
@@ -5234,6 +5450,7 @@ function makeSpawnSubagent(
       payload:
         (result || '(no output)') +
         (coverage ? `\n\n${coverage}` : '') +
+        (readOnly ? `\n\n${PARALLEL_READ_ONLY_NOTE}` : '') +
         (changed ? `\n\n${buildChangedFilesNote(changed)}` : ''),
     };
   };

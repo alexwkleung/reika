@@ -10,6 +10,7 @@ import type {
   QuestionRequest,
   Tool,
 } from '../types.js';
+import type { SubagentRow } from '../display/subagentrows.js';
 import type * as ConfigModule from '../config.js';
 import type * as LastStateModule from '../laststate.js';
 
@@ -102,6 +103,7 @@ const LONG_QUESTION: QuestionRequest = {
 };
 
 type TurnOpts = {
+  onSubagentRows?: (rows: SubagentRow[] | null) => void;
   onMessage: (m: unknown) => void;
   userInput: string;
   tools: Tool[];
@@ -110,11 +112,17 @@ type TurnOpts = {
 };
 const runTurn = vi.fn(async (opts: TurnOpts) => {
   opts.onMessage({ role: 'user', content: opts.userInput });
+  if (parallelRows) {
+    opts.onSubagentRows!(parallelRows);
+    await new Promise(() => {});
+  }
   if (questionTurn) answers.push(await opts.requestQuestion!(asked));
   else await opts.requestApproval!(APPROVAL);
 });
 // Which dialog the mocked turn opens, set by the test that is driving the app.
 let questionTurn = false;
+// Set, the mocked turn runs these subagents side by side instead of opening a dialog.
+let parallelRows: SubagentRow[] | null = null;
 // Which question the mocked ask_user asks: the short one unless a test wants the long one.
 let asked: QuestionRequest = QUESTION;
 vi.mock('../agent/loop.js', () => ({ runTurn: (...a: unknown[]) => runTurn(...(a as [never])) }));
@@ -270,6 +278,44 @@ describe('a dialog on a narrow pane stays under the viewport (#842)', () => {
     } finally {
       questionTurn = false;
       asked = QUESTION;
+    }
+  }, 60_000);
+
+  it('holds for a row per parallel subagent (#1140)', async () => {
+    const task = 'trace how the approval gate is reached from every tool that can change a file';
+    parallelRows = Array.from({ length: 4 }, (_, i) => ({
+      task: `${i + 1}-${task}`,
+      call: { name: 'bash', target: 'grep -rn requestApproval src --include=*.ts | head -40' },
+      calls: 12,
+      since: Date.now() - 90_000,
+      ...(i === 1 ? { ended: { at: Date.now(), failed: false } } : {}),
+    }));
+    try {
+      for (const [cols, rows, each] of [
+        [100, 40, true],
+        [40, 24, true],
+        [40, 14, false],
+      ] as const) {
+        const { app, out, cleared } = await openDialog(cols, rows, 'Delegating');
+        expect(cleared(), `${cols}x${rows}`).toBe(false);
+        // Every control sequence: Ink's erase codes open the frame, on the header's own line.
+        const frame = (out.writes.at(-1) ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+        const lines = frame.split('\n');
+        expect(lines.some(l => l.includes('1/4 finished'))).toBe(true);
+        // One line each, never wrapped; a pane with no room for them keeps the count.
+        const taskRows = lines.filter(l => /\d-trace/.test(l));
+        expect(taskRows).toHaveLength(each ? 4 : 0);
+        // Under the calls it belongs to, with the slack below it rather than above.
+        const header = lines.findIndex(l => l.includes('1/4 finished'));
+        expect(header).toBe(0);
+        if (each) expect(lines[header + 1].trim()).toBe('');
+        // The header's arrow is over the rows' numbers.
+        const arrow = lines.find(l => l.includes('1/4 finished'))!.search(/\S/);
+        for (const row of taskRows) expect(row.search(/\S/)).toBe(arrow);
+        app.unmount();
+      }
+    } finally {
+      parallelRows = null;
     }
   }, 60_000);
 

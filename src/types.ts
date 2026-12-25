@@ -134,6 +134,8 @@ export type Message =
       // duration in it would make two identical commands look like different calls. Absent on a
       // call that never ran (refused, held, bounced) and on transcripts written before #585.
       durationMs?: number;
+      // See ToolResult.rowNote.
+      rowNote?: string;
       nested?: boolean;
     }
   | { role: 'error'; content: string; nested?: boolean }
@@ -268,6 +270,11 @@ export type ToolResult = {
   // ('diverged') from a genuinely-absent anchor ('absent'). See tools/edit.ts and agent/loop.ts
   // buildEditRecoveryLedger.
   editFailure?: EditFailure;
+  // What the call did beyond its summary, drawn before the row's timer ("described page 2").
+  // Display-only, like `diff`: in `summary` it would make a repeated call look like a new one.
+  rowNote?: string;
+  // The read described PDF pages it had not described before, so it is not a re-read (loop.ts).
+  newFigures?: boolean;
 };
 
 // See ToolResult.editFailure. 'absent': old_string matches nothing in the file even ignoring
@@ -367,6 +374,14 @@ export type WebHealth = {
   offline?: string;
 };
 
+// The vision model as a reader of PDF figures (tools/_pdfdescribe.ts), with the turn's page budget.
+export type FigureReader = {
+  describe: OcrProvider;
+  // Whether the model runs on the user's own machine or network, so a page sent to it stays there.
+  local: boolean;
+  budget: { used: number; max: number };
+};
+
 export type ToolContext = {
   cwd: string;
   ignore?: Ignore;
@@ -394,6 +409,10 @@ export type ToolContext = {
   // #548). A thunk so only a fetch pays for the scan. Undefined means unknown, which the exfil
   // check reads as unsourced.
   sourcedUrls?: () => ReadonlySet<string>;
+  // Links the user declined in the pasted-link confirm (#1307), canonicalised. A "no" there covers
+  // the model's own fetch_url on them for the rest of the turn, so a sourced URL the user just
+  // refused is not fetched silently on the model's say-so. Per-turn like groundedUrls.
+  declinedUrls?: ReadonlySet<string>;
   requestApproval?: (req: ApprovalRequest) => Promise<boolean>;
   // Put a question to the user and wait for their answer (tools/ask.ts). Resolves null when the
   // user dismisses it. Undefined when there is no one to ask — a subagent, a test, a non-interactive
@@ -427,6 +446,8 @@ export type ToolContext = {
   // `imageReadTool`). Set only when REIKA_VISION_MODEL is, the same condition that puts that variant
   // in the tool list.
   describeImage?: OcrProvider;
+  // For the figures in a PDF `read` returns the text of. Set with a vision model, on macOS.
+  figures?: FigureReader;
   // Local system OCR for `read` on an image file, set only when there is no vision model (#1204).
   // With neither, `read` refuses an image.
   ocrImage?: OcrProvider;
@@ -525,14 +546,15 @@ export type SkillAutoMode = 'off' | 'ask' | 'apply';
 // Whichever way CDP is chosen it outranks SearXNG: a bare HTTP client is the shape engines
 // CAPTCHA, a browser on a persistent profile keeps being served.
 export type CdpSearchMode = 'auto' | 'on' | 'off';
-// Pasted-URL fetching (#448), the same three values with the same split. A URL that IS the
-// request (short prompt, link at the start or end or after a read verb) is fetched under 'ask' and
-// 'apply' alike; one that merely appears in the prompt — inside a pasted error, a log line — is
-// what the mode decides. 'off' fetches nothing (an airgapped machine). 'ask' (default) — the TUI
-// opens the confirm dialog; headless, with nobody to ask, leaves it and says so. 'apply' — the TUI
-// still asks, and headless fetches it too, with the private-host policy kept since nobody vouched
-// for the address.
-export type PasteFetchMode = 'off' | 'ask' | 'apply';
+// Pasted-URL fetching (#448, #1307), the same shape as the skill mode with one extra value. A URL
+// the prompt reads as a request for — the prompt is nothing but the link(s), or a read verb comes
+// right before it — is fetched under 'ask' and 'apply' alike; every other link is what the mode
+// decides. 'off' fetches nothing (an airgapped machine). 'ask' (default) — the TUI opens the
+// confirm dialog; headless, with nobody to ask, leaves it and says so. 'apply' — the TUI still
+// asks, and headless fetches it too, with the private-host policy kept since nobody vouched for the
+// address. 'always' asks about every link, a bare one included (headless leaves them all, with the
+// same receipt).
+export type PasteFetchMode = 'off' | 'ask' | 'apply' | 'always';
 
 // How a pasted image reaches the model (REIKA_VISION, per-profile as REIKA_<NAME>_VISION).
 //   'describe' — read it into text first: a vision model (REIKA_VISION_MODEL) or system OCR
@@ -594,6 +616,9 @@ export type Config = {
   // System OCR's text beside the vision model's description (REIKA_VISION_OCR, default on;
   // ocr/select.ts `describeWithText`). Optional so a hand-built Config keeps the default.
   visionWithOcr?: boolean;
+  // PDF pages the vision model may describe per turn (REIKA_PDF_VISION_PAGES, default 30, 0 = none).
+  // Optional so a hand-built Config keeps the default.
+  pdfVisionPages?: number;
   // How pasted images reach the active profile's model (REIKA_VISION, per-profile as
   // REIKA_<NAME>_VISION). Unset means 'describe': read the image into text first. Resolved from
   // the *active profile*, so `/model <vl>` can switch a session over to native image parts and
@@ -616,6 +641,8 @@ export type Config = {
   // has, worded for the startup scrollback. Fail-open: the entry is dropped and the mode keeps the
   // session's model — this line is what keeps that from being invisible.
   modeModelErrors?: string[];
+  // Numeric limits that could not be read and fell back to their default, worded for startup.
+  envNumberErrors?: string[];
   // Security-relevant keys the cwd .env set and loadConfig ignored, worded for the startup notice.
   projectEnvNotice?: string;
   maxTokens?: number;

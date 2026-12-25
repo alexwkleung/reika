@@ -7,6 +7,7 @@ import type { ApprovalRequest, Message, QuestionRequest } from '../types.js';
 import type { ConfirmSpec } from '../ui/dialogspecs.js';
 import type { ModelTarget } from '../ui/models.js';
 import { adoptPastes, type PastedText } from '../display/pastes.js';
+import { shellShortcutRefusal } from '../display/shellline.js';
 import { submitStageLabel } from '../agent/submitinput.js';
 import { compactThreshold } from '../agent/compaction.js';
 import { scrubGeneration } from '../ui/identity.js';
@@ -951,6 +952,9 @@ export function createWebBridge(
           if (named.length > 0 && controller.mode === 'shell') {
             return { ok: false, error: "can't attach an image in shell mode", conflict: true };
           }
+          // Refused here as well as in the controller, so the line stays in the tab's box.
+          const refusal = shellShortcutRefusal(message.text, controller.mode, named);
+          if (refusal) return { ok: false, error: refusal, conflict: true };
           // Before anything awaits, like the pastes below, so two submits cannot take one upload.
           const taken = claimUploads(named);
           if ('error' in taken) return { ok: false, error: taken.error, conflict: true };

@@ -5,6 +5,7 @@ import {
   END_SYNC,
   createFrameWriter,
   createSyncedStdout,
+  onNextFrame,
   restoreTextPresentation,
   syncedOutputEnabled,
 } from './syncframe.js';
@@ -73,6 +74,36 @@ describe('createFrameWriter', () => {
   });
 });
 
+describe('onNextFrame', () => {
+  // The stream flush's debug line is written from this, so it has to fire on the write and not on
+  // the queueing — and once, or every later frame would be logged against the first one's publish.
+  it('tells a watcher when the next frame reached the terminal, and only once', async () => {
+    const out = sink();
+    const w = createFrameWriter(out);
+    const before = Date.now();
+    const seen: number[] = [];
+    onNextFrame(at => seen.push(at));
+    w.write('a');
+    expect(seen, 'queued, not written').toEqual([]);
+    await tick();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBeGreaterThanOrEqual(before);
+    w.write('b');
+    await tick();
+    expect(seen).toHaveLength(1);
+  });
+
+  it('drops a watcher cancelled before its frame', async () => {
+    const out = sink();
+    const w = createFrameWriter(out);
+    const never = vi.fn();
+    onNextFrame(never)();
+    w.write('a');
+    await tick();
+    expect(never).not.toHaveBeenCalled();
+  });
+});
+
 describe('restoreTextPresentation', () => {
   it('puts VS15 back on a bare record glyph', () => {
     expect(restoreTextPresentation('│ \u23FA Bash  npm test │')).toBe(
@@ -116,9 +147,16 @@ describe('createSyncedStdout', () => {
     return stream;
   }
 
-  it('returns the stream itself off a TTY', () => {
+  // Off a TTY the bytes are the caller's: no mode-2026 framing, no presentation rewrite. A watcher
+  // still hears the write, or a piped run would log no `stream-frame` line at all.
+  it('leaves a pipe unbuffered and unrewritten, and announces its writes', () => {
     const pipe = fakeTty(false);
-    expect(createSyncedStdout(pipe as never, {})).toBe(pipe);
+    const painted = vi.fn();
+    onNextFrame(painted);
+    const plain = createSyncedStdout(pipe as never, {});
+    plain.write('\u23FA Bash');
+    expect(pipe.writes).toEqual(['\u23FA Bash']);
+    expect(painted).toHaveBeenCalledTimes(1);
     expect(syncedOutputEnabled({})).toBe(true);
     expect(syncedOutputEnabled({ REIKA_SYNC_OUTPUT: '0' })).toBe(false);
   });
@@ -128,8 +166,11 @@ describe('createSyncedStdout', () => {
   it('switched off, writes through unbatched but still restores text presentation', () => {
     const tty = fakeTty();
     const plain = createSyncedStdout(tty as never, { REIKA_SYNC_OUTPUT: '0' });
+    const painted = vi.fn();
+    onNextFrame(painted);
     plain.write('\u23FA Bash');
     expect(tty.writes).toEqual(['\u23FA\uFE0E Bash']);
+    expect(painted).toHaveBeenCalledTimes(1);
   });
 
   it('wraps writes and leaves size, TTY-ness and resize events on the real stream', async () => {

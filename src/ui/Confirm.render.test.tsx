@@ -75,7 +75,8 @@ describe('Confirm — pasted link (#448)', () => {
     expect(rows.some(r => r === 'https://example.com/unsubscribe?t=1')).toBe(true);
     expect(rows.find(r => r.includes('1. Send as typed'))).toMatch(/^› 1\./);
     expect(rows.some(r => r.includes('2. Fetch the link'))).toBe(true);
-    expect(rows.some(r => r.includes('y = fetch'))).toBe(true);
+    expect(rows.some(r => r.includes("3. Send, but don't open the link"))).toBe(true);
+    expect(rows.some(r => r.includes("y = fetch, n = don't open"))).toBe(true);
   });
 
   it('pluralizes for two links and shortens a long one', () => {

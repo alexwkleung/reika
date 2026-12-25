@@ -5,12 +5,7 @@ import chalk from 'chalk';
 import stringWidth from 'string-width';
 import { supportsHyperlink } from 'supports-hyperlinks';
 import type { Message, PlanChecks } from '../types.js';
-import {
-  hideDanglingMarkers,
-  openFenceBefore,
-  renderMarkdown,
-  renderReasoningMarkdown,
-} from './markdown.js';
+import { openFenceBefore, renderMarkdown, renderReasoningMarkdown } from './markdown.js';
 import { glyphs } from './glyphs.js';
 import { theme, themeChalk } from './theme.js';
 import { scrubGeneration } from './identity.js';
@@ -27,6 +22,7 @@ import {
   turnEndLabel,
 } from '../display/format.js';
 import { contentWidth, hangingWrap, wrapLines } from './layout.js';
+import { completeLiveMarkdown } from '../display/livemarkdown.js';
 import { foldedAssistantFields, foldedLiveFields } from '../display/reasoningfold.js';
 import { OUTPUT_TAIL_LINES } from '../display/commandtail.js';
 import { fitResultLabel, resultLabel } from '../display/searchresults.js';
@@ -50,6 +46,7 @@ export function Scrollback({
   streamingNested = false,
   streamingNote = false,
   streamingCommand = false,
+  streamingUnderRow = streamingCommand,
   pendingTool = '',
   pendingToolMs = 0,
   pendingCommand = '',
@@ -69,10 +66,12 @@ export function Scrollback({
   streamingNote?: boolean;
   // The live tail is a model-run `bash` command's output. That one commits inside the `$ command`
   // block MessageView draws at COMMAND_MARGIN (under the `↳ Ran: …` row), so it has to stream there
-  // too or it sits 4 columns left of where it lands a moment later (#461). Anything else streaming
-  // here stays at the left edge: shell mode's `shell` message prints its output flush left, and
-  // `search`'s bot-check line commits as an ordinary notice, with no chip to sit under.
+  // too or it sits 4 columns left of where it lands a moment later (#461).
   streamingCommand?: boolean;
+  // The live tail sits under its call's `↳` row (`outputUnderRow`, display/format.ts). Anything else
+  // stays at the left edge: shell mode's `shell` message prints its output flush left, and
+  // `search`'s bot-check line commits as an ordinary notice.
+  streamingUnderRow?: boolean;
   // The model tool call running right now (#509), by name, or '' when none is. Drawn as a live
   // `↳ Running…` row in its result's place, so a call that stalls — a `bash` with output still to
   // come, an `edit`/`read`/`grep` that never streams at all — is visibly in flight instead of
@@ -99,7 +98,7 @@ export function Scrollback({
   // block shows only its tail, sized so the blocks together fit the viewport. Full text
   // lands in <Static> when the message commits, where the terminal scrolls it natively.
   const indent = streamingNested ? NESTED_INDENT : 0;
-  const toolOffset = streamingCommand ? COMMAND_MARGIN : 0;
+  const toolOffset = streamingUnderRow ? COMMAND_MARGIN : 0;
   const region = liveRegionRows(chromeRows);
   // Same display-only fold as the committed message (display/reasoningfold.ts), so a thought the
   // endpoint cut at a tag the model wrote in its own prose stays in its block while it streams
@@ -299,7 +298,7 @@ function useScrollbackLog(messages: Message[]): { log: LogItem[]; held: HeldTurn
 // the viewport (build/ink.js: `outputHeight >= stdout.rows`). So the active stream
 // blocks plus the fixed chrome must stay strictly under it: reserve the chrome
 // (input/status/working + the Box margins) and a safety margin.
-function liveRegionRows(extraChromeRows = 0): number {
+export function liveRegionRows(extraChromeRows = 0): number {
   const rows = process.stdout.rows || 24;
   const CHROME = 8;
   const SAFETY = 2;
@@ -489,7 +488,7 @@ function streamingContentRows(text: string, width: number, bound: number): LiveR
   const pre = markdownTail(text, bound * 4);
   // A pre-trimmed tail starts mid-message, so its first row gets the indent, not the marker.
   const prose = markProse(
-    renderMarkdown(scrubDisplay(hideDanglingMarkers(pre.text)), width - CALL_MARKER_MEASURED),
+    renderMarkdown(scrubDisplay(completeLiveMarkdown(pre.text)), width - CALL_MARKER_MEASURED),
     !pre.truncated,
   );
   return { rows: displayRows(prose, width), cut: pre.truncated };
@@ -499,7 +498,7 @@ function streamingContentRows(text: string, width: number, bound: number): LiveR
 // columns narrower. Same pre-trim and measuring as streamingContentRows.
 function streamingNoteRows(text: string, width: number, bound: number): LiveRows {
   const pre = markdownTail(text, bound * 4);
-  return { rows: noteBodyRows(hideDanglingMarkers(pre.text), width), cut: pre.truncated };
+  return { rows: noteBodyRows(completeLiveMarkdown(pre.text), width), cut: pre.truncated };
 }
 
 function noteBodyRows(text: string, width: number): string[] {
@@ -980,10 +979,24 @@ function MessageView({
   // the terminal wraps that one character down to column 0 on its own (the stray `=`/`n`/`|` in
   // issue #167). Blocks that size themselves off process.stdout.columns (the bubble, the reasoning
   // bar, the diff view) already pay for the padding; this covers the ones that let Ink wrap.
-  return (
+  const row = (
     <Box flexDirection="column" width={contentWidth(indent)} marginLeft={indent}>
       {inner}
     </Box>
+  );
+  if (!nested || msg.role !== 'user') return row;
+  // A subagent's task opens its block, so the parent's row commits with it: the live region is
+  // always below <Static>, and drawn there the row landed under the task it announces.
+  return (
+    <>
+      <Box marginTop={pendingToolGap('subagent', prev)}>
+        <Text color={theme.secondary}>
+          <Text color={theme.tool}>{TOOL_MARKER}</Text>
+          {`${toolVerb('subagent')}…`}
+        </Text>
+      </Box>
+      {row}
+    </>
   );
 }
 
@@ -993,7 +1006,7 @@ function MessageView({
 // fails, a one-row shift at the swap).
 const TOOLS_WITH_BLOCK = new Set(['bash', 'edit', 'write']);
 
-function pendingToolGap(tool: string, prev: LogItem | undefined): number {
+export function pendingToolGap(tool: string, prev: LogItem | undefined): number {
   if (!prev || 'workedMs' in prev) return 0;
   if (prev.role === 'system' || ('nested' in prev && prev.nested)) return 1;
   return prev.role === 'tool' && (hasBlockUnderSummary(prev) || TOOLS_WITH_BLOCK.has(tool)) ? 1 : 0;
@@ -1155,6 +1168,15 @@ function renderMessage(
     // are the only thing left to scan. The verb comes back for the stack that caused the ambiguity,
     // and only there — a lone read's row stays byte-identical to what it was.
     const summary = scrubOutput(elidedReadSummary(msg.summary ?? '', !!ctx.groupedReads));
+    // Before the timer when it all fits on the row, else on rows of its own under it.
+    const note = msg.rowNote ? scrubOutput(msg.rowNote) : '';
+    const noteWidth = contentWidth(indent) - TOOL_MARKER.length;
+    const noteFits = stringWidth(`${summary}${duration} · ${note}`) <= noteWidth;
+    const noteText = !note
+      ? ''
+      : noteFits
+        ? ` · ${note}`
+        : `\n${' '.repeat(TOOL_MARKER.length)}${hangingWrap(note, contentWidth(indent), TOOL_MARKER.length)}`;
     return (
       <Box
         flexDirection="column"
@@ -1175,7 +1197,7 @@ function renderMessage(
               stat={!!msg.diff}
             />
           </Text>
-          <Text color={theme.muted}>{duration}</Text>
+          <Text color={theme.muted}>{noteFits ? noteText + duration : duration + noteText}</Text>
         </Text>
         {msg.diff ? (
           <Box flexDirection="column" marginTop={1} marginLeft={4}>
@@ -1360,7 +1382,7 @@ export function streamingReasoningRows(
 ): LiveRows {
   const pre = markdownTail(text, bound * 4);
   return {
-    rows: reasoningLines(hideDanglingMarkers(pre.text), indent, columns),
+    rows: reasoningLines(completeLiveMarkdown(pre.text), indent, columns),
     cut: pre.truncated,
   };
 }

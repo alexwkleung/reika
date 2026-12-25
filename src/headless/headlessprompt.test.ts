@@ -113,8 +113,8 @@ describe('askConfirm', () => {
   } as Parameters<typeof skillConfirmSpec>[0]);
 
   it('sends as typed by default and applies on row 2', async () => {
-    expect(await askConfirm(terminal(['']).prompter, spec)).toBe(false);
-    expect(await askConfirm(terminal(['2']).prompter, spec)).toBe(true);
+    expect(await askConfirm(terminal(['']).prompter, spec)).toBe(0);
+    expect(await askConfirm(terminal(['2']).prompter, spec)).toBe(1);
   });
 });
 

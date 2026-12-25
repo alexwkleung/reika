@@ -7,7 +7,7 @@ const quiet: LaunchFacts = { model: 'local', offline: false, mcpNotices: [] };
 function notices(
   facts: Partial<LaunchFacts> = {},
   opts: {
-    config?: Pick<Config, 'modeModelErrors' | 'projectEnvNotice'> &
+    config?: Pick<Config, 'modeModelErrors' | 'envNumberErrors' | 'projectEnvNotice'> &
       Partial<Pick<Config, 'sandbox' | 'sandboxWritePaths' | 'sandboxWritePathErrors'>>;
     mode?: Mode;
     defaultMode?: Mode;
@@ -89,7 +89,11 @@ describe('buildLaunchNotices', () => {
         mcpNotices: ['MCP: ok'],
       },
       {
-        config: { modeModelErrors: ['mode-models'], projectEnvNotice: 'env' },
+        config: {
+          modeModelErrors: ['mode-models'],
+          envNumberErrors: ['env-number'],
+          projectEnvNotice: 'env',
+        },
         mode: 'plan',
         profile: 'kimi',
       },
@@ -102,6 +106,7 @@ describe('buildLaunchNotices', () => {
       OFFLINE,
       'search',
       'mode-models',
+      'env-number',
       'env',
       'MCP: ok',
     ]);

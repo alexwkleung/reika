@@ -9,7 +9,9 @@ import {
   formatDurationMs,
   formatTokensPerSecond,
   mcpStartupLine,
+  outputUnderRow,
   prefillLabel,
+  rateLimitLabel,
   TIMER_AFTER_S,
   toolLabel,
   callGlyphSlot,
@@ -319,5 +321,23 @@ describe('background chips', () => {
   it('names the wait the busy label shows while the turn is held', () => {
     expect(backgroundWaitLabel(1)).toBe('Waiting for a background task');
     expect(backgroundWaitLabel(3)).toBe('Waiting for 3 background tasks');
+  });
+});
+
+// The busy label while a request waits out a rate limit (#1312): it counts down, so the seconds are
+// the ones still left rather than the whole wait.
+describe('rateLimitLabel', () => {
+  it('names the wait in seconds, rounding up', () => {
+    expect(rateLimitLabel(12_000)).toBe('Rate limited, retrying in 12s');
+    expect(rateLimitLabel(11_200)).toBe('Rate limited, retrying in 12s');
+    expect(rateLimitLabel(400)).toBe('Rate limited, retrying in 1s');
+  });
+});
+
+describe('outputUnderRow', () => {
+  it('covers tools whose progress is replaced by their row, not search’s notice', () => {
+    expect(['bash', 'read', 'fetch_url'].every(outputUnderRow)).toBe(true);
+    expect(outputUnderRow('search')).toBe(false);
+    expect(outputUnderRow('')).toBe(false);
   });
 });

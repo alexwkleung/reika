@@ -35,7 +35,13 @@ import {
   openTerminalPrompter,
   type HeadlessPrompter,
 } from './headlessprompt.js';
-import { pastedUrlConfirmSpec, skillConfirmSpec, type ConfirmSpec } from '../ui/dialogspecs.js';
+import {
+  CONFIRM_ACCEPT,
+  pastedUrlAnswer,
+  pastedUrlConfirmSpec,
+  skillConfirmSpec,
+  type ConfirmSpec,
+} from '../ui/dialogspecs.js';
 import type { HeadlessArgs, HeadlessMode } from './headlessargs.js';
 
 import type {
@@ -72,13 +78,14 @@ export type HeadlessIo = {
 // so the caller can surface them; they never enter the model's context here either. With `confirm`
 // (--interactive, #872) the skill and pasted-link questions are asked as the TUI asks them, before
 // any expansion, so no fetch precedes the question; null (EOF, ctrl-c) is "send as typed".
+// `declinedUrls` carries the answer's "no" into the turn, as the TUI does (#1307).
 export async function buildHeadlessInput(
   prompt: string,
   config: Config,
   bundle: ContextBundle,
   mode: HeadlessMode,
-  confirm?: (spec: ConfirmSpec) => Promise<boolean | null>,
-): Promise<{ modelText: string; skill?: string; notices: string[] }> {
+  confirm?: (spec: ConfirmSpec) => Promise<number | null>,
+): Promise<{ modelText: string; skill?: string; notices: string[]; declinedUrls?: string[] }> {
   const notices: string[] = [];
   if (prompt.startsWith('/')) {
     const [name, ...rest] = prompt.slice(1).split(/\s+/);
@@ -95,12 +102,14 @@ export async function buildHeadlessInput(
     contextWindow: config.contextWindow,
   });
   const asked =
-    confirm && toApply ? (await confirm(skillConfirmSpec(toApply))) === true : undefined;
+    confirm && toApply ? (await confirm(skillConfirmSpec(toApply))) === CONFIRM_ACCEPT : undefined;
   const toFetch = urlsToConfirm(prompt, { pasteFetch: config.pasteFetch, mode });
   // Undefined without --interactive: nobody to ask, so a link the prompt is not about is left
-  // alone under 'ask' and fetched under 'apply' — the REIKA_SKILL_AUTO split.
-  const fetchUrls =
-    confirm && toFetch ? (await confirm(pastedUrlConfirmSpec(toFetch))) === true : undefined;
+  // alone under 'ask' and fetched under 'apply' — the REIKA_SKILL_AUTO split. An EOF/cancelled
+  // dialog is no answer either, not a "no": only the row that says not to open the link refuses the
+  // model's own fetch.
+  const fetchAnswer = confirm && toFetch ? await confirm(pastedUrlConfirmSpec(toFetch)) : undefined;
+  const fetchUrls = typeof fetchAnswer === 'number' ? pastedUrlAnswer(fetchAnswer) : undefined;
   // With nobody to ask only 'apply' injects, and never in plan mode, where a skill body competes
   // with the plan prompt. An interactive run never injects unasked, as the TUI never does.
   const match = matchSkill(prompt, bundle.skills);
@@ -112,13 +121,19 @@ export async function buildHeadlessInput(
     shouldAutoInject(match, config.contextWindow);
   const built = await buildSubmitInput(prompt, {
     cwd: bundle.cwd,
+    mode,
     skills: bundle.skills,
     config,
     skillRoute: match && (asked ?? auto) ? match.skill.name : undefined,
     fetchUrls,
   });
   notices.push(...built.notices.map(n => n.content));
-  return { modelText: built.modelText, skill: built.skill, notices };
+  return {
+    modelText: built.modelText,
+    skill: built.skill,
+    notices,
+    ...(built.declinedUrls ? { declinedUrls: built.declinedUrls } : {}),
+  };
 }
 
 // `--profile` is the user naming the profile outright, so it outranks a launch REIKA_MODEL and the
@@ -300,6 +315,7 @@ async function runHeadlessTurn(
     for (const notice of session.mcpNotices) io.stderr(`reika: ${notice}\n`);
     // The same startup line the TUI shows for a REIKA_MODE_MODELS entry it could not use (#616).
     for (const problem of config.modeModelErrors ?? []) io.stderr(`reika: ${problem}\n`);
+    for (const problem of config.envNumberErrors ?? []) io.stderr(`reika: ${problem}\n`);
     if (config.projectEnvNotice) io.stderr(`reika: ${config.projectEnvNotice}\n`);
     for (const line of sandboxWritePathLines(config)) io.stderr(`reika: ${line.content}\n`);
 
@@ -349,6 +365,7 @@ async function runHeadlessTurn(
         mode,
         display: prompt,
         skill: input.skill,
+        ...(input.declinedUrls ? { declinedUrls: input.declinedUrls } : {}),
         signal: controller.signal,
       });
     } catch (e) {

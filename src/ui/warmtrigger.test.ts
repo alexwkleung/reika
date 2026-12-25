@@ -17,6 +17,11 @@ describe('isWarmableInput', () => {
     expect(isWarmableInput('/model')).toBe(false);
   });
 
+  it('holds off on a shell command', () => {
+    expect(isWarmableInput('!')).toBe(false);
+    expect(isWarmableInput('! git status')).toBe(false);
+  });
+
   it('holds off on a file mention, before and after the path is typed (#202)', () => {
     expect(isWarmableInput('@')).toBe(false);
     expect(isWarmableInput('@src/ui/App.tsx explain this')).toBe(false);

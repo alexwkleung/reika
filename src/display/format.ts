@@ -292,6 +292,13 @@ export function formatCache(cachedTokens?: number, contextTokens?: number | null
   return pct === 0 && cachedTokens > 0 ? '<1% cached' : `${pct}% cached`;
 }
 
+// The busy label while a request waits out a rate limit (#1312), in both front ends. `msLeft` is
+// what is left of the wait, reported once a second by the transport, so the label counts down: the
+// wait can run a minute or more, and a fixed "retrying in 60s" would be wrong for most of it.
+export function rateLimitLabel(msLeft: number): string {
+  return `Rate limited, retrying in ${Math.ceil(msLeft / 1000)}s`;
+}
+
 // The busy label while a turn is held for its background tasks (#1174), in both front ends.
 export function backgroundWaitLabel(tasks: number): string {
   return tasks === 1 ? 'Waiting for a background task' : `Waiting for ${tasks} background tasks`;
@@ -307,4 +314,12 @@ export function backgroundRunningLabel(running: number): string {
 // like every other count chip.
 export function backgroundChipCount(running: number, wait: number): number {
   return wait > 0 ? 0 : running;
+}
+
+// Tools whose live output is drawn under their own ↳ row. Not `search`: its bot-check line commits
+// as an ordinary notice at the left edge, and would jump there.
+const OUTPUT_UNDER_ROW = new Set(['bash', 'read', 'fetch_url']);
+
+export function outputUnderRow(toolName: string): boolean {
+  return OUTPUT_UNDER_ROW.has(toolName);
 }

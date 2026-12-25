@@ -1,7 +1,8 @@
-import type { Config } from '../types.js';
+import { isLocalEngine } from '../provider/templatekwargs.js';
+import type { Config, FigureReader } from '../types.js';
 import { systemOcr } from './system.js';
 import type { OcrProvider } from './types.js';
-import { visionOcr } from './vision.js';
+import { FIGURE_PROMPT, visionOcr, type VisionSettings } from './vision.js';
 
 // Which reader a pasted or dragged-in image goes through. A configured vision model
 // (REIKA_VISION_MODEL) leads — it's an opt-in, and the reason to set it is that OCR's text-only
@@ -12,16 +13,34 @@ import { visionOcr } from './vision.js';
 // profile, which is what makes "the main server" the one the session is on now.
 export function imageReader(config: Config): OcrProvider {
   if (config.visionModel) {
-    const vision = visionOcr({
-      model: config.visionModel,
-      baseURL: config.visionBaseURL ?? config.baseURL,
-      apiKey: config.visionApiKey ?? config.apiKey,
-    });
+    const vision = visionOcr(visionSettings(config, config.visionModel));
     return config.visionWithOcr === false
       ? vision
       : describeWithText(vision, systemOcr(config.ocrLangs));
   }
   return systemOcr(config.ocrLangs);
+}
+
+function visionSettings(config: Config, model: string): VisionSettings {
+  return {
+    model,
+    baseURL: config.visionBaseURL ?? config.baseURL,
+    apiKey: config.visionApiKey ?? config.apiKey,
+  };
+}
+
+export const PDF_VISION_PAGES = 30;
+
+// The vision model alone: a PDF page already has its text. macOS only, like finding and drawing the
+// pages. One per turn, since it carries that turn's budget.
+export function figureReader(config: Config): FigureReader | undefined {
+  if (!config.visionModel || process.platform !== 'darwin') return undefined;
+  const settings = visionSettings(config, config.visionModel);
+  return {
+    describe: visionOcr(settings, FIGURE_PROMPT),
+    local: isLocalEngine(settings.baseURL),
+    budget: { used: 0, max: config.pdfVisionPages ?? PDF_VISION_PAGES },
+  };
 }
 
 // Below this many non-space characters OCR found no text worth a second copy: a diagram's labels,

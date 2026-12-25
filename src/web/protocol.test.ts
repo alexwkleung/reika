@@ -75,6 +75,7 @@ const fullTool: Full<'tool'> = {
   changes: { files: [], more: 0 },
   results: [{ title: 'A', url: 'https://a.example' }],
   exitCode: 0,
+  rowNote: 'described page 2',
   durationMs: 40,
   nested: true,
 };

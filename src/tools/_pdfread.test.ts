@@ -30,7 +30,13 @@ afterEach(async () => {
 });
 
 const read = (args: object = {}) => readTool.run({ path: 'doc.pdf', ...args }, { cwd });
-const layer = (text: string): PdfText => ({ ok: true, text, via: 'pdftotext', cut: false });
+const layer = (text: string): PdfText => ({
+  ok: true,
+  text,
+  pages: [text],
+  via: 'pdftotext',
+  cut: false,
+});
 
 // A 5-page scan recognized two pages at a time; each page is a header, a line, and a blank between.
 function scan(): void {

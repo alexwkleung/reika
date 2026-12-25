@@ -32,6 +32,17 @@
 // `INTERPRETER_BODY_PATTERNS` read the body TEXT, exactly as they already do for a `-c` body). Read
 // what remains: no change on a real history. Taken with the split done by hand, since the sandbox
 // forbids `git worktree add`.
+//
+// Result of the run the quoted-data change shipped on (1,069 session files; 19,273 distinct
+// commands), `main` against its branch: 3,680 flagged → 3,587, 182 commands lost a label and 0
+// gained one, 90 of them going from flagged to unflagged — every one of them text the shell only
+// passes along (greps of AGENTS.md and of this repo's own source, `cat > x.test.ts <<'EOF'` probes,
+// and `python3 - <<'PY'`/`node -e` bodies whose TEXT holds the words), and no command whose words
+// were the command. 5 of the 182 are the session that built the change, whose own probe heredocs
+// spell the shapes out (`--skip` it). The `watch`/`parallel`/`script`/`at` readers added in the
+// same change moved no label on this corpus: no saved command hands one a dangerous program. This
+// one was taken by hand, with the ref's `src/tools` copied out of `git archive` into a temp dir and
+// both builds imported, since the sandbox refuses the worktree.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';

@@ -76,13 +76,9 @@ const config: Config = {
   sandbox: false,
 };
 
-const loop = [
-  'cat app.ts',
-  'cat -n app.ts',
-  `cat ${join(cwd, 'app.ts')}`,
-  'cat app.ts',
-  'cat -n app.ts',
-];
+// Three reads is all ReadTrace needs to confirm the repeat; the withdrawal is on round 3 whatever
+// the length, and the read below must land while the hold (WITHDRAW_HOLD_ROUNDS) still covers it.
+const loop = ['cat app.ts', 'cat -n app.ts', `cat ${join(cwd, 'app.ts')}`];
 
 describe('withdrawal keeps the offered tools (#867)', () => {
   it('offers the same list every round and refuses a read at dispatch', async () => {

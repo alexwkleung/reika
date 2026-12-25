@@ -4,7 +4,7 @@ import type * as LinkedomModule from 'linkedom';
 import type { Tool, ToolContext, ToolResult } from '../types.js';
 import { WEB_USER_AGENT } from '../version.js';
 import { declineSummary } from '../approval.js';
-import { exfiltrationRisk } from './_exfil.js';
+import { exfiltrationRisk, normalizeUrl } from './_exfil.js';
 import { classifyPrivateUrl, publicOnlyDispatcher } from './_hosts.js';
 import { errorCode, offlineCode, rootMessage } from './_net.js';
 import {
@@ -361,8 +361,9 @@ export type ExtractOptions = {
   // grounding check never writes a file whose locator nobody sees. Peak memory is the same either
   // way — the full extraction is in memory before the cap is applied.
   untruncated?: boolean;
-  // Hand back a PDF's bytes instead of refusing it. Only the fetch_url tool sets it, and only while
-  // spilling is on, since a PDF is only useful as a file the model can extract from (#1201).
+  // Hand back a PDF's bytes instead of refusing it. Set by the fetch_url tool and the pasted-link
+  // fetch, whose bytes go to `savePdf`, and only while spilling is on, since a PDF is only useful
+  // as a file the model can extract from (#1201).
   keepPdf?: boolean;
   // Live progress for a long PDF download (#1207); the tool passes its `ctx.onProgress`.
   onProgress?: (chunk: string) => void;
@@ -526,6 +527,14 @@ export const fetchUrlTool: Tool = {
     if (!url) return { summary: 'Fetch failed: empty URL' };
     if (!/^https?:\/\//i.test(url)) {
       return { summary: `Fetch failed: not an http(s) URL — ${url}` };
+    }
+    // A pasted link the user declined in the confirm dialog (#1307): that "no" covers the model's
+    // own fetch_url on it for the rest of the turn, before any request goes out (and before the
+    // saved copy, since the user said no to the page and not just to a request).
+    if (ctx.declinedUrls?.has(normalizeUrl(url))) {
+      return {
+        summary: `Fetch declined by user for ${url} — the user chose not to fetch this link when sending the prompt. Do not fetch it again this turn; work from what you have, and the user can ask for it in a later message.`,
+      };
     }
     // Read once per call, like bash: the cap below must match the extraction it is applied to.
     const spilling = spillEnabled();
@@ -708,7 +717,7 @@ function presentSaved(
 // any saved page and never decodes the PDF itself. The text file is what the URL is cached under,
 // so a second fetch of the URL is served from it; a PDF with no text is not cached, since what
 // the model needs next is the PDF's path, which the result below carries.
-async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): Promise<ToolResult> {
+export async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): Promise<ToolResult> {
   const size = `${Math.round(pdf.byteLength / 1024)}KB`;
   const ref = await spillBytes('fetch', pdf, 'pdf');
   if (!ref) return { summary: `Fetch failed: ${url} (a PDF, and it could not be saved)` };

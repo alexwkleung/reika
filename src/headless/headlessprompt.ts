@@ -155,16 +155,15 @@ export async function askQuestion(
   return { text: req.options[picked].label, index: picked };
 }
 
-// The two-row confirms (skill route, pasted link). Row 0 is "send as typed" and the default, as in
-// the TUI: nothing has happened yet, so the least action is the safe one. True accepts row 1.
+// The confirms (skill route, pasted link). Row 0 is "send as typed" and the default, as in
+// the TUI: nothing has happened yet, so the least action is the safe one. Resolves to the row.
 export async function askConfirm(
   prompter: HeadlessPrompter,
   spec: ConfirmSpec,
-): Promise<boolean | null> {
-  const picked = await prompter.choose(
+): Promise<number | null> {
+  return prompter.choose(
     [`reika: ${spec.title} — ${spec.subtitle}`, ...spec.details.map(d => `  ${d}`)],
     spec.options,
     0,
   );
-  return picked === null ? null : picked === 1;
 }

@@ -3,6 +3,7 @@ import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
 import { supportsHyperlink } from 'supports-hyperlinks';
+import { supplyTableDelimiters } from '../display/livemarkdown.js';
 import { theme, themeChalk } from './theme.js';
 import { highlightCode } from './highlight.js';
 import { drawnWidth, sanitizeTerminalText } from './termtext.js';
@@ -16,13 +17,16 @@ import { contentWidth, dropWrapWhitespace, wrapStyledRows } from './layout.js';
 type Ctx = {
   width: number;
   listDepth: number;
-  // Set for a reasoning render, whose styling is stripped afterwards: a clickable link would then
-  // be its text alone, and in flat grey the URL is the only cue that it was a link at all.
-  plainLinks: boolean;
+  // Set for a reasoning render, which is flat but for its code. A clickable link would be its
+  // text alone there, and in flat grey the URL is the only cue that it was a link at all.
+  reasoning: boolean;
 };
 
 // Left indent of a top-level list.
 const TAB_WIDTH = 2;
+
+// Left indent of a code block in a reasoning render.
+const REASONING_CODE_INDENT = 2;
 
 // Narrowest a nested block wraps at, however deep it sits: below this a line holds a word or two.
 const MIN_PROSE_WIDTH = 20;
@@ -61,6 +65,41 @@ function renderBlocks(tokens: Token[], ctx: Ctx): string {
 }
 
 function renderBlock(token: MarkedToken, ctx: Ctx): string {
+  if (!ctx.reasoning) return renderStyledBlock(token, ctx);
+  if (token.type === 'code') return renderReasoningCode(token.text, ctx);
+  const block = renderStyledBlock(token, ctx);
+  // A list or a quote may hold a code block, and its other children were stripped on the way up.
+  return token.type === 'list' || token.type === 'blockquote' ? block : flattenButInlineCode(block);
+}
+
+// Drops every style but the grey an inline code span takes in a thought.
+function flattenButInlineCode(block: string): string {
+  const [open, close] = themeChalk(theme.secondary)('|').split('|') as [string, string];
+  if (!open) return stripAnsi(block);
+  return block
+    .split(open)
+    .map((part, i) => {
+      if (i === 0) return stripAnsi(part);
+      const end = part.indexOf(close);
+      if (end === -1) return stripAnsi(part);
+      return open + stripAnsi(part.slice(0, end)) + close + stripAnsi(part.slice(end));
+    })
+    .join('');
+}
+
+// With no fence lines drawn and the page's monospace cue missing in a terminal, a flat code block
+// ran into the thought around it. The indent is the cue that survives any theme; the grey is one
+// step over the thought's muted, and no highlighter colors, so the block stays an aside.
+function renderReasoningCode(code: string, ctx: Ctx): string {
+  const paint = themeChalk(theme.secondary);
+  const indent = ' '.repeat(REASONING_CODE_INDENT);
+  return wrapCode(code, { ...ctx, width: ctx.width - REASONING_CODE_INDENT })
+    .split('\n')
+    .map(row => (row.trim() ? indent + paint(row) : ''))
+    .join('\n');
+}
+
+function renderStyledBlock(token: MarkedToken, ctx: Ctx): string {
   switch (token.type) {
     case 'paragraph':
       return wrapProse(renderInline(token.tokens, ctx), ctx);
@@ -82,7 +121,7 @@ function renderBlock(token: MarkedToken, ctx: Ctx): string {
     case 'table':
       return renderTable(token, ctx);
     case 'html':
-      return chalk.dim(token.text.trim());
+      return themeChalk(theme.muted)(token.text.trim());
     default:
       return '';
   }
@@ -127,6 +166,12 @@ function renderList(list: Tokens.List, ctx: Ctx): string {
 // The same two slots the page draws a quote with, so the two front ends match.
 function renderBlockquote(quote: Tokens.Blockquote, ctx: Ctx): string {
   const body = renderBlocks(quote.tokens, { ...ctx, width: ctx.width - 2 });
+  if (ctx.reasoning) {
+    return body
+      .split('\n')
+      .map(line => (line.length > 0 ? `│ ${line}` : '│'))
+      .join('\n');
+  }
   const bar = themeChalk(theme.muted)('│');
   const text = themeChalk(theme.secondary);
   return body
@@ -249,10 +294,13 @@ function renderSpan(token: MarkedToken, ctx: Ctx): string {
       return chalk.bold(renderInline(token.tokens, ctx));
     case 'em':
       return chalk.italic(renderInline(token.tokens, ctx));
+    // Muted, not chalk.dim: how far dim fades is the terminal's choice, and can be unreadable.
     case 'del':
-      return chalk.dim(renderInline(token.tokens, ctx));
+      return themeChalk(theme.muted).strikethrough(renderInline(token.tokens, ctx));
     case 'codespan':
-      return themeChalk(theme.inlineCode)(token.text.replace(/\n/g, ' '));
+      return themeChalk(ctx.reasoning ? theme.secondary : theme.inlineCode)(
+        token.text.replace(/\n/g, ' '),
+      );
     case 'br':
       return '\n';
     case 'link':
@@ -260,7 +308,7 @@ function renderSpan(token: MarkedToken, ctx: Ctx): string {
     case 'image':
       return renderLink(token.href, decode(token.text), ctx);
     case 'html':
-      return chalk.dim(token.text);
+      return themeChalk(theme.muted)(token.text);
     default:
       return 'raw' in token ? token.raw : '';
   }
@@ -273,7 +321,7 @@ function renderSpan(token: MarkedToken, ctx: Ctx): string {
 // the check rather than the cached `.stdout`: it re-reads the env, so FORCE_HYPERLINK reaches it.
 function renderLink(href: string, text: string, ctx: Ctx): string {
   const paint = themeChalk(theme.link);
-  if (!ctx.plainLinks && supportsHyperlink(process.stdout)) {
+  if (!ctx.reasoning && supportsHyperlink(process.stdout)) {
     return `\x1b]8;;${href}\x07${paint.underline(text || href)}\x1b]8;;\x07`;
   }
   const shown = stripAnsi(text);
@@ -296,7 +344,7 @@ function decode(text: string): string {
 // `width` is the columns the rendered block has — `contentWidth(indent)` for a scrollback row.
 // Read per call, not at import, so a pane resized after launch keeps wrapping to its real width.
 export function renderMarkdown(content: string, width = contentWidth()): string {
-  return renderDocument(content, { width, listDepth: 0, plainLinks: false });
+  return renderDocument(content, { width, listDepth: 0, reasoning: false });
 }
 
 function renderDocument(content: string, ctx: Ctx): string {
@@ -332,18 +380,17 @@ export function renderInlineMarkdown(text: string): string {
     return renderInline(Lexer.lexInline(text), {
       width: Infinity,
       listDepth: 0,
-      plainLinks: false,
+      reasoning: false,
     });
   } catch {
     return text;
   }
 }
 
-// Reasoning renders like the reply, then drops the styling: the Thinking block stays flat muted
-// text (no highlighter colors from a code fence) but gets the reply's structure — bullets, link
-// text, no fence lines. Links keep their URL.
+// Reasoning gets the reply's structure (bullets, link text, no fence lines) without its styling, so
+// the Thinking block stays flat muted text; only code is set apart, by one grey. Links keep their URL.
 export function renderReasoningMarkdown(text: string, width: number): string {
-  return stripAnsi(renderDocument(text, { width, listDepth: 0, plainLinks: true }));
+  return renderDocument(supplyTableDelimiters(text), { width, listDepth: 0, reasoning: true });
 }
 
 // The fence line a live tail needs put back when it was cut out of `text` inside a code block, or
@@ -358,70 +405,4 @@ export function openFenceBefore(text: string, end: number): string {
     }
   }
   return open?.line ?? '';
-}
-
-// A live stream's last line ends mid-span often: `**the loo` renders as literal asterisks until
-// the closer arrives, then they vanish, which reads as the markup parsing in front of the user.
-// Holding back an unmatched opener on that line lets the text gain its styling in place instead.
-// Live tails only — committed text renders the whole string. Inside an open fence nothing is
-// markup, so it is left alone.
-export function hideDanglingMarkers(text: string): string {
-  const start = text.lastIndexOf('\n') + 1;
-  const line = text.slice(start);
-  // A fence line still arriving — `` ` ``, ` `` `, ```` ```ts ```` — shows as literal backticks
-  // (an opener) or an extra code row (a closer) until its newline. Hidden whole until then.
-  if (/^ {0,3}(`|`{2,}[^`]*|~{3,}.*)$/.test(line)) return text.slice(0, start);
-  const fences = text.slice(0, start).match(/^ {0,3}(```|~~~)/gm);
-  if (fences && fences.length % 2 === 1) return text;
-  // A bullet's first `-` under a paragraph line reads as a setext underline, so the line above
-  // flashed as a heading until the bullet's text arrived. Hidden whole until its newline, like a fence.
-  if (/^ {0,3}(-+|=+)[ \t]*$/.test(line)) return text.slice(0, start);
-  const drop: [number, number][] = [];
-
-  // A code span closes on a backtick run of its opener's length. Past an unclosed opener is a
-  // span still streaming, so its stars are not markup.
-  const runs = [...line.matchAll(/`+/g)].map(m => ({ i: m.index, n: m[0].length }));
-  const spans: [number, number][] = [];
-  let openTick = Infinity;
-  for (let k = 0; k < runs.length; k++) {
-    const close = runs.findIndex((r, j) => j > k && r.n === runs[k].n);
-    if (close === -1) {
-      openTick = runs[k].i;
-      drop.push([openTick, runs[k].n]);
-      break;
-    }
-    spans.push([runs[k].i, runs[close].i]);
-    k = close;
-  }
-  const inCode = (i: number): boolean => spans.some(([a, b]) => i > a && i < b) || i > openTick;
-
-  const strong = [...line.matchAll(/\*\*/g)].map(m => m.index).filter(i => !inCode(i));
-  if (strong.length % 2 === 1) drop.push([strong.at(-1)!, 2]);
-
-  // A single `*` counts only with text on at least one side: `2 * 3` is arithmetic and a line
-  // opening `* ` is a list marker. Only an opener-shaped last one is held back.
-  const em = [...line.matchAll(/(?<!\*)\*(?!\*)/g)]
-    .map(m => m.index)
-    .filter(i => !inCode(i))
-    .filter(i => !(line.slice(0, i).trim() === '' && line[i + 1] === ' '))
-    .filter(i => /\S/.test(line[i - 1] ?? ' ') || /\S/.test(line[i + 1] ?? ' '));
-  const lastEm = em.at(-1);
-  if (em.length % 2 === 1 && lastEm !== undefined && /\S/.test(line[lastEm + 1] ?? ' ')) {
-    drop.push([lastEm, 1]);
-  }
-
-  // A trailing `*` or `**` after a space is the first half of something not yet streamed.
-  const tail = /(^|\s)(\*{1,2})$/.exec(line);
-  if (tail) {
-    const at = line.length - tail[2].length;
-    if (!drop.some(([i]) => i === at || i === at - 1)) drop.push([at, tail[2].length]);
-  }
-
-  let out = line;
-  for (const [i, len] of drop.sort((a, b) => b[0] - a[0]))
-    out = out.slice(0, i) + out.slice(i + len);
-  // A link whose URL is still arriving shows as `[text](https://ex` until the `)`; its text alone
-  // is what it renders to. After a space only, so `arr[i` stays an index.
-  out = out.replace(/(^|\s)\[([^\]]*)(\](\([^)]*)?)?$/, '$1$2');
-  return out === line ? text : text.slice(0, start) + out;
 }

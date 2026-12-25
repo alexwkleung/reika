@@ -80,6 +80,18 @@ describe('dropped-payload notice in the system suffix (#227)', () => {
     expect(buildDroppedPayloadLedger(['Read b.ts'])).toContain(DROPPED_LEDGER_MARKER);
   });
 
+  // With reading paused the loop ledger in the same request says so; the notice must defer to it
+  // rather than tell the model to re-run a call it is about to be refused.
+  it('defers the re-run advice while reading is paused', () => {
+    const paused = buildDroppedPayloadLedger(['Read b.ts'], true);
+    expect(paused).toContain(DROPPED_LEDGER_MARKER);
+    expect(paused).toContain('re-run that call once reading comes back');
+    expect(paused).not.toContain('re-run that call — do not answer from memory of');
+    expect(buildDroppedPayloadLedger(['Read b.ts'])).toContain(
+      're-run that call — do not answer from memory of',
+    );
+  });
+
   // Sent generically, a model read each round's copy as a new user message and took its fresh reads
   // for dropped ones too; naming the calls and saying it repeats answers both.
   it('names the dropped calls, newest first, and says it repeats every round', () => {

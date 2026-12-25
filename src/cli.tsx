@@ -19,7 +19,41 @@ void sweepStaleSpills();
 // Debug-log retention (#761), the same shape: per-session logs past their age or size budget.
 void sweepDebugLogs();
 
-// `reika web` (#584) is checked first, since its argv would read as a stray positional to the
+// `reika debug` (#1343) reads another session's log: no config, no model, no front end.
+if (process.argv[2] === 'debug') {
+  const { DEBUG_USAGE, parseDebugArgs, runDebug } = await import('./logview/command.js');
+  let args;
+  try {
+    args = parseDebugArgs(process.argv.slice(2))!;
+  } catch (e) {
+    process.stderr.write(`reika: ${(e as Error).message}\n`);
+    process.exit(2);
+  }
+  if (args.help) {
+    process.stdout.write(`${DEBUG_USAGE}\n`);
+    await exitAfterDrain(0);
+  }
+  // `reika debug | head` closes the pipe early.
+  process.stdout.on('error', () => process.exit(0));
+  const code = await runDebug(args, {
+    stdout: text => void process.stdout.write(text),
+    stderr: text => void process.stderr.write(text),
+    columns: () => process.stdout.columns ?? Number.POSITIVE_INFINITY,
+    ask: process.stdin.isTTY
+      ? async question => {
+          const { createInterface } = await import('node:readline/promises');
+          const rl = createInterface({ input: process.stdin, output: process.stderr });
+          return rl.question(question).finally(() => rl.close());
+        }
+      : undefined,
+  }).catch((e: Error) => {
+    process.stderr.write(`reika: ${e.message}\n`);
+    return 1;
+  });
+  await exitAfterDrain(code);
+}
+
+// `reika web` (#584) is checked before headless, since its argv would read as a stray positional to the
 // headless parser. Lazily imported like the others, and Ink-free.
 let web = null;
 if (process.argv[2] === 'web') {
