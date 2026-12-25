@@ -46,6 +46,9 @@ export type Fixture = {
   // An mtime (ISO-8601) is set on the file, since a model sorting with `ls -t` would otherwise see
   // every file written in the same instant.
   home?: Record<string, string | { content: string; mtime: string }>;
+  // A command taken off PATH for the turn, for a fixture about a host that lacks it. Everything
+  // beside it in the same directory stays reachable.
+  hideCommand?: string;
   // Answers the approval gate, for a fixture about what a model does with an answer. A factory, so
   // each run gets a fresh approver and per-run state (which call it already declined) cannot leak
   // between runs. Without it the runner passes no approver and every gate is skipped, as `bypass`.

@@ -581,7 +581,7 @@ export function execStream(
       const base =
         (rawOutput + truncated || '(no output)') +
         searchHint(command, rawOutput) +
-        missingRgHint(command, code, rawOutput, ctx.toolNames) +
+        missingRgHint(command, rawOutput, ctx.toolNames) +
         heredocSubstitutionHint(command, code, rawOutput) +
         (argv && sandbox
           ? sandboxFooter(command, code, rawOutput, {
@@ -753,26 +753,26 @@ function searchHint(command: string, output: string): string {
 // (the model chose rg) × (the host lacks it), and `@vscode/ripgrep` downloads at postinstall, which
 // breaks the offline installs a local-model CLI is built for.
 //
-// Gated on the message rather than on the status alone. 127 only says *some* word was missing, so
-// `rg -n x; typo` — which found nothing wrong with `rg` — would otherwise be told a tool it is
-// holding is absent, the same misattribution `sandboxFooter` refuses to make from a command's name.
-// The remedy follows `ctx.toolNames` the way fetch_url's spill locator does (#377): minimal mode's
-// list is bash alone, where "use the grep tool" points at a tool that turn does not offer.
+// Gated on the message, never the exit status. `rg x | head` and `rg x || true` exit 0 with the
+// error in their output, and a 127 only says that some word was missing, maybe a sibling of an `rg`
+// that ran. The remedy follows `ctx.toolNames` the way fetch_url's spill locator does (#377):
+// minimal mode's list is bash alone, where "use the grep tool" names a tool that turn lacks.
 const RG_WORD_RE = /\brg\b/;
-// The not-found line, in every spelling /bin/sh produces: bash's `sh: rg: command not found`,
-// dash/ash's `sh: 1: rg: not found`, `xargs`'s `xargs: rg: No such file or directory`, and the
-// prefix-less `rg: not found`. The missing word is matched literally in its `: rg:` (or
-// line-initial) slot — a loose `\brg\b` also matches `rg-helper`/`my-rg` (a hyphen is a word
-// boundary) and would blame a sibling's name on rg, the misattribution the gate exists to stop.
-const RG_MISSING_RE = /(?:^|\n)(?:[^\n]*: )?rg: [^\n]*(?:not found|No such file or directory)/;
+// A whole line, in the spellings a shell (`sh: rg: command not found`, `sh: 1: rg: not found`,
+// `bash: line 1: rg: …`, `rg: not found`) and a program that runs rg (`xargs: rg: No such file or
+// directory`, GNU's quoted `env: 'rg': …`) print. Anchored at both ends and strict about the prefix
+// because no exit status backs it up: a grep hit quoting the error (`ci.log:3:sh: rg: …`), rg's own
+// bad-path error (`rg: dir: … No such file or directory (os error 2)`) and `cat: rg: No such file or
+// directory` must not match.
+const RG_MISSING_RE =
+  /^(?:(?:[\w./+-]+: )?(?:(?:line )?\d+: )?rg: (?:command )?not found|(?:[\w./+-]*\/)?(?:env|find|nice|nohup|xargs): ['‘]?rg['’]?: No such file or directory)$/m;
 
 export function missingRgHint(
   command: string,
-  code: number | null,
   output: string,
   toolNames?: ReadonlySet<string>,
 ): string {
-  if (code !== 127 || !RG_WORD_RE.test(command) || !RG_MISSING_RE.test(output)) return '';
+  if (!RG_WORD_RE.test(command) || !RG_MISSING_RE.test(output)) return '';
   // Only a confirmed grep tool earns the named pointer (#377). Every model-issued bash call carries
   // the turn's real list (loop.ts passes `toolNames` to its one `tool.run`), so an undefined set
   // here is not an agent turn: it is shell mode's own `execStream`, whose output is held and shown
