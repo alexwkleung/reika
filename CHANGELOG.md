@@ -24,6 +24,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   map `zho` like `zh`, so `zho-TW` and `zho-Hant` select Traditional Chinese. The message for a
   missing tesseract now says to restart reika after installing it, since the miss is remembered for
   the session (#1302).
+- A tool call cut off by the token limit is no longer run. Reika used to repair the unfinished
+  arguments and run them, so half a command could execute, or half a file could be written. The model
+  is now told the call was cut off and to send a shorter one (#1367).
 
 ## [0.20.0] - 2026-12-25
 
