@@ -16,8 +16,10 @@ everyone here and anyone who uses Reika in their local AI workflow.
 - [@CoolCoder54323](https://github.com/CoolCoder54323): local `tesseract` OCR for images on Linux
   ([#1239](https://github.com/alexwkleung/reika/pull/1239)).
 - [@saurabhbhoir456](https://github.com/saurabhbhoir456): `tesseract` OCR refuses files that are not
-  images ([#1301](https://github.com/alexwkleung/reika/pull/1301)), and OCR language tags accept
-  `eng-US` and `zho` forms ([#1302](https://github.com/alexwkleung/reika/pull/1302)).
+  images ([#1301](https://github.com/alexwkleung/reika/pull/1301)), OCR language tags accept
+  `eng-US` and `zho` forms ([#1302](https://github.com/alexwkleung/reika/pull/1302)), and a hint
+  toward `grep` when `rg` is not installed
+  ([#1303](https://github.com/alexwkleung/reika/pull/1303)).
 
 ## Reviews, reports and testing
 

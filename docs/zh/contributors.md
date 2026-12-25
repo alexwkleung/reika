@@ -13,7 +13,7 @@ Reika 由一位开发者构建和维护，也有不少人帮助它变得更好�
 - [@xiaoyu607](https://github.com/xiaoyu607)：安装前页面的简体中文翻译，以及文档站点的本地化（[#700](https://github.com/alexwkleung/reika/pull/700)）
 - [@zlc-131](https://github.com/zlc-131)：支持页面的简体中文翻译（[#784](https://github.com/alexwkleung/reika/pull/784)）
 - [@CoolCoder54323](https://github.com/CoolCoder54323)：在 Linux 上使用本地 `tesseract` 对图片进行 OCR（[#1239](https://github.com/alexwkleung/reika/pull/1239)）
-- [@saurabhbhoir456](https://github.com/saurabhbhoir456)：`tesseract` OCR 拒绝处理非图片文件（[#1301](https://github.com/alexwkleung/reika/pull/1301)），OCR 语言标签支持 `eng-US` 和 `zho` 写法（[#1302](https://github.com/alexwkleung/reika/pull/1302)）
+- [@saurabhbhoir456](https://github.com/saurabhbhoir456)：`tesseract` OCR 拒绝处理非图片文件（[#1301](https://github.com/alexwkleung/reika/pull/1301)），OCR 语言标签支持 `eng-US` 和 `zho` 写法（[#1302](https://github.com/alexwkleung/reika/pull/1302)），未安装 `rg` 时提示改用 `grep`（[#1303](https://github.com/alexwkleung/reika/pull/1303)）
 
 ## 审查、报告与测试
 

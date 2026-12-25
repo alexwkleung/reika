@@ -27,7 +27,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Contributors
 
-- @saurabhbhoir456: OCR language tags accept `eng-US` and `zho` forms (#1302)
+- @saurabhbhoir456: OCR language tags accept `eng-US` and `zho` forms (#1302), and a hint toward
+  `grep` when `rg` is not installed (#1303)
 
 ## [0.20.0] - 2026-12-25
 
