@@ -13,9 +13,12 @@ import { PRESSURE_LINE_MARKER } from './contextpressure.js';
 // read at loop.js import time, so set it before the import; REIKA_CONTEXT_NOTICE is read per call.
 const PRIOR = process.env.REIKA_PREFIX_STABLE;
 process.env.REIKA_PREFIX_STABLE = '1';
+const PRIOR_NOTICE = process.env.REIKA_CONTEXT_NOTICE;
 afterAll(() => {
   if (PRIOR === undefined) delete process.env.REIKA_PREFIX_STABLE;
   else process.env.REIKA_PREFIX_STABLE = PRIOR;
+  if (PRIOR_NOTICE === undefined) delete process.env.REIKA_CONTEXT_NOTICE;
+  else process.env.REIKA_CONTEXT_NOTICE = PRIOR_NOTICE;
 });
 
 const h = vi.hoisted(() => ({
@@ -149,8 +152,14 @@ describe('context-pressure notice at dispatch', () => {
     expect(c.trailingNote ?? '').not.toContain(PRESSURE_LINE_MARKER);
   });
 
-  it('is a strict no-op when REIKA_CONTEXT_NOTICE is off', async () => {
+  it('is on without the flag set', async () => {
     delete process.env.REIKA_CONTEXT_NOTICE;
+    const c = await roundZero(padded(39000));
+    expect(c.trailingNote ?? '').toContain(PRESSURE_LINE_MARKER);
+  });
+
+  it('is a strict no-op when REIKA_CONTEXT_NOTICE=0', async () => {
+    process.env.REIKA_CONTEXT_NOTICE = '0';
     const c = await roundZero(padded(30000));
     expect(c.trailingNote ?? '').not.toContain(PRESSURE_LINE_MARKER);
   });

@@ -99,12 +99,15 @@ describe('contextPressureNotice', () => {
     else process.env.REIKA_CONTEXT_NOTICE = saved;
   });
 
-  it('is a strict no-op unless the flag is on', () => {
+  it('is on by default, and a strict no-op when set to 0', () => {
     delete process.env.REIKA_CONTEXT_NOTICE;
-    expect(contextNoticeEnabled()).toBe(false);
-    expect(contextPressureNotice({ fill: 0.95, thresholdTokens: THRESHOLD })).toBe('');
+    expect(contextNoticeEnabled()).toBe(true);
+    expect(contextPressureNotice({ fill: 0.95, thresholdTokens: THRESHOLD })).toContain(
+      PRESSURE_LINE_MARKER,
+    );
 
     process.env.REIKA_CONTEXT_NOTICE = '0';
+    expect(contextNoticeEnabled()).toBe(false);
     expect(contextPressureNotice({ fill: 0.95, thresholdTokens: THRESHOLD })).toBe('');
 
     process.env.REIKA_CONTEXT_NOTICE = '1';
@@ -112,12 +115,12 @@ describe('contextPressureNotice', () => {
   });
 
   it('stays silent under the band even when enabled', () => {
-    process.env.REIKA_CONTEXT_NOTICE = '1';
+    delete process.env.REIKA_CONTEXT_NOTICE;
     expect(contextPressureNotice({ fill: 0.59, thresholdTokens: THRESHOLD })).toBe('');
   });
 
   it('composes the band and horizon from the fill and the threshold', () => {
-    process.env.REIKA_CONTEXT_NOTICE = '1';
+    delete process.env.REIKA_CONTEXT_NOTICE;
     const text = contextPressureNotice({ fill: 0.72, thresholdTokens: THRESHOLD });
     expect(text).toContain(PRESSURE_LINE_MARKER);
     expect(text).toContain('About 70%');

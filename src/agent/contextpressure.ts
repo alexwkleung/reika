@@ -27,9 +27,10 @@
 // `underPressure` footer reads the estimate BEFORE its own payload is appended (one payload
 // stale), freezes once rendered, and ages away with its payload at the very shed it warned about.
 //
-// Default OFF (`REIKA_CONTEXT_NOTICE=1` turns it on): the band is a guess until it has been run,
-// and this family has benched null before (`REIKA_DEDUP_PAYLOADS`). Read per call; strict no-op
-// when off.
+// Default ON since 2026-12-24 (`REIKA_CONTEXT_NOTICE=0` is the baseline arm): one standing line in
+// the request tail, agent turns only, its bytes changing only at a band crossing, so the worst case
+// is the ink it costs. The band is still a guess until it is run against a baseline. Read per call;
+// strict no-op when off.
 
 import type { PromptMode } from './prompt.js';
 import { READ_COST_TOKENS } from './subagentpressure.js';
@@ -47,7 +48,7 @@ export const CONTEXT_NOTICE_BAND = 0.6;
 export const PRESSURE_LINE_MARKER = 'of the context limit is in use';
 
 export function contextNoticeEnabled(): boolean {
-  return process.env.REIKA_CONTEXT_NOTICE === '1';
+  return process.env.REIKA_CONTEXT_NOTICE !== '0';
 }
 
 // Which turns the line belongs to: agent turns only. Plan mode already gets a fill ladder of its
