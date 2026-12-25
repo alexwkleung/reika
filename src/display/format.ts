@@ -315,3 +315,11 @@ export function backgroundRunningLabel(running: number): string {
 export function backgroundChipCount(running: number, wait: number): number {
   return wait > 0 ? 0 : running;
 }
+
+// Tools whose live output is drawn under their own ↳ row. Not `search`: its bot-check line commits
+// as an ordinary notice at the left edge, and would jump there.
+const OUTPUT_UNDER_ROW = new Set(['bash', 'read', 'fetch_url']);
+
+export function outputUnderRow(toolName: string): boolean {
+  return OUTPUT_UNDER_ROW.has(toolName);
+}

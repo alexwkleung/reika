@@ -20,7 +20,7 @@ const originalFetch = globalThis.fetch;
 const fetchMock = vi.fn<typeof fetch>();
 
 function textLayer(text: string): void {
-  extractPdfText.mockResolvedValue({ ok: true, text, via: 'pdftotext', cut: false });
+  extractPdfText.mockResolvedValue({ ok: true, text, pages: [text], via: 'pdftotext', cut: false });
 }
 
 beforeEach(() => {

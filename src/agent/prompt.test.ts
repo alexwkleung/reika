@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
 import { homedir } from 'node:os';
-import { buildSystemPrompt, READ_IMAGES_RULE, reikaSelfLine } from './prompt.js';
+import { buildSystemPrompt, READ_IMAGES_RULE, READ_PDFS_RULE, reikaSelfLine } from './prompt.js';
 import { buildPlanWritePrompt, promptGates } from './loop.js';
 import { defaultTools, planTools } from '../tools/index.js';
 import type { Config, ContextBundle } from '../types.js';
@@ -560,5 +560,19 @@ describe('agent prompt image rule', () => {
     const vision = { visionModel: 'qwen-vl' } as Config;
     expect(promptGates(defaultTools(vision), false).canReadImages).toBe(true);
     expect(promptGates(defaultTools(), false).canReadImages).toBe(false);
+    const off = { ...vision, pdfVisionPages: 0 };
+    expect(promptGates(defaultTools(off), false).canReadImages).toBe(true);
+    expect(promptGates(defaultTools(off), false).canReadPdfFigures).toBe(false);
+    expect(promptGates(defaultTools(vision), false).canReadPdfFigures).toBe(
+      process.platform === 'darwin',
+    );
+  });
+
+  it('names read for a PDF only when read describes its figures (#1237)', () => {
+    const prompt = (canReadPdfFigures?: boolean) =>
+      buildSystemPrompt({ bundle, mode: 'agent', canReadImages: true, canReadPdfFigures });
+    expect(prompt(true)).toContain(READ_PDFS_RULE);
+    expect(prompt(false)).toBe(prompt());
+    expect(prompt()).not.toContain(READ_PDFS_RULE);
   });
 });

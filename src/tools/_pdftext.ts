@@ -12,8 +12,9 @@ import type { OcrProvider } from '../ocr/types.js';
 // sessions. A scan has no text layer and comes back `no-text`.
 
 export type PdfText =
-  // `cut` when the text ran past MAX_TEXT_BYTES and the rest was dropped.
-  | { ok: true; text: string; via: 'pdftotext' | 'PDFKit'; cut: boolean }
+  // `cut` when the text ran past MAX_TEXT_BYTES and the rest was dropped. `pages` is the same text
+  // split by page.
+  | { ok: true; text: string; pages: string[]; via: 'pdftotext' | 'PDFKit'; cut: boolean }
   | { ok: false; reason: 'no-extractor' | 'no-text' | 'failed'; detail?: string };
 
 const EXTRACT_TIMEOUT_MS = 30_000;
@@ -27,8 +28,12 @@ const PDFKIT_SCRIPT = [
   '  ObjC.import("PDFKit");',
   '  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));',
   '  if (doc.isNil()) throw new Error("could not open the PDF");',
-  '  const text = doc.string;',
-  '  return text.isNil() ? "" : text.js;',
+  '  let text = "";',
+  '  for (let i = 0; i < Number(doc.pageCount); i++) {',
+  '    const page = doc.pageAtIndex(i).string;',
+  '    text += (page.isNil() ? "" : page.js) + "\\n\\f";',
+  '  }',
+  '  return text;',
   '}',
 ].join('\n');
 
@@ -38,7 +43,7 @@ async function chooseExtractor(
   if (await onPath('pdftotext')) {
     // Not `-layout`: it prints a two-column page's columns side by side, so every line joins two
     // unrelated sentences, and pads it with 35-55% more characters of spaces.
-    return { via: 'pdftotext', cmd: 'pdftotext', args: ['-nopgbrk', path, '-'] };
+    return { via: 'pdftotext', cmd: 'pdftotext', args: [path, '-'] };
   }
   if (process.platform === 'darwin') {
     return {
@@ -55,7 +60,7 @@ async function chooseExtractor(
 // macOS, or with REIKA_SANDBOX=0, it runs as a model's `pdftotext` would there, unconfined.
 type RunResult = { stdout: string; cut: boolean } | { failure: string };
 
-function runConfined(
+export function runConfined(
   cmd: string,
   args: string[],
   opts: { dir: string; sandbox?: boolean; timeoutMs: number; signal?: AbortSignal },
@@ -142,9 +147,19 @@ export async function extractPdfText(
   if ('failure' in run) {
     return { ok: false, reason: 'failed', detail: `${extractor.via}: ${run.failure}` };
   }
-  return run.stdout.trim()
-    ? { ok: true, text: run.stdout, via: extractor.via, cut: run.cut }
-    : { ok: false, reason: 'no-text', detail: 'no text layer (a scan?)' };
+  if (!run.stdout.trim()) {
+    return { ok: false, reason: 'no-text', detail: 'no text layer (a scan?)' };
+  }
+  const pages = splitPdfPages(run.stdout);
+  return { ok: true, text: pages.join(''), pages, via: extractor.via, cut: run.cut };
+}
+
+// Both extractors end every page with a form feed. What follows the last one is only the newline
+// osascript prints, or a page cut short at MAX_TEXT_BYTES.
+export function splitPdfPages(stdout: string): string[] {
+  const pages = stdout.split('\f');
+  if (!pages[pages.length - 1].trim()) pages.pop();
+  return pages;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -154,7 +169,7 @@ export async function extractPdfText(
 // OCR is about half a second a page; `fetch_url` runs the next batch when the URL is fetched again.
 
 export const OCR_PAGE_BATCH = 20;
-const RENDER_TIMEOUT_MS = 60_000;
+export const RENDER_TIMEOUT_MS = 60_000;
 // Long side of a rendered page. 2x a letter page is 1584px; a poster or drawing would otherwise
 // render to hundreds of megapixels.
 const MAX_RENDER_PX = 3000;
@@ -183,6 +198,42 @@ const RENDER_SCRIPT = [
   '}',
 ].join('\n');
 
+// Pages `from` (0-based) on as PNGs in `dir`, which the caller deletes.
+export async function renderPdfPages(
+  path: string,
+  from: number,
+  count: number,
+  opts: { dir: string; name: string; sandbox?: boolean; signal?: AbortSignal },
+): Promise<{ total: number; files: string[] } | { failure: string }> {
+  if (process.platform !== 'darwin') return { failure: 'page rendering needs macOS' };
+  const run = await runConfined(
+    'osascript',
+    [
+      '-l',
+      'JavaScript',
+      '-e',
+      RENDER_SCRIPT,
+      path,
+      String(from),
+      String(count),
+      join(opts.dir, opts.name),
+    ],
+    {
+      dir: opts.dir,
+      sandbox: opts.sandbox,
+      timeoutMs: RENDER_TIMEOUT_MS,
+      signal: opts.signal,
+    },
+  );
+  if ('failure' in run) return { failure: `PDFKit: ${run.failure}` };
+  try {
+    const rendered: { total: number; files: string[] } = JSON.parse(run.stdout);
+    return { total: Number(rendered.total), files: rendered.files };
+  } catch {
+    return { failure: 'PDFKit: unreadable page list' };
+  }
+}
+
 export type PdfOcr =
   // `next` is the first page (0-based) not yet recognized, or null when this batch reached the end.
   | { ok: true; total: number; from: number; pages: string[]; next: number | null }
@@ -208,35 +259,14 @@ export async function ocrPdfPages(
   if (process.platform !== 'darwin') {
     return { ok: false, reason: 'unavailable', detail: 'page rendering needs macOS' };
   }
-  const dir = opts.workDir ?? dirname(path);
-  const base = join(dir, basename(path).replace(/\.pdf$/i, ''));
-  const run = await runConfined(
-    'osascript',
-    [
-      '-l',
-      'JavaScript',
-      '-e',
-      RENDER_SCRIPT,
-      path,
-      String(from),
-      String(opts.batch ?? OCR_PAGE_BATCH),
-      base,
-    ],
-    {
-      dir,
-      sandbox: opts.sandbox,
-      timeoutMs: RENDER_TIMEOUT_MS,
-      signal: opts.signal,
-    },
-  );
-  if ('failure' in run) return { ok: false, reason: 'failed', detail: `PDFKit: ${run.failure}` };
-  let rendered: { total: number; files: string[] };
-  try {
-    rendered = JSON.parse(run.stdout);
-  } catch {
-    return { ok: false, reason: 'failed', detail: 'PDFKit: unreadable page list' };
-  }
-  opts.onRendered?.(from + 1, from + rendered.files.length, Number(rendered.total));
+  const rendered = await renderPdfPages(path, from, opts.batch ?? OCR_PAGE_BATCH, {
+    dir: opts.workDir ?? dirname(path),
+    name: basename(path).replace(/\.pdf$/i, ''),
+    sandbox: opts.sandbox,
+    signal: opts.signal,
+  });
+  if ('failure' in rendered) return { ok: false, reason: 'failed', detail: rendered.failure };
+  opts.onRendered?.(from + 1, from + rendered.files.length, rendered.total);
   const ocr = opts.ocr ?? systemOcr(opts.langs);
   const pages: string[] = [];
   try {
@@ -261,7 +291,7 @@ export async function ocrPdfPages(
     await Promise.all(rendered.files.map(f => rm(f, { force: true })));
   }
   const end = from + rendered.files.length;
-  const total = Number(rendered.total);
+  const { total } = rendered;
   return { ok: true, total, from, pages, next: end < total ? end : null };
 }
 

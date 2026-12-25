@@ -64,6 +64,7 @@ vi.mock('./clipboard.js', () => ({
 }));
 vi.mock('../ocr/select.js', () => ({
   imageReader: () => async () => ({ ok: true, text: 'TEXT READ FROM THE SCREENSHOT' }),
+  figureReader: () => undefined,
   pasteIsNative: () => false,
 }));
 

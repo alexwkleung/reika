@@ -134,6 +134,8 @@ export type Message =
       // duration in it would make two identical commands look like different calls. Absent on a
       // call that never ran (refused, held, bounced) and on transcripts written before #585.
       durationMs?: number;
+      // See ToolResult.rowNote.
+      rowNote?: string;
       nested?: boolean;
     }
   | { role: 'error'; content: string; nested?: boolean }
@@ -268,6 +270,11 @@ export type ToolResult = {
   // ('diverged') from a genuinely-absent anchor ('absent'). See tools/edit.ts and agent/loop.ts
   // buildEditRecoveryLedger.
   editFailure?: EditFailure;
+  // What the call did beyond its summary, drawn before the row's timer ("described page 2").
+  // Display-only, like `diff`: in `summary` it would make a repeated call look like a new one.
+  rowNote?: string;
+  // The read described PDF pages it had not described before, so it is not a re-read (loop.ts).
+  newFigures?: boolean;
 };
 
 // See ToolResult.editFailure. 'absent': old_string matches nothing in the file even ignoring
@@ -367,6 +374,14 @@ export type WebHealth = {
   offline?: string;
 };
 
+// The vision model as a reader of PDF figures (tools/_pdfdescribe.ts), with the turn's page budget.
+export type FigureReader = {
+  describe: OcrProvider;
+  // Whether the model runs on the user's own machine or network, so a page sent to it stays there.
+  local: boolean;
+  budget: { used: number; max: number };
+};
+
 export type ToolContext = {
   cwd: string;
   ignore?: Ignore;
@@ -431,6 +446,8 @@ export type ToolContext = {
   // `imageReadTool`). Set only when REIKA_VISION_MODEL is, the same condition that puts that variant
   // in the tool list.
   describeImage?: OcrProvider;
+  // For the figures in a PDF `read` returns the text of. Set with a vision model, on macOS.
+  figures?: FigureReader;
   // Local system OCR for `read` on an image file, set only when there is no vision model (#1204).
   // With neither, `read` refuses an image.
   ocrImage?: OcrProvider;
@@ -599,6 +616,9 @@ export type Config = {
   // System OCR's text beside the vision model's description (REIKA_VISION_OCR, default on;
   // ocr/select.ts `describeWithText`). Optional so a hand-built Config keeps the default.
   visionWithOcr?: boolean;
+  // PDF pages the vision model may describe per turn (REIKA_PDF_VISION_PAGES, default 30, 0 = none).
+  // Optional so a hand-built Config keeps the default.
+  pdfVisionPages?: number;
   // How pasted images reach the active profile's model (REIKA_VISION, per-profile as
   // REIKA_<NAME>_VISION). Unset means 'describe': read the image into text first. Resolved from
   // the *active profile*, so `/model <vl>` can switch a session over to native image parts and

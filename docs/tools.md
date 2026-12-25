@@ -38,7 +38,9 @@ removed.
 Without one, it is the text system OCR finds, run on your machine and labelled as recognized text; an
 image with no text in it, or one OCR can't read, is refused with the reason. A PDF returns its text
 layer, from `pdftotext` when it is installed or PDFKit on macOS; a scanned PDF goes through system OCR
-on macOS, 20 pages at a time. Charts and figures are not included. See
+on macOS, 20 pages at a time. Charts and figures are not in that text; with `REIKA_VISION_MODEL` set on
+macOS, `read` adds the vision model's description of the ones on the pages it returned (see
+[Images](architecture.md#images)). See
 [Platforms](platforms.md#what-differs-by-platform) for what each needs off macOS.
 
 ## Approvals
