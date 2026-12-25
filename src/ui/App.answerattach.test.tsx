@@ -84,6 +84,7 @@ vi.mock('../ocr/select.js', () => ({
       });
     });
   },
+  figureReader: () => undefined,
   pasteIsNative: () => false,
 }));
 

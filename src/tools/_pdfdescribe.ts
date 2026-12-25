@@ -1,0 +1,210 @@
+import { randomBytes } from 'node:crypto';
+import { realpath, readFile, rm } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { imageBlock } from '../agent/attachments.js';
+import { NO_FIGURE } from '../ocr/vision.js';
+import type { FigureReader } from '../types.js';
+import { hasFigureCaption, pageHasFigure, scanPdfPages } from './_pdffigures.js';
+import type { PdfPage } from './_pdfread.js';
+import { renderPdfPages } from './_pdftext.js';
+import { spillDir } from './_spill.js';
+
+// What a PDF's text leaves out (#1237): the vision model describes the pages in a read's line window
+// that have a figure on them. The window picks the pages, so the model asks for nothing and there is
+// no argument to learn. One page at a time and only pages the read covers: on a local engine a page
+// takes about a minute, and the vision model often shares the main model's server.
+
+// Pages newly described by one read; the rest are named with the offset that gets them.
+export const MAX_FIGURE_PAGES_PER_READ = 3;
+// Pages looked at for a figure in one read, about a tenth of a second each.
+const MAX_SCANNED_PAGES = 60;
+const SCAN_BATCH = 10;
+
+type KnownPages = {
+  // Whether the page has a figure.
+  figure: Map<number, boolean>;
+  // The description, or null when the vision model saw no figure.
+  described: Map<number, string | null>;
+};
+
+// By content hash. Descriptions are small and slow to get, so more documents than the text cache.
+const MAX_KNOWN_DOCS = 32;
+const known = new Map<string, KnownPages>();
+
+export function resetPdfFigures(): void {
+  known.clear();
+}
+
+function knownPages(hash: string): KnownPages {
+  const pages = known.get(hash) ?? { figure: new Map(), described: new Map() };
+  known.delete(hash);
+  known.set(hash, pages);
+  if (known.size > MAX_KNOWN_DOCS) known.delete(known.keys().next().value!);
+  return pages;
+}
+
+export type PdfFigures = {
+  // Labelled descriptions and what is missing, or '' when there is nothing to say.
+  text: string;
+  // Pages with a figure that were not described.
+  skipped: number[];
+};
+
+export async function describePdfFigures(
+  pdf: { path: string; name: string; hash: string; pages: PdfPage[]; scan: boolean },
+  window: { first: number; last: number },
+  reader: FigureReader,
+  opts: {
+    sandbox?: boolean;
+    signal?: AbortSignal;
+    onProgress?: (chunk: string) => void;
+    onPage?: (page: number) => void;
+    // For an attachment, which is made before the turn: whether the model can read the rest itself.
+    attached?: { canRead: boolean };
+  } = {},
+): Promise<PdfFigures> {
+  const nothing: PdfFigures = { text: '', skipped: [] };
+  if (reader.budget.max <= 0) return nothing;
+  // A PDF the model found on the web is not one the user chose to send to a hosted model.
+  if (!reader.local && (await isFetchedPdf(pdf.path))) return nothing;
+
+  const pages = pagesInWindow(pdf.pages, window);
+  const cache = knownPages(pdf.hash);
+  const missed = await findFigures(pdf, pages, cache, opts);
+
+  const blocks: string[] = [];
+  const skipped: PdfPage[] = [];
+  let described = 0;
+  let failure = '';
+  for (const page of pages) {
+    if (!cache.figure.get(page.number)) continue;
+    let text = cache.described.get(page.number);
+    if (text === undefined) {
+      if (
+        failure ||
+        opts.signal?.aborted ||
+        described >= MAX_FIGURE_PAGES_PER_READ ||
+        reader.budget.used >= reader.budget.max
+      ) {
+        skipped.push(page);
+        continue;
+      }
+      described++;
+      reader.budget.used++;
+      opts.onPage?.(page.number);
+      opts.onProgress?.(`Describing the figures on page ${page.number} with the vision model…\n`);
+      const outcome = await describePage(pdf.path, page.number, reader, opts);
+      if ('failure' in outcome) {
+        failure = outcome.failure;
+        skipped.push(page);
+        continue;
+      }
+      text = outcome.text;
+      cache.described.set(page.number, text);
+    }
+    if (text) blocks.push(imageBlock({ path: pdf.name, page: String(page.number) }, text));
+  }
+
+  const lines: string[] = [];
+  if (blocks.length > 0) {
+    lines.push(
+      "(A vision model's descriptions of the figures on these pages, not the figures themselves.)",
+      ...blocks,
+    );
+  }
+  if (skipped.length > 0) {
+    const [subject, verb] =
+      skipped.length === 1
+        ? [`page ${skipped[0].number} has a figure that is`, 'it']
+        : [`pages ${skipped.map(p => p.number).join(', ')} have figures that are`, 'them'];
+    const spent = !opts.attached && reader.budget.used >= reader.budget.max;
+    let next = ` — call read with offset=${skipped[0].line} to have ${verb} described`;
+    if (failure) next = ` — the vision model failed: ${failure}`;
+    else if (spent) next = ` — this turn's limit of ${reader.budget.max} pages is used up`;
+    else if (opts.attached?.canRead === false) next = '';
+    lines.push(`…(${subject} not described${next})`);
+  }
+  if (missed) lines.push(`…(${missed})`);
+  return { text: lines.join('\n'), skipped: skipped.map(p => p.number) };
+}
+
+// A page with no text shares its line with the page after it, so one line can cover several.
+function pagesInWindow(pages: PdfPage[], window: { first: number; last: number }): PdfPage[] {
+  return pages.filter((page, i) => {
+    const end = i + 1 < pages.length ? Math.max(page.line, pages[i + 1].line - 1) : Infinity;
+    return page.line <= window.last && end >= window.first;
+  });
+}
+
+// Fills in `cache.figure`. Returns why some pages were not looked at, or ''.
+async function findFigures(
+  pdf: { path: string; scan: boolean },
+  pages: PdfPage[],
+  cache: KnownPages,
+  opts: { sandbox?: boolean; signal?: AbortSignal },
+): Promise<string> {
+  let unknown = pages.filter(p => !cache.figure.has(p.number));
+  // A scan is one picture per page with no character boxes to mask, so only a caption tells.
+  if (pdf.scan) {
+    for (const p of unknown) cache.figure.set(p.number, hasFigureCaption(p.text));
+    return '';
+  }
+  const past = unknown[MAX_SCANNED_PAGES];
+  unknown = unknown.slice(0, MAX_SCANNED_PAGES);
+  for (let i = 0; i < unknown.length; i += SCAN_BATCH) {
+    const batch = unknown.slice(i, i + SCAN_BATCH);
+    const scans = await scanPdfPages(
+      pdf.path,
+      batch.map(p => p.number),
+      { dir: spillDir(), sandbox: opts.sandbox, signal: opts.signal },
+    );
+    if ('failure' in scans) return `pages could not be checked for figures: ${scans.failure}`;
+    scans.forEach((scan, j) => cache.figure.set(scan.page, pageHasFigure(scan, batch[j].text)));
+  }
+  return past
+    ? `pages from ${past.number} on were not checked for figures — call read with offset=${past.line} to check them`
+    : '';
+}
+
+async function describePage(
+  path: string,
+  page: number,
+  reader: FigureReader,
+  opts: { sandbox?: boolean; signal?: AbortSignal },
+): Promise<{ text: string | null } | { failure: string }> {
+  const rendered = await renderPdfPages(path, page - 1, 1, {
+    dir: spillDir(),
+    // Two subagents can read the same page at once.
+    name: `figure-${randomBytes(4).toString('hex')}`,
+    sandbox: opts.sandbox,
+    signal: opts.signal,
+  });
+  if ('failure' in rendered) return rendered;
+  const [file] = rendered.files;
+  if (!file) return { failure: 'the page could not be drawn' };
+  try {
+    const outcome = await reader.describe(await readFile(file), opts.signal);
+    if (!outcome.ok) {
+      return {
+        failure:
+          outcome.reason === 'no-text' ? 'it returned nothing' : (outcome.detail ?? 'it failed'),
+      };
+    }
+    // Models dress the marker up (`**NO FIGURE**`, `NO FIGURE.`).
+    const bare = outcome.text.replace(/[^a-z ]/gi, '').trim();
+    return { text: bare.toUpperCase() === NO_FIGURE ? null : outcome.text };
+  } catch (e) {
+    return { failure: e instanceof Error ? e.message : String(e) };
+  } finally {
+    await rm(file, { force: true });
+  }
+}
+
+// `fetch_url` saves its PDFs in the spill directory.
+async function isFetchedPdf(path: string): Promise<boolean> {
+  try {
+    return dirname(await realpath(path)) === (await realpath(spillDir()));
+  } catch {
+    return true;
+  }
+}

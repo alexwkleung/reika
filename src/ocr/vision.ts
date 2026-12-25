@@ -16,6 +16,18 @@ export const VISION_PROMPT =
   'Then, only if it matters, briefly describe what is shown (layout, diagram, highlighted region). ' +
   'Plain text only, no preamble.';
 
+export const NO_FIGURE = 'NO FIGURE';
+
+// For a PDF page whose text the model already has (tools/_pdfdescribe.ts).
+export const FIGURE_PROMPT =
+  'This is one page of a PDF. A coding assistant already has the text of this page and cannot see ' +
+  'the page itself. Describe only what that text leaves out: each chart, diagram, picture or ' +
+  'screenshot. For a chart, give its title, axes, units, legend, and the values and trend of each ' +
+  'series, as exactly as they can be read. For a diagram, give its parts and how they connect. For ' +
+  'a screenshot or picture, say what it shows, with any text in it. Do not repeat the body text, ' +
+  `captions, tables or equations. If the page has no such figure, reply with only: ${NO_FIGURE}. ` +
+  'Plain text only, no preamble.';
+
 export type VisionSettings = { model: string; baseURL: string; apiKey: string };
 
 // Data URLs need a MIME type, and the bytes are the only reliable source of one: clipboard
@@ -61,7 +73,11 @@ export function sniffKnownImageMime(bytes: Uint8Array): string | null {
 // The request body, split out so tests can pin the wire shape without a server: OpenAI's
 // multimodal user message — a text part and an `image_url` part carrying a base64 data URL —
 // which llama.cpp (mtmd), Ollama, vLLM and the cloud providers all accept as-is.
-export function visionRequest(model: string, image: Uint8Array): Record<string, unknown> {
+export function visionRequest(
+  model: string,
+  image: Uint8Array,
+  prompt: string = VISION_PROMPT,
+): Record<string, unknown> {
   const dataUrl = `data:${sniffImageMime(image)};base64,${Buffer.from(image).toString('base64')}`;
   return {
     model,
@@ -70,7 +86,7 @@ export function visionRequest(model: string, image: Uint8Array): Record<string, 
       {
         role: 'user',
         content: [
-          { type: 'text', text: VISION_PROMPT },
+          { type: 'text', text: prompt },
           { type: 'image_url', image_url: { url: dataUrl } },
         ],
       },
@@ -113,7 +129,7 @@ export function parseVisionResponse(body: unknown): OcrOutcome {
 // No time limit of its own, for the chat stream's reason (#382): a vision model on a CPU can take
 // longer than any cap we would pick, and its silence looks like a hung server's. The caller's
 // `signal` ends the wait, and REIKA_REQUEST_TIMEOUT_MS caps it for a user who wants a cap.
-export function visionOcr(settings: VisionSettings): OcrProvider {
+export function visionOcr(settings: VisionSettings, prompt?: string): OcrProvider {
   return async (image: Uint8Array, signal?: AbortSignal): Promise<OcrOutcome> => {
     const failure = (e: unknown): OcrOutcome => {
       if (signal?.aborted) return OCR_CANCELLED;
@@ -138,7 +154,7 @@ export function visionOcr(settings: VisionSettings): OcrProvider {
           'Content-Type': 'application/json',
           ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
         },
-        body: JSON.stringify(visionRequest(settings.model, image)),
+        body: JSON.stringify(visionRequest(settings.model, image, prompt)),
         ...(signal ? { signal } : {}),
         ...(dispatcher ? { dispatcher } : {}),
       });

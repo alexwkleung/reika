@@ -160,14 +160,15 @@ window.
 
 ## Images
 
-| Key                     | Default      | What                                                                                                                                                                                                             |
-| ----------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REIKA_VISION`          | describe     | Pasted images. `describe` (the default) turns the image into text first, with a vision model or system OCR; `native` sends the image itself to the model as a multimodal part, for a model that can already see. |
-| `REIKA_VISION_MODEL`    | _unset_      | Vision model for pasted/dragged-in images, and for image files the model opens with `read`.                                                                                                                      |
-| `REIKA_VISION_BASE_URL` | _falls back_ | Override server for the vision model                                                                                                                                                                             |
-| `REIKA_VISION_API_KEY`  | _falls back_ | Override key for the vision model                                                                                                                                                                                |
-| `REIKA_VISION_OCR`      | on           | When `REIKA_VISION_MODEL` is set, also run system OCR and attach its text beside the description. `0` sends the description alone.                                                                               |
-| `REIKA_OCR_LANGS`       | _unset_      | Preferred languages (BCP-47, comma-separated) for OCR of pasted images and scanned PDFs, e.g. `en-US,ja-JP`.                                                                                                     |
+| Key                      | Default      | What                                                                                                                                                                                                             |
+| ------------------------ | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_VISION`           | describe     | Pasted images. `describe` (the default) turns the image into text first, with a vision model or system OCR; `native` sends the image itself to the model as a multimodal part, for a model that can already see. |
+| `REIKA_VISION_MODEL`     | _unset_      | Vision model for pasted/dragged-in images, for image files the model opens with `read`, and for figures in a PDF.                                                                                                |
+| `REIKA_VISION_BASE_URL`  | _falls back_ | Override server for the vision model                                                                                                                                                                             |
+| `REIKA_VISION_API_KEY`   | _falls back_ | Override key for the vision model                                                                                                                                                                                |
+| `REIKA_VISION_OCR`       | on           | When `REIKA_VISION_MODEL` is set, also run system OCR and attach its text beside the description. `0` sends the description alone.                                                                               |
+| `REIKA_PDF_VISION_PAGES` | `6`          | PDF pages with a figure the vision model describes per turn, on macOS. `0` leaves figures out.                                                                                                                   |
+| `REIKA_OCR_LANGS`        | _unset_      | Preferred languages (BCP-47, comma-separated) for OCR of pasted images and scanned PDFs, e.g. `en-US,ja-JP`.                                                                                                     |
 
 - **`REIKA_VISION`** — Can also be set per profile, as `REIKA_<NAME>_VISION`, since it is a property of the
   model, not the machine. `native` sends the image once, for the turn it was pasted in, and history
@@ -188,6 +189,10 @@ window.
   one: it can garble punctuation or a slashed zero. On Linux this
   needs `tesseract`; without it the description is sent alone. A failed vision read is still
   reported as a failure, not replaced by the OCR text
+- **`REIKA_PDF_VISION_PAGES`** — Only with `REIKA_VISION_MODEL` set. `read` describes up to 3 new pages
+  at a time until the turn has used this many; pages already described are free. Lower it when a page
+  takes long on your vision model. An `@`-mentioned PDF has its own limit of 3 pages, or this one if it
+  is lower
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
   first entry. On Linux, BCP-47 tags map to Tesseract traineddata codes (for example `en-US` →
   `eng`, `ja-JP` → `jpn`, `zh-CN`/`zh-Hans` → `chi_sim`, `zh-TW`/`zh-Hant` → `chi_tra`, `ko-KR` →

@@ -17,6 +17,7 @@ vi.mock('../ocr/system.js', () => ({
 }));
 vi.mock('../ocr/select.js', () => ({
   imageReader: () => async () => ({ ok: true, text: 'text from the vision model' }),
+  figureReader: () => undefined,
 }));
 
 const { runTurn } = await import('./loop.js');

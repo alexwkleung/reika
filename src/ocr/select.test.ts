@@ -4,9 +4,9 @@ import type { Config } from '../types.js';
 const systemOcr = vi.fn((..._a: unknown[]) => 'system');
 const visionOcr = vi.fn((..._a: unknown[]) => 'vision');
 vi.mock('./system.js', () => ({ systemOcr }));
-vi.mock('./vision.js', () => ({ visionOcr }));
+vi.mock('./vision.js', () => ({ visionOcr, FIGURE_PROMPT: 'figures' }));
 
-const { imageReader, pasteIsNative, describeWithText, OCR_TEXT_HEADER } =
+const { figureReader, imageReader, pasteIsNative, describeWithText, OCR_TEXT_HEADER } =
   await import('./select.js');
 
 const base = {
@@ -145,6 +145,41 @@ describe('imageReader on a switched profile', () => {
       model: 'qwen-vl',
       baseURL: 'https://router.example.com/v1',
       apiKey: 'router-key',
+    });
+  });
+});
+
+describe('figureReader', () => {
+  const withPlatform = (platform: string, run: () => void) => {
+    const real = process.platform;
+    Object.defineProperty(process, 'platform', { value: platform });
+    try {
+      run();
+    } finally {
+      Object.defineProperty(process, 'platform', { value: real });
+    }
+  };
+
+  it('needs a vision model and macOS', () => {
+    withPlatform('darwin', () => {
+      expect(figureReader(base)).toBeUndefined();
+      expect(figureReader({ ...base, visionModel: 'vl' })?.budget).toEqual({ used: 0, max: 6 });
+      expect(visionOcr).toHaveBeenLastCalledWith(
+        { model: 'vl', baseURL: 'http://main:8080/v1', apiKey: 'main-key' },
+        'figures',
+      );
+    });
+    withPlatform('linux', () => {
+      expect(figureReader({ ...base, visionModel: 'vl' })).toBeUndefined();
+    });
+  });
+
+  it('says whether the page stays on the local network', () => {
+    withPlatform('darwin', () => {
+      const vision = { ...base, visionModel: 'vl' };
+      expect(figureReader(vision)?.local).toBe(true);
+      const hosted = { ...vision, visionBaseURL: 'https://api.example.com/v1' };
+      expect(figureReader(hosted)?.local).toBe(false);
     });
   });
 });

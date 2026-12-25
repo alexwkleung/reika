@@ -66,6 +66,7 @@ describe('fetch_url on a PDF (#1201)', () => {
     extractPdfText.mockResolvedValue({
       ok: true,
       text: 'Pin 1 is 3V3 power\n',
+      pages: [],
       via: 'pdftotext',
       cut: false,
     });
@@ -88,7 +89,13 @@ describe('fetch_url on a PDF (#1201)', () => {
 
   it('serves a second fetch of the URL from the saved text', async () => {
     respond(PDF, 'application/pdf');
-    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'PDFKit', cut: false });
+    extractPdfText.mockResolvedValue({
+      ok: true,
+      text: 'Pin 1\n',
+      pages: ['Pin 1\n'],
+      via: 'PDFKit',
+      cut: false,
+    });
     const first = await fetchUrlTool.run({ url: 'https://example.com/a.pdf' }, { cwd: '/tmp' });
     pathAfter(first.summary, 'saved to');
     const again = await fetchUrlTool.run({ url: 'https://example.com/a.pdf' }, { cwd: '/tmp' });
@@ -99,7 +106,13 @@ describe('fetch_url on a PDF (#1201)', () => {
 
   it('takes a PDF sent as octet-stream by its magic', async () => {
     respond(PDF, 'application/octet-stream');
-    extractPdfText.mockResolvedValue({ ok: true, text: 'x\n', via: 'pdftotext', cut: false });
+    extractPdfText.mockResolvedValue({
+      ok: true,
+      text: 'x\n',
+      pages: ['x\n'],
+      via: 'pdftotext',
+      cut: false,
+    });
     const result = await fetchUrlTool.run({ url: 'https://example.com/dl' }, { cwd: '/tmp' });
     expect(pathAfter(result.summary, 'saved to')).toMatch(/\.pdf$/);
   });
@@ -138,7 +151,13 @@ describe('fetch_url on a PDF (#1201)', () => {
 
   it('does not name a path to a model that cannot read one (#377)', async () => {
     respond(PDF, 'application/pdf');
-    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'pdftotext', cut: false });
+    extractPdfText.mockResolvedValue({
+      ok: true,
+      text: 'Pin 1\n',
+      pages: ['Pin 1\n'],
+      via: 'pdftotext',
+      cut: false,
+    });
     const result = await fetchUrlTool.run(
       { url: 'https://example.com/a.pdf' },
       { cwd: '/tmp', toolNames: new Set(['fetch_url', 'search']) },
@@ -167,7 +186,13 @@ describe('fetch_url on a PDF (#1201)', () => {
 
   it('says so when the extracted text was cut at its cap', async () => {
     respond(PDF, 'application/pdf');
-    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'pdftotext', cut: true });
+    extractPdfText.mockResolvedValue({
+      ok: true,
+      text: 'Pin 1\n',
+      pages: ['Pin 1\n'],
+      via: 'pdftotext',
+      cut: true,
+    });
     const result = await fetchUrlTool.run({ url: 'https://example.com/a.pdf' }, { cwd: '/tmp' });
     pathAfter(result.summary, 'saved to');
     expect(result.payload).toContain('The text ran past 64MB and was cut there.');
@@ -265,7 +290,13 @@ describe('fetch_url on a PDF (#1201)', () => {
 describe('fetch_url downloading a PDF slowly (#1207)', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    extractPdfText.mockResolvedValue({ ok: true, text: 'Pin 1\n', via: 'pdftotext', cut: false });
+    extractPdfText.mockResolvedValue({
+      ok: true,
+      text: 'Pin 1\n',
+      pages: ['Pin 1\n'],
+      via: 'pdftotext',
+      cut: false,
+    });
   });
   afterEach(() => {
     vi.useRealTimers();

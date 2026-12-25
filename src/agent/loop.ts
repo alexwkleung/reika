@@ -111,8 +111,8 @@ import { sandboxExecAvailable } from '../tools/_sandbox.js';
 import type { SandboxWritePath } from '../tools/_sandboxpaths.js';
 import { writeTargets } from '../tools/_writetargets.js';
 import { OWN_ANSWER_DIRECTIVE } from '../tools/ask.js';
-import { imageReadTool, READ_DEFAULT_LIMIT } from '../tools/read.js';
-import { imageReader } from '../ocr/select.js';
+import { imageReadTool, pdfFigureReadTool, READ_DEFAULT_LIMIT } from '../tools/read.js';
+import { figureReader, imageReader } from '../ocr/select.js';
 import { systemOcr } from '../ocr/system.js';
 import { recordFollowed, spillStatsEnabled } from '../tools/_spillstats.js';
 import {
@@ -985,6 +985,7 @@ export function promptGates(
   | 'canSearch'
   | 'canEditByPosition'
   | 'canReadImages'
+  | 'canReadPdfFigures'
 > {
   const has = (name: string): boolean => tools.some(t => t.name === name);
   const sandboxed = sandbox && has('bash') && sandboxExecAvailable();
@@ -1002,7 +1003,8 @@ export function promptGates(
     canEditByPosition: tools.some(
       t => t.name === 'edit' && 'insert_after' in (t.parameters.properties ?? {}),
     ),
-    canReadImages: tools.includes(imageReadTool),
+    canReadImages: tools.includes(imageReadTool) || tools.includes(pdfFigureReadTool),
+    canReadPdfFigures: tools.includes(pdfFigureReadTool),
   };
 }
 
@@ -1882,6 +1884,8 @@ async function runTurnRounds(opts: {
     searches: { used: 0, max: opts.config.maxSearchesPerTurn },
     fetches: { used: 0, max: opts.config.maxFetchesPerTurn },
   };
+  // Holds the turn's budget of PDF pages, so it is made once here. A subagent gets its own.
+  const figures = figureReader(opts.config);
   // Subagent budget this turn — the ToolContext is rebuilt per call, so it lives here. `rounds` is
   // the decision count (rounds that dispatched a subagent), `inRound` the width of the current one.
   const subagentCalls: SubagentBudget = { rounds: 0, inRound: 0 };
@@ -4738,6 +4742,7 @@ async function runTurnRounds(opts: {
             sandboxWritePaths: opts.config.sandboxWritePaths,
             ocrLangs: opts.config.ocrLangs,
             describeImage: opts.config.visionModel ? imageReader(opts.config) : undefined,
+            figures,
             ocrImage: opts.config.visionModel ? undefined : systemOcr(opts.config.ocrLangs),
             unattended: opts.isUnattended?.() ?? opts.config.unattended,
             signal: opts.signal,

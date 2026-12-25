@@ -9,7 +9,7 @@ import type { Config, ContextBundle } from '../types.js';
 // OCR still runs beside it (REIKA_VISION_OCR); unavailable here, so the description goes alone.
 const visionOcr = vi.fn(() => async () => ({ ok: true as const, text: 'A red error banner.' }));
 const systemOcr = vi.fn(() => async () => ({ ok: false as const, reason: 'unavailable' as const }));
-vi.mock('../ocr/vision.js', () => ({ visionOcr }));
+vi.mock('../ocr/vision.js', () => ({ visionOcr, FIGURE_PROMPT: 'figures' }));
 vi.mock('../ocr/system.js', () => ({ systemOcr }));
 
 const { buildHeadlessInput } = await import('./headless.js');

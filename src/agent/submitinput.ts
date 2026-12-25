@@ -8,7 +8,7 @@ import {
 } from './attachments.js';
 import { type PastedUrlAnswer, expandPastedUrls, planPastedUrls } from './pastedurls.js';
 import { matchSkill, shouldConfirmInject, type SkillMatch } from '../skills/skillmatch.js';
-import { imageReader, pasteIsNative } from '../ocr/select.js';
+import { figureReader, imageReader, pasteIsNative } from '../ocr/select.js';
 import { expandPastes, type PastedText } from '../display/pastes.js';
 import type { Skill } from '../skills/skills.js';
 import type { Config, Mode, PasteFetchMode, SkillAutoMode } from '../types.js';
@@ -46,11 +46,15 @@ export function urlsToConfirm(
 export type SubmitStage =
   | { kind: 'describe-image'; model: string }
   | { kind: 'read-pdf'; name: string }
+  | { kind: 'describe-page'; name: string; page: number }
   | { kind: 'fetch-urls'; count: number };
 
 export function submitStageLabel(stage: SubmitStage): string {
   if (stage.kind === 'describe-image') return `Describing image with ${stage.model}`;
   if (stage.kind === 'read-pdf') return `Reading ${stage.name}`;
+  if (stage.kind === 'describe-page') {
+    return `Describing the figures on page ${stage.page} of ${stage.name}`;
+  }
   return `Fetching ${stage.count} pasted link${stage.count > 1 ? 's' : ''}`;
 }
 
@@ -107,6 +111,9 @@ export async function buildSubmitInput(
     ocrLangs: opts.config.ocrLangs,
     signal: opts.signal,
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
+    figures: figureReader(opts.config),
+    onFigurePage: (name, page) => opts.onStage?.({ kind: 'describe-page', name, page }),
+    canRead: opts.mode !== 'chat' && opts.mode !== 'minimal',
   });
   opts.signal?.throwIfAborted();
   notices.push(...expansion.notices.map(content => ({ content, tone: 'warn' as const })));

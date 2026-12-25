@@ -5,7 +5,9 @@ import { basename, extname, isAbsolute, resolve } from 'node:path';
 import { imageBlock } from './attachments.js';
 import { binaryKind } from '../tools/_binary.js';
 import { readPdfText } from '../tools/_pdfread.js';
+import { describePdfFigures } from '../tools/_pdfdescribe.js';
 import type { OcrProvider } from '../ocr/types.js';
+import type { FigureReader } from '../types.js';
 
 const MENTION_RE = /(?:^|\s)@(\S+)/g;
 const MAX_MENTION_BYTES = 50_000;
@@ -39,6 +41,10 @@ export async function expandMentions(
     ocrLangs?: string[];
     signal?: AbortSignal;
     onPdf?: (name: string) => void;
+    figures?: FigureReader;
+    onFigurePage?: (name: string, page: number) => void;
+    // Whether this turn has the `read` tool. Undefined means yes.
+    canRead?: boolean;
   },
 ): Promise<MentionExpansion> {
   const mentions = collectMentions(input);
@@ -65,10 +71,12 @@ export async function expandMentions(
       const kind = binaryKind(bytes);
       let raw = '';
       let note = '';
+      let figures = '';
       if (kind === 'a PDF') {
         const name = basename(full);
         opts?.onPdf?.(name);
-        const pdf = await readPdfText(full, createHash('sha1').update(bytes).digest('hex'), {
+        const hash = createHash('sha1').update(bytes).digest('hex');
+        const pdf = await readPdfText(full, hash, {
           sandbox: opts?.sandbox,
           langs: opts?.ocrLangs,
           signal: opts?.signal,
@@ -84,6 +92,26 @@ export async function expandMentions(
           note += `(Only ${pages} of this scan are here.)\n`;
           notices.push(`${name} is a scan — attached only ${pages}.`);
         }
+        if (opts?.figures) {
+          const described = await describePdfFigures(
+            { path: full, name: mention, hash, pages: pdf.pages, scan: pdf.scan },
+            { first: 1, last: raw.slice(0, MAX_MENTION_BYTES).trimEnd().split('\n').length },
+            opts.figures,
+            {
+              sandbox: opts.sandbox,
+              signal: opts.signal,
+              attached: { canRead: opts.canRead !== false },
+              onPage: page => opts.onFigurePage?.(name, page),
+            },
+          );
+          if (described.text) figures = `\n${described.text}`;
+          if (described.skipped.length > 0) {
+            const plural = described.skipped.length > 1 ? 's' : '';
+            notices.push(
+              `${name}: figures on page${plural} ${described.skipped.join(', ')} not described.${opts.canRead === false ? '' : ` The model can read the page${plural} for more.`}`,
+            );
+          }
+        }
       } else if (kind) {
         notices.push(`Can't attach ${basename(full)} — it is ${kind}, not a text file.`);
         continue;
@@ -95,7 +123,7 @@ export async function expandMentions(
           ? raw.slice(0, MAX_MENTION_BYTES) +
             `\n…(truncated, ${raw.length - MAX_MENTION_BYTES} more bytes)`
           : raw;
-      blocks.push(`<file path="${mention}">\n${note}${truncated}\n</file>`);
+      blocks.push(`<file path="${mention}">\n${note}${truncated}${figures}\n</file>`);
       found.push(mention);
     } catch {
       // unreadable mention — silently skip; user can correct or notice missing context
