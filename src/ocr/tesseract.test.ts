@@ -99,6 +99,7 @@ describe('mapOcrLangToTesseract', () => {
     expect(mapOcrLangToTesseract('   ')).toBeNull();
     expect(mapOcrLangToTesseract('xx-YY')).toBeNull();
     expect(mapOcrLangToTesseract('-psm')).toBeNull();
+    expect(mapOcrLangToTesseract('-psm-6')).toBeNull();
     expect(mapOcrLangToTesseract('../eng')).toBeNull();
     expect(mapOcrLangToTesseract('eng+jpn')).toBeNull();
   });

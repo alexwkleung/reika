@@ -100,9 +100,13 @@ export function mapOcrLangToTesseract(raw: string): string | null {
     return 'chi_sim';
   }
   if (TESSERACT_CODE_RE.test(normalized)) return normalized;
-  // A three-letter primary subtag is already a Tesseract code: keep it, drop the region.
-  // Only with a region left: a bare '-psm' must stay rejected as a CLI option.
-  if (parts.length > 1 && TESSERACT_CODE_RE.test(primary)) return primary;
+  // A region-qualified tag with a three-letter primary keeps the primary as its Tesseract code
+  // (`eng-US` → `eng`). Nothing here checks that a traineddata of that name exists; tesseract's
+  // own "Failed loading language" is the report for one that doesn't. A leading `-` is refused so
+  // option-looking values (`-psm-6`) never map.
+  if (parts.length > 1 && !normalized.startsWith('-') && TESSERACT_CODE_RE.test(primary)) {
+    return primary;
+  }
   return ISO_639_1_TO_TESSERACT[primary] ?? null;
 }
 
