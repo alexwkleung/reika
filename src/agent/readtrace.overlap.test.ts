@@ -130,6 +130,51 @@ describe('ReadTrace per-file coverage depth (#341)', () => {
   });
 });
 
+// One parallel batch is written before any of its results is seen, so its overlaps are one pass.
+// Reads from a 24k ling-3.0-tiny `/issue` turn, paused for the first batch alone.
+describe('ReadTrace counts a parallel batch as one pass', () => {
+  const batch = (t: ReadTrace, round: number, reads: Array<[number, number]>) => {
+    for (const [offset, limit] of reads) t.record('src/config.ts', offset, H, round, limit);
+  };
+  const overlapping: Array<[number, number]> = [
+    [380, 80],
+    [410, 80],
+    [430, 80],
+    [448, 80],
+  ];
+
+  it('does not flag four overlapping slices sent in one round', () => {
+    const t = new ReadTrace();
+    batch(t, 8, overlapping);
+    expect(files(t, 9)).toEqual([]);
+  });
+
+  it('does not count one batch toward the no-progress backstop', () => {
+    const t = new ReadTrace(() => true);
+    batch(t, 8, [...overlapping, [450, 80], [452, 80]]);
+    expect(files(t, 9)).toEqual([]);
+  });
+
+  it('still flags the same lines fetched in a fourth round', () => {
+    const t = new ReadTrace();
+    batch(t, 0, [
+      [380, 80],
+      [410, 80],
+    ]);
+    batch(t, 1, [
+      [430, 80],
+      [440, 80],
+    ]);
+    batch(t, 2, [
+      [445, 80],
+      [448, 80],
+    ]);
+    expect(files(t, 2)).toEqual([]);
+    batch(t, 3, [[450, 80]]);
+    expect(files(t, 3)).toEqual(['src/config.ts']);
+  });
+});
+
 // A fetch whose earlier copy the harness shed is recovery, not a loop: withdrawing inspection
 // there leaves the model unable to see the lines its edit needs. Sequence from a 32k-window
 // `/issue` turn: highlight.ts lines ~112-171 fetched four times, a shed between each fetch.
