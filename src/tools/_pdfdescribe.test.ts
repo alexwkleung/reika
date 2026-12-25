@@ -123,10 +123,22 @@ describe('figures in a PDF read', () => {
     expect(first.payload).toContain(
       'pages 4, 5 have figures that are not described — call read with offset=31 to have them described',
     );
+    expect(first.newFigures).toBe(true);
     const next = await read({ offset: 31 }, figures);
     expect(asked).toEqual([1, 2, 3, 4, 5]);
     expect(next.payload).toContain('chart on page 5');
     expect(next.payload).not.toContain('not described');
+  });
+
+  it('names only the lines of the pages the next read can describe', async () => {
+    pdf(9);
+    figurePages = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const { figures, asked } = reader(30);
+    expect((await read({}, figures)).payload).toContain('call read with offset=31 limit=30 to');
+    const next = await read({ offset: 31, limit: 30 }, figures);
+    expect(asked).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(next.payload).toContain('call read with offset=61 to continue');
+    expect((await read({ offset: 31, limit: 30 }, figures)).newFigures).toBeUndefined();
   });
 
   it('does not ask again about a page it knows, and a known page is free', async () => {

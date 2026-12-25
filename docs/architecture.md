@@ -80,7 +80,7 @@ With `REIKA_VISION_MODEL` set on macOS, `read` also describes them. It finds the
 returned that have a chart, diagram or picture, sends each of those pages to the vision model as an
 image, and puts the descriptions after the text, labelled by page. One read describes up to 3 new
 pages and names the rest, with the `offset` that gets them. A page is described once per session, and a
-turn describes at most `REIKA_PDF_VISION_PAGES` (6). On a local model a page can take a minute or more.
+turn describes at most `REIKA_PDF_VISION_PAGES` (30). On a local model a page can take a minute or more.
 `@report.pdf` does the same for the first 3 such pages it attaches. In a scan, only pages with a figure
 caption are described. A PDF that `fetch_url` downloaded is described only when the vision model runs
 on your machine or network.

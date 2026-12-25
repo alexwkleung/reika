@@ -4587,6 +4587,7 @@ async function runTurnRounds(opts: {
       let changes: ToolResult['changes'];
       let results: ToolResult['results'];
       let rowNote: ToolResult['rowNote'];
+      let newFigures = false;
       let exitCode: ToolResult['exitCode'];
       // How long `tool.run` took (#585), for the committed row's ` · 2m 05s`. Stamped here rather
       // than returned by the tool because this is the span every tool shares — and the same span
@@ -4758,6 +4759,7 @@ async function runTurnRounds(opts: {
           changes = result.changes;
           results = result.results;
           rowNote = result.rowNote;
+          newFigures = result.newFigures === true;
           exitCode = result.exitCode;
           contentHash = result.contentHash;
           toolNotice = result.notice;
@@ -4830,22 +4832,26 @@ async function runTurnRounds(opts: {
         // keys on that message's index — the bytes ground edits only while they are still being sent.
         groundsPath = String(call.args.path ?? '');
         const tracePath = traceReadPath(opts.bundle.cwd, String(call.args.path ?? ''));
-        const traceOffset = Number(call.args.offset ?? 1);
-        traceKey = `${tracePath}\0${traceOffset}`;
         if (!editingStarted) filesReadBeforeEdit.add(tracePath);
-        const { cls, repeats } = readTrace.record(
-          tracePath,
-          traceOffset,
-          contentHash,
-          i,
-          // Resolved exactly as the tool resolves it, so a default-window read followed by an
-          // explicit narrower one is seen as narrowing rather than as a repeat (#184).
-          Math.max(1, Number(call.args.limit ?? READ_DEFAULT_LIMIT)),
-        );
-        debugLog(
-          `[reika:debug] read-trace round=${i} class=${cls} repeats=${repeats}` +
-            `${prevAgedField(cls, traceKey)} ${summary}\n`,
-        );
+        // Paging a PDF for its figures fetches the same lines again. That is what the footer asks
+        // for, and the turn's page budget bounds it, so the read is not traced.
+        if (!newFigures) {
+          const traceOffset = Number(call.args.offset ?? 1);
+          traceKey = `${tracePath}\0${traceOffset}`;
+          const { cls, repeats } = readTrace.record(
+            tracePath,
+            traceOffset,
+            contentHash,
+            i,
+            // Resolved exactly as the tool resolves it, so a default-window read followed by an
+            // explicit narrower one is seen as narrowing rather than as a repeat (#184).
+            Math.max(1, Number(call.args.limit ?? READ_DEFAULT_LIMIT)),
+          );
+          debugLog(
+            `[reika:debug] read-trace round=${i} class=${cls} repeats=${repeats}` +
+              `${prevAgedField(cls, traceKey)} ${summary}\n`,
+          );
+        }
       } else if (shellRead) {
         // A one-file read through the shell deepens the same per-file count as `read` (#801), and
         // grounds the read-first gate like one (#825): its payload carries the file's bytes, and

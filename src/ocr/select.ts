@@ -29,7 +29,7 @@ function visionSettings(config: Config, model: string): VisionSettings {
   };
 }
 
-export const PDF_VISION_PAGES = 6;
+export const PDF_VISION_PAGES = 30;
 
 // The vision model alone: a PDF page already has its text. macOS only, like finding and drawing the
 // pages. One per turn, since it carries that turn's budget.

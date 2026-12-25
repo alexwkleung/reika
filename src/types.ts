@@ -273,6 +273,8 @@ export type ToolResult = {
   // What the call did beyond its summary, drawn before the row's timer ("described page 2").
   // Display-only, like `diff`: in `summary` it would make a repeated call look like a new one.
   rowNote?: string;
+  // The read described PDF pages it had not described before, so it is not a re-read (loop.ts).
+  newFigures?: boolean;
 };
 
 // See ToolResult.editFailure. 'absent': old_string matches nothing in the file even ignoring
@@ -614,7 +616,7 @@ export type Config = {
   // System OCR's text beside the vision model's description (REIKA_VISION_OCR, default on;
   // ocr/select.ts `describeWithText`). Optional so a hand-built Config keeps the default.
   visionWithOcr?: boolean;
-  // PDF pages the vision model may describe per turn (REIKA_PDF_VISION_PAGES, default 6, 0 = none).
+  // PDF pages the vision model may describe per turn (REIKA_PDF_VISION_PAGES, default 30, 0 = none).
   // Optional so a hand-built Config keeps the default.
   pdfVisionPages?: number;
   // How pasted images reach the active profile's model (REIKA_VISION, per-profile as

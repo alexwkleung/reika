@@ -167,7 +167,7 @@ window.
 | `REIKA_VISION_BASE_URL`  | _falls back_ | Override server for the vision model                                                                                                                                                                             |
 | `REIKA_VISION_API_KEY`   | _falls back_ | Override key for the vision model                                                                                                                                                                                |
 | `REIKA_VISION_OCR`       | on           | When `REIKA_VISION_MODEL` is set, also run system OCR and attach its text beside the description. `0` sends the description alone.                                                                               |
-| `REIKA_PDF_VISION_PAGES` | `6`          | PDF pages with a figure the vision model describes per turn, on macOS. `0` leaves figures out.                                                                                                                   |
+| `REIKA_PDF_VISION_PAGES` | `30`         | PDF pages with a figure the vision model describes per turn, on macOS. `0` leaves figures out.                                                                                                                   |
 | `REIKA_OCR_LANGS`        | _unset_      | Preferred languages (BCP-47, comma-separated) for OCR of pasted images and scanned PDFs, e.g. `en-US,ja-JP`.                                                                                                     |
 
 - **`REIKA_VISION`** — Can also be set per profile, as `REIKA_<NAME>_VISION`, since it is a property of the

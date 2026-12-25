@@ -163,7 +163,7 @@ describe('figureReader', () => {
   it('needs a vision model and macOS', () => {
     withPlatform('darwin', () => {
       expect(figureReader(base)).toBeUndefined();
-      expect(figureReader({ ...base, visionModel: 'vl' })?.budget).toEqual({ used: 0, max: 6 });
+      expect(figureReader({ ...base, visionModel: 'vl' })?.budget).toEqual({ used: 0, max: 30 });
       expect(visionOcr).toHaveBeenLastCalledWith(
         { model: 'vl', baseURL: 'http://main:8080/v1', apiKey: 'main-key' },
         'figures',

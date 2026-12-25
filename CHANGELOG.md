@@ -9,7 +9,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - With `REIKA_VISION_MODEL` set on macOS, `read` and `@report.pdf` also describe the charts, diagrams
   and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
-  the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (6), and `0` turns it off
+  the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
   (#1362).
 
 ## [0.20.0] - 2026-12-25

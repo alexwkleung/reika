@@ -52,6 +52,8 @@ export type PdfFigures = {
   note: string;
   // Only the part of `note` that went well.
   shown: string;
+  // Whether a page was sent to the vision model and answered, so the read returned something new.
+  fresh: boolean;
 };
 
 export async function describePdfFigures(
@@ -67,7 +69,7 @@ export async function describePdfFigures(
     attached?: { canRead: boolean };
   } = {},
 ): Promise<PdfFigures> {
-  const nothing: PdfFigures = { text: '', skipped: [], note: '', shown: '' };
+  const nothing: PdfFigures = { text: '', skipped: [], note: '', shown: '', fresh: false };
   if (reader.budget.max <= 0) return nothing;
   // A PDF the model found on the web is not one the user chose to send to a hosted model.
   if (!reader.local && (await isFetchedPdf(pdf.path))) return nothing;
@@ -81,6 +83,7 @@ export async function describePdfFigures(
   const empty: number[] = [];
   const skipped: PdfPage[] = [];
   let described = 0;
+  let fresh = false;
   let failure = '';
   for (const page of pages) {
     if (!cache.figure.get(page.number)) continue;
@@ -107,6 +110,7 @@ export async function describePdfFigures(
       }
       text = outcome.text;
       cache.described.set(page.number, text);
+      fresh = true;
       if (!text) empty.push(page.number);
     }
     if (!text) continue;
@@ -127,7 +131,7 @@ export async function describePdfFigures(
         ? [`page ${skipped[0].number} has a figure that is`, 'it']
         : [`pages ${skipped.map(p => p.number).join(', ')} have figures that are`, 'them'];
     const spent = !opts.attached && reader.budget.used >= reader.budget.max;
-    let next = ` — call read with offset=${skipped[0].line} to have ${verb} described`;
+    let next = ` — call read with ${nextWindow(pdf.pages, skipped)} to have ${verb} described`;
     if (failure) next = ` — the vision model failed: ${failure}`;
     else if (spent) next = ` — this turn's limit of ${reader.budget.max} pages is used up`;
     else if (opts.attached?.canRead === false) next = '';
@@ -149,7 +153,16 @@ export async function describePdfFigures(
   ]
     .filter(Boolean)
     .join(' · ');
-  return { text: lines.join('\n'), skipped: left, note, shown };
+  return { text: lines.join('\n'), skipped: left, note, shown, fresh };
+}
+
+// Just the pages the next read can describe. With the default limit each step sent the same few
+// hundred lines again, which costs context and reads as a loop (agent/readtrace.ts).
+function nextWindow(pages: PdfPage[], skipped: PdfPage[]): string {
+  const from = skipped[0];
+  const last = skipped.slice(0, MAX_FIGURE_PAGES_PER_READ).at(-1)!;
+  const after = pages.find(p => p.number > last.number && p.line > last.line);
+  return `offset=${from.line}${after ? ` limit=${after.line - from.line}` : ''}`;
 }
 
 // 'page 2', 'pages 1–3, 5'.

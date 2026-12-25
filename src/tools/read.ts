@@ -155,6 +155,7 @@ export const readTool: Tool = {
       payload: (pdf ? `${pdf.note}\n` : '') + numbered + described + more,
       contentHash,
       ...(figures?.note ? { rowNote: figures.note } : {}),
+      ...(figures?.fresh ? { newFigures: true } : {}),
     };
   },
 };
