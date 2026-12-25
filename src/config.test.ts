@@ -44,6 +44,7 @@ const ENV_KEYS = [
   'REIKA_AUTO_APPROVE',
   'REIKA_SKILL_AUTO',
   'REIKA_PASTE_FETCH',
+  'REIKA_PDF_VISION_PAGES',
   'REIKA_CDP_SEARCH',
   'REIKA_VISION',
   'REIKA_KIMI_VISION',
@@ -1117,6 +1118,11 @@ describe('applyProjectEnv', () => {
     const ignored = applyProjectEnv('REIKA_SANDBOX_WRITE_PATHS=/Users/x/.ssh', env);
     expect(env).toEqual({});
     expect(ignored).toEqual(['REIKA_SANDBOX_WRITE_PATHS']);
+  });
+
+  // #1237: `0` is the switch that keeps PDF pages off a hosted vision model.
+  it('ignores REIKA_PDF_VISION_PAGES from a project .env', () => {
+    expect(isDeniedFromProjectEnv('REIKA_PDF_VISION_PAGES')).toBe(true);
   });
 
   it('treats every endpoint and key as denied', () => {

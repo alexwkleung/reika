@@ -42,7 +42,7 @@ describe('LiveTurn', () => {
 
   it('draws bash output under the command indent, other tools flush', () => {
     expect(draw(live({ tool: { name: 'bash', output: 'x' } }))).toContain(
-      'live-tool live-tool--command output-lines',
+      'live-tool live-tool--under-row output-lines',
     );
     expect(draw(live({ tool: { name: '', output: 'x' } }))).toContain(
       'class="live-tool output-lines',

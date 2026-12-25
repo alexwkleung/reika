@@ -18,6 +18,7 @@ import type {
 } from './types.js';
 import { DEFAULT_MIN_GEN_TOKENS } from './provider/budget.js';
 import { DEFAULT_BASE_URL } from './provider/transport.js';
+import { PDF_VISION_PAGES } from './ocr/select.js';
 import { parseMcpServers } from './mcp/config.js';
 import { parseSandboxWritePaths } from './tools/_sandboxpaths.js';
 
@@ -33,6 +34,7 @@ const PROJECT_ENV_DENIED = new Set([
   'REIKA_MCP',
   'REIKA_MCP_SERVERS',
   'REIKA_PASTE_FETCH',
+  'REIKA_PDF_VISION_PAGES',
   'REIKA_SKILL_AUTO',
   'REIKA_URL_GROUNDING',
   'REIKA_CDP_SEARCH',
@@ -169,6 +171,7 @@ export function loadConfig(): Config {
     visionModel: emptyToUndefined(process.env.REIKA_VISION_MODEL),
     visionBaseURL,
     visionApiKey: emptyToUndefined(process.env.REIKA_VISION_API_KEY),
+    pdfVisionPages: limit('REIKA_PDF_VISION_PAGES', PDF_VISION_PAGES, 0),
     visionWithOcr: process.env.REIKA_VISION_OCR !== '0',
     vision,
     searxngUrl: emptyToUndefined(process.env.REIKA_SEARXNG_URL),

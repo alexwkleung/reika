@@ -3,6 +3,27 @@
 User-facing changes in each release: fixes, changed behavior or defaults, new or renamed config
 keys, commands and tools. Reika is 0.x, so a minor version may change behavior and config.
 
+## [Unreleased]
+
+### Added
+
+- With `REIKA_VISION_MODEL` set on macOS, `read` and `@report.pdf` also describe the charts, diagrams
+  and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
+  the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
+  (#1362).
+
+### Changed
+
+- A `bash` call that uses `rg` and exits 127 now says ripgrep is not installed and points
+  at the grep tool or `grep -rn`, instead of leaving the model to retry blindly (#1303).
+
+### Fixed
+
+- OCR language tags now accept a three-letter language code with a region (`eng-US`) and
+  map `zho` like `zh`, so `zho-TW` and `zho-Hant` select Traditional Chinese. The message for a
+  missing tesseract now says to restart reika after installing it, since the miss is remembered for
+  the session (#1302).
+
 ## [0.20.0] - 2026-12-25
 
 This release contains lots of small QoL changes and fixes.
@@ -82,8 +103,7 @@ Happy holidays :)
 
 ### Changed
 
-- A `bash` call that uses `rg` and exits 127 now says ripgrep is not installed and points
-  at the grep tool or `grep -rn`, instead of leaving the model to retry blindly (#1303).
+- When Reika pauses a looping model's reading, the pause now lasts two rounds instead of four, and
   the notice says that when reading comes back the model should fetch only the lines its edit needs
   and make the edit in that same round. The dropped rounds only repeated the same refusal line in
   the scrollback (#1357).

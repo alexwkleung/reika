@@ -77,11 +77,29 @@ describe('mapOcrLangToTesseract', () => {
     expect(mapOcrLangToTesseract('JPN_VERT')).toBe('jpn_vert');
   });
 
+  it('keeps a three-letter primary subtag and drops its region', () => {
+    expect(mapOcrLangToTesseract('eng-US')).toBe('eng');
+    expect(mapOcrLangToTesseract('deu-DE')).toBe('deu');
+    expect(mapOcrLangToTesseract('jpn-JP')).toBe('jpn');
+  });
+
+  it('maps the zho macro code like zh, honoring script and region subtags', () => {
+    expect(mapOcrLangToTesseract('zho')).toBe('chi_sim');
+    expect(mapOcrLangToTesseract('zho-CN')).toBe('chi_sim');
+    expect(mapOcrLangToTesseract('zho-Hans')).toBe('chi_sim');
+    expect(mapOcrLangToTesseract('zho-TW')).toBe('chi_tra');
+    expect(mapOcrLangToTesseract('zho-HK')).toBe('chi_tra');
+    expect(mapOcrLangToTesseract('zho-Hant')).toBe('chi_tra');
+    expect(mapOcrLangToTesseract('zho-Hant-CN')).toBe('chi_tra');
+    expect(mapOcrLangToTesseract('zho-Hans-TW')).toBe('chi_sim');
+  });
+
   it('rejects empty, unknown, or unsafe values', () => {
     expect(mapOcrLangToTesseract('')).toBeNull();
     expect(mapOcrLangToTesseract('   ')).toBeNull();
     expect(mapOcrLangToTesseract('xx-YY')).toBeNull();
     expect(mapOcrLangToTesseract('-psm')).toBeNull();
+    expect(mapOcrLangToTesseract('-psm-6')).toBeNull();
     expect(mapOcrLangToTesseract('../eng')).toBeNull();
     expect(mapOcrLangToTesseract('eng+jpn')).toBeNull();
   });

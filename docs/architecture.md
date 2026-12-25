@@ -76,10 +76,19 @@ screenshot of a stack trace or an error dialog works well and a UI mockup does n
 A PDF in your project works too: `read` returns its text, and `@report.pdf` attaches it. The text
 comes from `pdftotext` when it is installed, or PDFKit on macOS. Charts and figures are not in it.
 
+With `REIKA_VISION_MODEL` set on macOS, `read` also describes them. It finds the pages in the lines it
+returned that have a chart, diagram or picture, sends each of those pages to the vision model as an
+image, and puts the descriptions after the text, labelled by page. One read describes up to 3 new
+pages and names the rest, with the `offset` that gets them. A page is described once per session, and a
+turn describes at most `REIKA_PDF_VISION_PAGES` (30). On a local model a page can take a minute or more.
+`@report.pdf` does the same for the first 3 such pages it attaches. In a scan, only pages with a figure
+caption are described. A PDF that `fetch_url` downloaded is described only when the vision model runs
+on your machine or network.
+
 The same recognizer reads a scanned PDF, whether `fetch_url` downloaded it or it is on your disk
 (macOS only, since the pages are rendered with PDFKit). It takes 20 pages at a time, and `read`
-recognizes the next ones as the model reads on; `@` attaches the first 20. It is local only: a PDF is
-never sent to the vision model.
+recognizes the next ones as the model reads on; `@` attaches the first 20. The text always comes from
+your machine, never from the vision model.
 
 It also reads an image file the model opens with `read`, when no vision model is set. The result is
 labelled as recognized text, and an image with no text in it is still refused.

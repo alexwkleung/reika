@@ -56,6 +56,7 @@ import {
   backgroundChipCount,
   backgroundWaitLabel,
   mcpStartupLine,
+  outputUnderRow,
   prefillLabel,
   rateLimitLabel,
 } from '../display/format.js';
@@ -1291,6 +1292,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             streamingTool={status === 'busy' ? shownStreamingTool : ''}
             streamingNested={subagentLive}
             streamingCommand={streamingToolName === 'bash'}
+            streamingUnderRow={outputUnderRow(streamingToolName)}
             // Hidden while a dialog is up: the approval a tool asks for happens *inside* the call
             // (after the loop announced it), so an "Editing…" row behind the prompt would name work
             // that has not been permitted yet. Same condition the spinner uses.

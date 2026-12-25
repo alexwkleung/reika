@@ -3,6 +3,7 @@ import { CommandChip } from './MessageRow.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   backgroundWaitLabel,
+  outputUnderRow,
   prefillLabel,
   rateLimitLabel,
   toolTimer,
@@ -332,9 +333,9 @@ export function LiveTurn({
         </div>
       ) : null}
       {tool && tool.output && !commandBlock && !holding ? (
-        // Under the command chip's indent only for bash, where the committed output lands.
+        // Under the call's row, at the indent the command chip's output lands at.
         <OutputLines
-          className={`live-tool${tool.name === 'bash' ? ' live-tool--command' : ''}`}
+          className={`live-tool${outputUnderRow(tool.name) ? ' live-tool--under-row' : ''}`}
           text={tool.output}
         />
       ) : null}
