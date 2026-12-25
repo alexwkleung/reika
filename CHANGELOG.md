@@ -11,6 +11,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
   the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
   (#1362).
+- While the model writes a long tool call, the busy line says which one and how much has arrived
+  (`Writing bash call · 4.2k chars`), in a subagent too. Before, nothing moved until the call was
+  finished, which looked like a hang (#1368).
 
 ### Changed
 
