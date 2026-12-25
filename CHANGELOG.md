@@ -5,6 +5,14 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ## [Unreleased]
 
+This release contains lots of small QoL changes and fixes.
+
+Thank you to everyone that contributed since the public release in October, and all the users using or trying out Reika for their local setup.
+
+0.21.0 will be released next week and will mark the end of year release. Most changes in 0.21.0 will be small and the depth will be much less than 0.20.0.
+
+Happy holidays :)
+
 ### Added
 
 - One standing line now tells the model where the context sits once a turn passes about 60% of the
