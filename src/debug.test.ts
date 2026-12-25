@@ -56,6 +56,13 @@ describe('per-session debug log (#761)', () => {
     expect(lines.slice(1)).toEqual(['line one', 'line two', '']);
   });
 
+  it('names the folder in the header, without the home path (#1343)', async () => {
+    const { sessionHeader } = await freshDebug();
+    const home = join(tmpdir(), 'octocat');
+    expect(sessionHeader(join(home, 'my app'), home)).toMatch(/ cwd=~[/\\]my app$/);
+    expect(sessionHeader(`${home}-other`, home)).toContain(` cwd=${home}-other`);
+  });
+
   it('leaves the previous session alone and repoints latest.log at the new one', async () => {
     const first = await freshDebug();
     first.debugLog('session one');

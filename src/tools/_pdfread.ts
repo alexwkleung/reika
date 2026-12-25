@@ -2,11 +2,15 @@ import { extractPdfText, formatOcrPages, MAX_TEXT_BYTES, ocrPdfPages } from './_
 import { spillDir } from './_spill.js';
 
 // The text of a PDF on disk, for `read` and an `@`-mention: its text layer, or OCR of a scan's
-// pages (macOS). Never the vision model, which may be remote. A scan is recognized a batch of pages
-// at a time as a read reaches past what is known, since OCR is about half a second a page.
+// pages (macOS). Figures are described apart from it (_pdfdescribe.ts). A scan is recognized a batch
+// of pages at a time as a read reaches past what is known, since OCR is about half a second a page.
+
+// `line` is where the page starts in the whole text, 1-based.
+export type PdfPage = { number: number; line: number; text: string };
 
 type PdfDoc = {
   text: string;
+  pages: PdfPage[];
   how: string;
   // A scan's progress: pages recognized so far, out of `total`.
   scan?: { done: number; total: number };
@@ -16,6 +20,9 @@ export type PdfRead =
   | {
       ok: true;
       text: string;
+      pages: PdfPage[];
+      // Its text came from OCR.
+      scan: boolean;
       // One line for the model: where the text came from and what is not in it.
       note: string;
       // Set while a scan has pages nobody recognized yet; `failed` when the last try stopped early.
@@ -60,10 +67,15 @@ export async function readPdfText(
       const cut = extracted.cut ? ` It was cut at ${MAX_TEXT_BYTES / 1024 / 1024}MB.` : '';
       doc = {
         text: extracted.text.trimEnd() + '\n',
+        pages: pageLines(extracted.pages),
         how: `text extracted with ${extracted.via}.${cut}`,
       };
     } else if (extracted.reason === 'no-text') {
-      doc = { text: '', how: 'a scan, recognized with OCR, which can misread characters.' };
+      doc = {
+        text: '',
+        pages: [],
+        how: 'a scan, recognized with OCR, which can misread characters.',
+      };
       const why = await recognizeNextPages(path, doc, opts);
       if (why)
         return { ok: false, why: `It has no text layer, and OCR could not read it: ${why}.` };
@@ -85,9 +97,22 @@ export async function readPdfText(
   return {
     ok: true,
     text: doc.text,
+    pages: doc.pages,
+    scan: scan != null,
     note: `(This is a PDF: ${doc.how} Layout, figures and drawings are not in it, and the file cannot be edited through this text.)`,
     ...(scan && scan.done < scan.total ? { pending: { ...scan, failed } } : {}),
   };
+}
+
+// Trailing blank pages start past the trimmed text, so they are put on its last line.
+function pageLines(pages: string[]): PdfPage[] {
+  const last = Math.max(1, lineCount(pages.join('').trimEnd()) + 1);
+  let line = 1;
+  return pages.map((text, i) => {
+    const page = { number: i + 1, line: Math.min(line, last), text };
+    line += lineCount(text);
+    return page;
+  });
 }
 
 function lineCount(text: string): number {
@@ -112,7 +137,12 @@ async function recognizeNextPages(
   });
   opts.onProgress?.('\n');
   if (!ocr.ok) return ocr.detail;
-  doc.text += (doc.text ? '\n' : '') + formatOcrPages(ocr.from, ocr.pages);
+  if (doc.text) doc.text += '\n';
+  for (const [i, page] of ocr.pages.entries()) {
+    if (i > 0) doc.text += '\n';
+    doc.pages.push({ number: ocr.from + i + 1, line: lineCount(doc.text) + 1, text: page });
+    doc.text += formatOcrPages(ocr.from + i, [page]);
+  }
   doc.scan = { done: ocr.next ?? ocr.total, total: ocr.total };
   return undefined;
 }

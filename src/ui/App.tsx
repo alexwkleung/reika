@@ -18,12 +18,13 @@ import {
 } from 'ink';
 import { inputFloorEnabled, installBottomFloor } from './bottomfloor.js';
 import { Splash } from './Splash.js';
-import { Scrollback } from './Scrollback.js';
+import { liveRegionRows, pendingToolGap, Scrollback } from './Scrollback.js';
 import { VERSION } from '../version.js';
 import { Input } from './Input.js';
 import { Working } from './Working.js';
 import { WORKING_WORDS } from '../display/workingwords.js';
 import { usePendingRow } from './pendingrow.js';
+import { SubagentProgress, subagentProgressRows } from './SubagentProgress.js';
 import { PlanProgress, planProgressRows } from './PlanProgress.js';
 import { Status, useStatusLayout, type StatusProps } from './Status.js';
 import type { Session } from '../session.js';
@@ -55,13 +56,16 @@ import {
   backgroundChipCount,
   backgroundWaitLabel,
   mcpStartupLine,
+  outputUnderRow,
   prefillLabel,
+  rateLimitLabel,
 } from '../display/format.js';
 import { useContentWidth } from './layout.js';
 import { ResumeSelect } from './ResumeSelect.js';
 import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
 import { type ModelTarget } from './models.js';
 import { nextMode } from '../agent/modes.js';
+import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../display/shellline.js';
 import { acceptSuggestion, type SuggestionState } from './suggest.js';
 import { buildSummary, hasActivity } from './summary.js';
 import { QueuedList } from './QueuedList.js';
@@ -130,7 +134,8 @@ function nextResumeSliceSize(size: number, tookMs: number): number {
 // Long enough for the rest of a split arrow sequence to arrive, short enough to read as instant.
 const ESC_STOP_DELAY_MS = 80;
 
-export function App() {
+// `onLeave` gets the work that must finish before the process may exit.
+export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } = {}) {
   const { exit } = useApp();
   // What the pre-session frame says while bootstrap runs, or undefined for the usual launch where
   // there is nothing worth saying yet (#265). Only ever read in the `loading` frame: once the
@@ -159,6 +164,7 @@ export function App() {
     pending: runningCall,
     plan: planSteps,
     subagent: subagentLive,
+    subagents: subagentRows,
     note: noteLive,
     typechecking,
     recovering,
@@ -166,11 +172,13 @@ export function App() {
     backgroundRunning,
     looping: reasoningSpin,
     promptProgress,
+    rateLimitWait,
   } = liveView.view;
   const streamingTool = streamingToolBlock?.output ?? '';
   const streamingToolName = streamingToolBlock?.name ?? '';
   // The call running right now (#509), by name: what the scrollback's live "…ing" row is drawn from.
-  const pendingTool = runningCall?.name ?? '';
+  // Subagents running side by side have a panel of their own in its place (#1140).
+  const pendingTool = subagentRows ? '' : (runningCall?.name ?? '');
   // An answered approval or question keeps its rows for a moment: closing a 13-row dialog in one
   // frame dropped the input 13 rows, and output arriving in the grace window fills that space
   // instead. Whatever is still blank after it eases out (HOLD_*). An approval's hold is keyed to its
@@ -400,8 +408,11 @@ export function App() {
       if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
       // MCP servers are child processes: reika leaving is what should end them (#265). The module's
       // own exit hook is the backstop for a crash; this is the orderly path.
-      void sessionRef.current?.mcp.close();
+      const closed = sessionRef.current?.mcp.close();
+      onLeave?.(Promise.allSettled([controller.saveNow(), closed]));
     },
+    // Runs at unmount only; the controller and `onLeave` never change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
@@ -623,7 +634,7 @@ export function App() {
       } else if (/^[1-9]$/.test(input) && digit - 1 <= last) {
         setConfirmSelected(digit - 1);
       } else if (cf.accept && (input === 'n' || input === 'N')) {
-        setConfirmSelected(CONFIRM_DECLINE);
+        setConfirmSelected(cf.decline?.index ?? CONFIRM_DECLINE);
       } else if (cf.accept && (input === 'y' || input === 'Y')) {
         setConfirmSelected(CONFIRM_ACCEPT);
       } else if (key.return) {
@@ -921,6 +932,10 @@ export function App() {
       notice("Can't attach an image in shell mode.", 'warn');
       return;
     }
+    if (isShellShortcut(inputValueRef.current, controller.mode)) {
+      notice(SHELL_SHORTCUT_IMAGE_REFUSAL, 'warn');
+      return;
+    }
     // A second ctrl-v mid-paste would race a duplicate marker in. Ref, not state: the handler
     // closes over its render's state, so a fast double-press would read a stale `false`.
     if (pasteBusyRef.current) return;
@@ -1135,6 +1150,7 @@ export function App() {
       : undefined;
 
   const prefilling = prefillLabel(promptProgress ?? undefined);
+  const rateLimited = rateLimitWait > 0 ? rateLimitLabel(rateLimitWait) : undefined;
   const statusWidth = useContentWidth();
   const statusProps: StatusProps = {
     model: config?.profiles[activeProfile]?.model ?? config?.model ?? '',
@@ -1172,6 +1188,16 @@ export function App() {
     statusExtraRows +
     (planSteps && (mode === 'agent' || mode === 'vibe') ? planProgressRows(planSteps) : 0) +
     (queue.length > 0 ? queue.length + 1 : 0);
+
+  const otherChromeRows = dialogReservedRows + suggestionRows(suggestionState);
+  // Hidden under a dialog like the running row, so it never takes rows a dialog budgets for.
+  const subagentPanel =
+    status === 'busy' && pending === null && question === null ? subagentRows : null;
+  // Tight under its calls like any `↳` row, but apart from a finished subagent's block above it.
+  const subagentPanelGap = pendingToolGap('subagent', messages.at(-1));
+  const subagentPanelRows = subagentPanel
+    ? subagentProgressRows(subagentPanel.length, liveRegionRows(otherChromeRows), subagentPanelGap)
+    : 0;
 
   const holdActive =
     dialogHold !== null &&
@@ -1276,6 +1302,7 @@ export function App() {
             streamingTool={status === 'busy' ? shownStreamingTool : ''}
             streamingNested={subagentLive}
             streamingCommand={streamingToolName === 'bash'}
+            streamingUnderRow={outputUnderRow(streamingToolName)}
             // Hidden while a dialog is up: the approval a tool asks for happens *inside* the call
             // (after the loop announced it), so an "Editing…" row behind the prompt would name work
             // that has not been permitted yet. Same condition the spinner uses.
@@ -1292,8 +1319,17 @@ export function App() {
             // Everything the live frame draws besides the stream and the baseline chrome — the
             // suggestion list and queue grow it mid-turn, and unbudgeted they push it to viewport
             // height, where Ink repaints with a scrollback clear on every chunk (#470).
-            chromeRows={dialogReservedRows + suggestionRows(suggestionState)}
+            chromeRows={otherChromeRows + subagentPanelRows}
           />
+          {/* Above the slack: it is the pending row of the calls just committed, so it sits under them. */}
+          {subagentPanel ? (
+            <SubagentProgress
+              rows={subagentPanel}
+              height={subagentPanelRows}
+              gap={subagentPanelGap}
+              now={Date.now()}
+            />
+          ) : null}
           {/* An answered approval's held rows (see dialogHold): the slack sits under the live
               stream, so the spinner, checklist and input stay put while output fills it. */}
           {heldRows !== undefined || inputFloor ? <Box ref={holdSpacerRef} flexGrow={1} /> : null}
@@ -1308,10 +1344,13 @@ export function App() {
               // Definite harness actions (typecheck, loop recovery) take priority over the soft spin
               // hint — they're things the harness is actively doing, not a maybe. Prefill outranks
               // recovery (#916): the scrollback already records the recovery, and the wait is longer.
+              // A rate-limit wait is a wait with a clock, so it outranks the prefill estimate; the
+              // two cannot overlap anyway (the wait is before the response, the prefill after it).
               label={
                 typechecking
                   ? 'Typechecking'
-                  : (prefilling ??
+                  : (rateLimited ??
+                    prefilling ??
                     (backgroundWait > 0
                       ? backgroundWaitLabel(backgroundWait)
                       : recovering
@@ -1320,24 +1359,28 @@ export function App() {
                           ? 'Thinking — may be looping (esc to stop)'
                           : noteLive
                             ? 'Writing compaction note'
-                            : subagentLive
-                              ? 'Subagent working'
-                              : undefined))
+                            : subagentPanel
+                              ? 'Subagents working'
+                              : subagentLive
+                                ? 'Subagent working'
+                                : undefined))
               }
               words={config?.workingWords ? WORKING_WORDS : undefined}
               elapsed={elapsed}
               accent={
                 typechecking
                   ? theme.info
-                  : prefilling
-                    ? theme.prefill
-                    : recovering || noteLive || backgroundWait > 0
-                      ? theme.info
-                      : reasoningSpin
-                        ? theme.warning
-                        : subagentLive
-                          ? theme.subagent
-                          : undefined
+                  : rateLimited
+                    ? theme.info
+                    : prefilling
+                      ? theme.prefill
+                      : recovering || noteLive || backgroundWait > 0
+                        ? theme.info
+                        : reasoningSpin
+                          ? theme.warning
+                          : subagentLive || subagentPanel
+                            ? theme.subagent
+                            : undefined
               }
             />
           ) : (pasting ?? expanding ?? resuming) ? (
@@ -1420,7 +1463,12 @@ export function App() {
             }
             suggesting={!!suggestionState && suggestionState.items.length > 0}
             history={history}
-            mode={mode}
+            // The `$` prompt says the line goes to the shell; an answer being typed never does.
+            mode={
+              !approvalTyping && questionTyping === null && isShellShortcut(inputValue, mode)
+                ? 'shell'
+                : mode
+            }
             value={inputValue}
             onChange={onInputChange}
             onSubmit={onSubmit}

@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, renameSync, symlinkSync, unlinkSync } from '
 import { open, readdir, rm, stat } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { VERSION } from './version.js';
 
 // REIKA_DEBUG diagnostics must NOT go to stderr while the Ink TUI owns the terminal: render() runs
@@ -11,6 +11,12 @@ import { VERSION } from './version.js';
 // results. Write to a file instead, where the data stays grep-able instead of scrollback noise.
 export function debugEnabled(): boolean {
   return !!process.env.REIKA_DEBUG;
+}
+
+// Its own opt-in: at up to 30 lines a second the frame lines were most of a log, and used up the
+// sweep's size cap that older logs share (#1342).
+export function debugFramesEnabled(): boolean {
+  return debugEnabled() && process.env.REIKA_DEBUG_FRAMES === '1';
 }
 
 // The name a session's files share: its debug log here, its auto-save under history/ (#761), so a
@@ -46,13 +52,20 @@ export function debugLogPath(): string {
 
 let sessionStarted = false;
 
+// The folder comes last, since a path may hold spaces, and `~`-relative, so a pasted log does not
+// carry the user's name. `reika debug` tells running sessions apart by it (#1343).
+export function sessionHeader(cwd: string, home = homedir()): string {
+  const folder = cwd === home || cwd.startsWith(home + sep) ? `~${cwd.slice(home.length)}` : cwd;
+  return `[reika:debug] session pid=${process.pid} version=${VERSION} cwd=${folder}`;
+}
+
 // The first line of a per-session log names its owner, so the startup sweep can tell a running
 // session's file from an abandoned one at any age; `latest.log` keeps the one stable path to the
 // current session that the single-file default used to give.
 function openSessionLog(path: string): void {
   const dir = debugLogDir();
   mkdirSync(dir, { recursive: true });
-  appendFileSync(path, `[reika:debug] session pid=${process.pid} version=${VERSION}\n`);
+  appendFileSync(path, `${sessionHeader(process.cwd())}\n`);
   const tmp = join(dir, `.latest-${process.pid}`);
   try {
     symlinkSync(`${processSessionStem()}.log`, tmp);
@@ -92,13 +105,13 @@ export function debugLog(line: string): void {
 export const LOG_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;
 export const LOG_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
-const SESSION_LOG_RE = /^\d{4}-\d{2}-\d{2}T[\d-]+Z-[0-9a-f]{6}\.log$/;
+export const SESSION_LOG_RE = /^\d{4}-\d{2}-\d{2}T[\d-]+Z-[0-9a-f]{6}\.log$/;
 
 const OWNER_RE = /^\[reika:debug\] session pid=(\d+)/;
 
 // Signal 0 probes without delivering anything; EPERM means alive and somebody else's. Same check
 // as the spill sweep's (`_spill.ts`), kept local rather than coupling the debug log to a tool.
-function pidAlive(pid: number): boolean {
+export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

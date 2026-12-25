@@ -35,6 +35,25 @@ export function restoreTextPresentation(text: string): string {
 export const BEGIN_SYNC = '\x1b[?2026h';
 export const END_SYNC = '\x1b[?2026l';
 
+type FrameWatcher = (at: number) => void;
+const frameWatchers = new Set<FrameWatcher>();
+
+// Called with the moment a frame reached the terminal, then dropped: one caller, one frame. The
+// stream flush's debug line uses it to say when the frame it published actually painted — the
+// publish only schedules React's render, and Ink writes (or defers) afterwards.
+export function onNextFrame(watcher: FrameWatcher): () => void {
+  frameWatchers.add(watcher);
+  return () => frameWatchers.delete(watcher);
+}
+
+function announceFrame(): void {
+  const at = Date.now();
+  for (const watcher of [...frameWatchers]) {
+    frameWatchers.delete(watcher);
+    watcher(at);
+  }
+}
+
 type Chunk = string | Uint8Array;
 
 export type FrameWriter = {
@@ -62,6 +81,8 @@ export function createFrameWriter(
     pending = [];
     onFrame?.(frame);
     target.write(BEGIN_SYNC + restoreTextPresentation(frame) + END_SYNC);
+    // After the write, so a watcher hears when the frame is out rather than when it was queued.
+    announceFrame();
   };
 
   return {
@@ -92,12 +113,33 @@ export function syncedOutputEnabled(env: NodeJS.ProcessEnv = process.env): boole
 
 // The stream Ink renders to. Everything but `write` — `columns`, `rows`, `isTTY`, the resize
 // listeners — is the real stream's, so the components that size themselves off it see the same
-// values whichever handle they hold.
+// values whichever handle they hold. That is what this wrapper is, here and below.
+function proxiedWrite(
+  target: NodeJS.WriteStream,
+  write: (chunk: Chunk) => boolean,
+): NodeJS.WriteStream {
+  return new Proxy(target, {
+    get(stream, prop) {
+      if (prop === 'write') return write;
+      const value = Reflect.get(stream, prop);
+      return typeof value === 'function' ? value.bind(stream) : value;
+    },
+  });
+}
+
 export function createSyncedStdout(
   target: NodeJS.WriteStream,
   env: NodeJS.ProcessEnv = process.env,
 ): NodeJS.WriteStream {
-  if (!target.isTTY) return target;
+  if (!target.isTTY) {
+    // A pipe gets no batching, but the stream flush logs its debug line off the next frame, so
+    // without this a piped run would log none and hold one watcher per frame that never fires.
+    return proxiedWrite(target, chunk => {
+      const ok = target.write(chunk);
+      announceFrame();
+      return ok;
+    });
+  }
   // The kill switch drops the frame batching, not the presentation fix: without it the dialog
   // marker would be a bare `⏺` some terminals draw as an emoji.
   let write: (chunk: Chunk) => boolean;
@@ -109,13 +151,11 @@ export function createSyncedStdout(
     process.once('exit', writer.close);
     write = writer.write;
   } else {
-    write = chunk => target.write(presentable(chunk));
+    write = chunk => {
+      const ok = target.write(presentable(chunk));
+      announceFrame();
+      return ok;
+    };
   }
-  return new Proxy(target, {
-    get(stream, prop) {
-      if (prop === 'write') return write;
-      const value = Reflect.get(stream, prop);
-      return typeof value === 'function' ? value.bind(stream) : value;
-    },
-  });
+  return proxiedWrite(target, write);
 }

@@ -9,6 +9,7 @@ import { hasPasteMarker } from '../display/pastes.js';
 // assumptions break for the openings below, so none of them counts as a prompt:
 //
 //   '/'  a slash command — handled locally, it never reaches the model at all.
+//   '!'  a shell command — run by the shell, never sent as a prompt.
 //   '@'  a file mention — expands at submit into up to 50KB per file (agent/mentions.ts).
 //   a bare image path — a file dragged into the terminal, which expands into an OCR'd block
 //        of up to 20KB with no '@' to announce it (agent/mentions.ts). Checked explicitly
@@ -23,7 +24,7 @@ import { hasPasteMarker } from '../display/pastes.js';
 // box, and a prompt built around a mention or an attachment simply doesn't get one.
 export function isWarmableInput(value: string): boolean {
   if (value === '') return false;
-  if (value.startsWith('/') || value.startsWith('@')) return false;
+  if (/^[/@!]/.test(value)) return false;
   return !hasPasteMarker(value) && !hasImageMarker(value) && !hasBareImagePath(value);
 }
 

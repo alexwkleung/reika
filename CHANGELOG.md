@@ -7,9 +7,60 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- With `REIKA_VISION_MODEL` set on macOS, `read` and `@report.pdf` also describe the charts, diagrams
+  and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
+  the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
+  (#1362).
+
 - Pasting an image with ctrl-v now works on Linux and WSL: the clipboard is read with
   `wl-paste` on Wayland or `xclip` on X11, and through PowerShell in WSL. When the tool
   is missing, the notice names the package to install (#1304).
+
+### Changed
+
+- A `bash` call that prints `rg: command not found`, piped or not, now says ripgrep is not installed and
+  points at the grep tool, which returns context lines, or at `grep -rn` when the turn does not
+  confirm that tool is offered, instead of leaving the model to retry blindly (#1303).
+
+### Fixed
+
+- OCR language tags now accept a three-letter language code with a region (`eng-US`) and
+  map `zho` like `zh`, so `zho-TW` and `zho-Hant` select Traditional Chinese. The message for a
+  missing tesseract now says to restart reika after installing it, since the miss is remembered for
+  the session (#1302).
+
+## [0.20.0] - 2026-12-25
+
+This release contains lots of small QoL changes and fixes.
+
+Thank you to everyone that contributed since the public release in October, and all the users using or trying out Reika for their local setup.
+
+0.21.0 will be released next week and will mark the end of year release. Most changes in 0.21.0 will be small and the depth will be much less than 0.20.0.
+
+Happy holidays :)
+
+### Added
+
+- One standing line now tells the model where the context sits once a turn passes about 60% of the
+  point where older tool output starts getting summarized. It says how much of the limit is in use,
+  roughly how many default reads would cross it, and to read narrowly — offset/limit ranges, `grep`
+  first, `subagent` where that tool is offered — rather than re-read or keep reading before an edit
+  it already knows how to make. `REIKA_CONTEXT_NOTICE=0` turns it off (#1358).
+
+- `reika debug` follows a running session's debug log from a second terminal and says in plain words
+  how each round went: how much of the cache was reused, how full the context is, and when something
+  was trimmed, cut, paused or refused. `--list` shows recent sessions, an id opens a finished one, and
+  `--raw` prints the log itself. The session has to be started with `REIKA_DEBUG=1`. See
+  [Watching a session](docs/usage.md#watching-a-session) (#1345).
+
+- `! <command>` in the input box runs one shell command and stays in the current mode, in the
+  terminal and the web page. The model sees the output with your next prompt, as it does for `/shell`.
+  Chat mode doesn't have it (#1338).
+
+- `REIKA_PARALLEL_SUBAGENTS=1` runs two or more subagents called in one round at the same time
+  instead of one after another, when their endpoint is not a local one. They are read-only while they
+  do, and the terminal and the web page show a live row for each. A round that needs to edit files
+  still runs in order. Off by default (#1310, #1327).
 
 - New editing keys in the input box: Ctrl+B and Ctrl+F move one character, Ctrl+D deletes the
   character under the cursor, and Alt+D deletes the word after it. `/help` now lists every key,
@@ -36,7 +87,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   now use the local `tesseract` CLI when it is installed, with `REIKA_OCR_LANGS` BCP-47 tags mapped
   to Tesseract language codes (including English and CJK). When `tesseract` is missing, OCR reports
   that it is unavailable and suggests installing `tesseract-ocr` or setting `REIKA_VISION_MODEL`;
-  `REIKA_VISION_MODEL` and `REIKA_VISION=native` keep their existing priority (#1239).
+  `REIKA_VISION_MODEL` and `REIKA_VISION=native` keep their existing priority (#1239, #1301).
 
 - With `REIKA_VISION_MODEL` set, the model can look at an image file it finds while working: `read`
   on a `.png`, `.jpg`, `.gif` or `.webp` returns the vision model's description of it instead of
@@ -57,29 +108,81 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- When Reika pauses a looping model's reading, the pause now lasts two rounds instead of four, and
+  the notice says that when reading comes back the model should fetch only the lines its edit needs
+  and make the edit in that same round. The dropped rounds only repeated the same refusal line in
+  the scrollback (#1357).
+
+- When a model loops and Reika pauses reading, the message it sees gives clearer next steps: each
+  way out is its own numbered step, and when the turn has `ask_user` it names that tool instead of
+  only saying to state what is blocking you. The `read paused` line in the scrollback says the same.
+  While reading is paused, the notice about dropped results says to re-run them once reading comes
+  back instead of contradicting the pause (#1356).
+
+- `/review` now reviews a local branch, a commit range or one commit, not only a pull request, and
+  takes a pull request URL or another repository's pull request (`owner/repo#412`) as well as a
+  number in this repo. Linked issues are fetched by URL, so they work across repositories too. It is
+  now listed in every repo: a local review needs neither `gh` nor a `github.com` remote (#1353).
+
+- A reasoning block cut off mid-thought is now carried forward up to 8 times in a row without a
+  tool call or an answer, up from 5 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
+  previous one is still stopped at once (#1352).
+
+- In the web page, the mode and model menus are tidier: the check mark lines up with the option's
+  name, and the menu keeps one width whichever option is selected. The mode, model and attach
+  buttons have a soft fill instead of an outline (#1351).
+
+- `grep` now uses `ripgrep` (`rg`) when it is installed, so searches on large repositories finish
+  faster and a slow pattern that `rg` can run no longer blocks Reika. Without `rg` the built-in
+  search runs as before, with the same results; `REIKA_GREP_ENGINE=js` or `rg` forces one
+  (#1348).
+
+- Markdown no longer visibly parses while a reply streams, in the terminal and the web page: bold,
+  italic, inline code and strikethrough are styled from their first letter, and a table is drawn as a
+  table from its header row. Before, the terminal drew the text plain and restyled it when the
+  closing marker arrived, and the web page showed the raw markers. Text arrives as fast as before.
+  A table in Thinking that the model wrote without its `|---|` row is now drawn as a table too
+  (#1334).
+
+- In the terminal, code inside Thinking now stands out from the thought around it: a code block is
+  indented and one shade brighter, and inline code takes the same shade (#1333).
+
+- When an approved command can leave the sandbox, the agent prompt now splits the two web routes:
+  read a page with `fetch_url`, which needs no approval, or save a file with `curl`, which asks
+  first and then runs with the network. `fetch_url` refuses non-PDF files, so a model asked to save
+  an STL, zip or image used to try `curl` in the sandbox first and only then ask to run it (#1330).
+
+- A pasted link is now fetched without asking only when the prompt is nothing but the link, or a
+  read verb opens it ("summarize https://…"). A link that merely starts or ends a short prompt —
+  "why did I get this email https://…", "https://… is returning a 500" — gets the confirm dialog
+  first, since opening an unsubscribe or confirm link already does something. The verb list is
+  English-only and requires the verb at the start of the message, so a prompt in another language
+  asks first. The dialog's new third row, `Send, but don't open the link`, also stops the model from
+  fetching the link with `fetch_url` for the rest of the turn; `Send as typed` leaves it free to.
+  New `REIKA_PASTE_FETCH=always` asks about every pasted link, a bare one
+  included (#1309, #1331).
+
 - The web page's mode menu now says what each mode is for under its name, and the terminal's mode
   banners open in the same words. `Agent mode.` was the whole of agent's banner; it now says reads,
   edits and runs commands, like the rest (#1297).
 
-- The default `REIKA_MAX_SEARCHES_PER_TURN` and `REIKA_MAX_FETCHES_PER_TURN` rose from 10 to 30
-  each. Ten searches and ten page fetches ran out in the middle of an ordinary research turn, and
-  the model had to wait for the next message to finish; both stay configurable if you want a
-  tighter ceiling (#1294).
+- The per-message web limits rose from 3 searches and 5 page fetches to 30 of each
+  (`REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`), since the old ones ran out in the
+  middle of ordinary research. When a limit is reached, the model is now told that it resets on your
+  next message and to tell you if more would help. Before, it was told to "split into multiple
+  turns", which it cannot do, so it kept searching and getting refused (#1229, #1294).
 
-- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 20 to 30. Twenty rounds was not always enough
-  for a subagent to read its way to a useful report, so the parent got a partial write-up and had
-  to spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself (#1293).
+- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 10 to 30. Ten rounds was not enough for a
+  subagent to read its way to a useful report, so the parent got a partial write-up and had to
+  spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself (#1256, #1293).
 
 - `git worktree add` now asks for approval and runs outside the sandbox once you approve it. Before,
   the sandbox refused it after git had already created the branch. Under `bypass` it still fails.
   When the new worktree is outside the project, a line gives you the `/cd` command that moves the
   session there, and the model is told that writes there need your approval or are refused (#1290).
 
-- `/resume` of a long session draws about twice as fast: a 290-message session went from 0.77s
-  to 0.40s, a 473-message one from 1.9s to 1.0s. What is printed is unchanged (#1287).
-
-- `/resume` of a long session draws faster again: a 473-message session went from 1.0s to 0.85s.
-  What is printed is unchanged (#1288).
+- `/resume` of a long session draws about twice as fast: a 473-message session went from 1.9s to
+  0.85s. What is printed is unchanged (#1287, #1288).
 
 - The web page's approval dialog highlights a shell command the way the terminal's does: each
   heredoc body in the language of the file it writes or the program that reads it, and the rest
@@ -120,8 +223,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   model's reply reads as steady text instead of arriving in visible clumps at an uneven rhythm. Text
   that arrives after the frame was due shows at once, and the streamed text is joined once per frame
   rather than once per token, which took the stutter a long answer picked up on a fast engine out of
-  the frame times. `REIKA_DEBUG=1` now logs a `stream-frame` line per painted frame (`gap=`, `cost=`,
-  `lag=`, `chars=`) and `evals/streamframe-report.ts` totals them (#1264).
+  the frame times. `REIKA_DEBUG_FRAMES=1`, beside `REIKA_DEBUG`, logs a `stream-frame` line per
+  painted frame (`gap=`, `cost=`, `lag=`, `chars=`) and `evals/streamframe-report.ts` totals them
+  (#1264, #1344).
 
 - Muted grey text — hints, timers, placeholders and the `Worked for …` line — is lighter, so it
   stays readable on the web page's code and control backgrounds and in the user bubble instead of
@@ -133,12 +237,6 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   text is `#ececec` with control text at `#d8d8d8`. A reply's `⏺` moves up with them, keeping its
   faint orchid tint and its step under the tool-call dot. In the terminal, prose and typed text stay
   your terminal's own foreground color (#1281).
-
-- The per-message web limits rose from 3 searches and 5 page fetches to 10 of each (`REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`). Three searches ran out in the middle of ordinary research. When a limit is reached, the model is now told that it resets on your next message and to tell you if more would help. Before, it was told to "split into multiple turns", which it cannot do, so it kept searching and getting refused (#1229).
-
-- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 10 to 20. Ten rounds was not enough for a
-  subagent to read its way to a useful report, so the parent got a partial write-up and had to
-  spawn a second one. Keep it tighter than `REIKA_MAX_TURNS` if you set it yourself (#1256).
 
 - A `background_task` refused because two are already running now says the command was not queued
   and not to call the tool for it again until the results arrive, instead of only "keep working":
@@ -178,6 +276,100 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   repaint (#1274).
 
 ### Fixed
+
+- A reply streaming in the terminal now holds its 30fps cadence: a frame that lands late no longer
+  pushes every later frame out with it. The `stream-frame` line that `REIKA_DEBUG_FRAMES=1` writes
+  now timestamps each frame when it reaches the terminal, so `gap=` is the gap between paints and
+  `cost=` what the frame took to get there (#1354).
+
+- A numeric limit Reika cannot read (`REIKA_MAX_TURNS=abc`, `REIKA_BASH_IDLE_MS=30s`) now keeps its
+  default, and a startup line names it. Before, `REIKA_MAX_TURNS=abc` ended every turn before it
+  started, and `30s` was read as 30 milliseconds. This covers `REIKA_MAX_TURNS`,
+  `REIKA_SUBAGENT_MAX_TURNS`, `REIKA_MAX_SEARCHES_PER_TURN`, `REIKA_MAX_FETCHES_PER_TURN`,
+  `REIKA_BASH_TIMEOUT_MS` and `REIKA_BASH_IDLE_MS` (#1350).
+
+- `grep` no longer fails the whole search when one directory or file cannot be read; it names
+  what it could not read in the result instead. It also finds Unicode character classes like
+  `\p{L}`, saves a spill file when a single block of matches runs past the inline cap, and stops
+  when you press Ctrl-C (#1347).
+
+- `glob` names a directory it could not read instead of reporting that no files matched, and `list`
+  lists everything else instead of failing on it (#1349).
+
+- Fetched pages no longer lose some of their words: a code sample containing `result.author` came back
+  as `result.`, and Sphinx docs such as Python's lost the text of links to other functions and
+  sections. Hacker News comments show their authors again instead of `[deleted]` (#1346).
+
+- The status bar no longer takes an extra row and hands it straight back when its chips change
+  shape mid-turn (a background task ending, a round starting to report its cached share), or moves
+  `esc to stop` to another line a second after it settles. The row it holds while the bar settles
+  now stays for its whole ten seconds (#1337).
+
+- Task lists in the web page draw as they do in the terminal: the `[ ]` no longer overlaps its text or
+  sits on a line above it, and a numbered task keeps its number (#1336).
+
+- Struck-through text (`~~done~~`) in a reply is now drawn with a line through it, in a grey you can
+  read. In the terminal it was only dimmed, which some themes fade almost to black. Raw HTML tags in
+  a reply take the same grey (#1335).
+
+- A subagent's `↳ Delegating…` row now sits above the task it was given, in the terminal and the web
+  page. It used to appear under the task, then disappear after the subagent's first tool result
+  (#1326).
+
+- A command that only mentions `npx` (`grep -rn npx src/`, `which npx`) or asks its version
+  (`npx --version`) no longer asks for approval as a remote package execution. And the approval for
+  an `ssh` command behind a wrapper (`timeout 5 ssh host 'rm -rf /data'`) now says what runs on the
+  remote host, as it does without the wrapper (#1324).
+
+- A `read`, `edit`, `write` or `grep` call that leaves out a required argument now says which one is
+  missing. Before, `read` and `edit` failed with `no such file or directory, open 'undefined'`, a
+  `write` with no arguments created a file called `undefined`, and one with no content emptied the
+  file it named (#1323).
+
+- `gh pr checks 1 | awk '{print $1}'` keeps its network access in the sandbox. Any `awk` in the
+  pipeline used to lose it; one that only selects and prints fields of what `gh` or `git` returned
+  no longer does (#1323).
+
+- Leaving the terminal UI (ctrl-c twice, or `/exit`) no longer hangs while something is still in
+  flight. A startup check on a model server that was still loading could hold it for up to two
+  minutes, and a pull request lookup for up to four seconds (#1322).
+
+- The approval prompts no longer fire on words that are only text to the shell. A commit, push,
+  upload, publish or install named inside a quoted argument or a heredoc the shell only pastes used
+  to ask you to approve it, so `grep -n "git commit" AGENTS.md`, a `vitest -t "gh pr create"` filter
+  and a `cat > x.test.ts <<'EOF'` test file each raised a dialog about a command nobody was running.
+  Those words now have to be the command itself; `sh -c`, `su -c`, `ssh`, `env -S`, `docker exec`,
+  `watch`, `parallel`, `script`, a `python3 -`/`node -e` body that shells out, a here-string into a
+  shell (`bash <<< 'git push'`), and a heredoc an `at` job runs still report, as `via sh -c: …`.
+  SQL statements and `>> ~/.zshrc` are unaffected (#1320).
+
+- A command whose text sits in a heredoc inside a `$(…)` — `gh pr create --body "$(cat <<'EOF' …`,
+  the shape a model writes for a PR body — is now refused before it runs when macOS `/bin/sh` would
+  mis-parse it. That shell is bash 3.2, whose scan for the closing paren of a `$(…)` reads the body
+  as ordinary shell text, so a quote or a paren in the body moves the closer: the command either
+  fails to parse, or runs the rest of the body as shell and exits 0 with the text mangled — a PR
+  body came back with a whole test run pasted into it. The refusal names the fix: write the text to
+  a file and pass `--body-file` or `git commit -F` (#446).
+
+- `esc to stop` in the status bar no longer moves between the first and second line as a round's
+  numbers change. On a narrow terminal during a wait, before any `tok/s` chip is shown, it stayed on
+  the line it was on and moved only when that line ran out of room (#1316).
+
+- `gh api … --jq .content | base64 -d` works in the sandbox: decoding with `base64 -d`, `tr` or `jq`
+  what a `gh` or `git` command returned no longer costs that command its network access. When some
+  other command in the pipeline does cost it, the model is now told so even if the pipeline exits 0,
+  as it does when it ends in `head` (#1314).
+
+- A 429 from the API is now waited out instead of ending the turn: reika follows the `Retry-After`
+  header (in seconds or as a date), and without one backs off for longer than before, with some
+  randomness so parallel subagents do not retry together. The busy line counts down the wait as
+  `Rate limited, retrying in 12s`, esc still stops at once, and a wait longer than two minutes
+  fails with a message saying how long the server asked for. A 429 that says the account is out of
+  quota or credit fails at once, since waiting does not help (#1313).
+
+- Pasting a link to a PDF now attaches its text and keeps the PDF in a temp file the model can copy
+  from. Before, it was reported as having nothing to extract, and the model had to fetch it again
+  (#1308).
 
 - Searching for the same pattern in a second folder, or with another `include` filter, no longer
   tells the model it repeated the first search when both found the same number of matches (#1300).
@@ -265,6 +457,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A PDF read with `pdftotext` comes out in reading order. It was extracted with `-layout`, which
   prints a two-column paper's columns side by side, so each line joined half a sentence from one
   column to half of one from the other, and spent a third more tokens on padding (#1233).
+
 - The note telling the model which tool results were dropped for room no longer names an older
   result when a newer one with the same summary is still in context. Reading a file twice gave both
   reads the same summary line, so the note seemed to say the copy the model could see had been
@@ -284,6 +477,23 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   a code fence, whose code ran together into one wrapped paragraph and whose closing fence
   swallowed the lines after it. The tail now starts at the beginning of the paragraph it cut into
   and keeps a cut fence's opening line (#1223).
+
+- A subagent's compaction note now streams in its own blue "Compaction note" block, in the terminal
+  and the web page, as the main agent's does. It used to stream as an ordinary reply and change into
+  the block only when it finished. The busy line also says when a subagent is typechecking its edits
+  or recovering from a loop, instead of "Subagent working" throughout (#1359).
+
+### Security
+
+- A sandboxed command can no longer send a local file out through `gh` without asking. `xargs gh` and
+  `xargs hf` keep the network only when their input comes from a `gh` or `hf` command or from the
+  command's own text, `gh api` loses it when a field or `--input` reads a file, and a link to an
+  unknown host is now noticed behind `timeout`, `env`, `xargs` or a loop (#1315).
+
+### Contributors
+
+- @CoolCoder54323: local `tesseract` OCR for images on Linux (#1239)
+- @saurabhbhoir456: `tesseract` OCR refuses files that are not images (#1301)
 
 ## [0.19.0] - 2026-12-19
 

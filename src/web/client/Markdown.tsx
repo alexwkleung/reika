@@ -1,5 +1,6 @@
 import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
 import { memo, type ReactNode } from 'react';
+import { completeLiveMarkdown } from '../../display/livemarkdown.js';
 import { highlightCode } from './highlight.js';
 import './markdown.css';
 
@@ -91,30 +92,46 @@ function span(token: MarkedToken, key: string): ReactNode {
 }
 
 function listItem(item: Tokens.ListItem, key: string): ReactNode {
+  if (!item.task) return <li key={key}>{blocks(item.tokens, key, !item.loose)}</li>;
+  const box = (
+    <span className="md-task-box" aria-label={item.checked ? 'done' : 'not done'}>
+      {item.checked ? '[x] ' : '[ ] '}
+    </span>
+  );
+  // Inside the item's first paragraph: beside it, a loose item's <p> starts a line below the box.
+  const [first, ...rest] = item.tokens as MarkedToken[];
+  const leads = first?.type === 'text' || first?.type === 'paragraph';
   return (
-    <li key={key} className={item.task ? 'md-task' : undefined}>
-      {item.task ? (
-        <span className="md-task-box" aria-label={item.checked ? 'done' : 'not done'}>
-          {item.checked ? '[x] ' : '[ ] '}
-        </span>
-      ) : null}
-      {blocks(item.tokens, key, !item.loose)}
+    <li key={key} className="md-task">
+      {leads ? block(first, `${key}.lead`, !item.loose, box) : box}
+      {blocks(leads ? rest : item.tokens, key, !item.loose)}
     </li>
   );
 }
 
-function block(token: MarkedToken, key: string, tight: boolean): ReactNode {
+function block(token: MarkedToken, key: string, tight: boolean, lead?: ReactNode): ReactNode {
   switch (token.type) {
     case 'space':
       return null;
     case 'paragraph':
-      return <p key={key}>{inline(token.tokens, key)}</p>;
+      return (
+        <p key={key}>
+          {lead}
+          {inline(token.tokens, key)}
+        </p>
+      );
     case 'text':
       // A tight list item's text: no paragraph margin.
       return tight ? (
-        <span key={key}>{token.tokens ? inline(token.tokens, key) : decode(token.text)}</span>
+        <span key={key}>
+          {lead}
+          {token.tokens ? inline(token.tokens, key) : decode(token.text)}
+        </span>
       ) : (
-        <p key={key}>{token.tokens ? inline(token.tokens, key) : decode(token.text)}</p>
+        <p key={key}>
+          {lead}
+          {token.tokens ? inline(token.tokens, key) : decode(token.text)}
+        </p>
       );
     case 'heading': {
       const Tag = `h${Math.min(6, Math.max(1, token.depth))}` as 'h1';
@@ -198,8 +215,15 @@ function lex(text: string): Token[] | null {
   }
 }
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const tokens = lex(text);
+// `live` is text still streaming: its open markup is finished first, as the TUI does.
+export const Markdown = memo(function Markdown({
+  text,
+  live = false,
+}: {
+  text: string;
+  live?: boolean;
+}) {
+  const tokens = lex(live ? completeLiveMarkdown(text) : text);
   return <div className="md">{tokens ? blocks(tokens, 'm') : <p>{text}</p>}</div>;
 });
 

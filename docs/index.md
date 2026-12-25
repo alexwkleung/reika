@@ -75,6 +75,9 @@ docs:
   - title: Platforms
     details: macOS, Linux and Windows
     link: /platforms
+  - title: Troubleshooting
+    details: Common problems and fixes
+    link: /troubleshooting
   - title: Limitations
     details: Where a model still struggles, and what helps
     link: /limitations

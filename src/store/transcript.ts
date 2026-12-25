@@ -391,7 +391,7 @@ function renderMessageTxt(msg: Message): string | null {
       return parts.length > 0 ? parts.join('\n\n') : null;
     }
     case 'tool': {
-      const lines = [`  ↳ ${msg.summary}`];
+      const lines = [`  ↳ ${msg.summary}${msg.rowNote ? ` · ${msg.rowNote}` : ''}`];
       if (msg.diff) lines.push(indent(msg.diff.text, 4));
       if (msg.command) {
         lines.push(`    $ ${msg.command.text}`);

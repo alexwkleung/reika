@@ -42,15 +42,18 @@ ln -s ~/.claude/skills ~/.agents/skills
 
 ### Skills Reika ships with
 
-| Skill     | What it does                                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------- |
-| `/issue`  | Reads a GitHub issue with `gh` (title + comments, since bodies are often empty), then works on it |
-| `/review` | Reads a PR and its linked issue with `gh`, pages the diff, and reviews it in the terminal         |
+| Skill     | What it does                                                                                             |
+| --------- | -------------------------------------------------------------------------------------------------------- |
+| `/issue`  | Reads a GitHub issue with `gh` (title + comments, since bodies are often empty), then works on it        |
+| `/review` | Reviews a pull request (with its linked issue and CI), a local branch, or a commit range in the terminal |
 
-They only appear where they can work: `gh` must be on your `PATH`, and the current repo must have a
-`github.com` remote. Otherwise they are left out of the command list and never offered by plain-English
-routing. Reika only checks that `gh` exists and does not run it at startup, so a `gh` that is installed
-but logged out still shows the skills, and the first call says what is wrong.
+`/issue` only appears where it can work: `gh` must be on your `PATH`, and the current repo must have a
+`github.com` remote. Otherwise it is left out of the command list and never offered by plain-English
+routing. `/review` needs neither to be listed, because it also reviews a local branch or commit range;
+its pull-request path says so when `gh` is missing, and a pull request in another repo (by URL or
+`owner/repo#412`) needs no `github.com` remote, only a bare number does. Reika only checks
+that `gh` exists and does not run it at startup, so a `gh` that is installed but logged out is not
+noticed either — the first call says so.
 
 To change one, copy it into your global or project skills directory under the same name; your copy
 replaces the bundled one. A skill of your own can declare the same requirements with a `requires:`
@@ -148,16 +151,26 @@ It is on by default because a wrong pick now costs one keystroke rather than a t
 Paste an `http(s)` link into a prompt and Reika can fetch it before the turn starts, prepending the
 extracted content as a `<url href="…">` block. It works like an `@file` mention, so the model reads
 the page instead of guessing at it. Up to 2 URLs per prompt, truncated to 8k characters each
-(`fetch_url` gets the rest). Every fetch leaves a scrollback line, and a dead link is reported as one
-rather than silently dropped.
+(`fetch_url` gets the rest). A link to a PDF gives its text, and the PDF itself is kept in a temp file
+until Reika exits, so you can ask for a copy in your project. Every fetch leaves a scrollback line,
+and a dead link is reported as one rather than silently dropped.
 
 A link is fetched without asking only when it is what the prompt is about: the link on its own, or a
-short request like "read this link" or "summarize https://…". A link that just happens to be in the
-prompt, such as one in a pasted error or log, gets a confirm dialog first, since opening some links
-(an unsubscribe or confirm link) already does something. `REIKA_PASTE_FETCH` sets this: `ask` (the
-default) asks in the TUI and leaves the link alone in headless runs, `apply` still asks in the TUI
-but fetches without asking in headless runs, and `off` never fetches, which is worth setting on an airgapped machine. A URL with credentials
-in it (`https://user:pass@host`) is never fetched.
+request like "read this link", "summarize https://…" or "read this pdf and tell me what it contains?
+https://…" — the verb has to open the message, and the
+list is English-only, so a prompt in another language asks first. A link that merely appears in the
+prompt — inside a pasted error or log, or one that only starts or ends a short sentence — gets a
+confirm dialog first, since opening some links (an unsubscribe or confirm link) already does
+something.
+The dialog has three rows. `Send as typed` (selected) fetches nothing up front, and the model can
+still open the link itself. `Fetch the link` fetches it before the turn. `Send, but don't open the
+link` also stops the model from fetching it with `fetch_url` for the rest of the turn.
+
+`REIKA_PASTE_FETCH` sets this: `ask` (the default) asks in the TUI and leaves the link
+alone in headless runs, `apply` still asks in the TUI but fetches without asking in headless runs,
+`always` asks about every link including a bare one (headless leaves them all), and `off` never
+fetches, which is worth setting on an airgapped machine. A URL with credentials in it
+(`https://user:pass@host`) is never fetched.
 
 Only URLs _you_ type are fetched. Links inside an `@`-mentioned file are file content, and links the
 model writes are handled separately by URL grounding (`REIKA_URL_GROUNDING`).

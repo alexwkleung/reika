@@ -1,16 +1,19 @@
 #!/usr/bin/env tsx
-// What the live stream's frame cadence actually was, off a REIKA_DEBUG log — the instrument for the
+// What the live stream's frame cadence actually was, off a REIKA_DEBUG_FRAMES log — the instrument for the
 // two questions the flush changes raise, both of which are per-frame timing questions that only a
 // pty run on a real engine can answer:
 //
-//   - Is the cadence even? `gap` is the milliseconds between painted frames, `cost` what a frame
-//     took to build and write. An even grid means `gap` sits on STREAM_FLUSH_MS (33ms) whatever
-//     `cost` is; a `gap` that tracks `cost` is the old trailing timer, where the paint paid for
-//     itself out of the cadence.
-//   - Is anything held back? `lag` is how long the oldest text a frame drew had been waiting: ~0ms
-//     on a slow model (the grid had already elapsed), bounded by the cadence on a fast one.
+//   - Is the cadence even? `gap` is the milliseconds between painted frames, `cost` how long the
+//     frame took from the flush publishing it to reaching the terminal. Both are stamped when the
+//     frame is written, so they are what the terminal saw: an even grid means `gap` sits on
+//     STREAM_FLUSH_MS (33ms) whatever `cost` is; a `gap` that tracks `cost` is the old trailing
+//     timer, where the paint paid for itself out of the cadence, and a `cost` that jumps to ~32ms
+//     is a frame Ink deferred to its trailing edge because something else repainted first.
+//   - Is anything held back? `lag` is how long the oldest text a frame drew had been waiting when
+//     the flush published it: ~0ms on a slow model (the grid had already elapsed), bounded by the
+//     cadence on a fast one. Add `cost` to get the wait the reader sees.
 //
-// Usage:
+// Usage (on logs from runs with REIKA_DEBUG=1 REIKA_DEBUG_FRAMES=1):
 //   npx tsx evals/streamframe-report.ts ~/.config/reika/logs/latest.log
 //   npx tsx evals/streamframe-report.ts before.log after.log
 //
@@ -62,7 +65,7 @@ function report(label: string, path: string): { frames: Frame[] } {
   console.log(`\n=== ${label} (${path}) — ${r.frames.length} frames in ${r.bursts} bursts`);
   if (r.frames.length === 0) {
     console.log(
-      '  no stream-frame lines; was REIKA_DEBUG set, and does this build log the cadence?',
+      '  no stream-frame lines; was REIKA_DEBUG_FRAMES=1 set beside REIKA_DEBUG, and does this build log the cadence?',
     );
     return r;
   }
@@ -102,7 +105,7 @@ if (b) {
     const which = first.frames.length === 0 ? 'A' : 'B';
     console.log(
       `  STOP: arm ${which} has no stream-frame lines — either the build predates the line or\n` +
-        '  REIKA_DEBUG was off. Not an A/B.',
+        '  REIKA_DEBUG_FRAMES=1 was not set beside REIKA_DEBUG. Not an A/B.',
     );
   } else {
     console.log('  both arms logged frames.');

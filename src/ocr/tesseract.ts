@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { OCR_CANCELLED, type OcrOutcome, type OcrProvider } from './types.js';
+import { sniffKnownImageMime } from './vision.js';
 
 // Native Tesseract CLI OCR for Linux (#713), where @napi-rs/system-ocr ships no prebuilt binary.
 // Invoking the system `tesseract` binary directly adds no npm dependency, keeps recognition out of
@@ -13,8 +14,8 @@ const MAX_STDERR_CHARS = 8 * 1024;
 const MAX_DETAIL_CHARS = 240;
 
 // BCP-47 primary subtags to Tesseract ISO 639-3 traineddata names. CJK tags with script or region
-// subtags (zh-Hant, zh-TW, zh-HK, zh-MO vs zh-Hans, zh-CN, zh-SG, zh-MY) are resolved in
-// mapOcrLangToTesseract before this table.
+// subtags (zh/zho-Hant, zh/zho-TW, zh/zho-HK, zh/zho-MO vs zh/zho-Hans, zh/zho-CN, zh/zho-SG,
+// zh/zho-MY) are resolved in mapOcrLangToTesseract before this table.
 const ISO_639_1_TO_TESSERACT: Record<string, string> = {
   ar: 'ara',
   bg: 'bul',
@@ -72,24 +73,39 @@ export function resetTesseractCache(): void {
   binaryUnavailable = false;
 }
 
-export const TESSERACT_UNAVAILABLE_DETAIL = 'install tesseract-ocr, or set REIKA_VISION_MODEL';
+export const TESSERACT_UNAVAILABLE_DETAIL =
+  'install tesseract-ocr, then restart reika, or set REIKA_VISION_MODEL';
+
+// Tesseract reads stdin that is not an image as a list of file paths, so bytes smuggled in
+// under an image extension could OCR other files on the machine. Only formats the vision
+// sniffer knows are handed over.
+export const TESSERACT_NOT_AN_IMAGE_DETAIL = 'not a PNG, JPEG, GIF, WebP, BMP or TIFF image';
 
 // Converts a single BCP-47 tag (or an existing Tesseract traineddata name) into the code passed
 // to `tesseract -l`. Returns null for unsupported or unsafe values.
 export function mapOcrLangToTesseract(raw: string): string | null {
   const normalized = raw.trim().toLowerCase();
   if (!normalized) return null;
-  if (TESSERACT_CODE_RE.test(normalized)) return normalized;
   const parts = normalized.replaceAll('_', '-').split('-').filter(Boolean);
   const primary = parts[0];
   if (!primary) return null;
-  if (primary === 'zh') {
+  // `zho` is the ISO 639-3 macro code for `zh`, and Tesseract ships no `zho` model, so resolve
+  // both the same way: script and region subtags pick chi_tra or chi_sim, bare tags pick chi_sim.
+  if (primary === 'zh' || primary === 'zho') {
     const rest = parts.slice(1);
     if (rest.some(p => p === 'hant')) return 'chi_tra';
     if (rest.some(p => p === 'hans')) return 'chi_sim';
     if (rest.some(p => TRADITIONAL_CHINESE_SUBTAGS.has(p))) return 'chi_tra';
     if (rest.some(p => SIMPLIFIED_CHINESE_SUBTAGS.has(p))) return 'chi_sim';
     return 'chi_sim';
+  }
+  if (TESSERACT_CODE_RE.test(normalized)) return normalized;
+  // A region-qualified tag with a three-letter primary keeps the primary as its Tesseract code
+  // (`eng-US` → `eng`). Nothing here checks that a traineddata of that name exists; tesseract's
+  // own "Failed loading language" is the report for one that doesn't. A leading `-` is refused so
+  // option-looking values (`-psm-6`) never map.
+  if (parts.length > 1 && !normalized.startsWith('-') && TESSERACT_CODE_RE.test(primary)) {
+    return primary;
   }
   return ISO_639_1_TO_TESSERACT[primary] ?? null;
 }
@@ -161,8 +177,12 @@ function formatStderrDetail(stderr: string): string {
 export function tesseractOcr(langs?: string[]): OcrProvider {
   return async (image: Uint8Array, signal?: AbortSignal): Promise<OcrOutcome> => {
     if (signal?.aborted) return OCR_CANCELLED;
+    // A missing binary is an environment problem, reported as such whatever the bytes are.
     if (binaryUnavailable) {
       return { ok: false, reason: 'unavailable', detail: TESSERACT_UNAVAILABLE_DETAIL };
+    }
+    if (!sniffKnownImageMime(image)) {
+      return { ok: false, reason: 'failed', detail: TESSERACT_NOT_AN_IMAGE_DETAIL };
     }
     const resolved = resolveTesseractLangs(langs);
     if (resolved.unknown.length > 0) {

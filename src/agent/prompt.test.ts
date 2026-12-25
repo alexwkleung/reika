@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
 import { homedir } from 'node:os';
-import { buildSystemPrompt, READ_IMAGES_RULE, reikaSelfLine } from './prompt.js';
+import { buildSystemPrompt, READ_IMAGES_RULE, READ_PDFS_RULE, reikaSelfLine } from './prompt.js';
 import { buildPlanWritePrompt, promptGates } from './loop.js';
 import { defaultTools, planTools } from '../tools/index.js';
 import type { Config, ContextBundle } from '../types.js';
@@ -353,7 +353,8 @@ describe('agent prompt sandbox sentence (#163)', () => {
 
 // Said as "denied except git, gh and hf", the sentence was false wherever a flagged command can be
 // approved: models skipped installs and curl that would have prompted and run, and fetched a file
-// through `gh api` to stay inside the list. The approval clause rides only where it is true.
+// through `gh api` to stay inside the list. The approval clause rides only where it is true, and
+// splits reading a page (fetch_url, no prompt) from saving a file (curl, which asks first) (#1306).
 describe('sandbox sentence — approved commands', () => {
   const agent = (o: { sandboxApproval?: boolean; canFetch?: boolean }): string =>
     buildSystemPrompt({ bundle, mode: 'agent', sandbox: true, canSearch: true, ...o });
@@ -365,15 +366,21 @@ describe('sandbox sentence — approved commands', () => {
 
   it('says an approved command runs outside the sandbox only when one can be approved', () => {
     expect(agent({ sandboxApproval: true })).toContain('run outside the sandbox once approved');
-    expect(agent({ sandboxApproval: false })).not.toContain('once approved');
+    const off = agent({ sandboxApproval: false });
+    expect(off).not.toContain('once approved');
+    expect(off).not.toContain('to save a file');
   });
 
-  it('keeps fetch_url the way to read a page, and names it only when offered', () => {
-    expect(agent({ sandboxApproval: true, canFetch: true })).toContain(
-      'read a web page with fetch_url, which needs no approval',
+  it('splits reading a page from saving a file, fetch_url first and only when offered', () => {
+    const withFetch = agent({ sandboxApproval: true, canFetch: true });
+    expect(withFetch).toContain('to read a web page use fetch_url, which needs no approval');
+    expect(withFetch).toContain(
+      'to save a file use curl, which asks first and then runs with the network.',
     );
+    const clause = withFetch.slice(withFetch.indexOf('run outside the sandbox once approved'));
+    expect(clause.indexOf('fetch_url')).toBeLessThan(clause.indexOf('to save a file'));
     const noFetch = agent({ sandboxApproval: true, canFetch: false });
-    expect(noFetch).toContain('once approved.');
+    expect(noFetch).toContain('once approved; to save a file use curl');
     expect(noFetch).not.toContain('fetch_url');
   });
 
@@ -553,5 +560,19 @@ describe('agent prompt image rule', () => {
     const vision = { visionModel: 'qwen-vl' } as Config;
     expect(promptGates(defaultTools(vision), false).canReadImages).toBe(true);
     expect(promptGates(defaultTools(), false).canReadImages).toBe(false);
+    const off = { ...vision, pdfVisionPages: 0 };
+    expect(promptGates(defaultTools(off), false).canReadImages).toBe(true);
+    expect(promptGates(defaultTools(off), false).canReadPdfFigures).toBe(false);
+    expect(promptGates(defaultTools(vision), false).canReadPdfFigures).toBe(
+      process.platform === 'darwin',
+    );
+  });
+
+  it('names read for a PDF only when read describes its figures (#1237)', () => {
+    const prompt = (canReadPdfFigures?: boolean) =>
+      buildSystemPrompt({ bundle, mode: 'agent', canReadImages: true, canReadPdfFigures });
+    expect(prompt(true)).toContain(READ_PDFS_RULE);
+    expect(prompt(false)).toBe(prompt());
+    expect(prompt()).not.toContain(READ_PDFS_RULE);
   });
 });

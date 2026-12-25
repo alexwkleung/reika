@@ -1,10 +1,11 @@
 // Glob tool — find files by path pattern (no content reading).
-import { fdir } from 'fdir';
+import nativeFs from 'node:fs';
+import { fdir, type FSLike } from 'fdir';
 import picomatch from 'picomatch';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Ignore } from 'ignore';
 import { resolveUserPath } from './_paths.js';
-import { isFilteredTarget, SKIP_DIRS } from './_walk.js';
+import { isFilteredTarget, shownDir, SKIP_DIRS, unreadableDirsText } from './_walk.js';
 import { buildCappedFooter, buildSpillFooter, spillEnabled, spillResult } from './_spill.js';
 import { recordCapped } from './_spillstats.js';
 import type { Tool } from '../types.js';
@@ -12,8 +13,9 @@ import type { Tool } from '../types.js';
 const MAX_MATCHES = 200;
 const SKIPPED_DIRS_LISTED = 3;
 
+type ReaddirDone = (error: NodeJS.ErrnoException | null, entries: nativeFs.Dirent[]) => void;
 type Attempt = { base: string; pattern: string; nocase: boolean; note: string };
-type Crawl = { files: string[]; skippedDirs: Set<string> };
+type Crawl = { files: string[]; skippedDirs: Set<string>; unreadableDirs: Set<string> };
 
 export const globTool: Tool = {
   name: 'glob',
@@ -51,9 +53,11 @@ export const globTool: Tool = {
     let files: string[] = [];
     let note = '';
     const skippedDirs = new Set<string>();
+    const unreadableDirs = new Set<string>();
     for (const attempt of attempts) {
       const crawl = await crawlGlob(attempt, ctx.cwd, ctx.ignore);
       for (const d of crawl.skippedDirs) skippedDirs.add(d);
+      for (const d of crawl.unreadableDirs) unreadableDirs.add(d);
       if (crawl.files.length > 0) {
         files = crawl.files;
         note = attempt.note;
@@ -61,9 +65,11 @@ export const globTool: Tool = {
       }
     }
     files.sort();
+    const unreadable =
+      unreadableDirs.size > 0 ? ` — ${unreadableDirsText([...unreadableDirs].sort())}` : '';
     if (files.length === 0) {
       return {
-        summary: `Found 0 file(s) matching ${pattern}${skippedDirsNote(skippedDirs)}`,
+        summary: `Found 0 file(s) matching ${pattern}${skippedDirsNote(skippedDirs)}${unreadable}`,
         payload: '(no matches)',
       };
     }
@@ -71,7 +77,7 @@ export const globTool: Tool = {
     // Off, or nothing held back: byte-identical to the pre-spill behavior so the flag is a clean A/B.
     if (!spillEnabled() || !truncated) {
       return {
-        summary: `Found ${files.length}${truncated ? '+' : ''} file(s) matching ${pattern}${note}`,
+        summary: `Found ${files.length}${truncated ? '+' : ''} file(s) matching ${pattern}${note}${unreadable}`,
         payload: files.slice(0, MAX_MATCHES).join('\n'),
       };
     }
@@ -97,7 +103,7 @@ export const globTool: Tool = {
           note: sampled,
         });
     return {
-      summary: `Found ${files.length} file(s) matching ${pattern}${note} — showing ${page.length}`,
+      summary: `Found ${files.length} file(s) matching ${pattern}${note} — showing ${page.length}${unreadable}`,
       payload: page.join('\n') + footer,
     };
   },
@@ -156,6 +162,7 @@ async function crawlGlob(
   ignore: Ignore | undefined,
 ): Promise<Crawl> {
   const skippedDirs = new Set<string>();
+  const unreadableDirs = new Set<string>();
   // Same explicit-target rule as `list`: a glob based inside an ignored path (build output, a
   // sibling repo) should match there instead of returning nothing. See _walk.ts.
   const ig = isFilteredTarget(cwd, attempt.base, ignore) ? undefined : ignore;
@@ -163,9 +170,18 @@ async function crawlGlob(
   try {
     isMatch = picomatch(attempt.pattern, { dot: false, nocase: attempt.nocase });
   } catch {
-    return { files: [], skippedDirs };
+    return { files: [], skippedDirs, unreadableDirs };
   }
-  const crawler = new fdir()
+  // fdir either swallows a readdir error or fails the whole crawl on it, so note it on the way past.
+  // A missing base is not "unreadable": several readings are tried and some name no real directory.
+  const readdir = ((path: string, options: { withFileTypes: true }, done: ReaddirDone) =>
+    nativeFs.readdir(path, options, (error, entries) => {
+      if (error && error.code !== 'ENOENT' && error.code !== 'ENOTDIR') {
+        unreadableDirs.add(shownDir(cwd, resolve(path)));
+      }
+      done(error, entries);
+    })) as FSLike['readdir'];
+  const crawler = new fdir({ fs: { ...nativeFs, readdir } })
     .withRelativePaths()
     .exclude((dirName, dirPath) => {
       if (dirName.startsWith('.') || SKIP_DIRS.has(dirName)) {
@@ -185,7 +201,7 @@ async function crawlGlob(
   const found = ((await crawler.withPromise().catch(() => [])) as string[]).map(p =>
     displayPath(cwd, join(attempt.base, p)),
   );
-  return { files: found, skippedDirs };
+  return { files: found, skippedDirs, unreadableDirs };
 }
 
 // Paths come back cwd-relative, as grep's do, so the next `read` takes them as they are. A path

@@ -142,7 +142,7 @@ describe('agent-mode converge retry (#83 regression)', () => {
     // The steer rides ON TOP of the composed system: the loop ledger is still present and the
     // steer is the outermost (trailing) directive — the #83 clobber replaced it instead.
     expect(steered[0].endsWith(steer)).toBe(true);
-    expect(steered[0]).toContain('what is still blocking you');
+    expect(steered[0]).toContain('If something is genuinely missing');
     // The receipt and the steered request now agree (the receipt used to fire unsteered).
     expect(receipts.filter(r => r.includes('Still looping'))).toHaveLength(1);
     // The turn still commits the steered round's answer.

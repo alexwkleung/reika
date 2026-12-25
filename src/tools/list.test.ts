@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -148,3 +148,30 @@ describe('listTool', () => {
     expect(result.summary).toMatch(/2 hidden/);
   });
 });
+
+// Windows and root ignore the mode bits, so neither can show an unreadable directory.
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'listTool unreadable directories',
+  () => {
+    beforeEach(async () => {
+      await mkdir(join(cwd, 'locked'));
+      await mkdir(join(cwd, 'ok'));
+      await writeFile(join(cwd, 'ok/a.ts'), '');
+      await chmod(join(cwd, 'locked'), 0o000);
+    });
+    // Runs before the outer cleanup, which could not enter the directory otherwise.
+    afterEach(() => chmod(join(cwd, 'locked'), 0o755));
+
+    it('lists the rest and names the one it could not enter', async () => {
+      const result = await listTool.run({ depth: 2 }, { cwd, ignore: ignore() });
+      expect((result.payload ?? '').split('\n').sort()).toEqual(['locked/', 'ok/', 'ok/a.ts']);
+      expect(result.summary).toBe('Listed 3 entries in . — could not read 1 directory: locked');
+    });
+
+    it('fails rather than calling the named directory empty', async () => {
+      const result = await listTool.run({ path: 'locked' }, { cwd, ignore: ignore() });
+      expect(result.summary).toBe('List failed: could not read 1 directory: locked');
+      expect(result.payload).toBeUndefined();
+    });
+  },
+);

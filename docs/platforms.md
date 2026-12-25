@@ -61,6 +61,7 @@ Everything outside this table works the same everywhere.
 | `read` on an image file                       | yes (system OCR by default)  | with `tesseract-ocr` or `REIKA_VISION_MODEL`                         | with `tesseract-ocr` or `REIKA_VISION_MODEL`                         |
 | PDF text (`read`, `@report.pdf`, `fetch_url`) | yes (PDFKit, or `pdftotext`) | with `pdftotext` (poppler-utils)                                     | with `pdftotext` (poppler-utils)                                     |
 | Scanned PDFs (no text layer)                  | yes (system OCR)             | no                                                                   | no                                                                   |
+| Figures in a PDF                              | with `REIKA_VISION_MODEL`    | no                                                                   | no                                                                   |
 
 **Sandbox.** It uses macOS's own `sandbox-exec`. On Linux, the tool that would do the same job can't let
 a sandboxed command reach a model server on the same machine, so there's no sandbox there yet.
@@ -85,6 +86,7 @@ model that can see images). See [Configuration](configuration.md).
 macOS's own PDFKit, so on Linux install poppler (`poppler-utils` on Debian and Ubuntu) for `read`,
 `@`-mentions and `fetch_url` to return a PDF's text. A scanned PDF has no text to extract; on macOS
 system OCR reads its pages, 20 at a time, and elsewhere the read says the PDF has no text layer and OCR could not read it.
+Describing a PDF's figures with a vision model needs macOS too, since PDFKit draws the pages.
 
 ## Windows
 

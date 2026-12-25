@@ -3,6 +3,7 @@ import { resetStreamDispatcher } from '../provider/dispatcher.js';
 import {
   parseVisionResponse,
   sniffImageMime,
+  sniffKnownImageMime,
   VISION_PROMPT,
   visionOcr,
   visionRequest,
@@ -33,6 +34,27 @@ describe('sniffImageMime', () => {
   it('falls back to PNG for unknown bytes — the clipboard format', () => {
     expect(sniffImageMime(new Uint8Array([1, 2, 3]))).toBe('image/png');
     expect(sniffImageMime(new Uint8Array([]))).toBe('image/png');
+  });
+});
+
+describe('sniffKnownImageMime', () => {
+  const ascii = (text: string) => new TextEncoder().encode(text);
+
+  it('takes both GIF versions and nothing shorter than the full signature', () => {
+    expect(sniffKnownImageMime(ascii('GIF87a'))).toBe('image/gif');
+    expect(sniffKnownImageMime(ascii('GIF89a'))).toBe('image/gif');
+    expect(sniffKnownImageMime(ascii('GIF8'))).toBeNull();
+    expect(sniffKnownImageMime(ascii('GIF8.png\n/repo/other.png\n'))).toBeNull();
+  });
+
+  it('requires all eight bytes of the PNG signature', () => {
+    expect(sniffKnownImageMime(PNG)).toBe('image/png');
+    expect(sniffKnownImageMime(PNG.subarray(0, 7))).toBeNull();
+    for (let i = 0; i < 8; i++) {
+      const damaged = PNG.slice();
+      damaged[i] = 0x20;
+      expect(sniffKnownImageMime(damaged), `byte ${i}`).toBeNull();
+    }
   });
 });
 

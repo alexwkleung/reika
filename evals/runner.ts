@@ -7,9 +7,11 @@ import { loadConfig } from '../src/config.js';
 import { debugLogPath, formatExperimentFlags } from '../src/debug.js';
 import { buildHeadlessInput } from '../src/headless/headless.js';
 import { createSession } from '../src/session.js';
+import { resetGrepEngineProbe } from '../src/tools/grep.js';
 
 import type { Message } from '../src/types.js';
 import type { AssertResult, EvalMode, Fixture } from './types.js';
+import { pathWithout } from './_hidecommand.js';
 
 import { fixture as f1 } from './fixtures/01-list.js';
 import { fixture as f2 } from './fixtures/02-grep.js';
@@ -45,6 +47,8 @@ import {
 } from './fixtures/23-background-task.js';
 import { fixture as f24 } from './fixtures/24-read-image.js';
 import { fixture as f25 } from './fixtures/25-vision-ocr-text.js';
+import { fixture as f26 } from './fixtures/26-pdf-figure.js';
+import { pipedFixture as f27b, plainFixture as f27 } from './fixtures/27-rg-missing.js';
 
 const FIXTURES: Fixture[] = [
   f1,
@@ -78,6 +82,9 @@ const FIXTURES: Fixture[] = [
   f23c,
   f24,
   f25,
+  f26,
+  f27,
+  f27b,
 ];
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -150,6 +157,7 @@ async function runFixture(
   const cwd = await mkdtemp(join(tmpdir(), 'reika-eval-'));
   let skillsDir: string | undefined;
   let homeDir: string | undefined;
+  let shimDir: string | undefined;
   try {
     for (const [relPath, content] of Object.entries(fix.setup)) {
       const full = join(cwd, relPath);
@@ -216,6 +224,13 @@ async function runFixture(
       }
     }
 
+    const priorPath = process.env.PATH;
+    let hiddenPath: string | undefined;
+    if (fix.hideCommand) {
+      shimDir = await mkdtemp(join(tmpdir(), 'reika-eval-path-'));
+      hiddenPath = await pathWithout(fix.hideCommand, priorPath ?? '', shimDir);
+    }
+
     const start = Date.now();
     const timeout = fix.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const controller = new AbortController();
@@ -229,6 +244,10 @@ async function runFixture(
     if (homeDir) {
       process.env.REIKA_DEBUG_FILE = debugLogPath();
       process.env.HOME = homeDir;
+    }
+    if (hiddenPath !== undefined) {
+      process.env.PATH = hiddenPath;
+      resetGrepEngineProbe();
     }
     try {
       // Without `mode` every fixture ran as an agent turn regardless of its tool set, so plan-mode
@@ -255,6 +274,10 @@ async function runFixture(
       }
     } finally {
       clearTimeout(timeoutId);
+      if (hiddenPath !== undefined) {
+        process.env.PATH = priorPath;
+        resetGrepEngineProbe();
+      }
       if (homeDir) {
         process.env.HOME = priorHome;
         if (priorDebugFile === undefined) delete process.env.REIKA_DEBUG_FILE;
@@ -287,6 +310,7 @@ async function runFixture(
     await rm(cwd, { recursive: true, force: true });
     if (skillsDir) await rm(skillsDir, { recursive: true, force: true });
     if (homeDir) await rm(homeDir, { recursive: true, force: true });
+    if (shimDir) await rm(shimDir, { recursive: true, force: true });
   }
 }
 

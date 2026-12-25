@@ -242,8 +242,10 @@ describe('Scrollback nested (subagent) messages', () => {
         nested: true,
       },
     ]);
-    const rows = frame.split('\n').filter(l => l.trim());
+    const [delegating, ...rows] = frame.split('\n').filter(l => l.trim());
 
+    // The parent's row, at its own level, above the task it hands over.
+    expect(delegating).toMatch(/^ {3}↳ Delegating…$/);
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
       expect(row).toMatch(new RegExp(`^ {${1 + INDENT}}▎`));
@@ -604,6 +606,27 @@ describe('Scrollback nested (subagent) messages', () => {
     expect(live).toEqual(committed);
   });
 
+  it("streams a subagent's compaction note where it will commit", () => {
+    const reasoning = 'deriving it';
+    const live = noteRows(
+      liveFrame({
+        streamingReasoning: reasoning,
+        streaming: NOTE,
+        streamingNote: true,
+        streamingNested: true,
+      }),
+    );
+    const note: Message = {
+      role: 'assistant',
+      content: NOTE,
+      reasoning,
+      compactionNote: true,
+      nested: true,
+    };
+    expect(live.join('\n')).toContain('Compaction note');
+    expect(live).toEqual(noteRows(framePlusApp([note])));
+  });
+
   // Blank rows count here: a note with no Thinking above it took the block's margin and the body's,
   // so it dropped a row on commit, under the notice that announced it.
   it('keeps one gap above a compaction note, live and committed', () => {
@@ -679,6 +702,21 @@ describe('Scrollback live command tail indent', () => {
     expect(row, `no row containing ${needle}`).toBeDefined();
     return /^ */.exec(row!)![0].length;
   };
+
+  it('draws progress under its call’s row, lined up with the row’s text', () => {
+    const frame = inApp(
+      <Scrollback
+        messages={[]}
+        streaming=""
+        streamingReasoning=""
+        streamingTool={'Describing the figures on page 2'}
+        streamingUnderRow
+        pendingTool="read"
+      />,
+    );
+    const row = frame.split('\n').find(l => l.includes('Reading…'))!;
+    expect(lead(frame, 'Describing')).toBe(row.indexOf('Reading…'));
+  });
 
   it('draws a running command’s tail inside the command margin, where its committed row lands', () => {
     const rows = liveToolFrame('Checking formatting...\nAll matched files are formatted.')
@@ -1003,6 +1041,22 @@ describe('Scrollback pending tool row', () => {
     expect(frameFor(read)).toMatch(/vision model · 1m 00s/);
     // Under the threshold it is the row it always was.
     expect(frameFor({ ...read, durationMs: 1_000 })).not.toContain('· ');
+  });
+
+  it('keeps what a read described before its timer, or under the row when that is too long', () => {
+    const read: Message = {
+      role: 'tool',
+      callId: 't1',
+      summary: 'Read a.pdf lines 1-9 of 9',
+      durationMs: 60_000,
+      rowNote: 'described page 2',
+    };
+    expect(frameFor(read)).toContain('of 9 · described page 2 · 1m 00s');
+    const rowNote = `described pages ${Array.from({ length: 40 }, (_, i) => i * 2 + 1).join(', ')}`;
+    const rows = frameFor({ ...read, rowNote }).split('\n');
+    const at = rows.findIndex(l => l.includes('1m 00s'));
+    expect(rows[at]).not.toContain('described');
+    expect(rows[at + 1].indexOf('described')).toBe(rows[at].indexOf('↳') + 2);
   });
 
   // Everything the rule excludes leaves the row exactly as it was before the chip existed: a quick
@@ -2622,7 +2676,7 @@ describe('a long thinking stream in the live region', () => {
       expect(lost).toEqual([]);
       const codeRows = [...new Set(frames.flat().filter(r => /const v\d+/.test(r)))];
       expect(codeRows.length).toBeGreaterThan(0);
-      for (const row of codeRows) expect(row).toMatch(/^const v\d+ = load\(\d+\);$/);
+      for (const row of codeRows) expect(row).toMatch(/^  const v\d+ = load\(\d+\);$/);
       expect(frames.at(-1)).toContain('Then the answer: it should be loaded once.');
     } finally {
       restore();

@@ -2,8 +2,10 @@ import { access, open, readFile } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { resolveUserPath, whitespaceSibling } from './_paths.js';
 import { createHash } from 'node:crypto';
+import { missingArgsResult } from './_args.js';
 import { binaryKind } from './_binary.js';
 import { gutterLine } from './_lineref.js';
+import { describePdfFigures } from './_pdfdescribe.js';
 import { readPdfText } from './_pdfread.js';
 import { imageBlock } from '../agent/attachments.js';
 import { sniffKnownImageMime } from '../ocr/vision.js';
@@ -45,6 +47,8 @@ export const readTool: Tool = {
     required: ['path'],
   },
   async run(args, ctx) {
+    const missing = missingArgsResult('Read', args, ['path']);
+    if (missing) return missing;
     const path = String(args.path);
     const offset = Math.max(1, Number(args.offset ?? 1));
     const limit = Math.max(1, Number(args.limit ?? READ_DEFAULT_LIMIT));
@@ -131,14 +135,27 @@ export const readTool: Tool = {
               ? `OCR failed: ${pdf.pending.failed})`
               : `call read with offset=${end + 1} to continue)`)
           : '';
+    const figures =
+      pdf && pdfHash && ctx.figures
+        ? await describePdfFigures(
+            { path: full, name: rel, hash: pdfHash, pages: pdf.pages, scan: pdf.scan },
+            { first: offset, last: end },
+            ctx.figures,
+            { sandbox: ctx.sandbox, signal: ctx.signal, onProgress: ctx.onProgress },
+          )
+        : null;
+    // After the numbered lines, so an offset means the same line with or without a vision model.
+    const described = figures?.text ? `\n${figures.text}` : '';
     // The count of a scan's lines grows as its pages are recognized, so the summary says how far.
     const scanned = pdf?.pending
       ? ` (OCR pages 1-${pdf.pending.done} of ${pdf.pending.total})`
       : '';
     return {
       summary: `Read ${rel} lines ${offset}-${end} of ${total}${scanned}`,
-      payload: (pdf ? `${pdf.note}\n` : '') + numbered + more,
+      payload: (pdf ? `${pdf.note}\n` : '') + numbered + described + more,
       contentHash,
+      ...(figures?.note ? { rowNote: figures.note } : {}),
+      ...(figures?.fresh ? { newFigures: true } : {}),
     };
   },
 };
@@ -155,6 +172,8 @@ export const imageReadTool: Tool = {
   ...readTool,
   description: `${readTool.description} ${READ_IMAGES_DESCRIPTION}`,
   async run(args, ctx) {
+    const missing = missingArgsResult('Read', args, ['path']);
+    if (missing) return missing;
     const path = String(args.path);
     const full = await resolveReadable(ctx.cwd, path);
     const mime = ctx.describeImage ? sniffKnownImageMime(await readHead(full)) : null;
@@ -181,6 +200,17 @@ export const imageReadTool: Tool = {
       contentHash,
     };
   },
+};
+
+// `imageReadTool` where the vision model also describes a PDF's figures (index.ts `readToolFor`). Told
+// nothing, a model asked about a chart in a PDF never tried `read`: it ran `pdftotext`, found no
+// chart, and drew the page itself.
+export const READ_PDFS_DESCRIPTION =
+  'A PDF comes back as its text plus a description of each chart and picture.';
+
+export const pdfFigureReadTool: Tool = {
+  ...imageReadTool,
+  description: `${imageReadTool.description} ${READ_PDFS_DESCRIPTION}`,
 };
 
 // Enough for every magic sniffKnownImageMime checks; a text file is not read twice in full to learn

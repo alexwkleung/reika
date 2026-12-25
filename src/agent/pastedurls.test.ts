@@ -4,7 +4,7 @@ import type { ExtractOptions, UrlExtraction } from '../tools/fetch.js';
 const extractUrl = vi.hoisted(() =>
   vi.fn<(url: string, opts?: ExtractOptions) => Promise<UrlExtraction>>(),
 );
-vi.mock('../tools/fetch.js', () => ({ extractUrl }));
+vi.mock('../tools/fetch.js', () => ({ extractUrl, savePdf: vi.fn(), parseSavedPage: vi.fn() }));
 
 const { expandPastedUrls, isUrlTheRequest, planPastedUrls } = await import('./pastedurls.js');
 
@@ -17,11 +17,11 @@ beforeEach(() => {
   extractUrl.mockImplementation(async (url: string) => ok(`content of ${url}`));
 });
 
-const ask = { mode: 'ask' as const };
+const ask = { mode: 'ask' as const, cwd: '/tmp' };
 
 describe('expandPastedUrls', () => {
   it('is a strict no-op when off', async () => {
-    const r = await expandPastedUrls('see https://example.com/docs', { mode: 'off' });
+    const r = await expandPastedUrls('see https://example.com/docs', { mode: 'off', cwd: '/tmp' });
     expect(r.blocks).toEqual([]);
     expect(r.notices).toEqual([]);
     expect(extractUrl).not.toHaveBeenCalled();
@@ -65,7 +65,7 @@ describe('expandPastedUrls', () => {
   it('does not report a start when there is nothing to fetch', async () => {
     const onStart = vi.fn();
     await expandPastedUrls('no links here', { ...ask, onStart });
-    await expandPastedUrls('https://a.com', { mode: 'off', onStart });
+    await expandPastedUrls('https://a.com', { mode: 'off', cwd: '/tmp', onStart });
     expect(onStart).not.toHaveBeenCalled();
   });
 
@@ -111,23 +111,58 @@ describe('isUrlTheRequest — shape gate', () => {
   const no = (prompt: string, url = /https?:\/\/\S+/.exec(prompt)![0].replace(/[.,;:!?]+$/, '')) =>
     expect(isUrlTheRequest(prompt, url), prompt).toBe(false);
 
-  it('the URL alone, or at the start or end of a short prompt', () => {
+  it('the URL alone, with only a courtesy word or punctuation around it', () => {
     yes('https://example.com/docs');
-    yes('https://example.com/docs — how does auth work here?');
-    yes('what does the auth section say https://example.com/docs');
-    yes("what's at https://example.com/docs?");
     yes('please https://example.com/docs');
     yes('(https://example.com/docs)');
     yes('https://example.com/docs please');
+    yes('https://example.com/docs and https://example.org/other');
+  });
+
+  // #1307: a link at the start or end of a short prompt is the shape an unsubscribe or confirm
+  // link arrives in ("why did I get this email https://…"), so position alone no longer clears it.
+  it('a link that only starts or ends the prompt is asked about', () => {
+    no('why did I get this email https://example.com/unsubscribe?t=abc123');
+    no('https://example.com/unsubscribe?t=abc123 is returning a 500');
+    no('can we download this pdf? https://example.com/report.pdf');
+    no('the job at https://example.com/browse/JOB-42 failed again');
+    no('https://example.com/docs — how does auth work here?');
+    no('what does the auth section say https://example.com/docs');
+  });
+
+  // The verb rule needs the verb to OPEN the line (courtesy words aside) with only fillers between
+  // it and the link, and drops the loose verbs: a suffix match would treat prose as a request.
+  it('a line that merely ends in a verb, or uses a loose one, is asked about', () => {
+    no('the client will follow https://example.com/unsubscribe?t=abc123');
+    no('use https://example.com/docs');
+    no('follow https://example.com/docs');
+    no('open https://example.com/docs');
+    no('read the docs about rate limits at https://example.com/docs');
   });
 
   it('after a read verb, with a filler word or two allowed', () => {
     yes('can you read https://example.com/docs and tell me how auth works');
+    yes('please read https://example.com/docs');
+    yes('summarize https://example.com/docs');
+    yes('check https://example.com/docs');
+    yes("what's at https://example.com/docs?");
     yes('summarize this link https://example.com/docs for me');
     yes('look at https://example.com/docs — does it mention rate limits?');
     yes('what does https://example.com/docs say about tokens');
     yes('implement https://example.com/spec in src/api.ts');
     yes('summarize: https://example.com/docs, then compare it with our README');
+    yes('read https://example.com/docs and https://example.org/other');
+  });
+
+  it('after a sentence that asks for the page', () => {
+    yes('can you read this pdf and tell me what it contains? https://example.com/report.pdf');
+    yes('read this pdf https://example.com/report.pdf');
+    yes('summarize the article: https://example.com/post');
+    // The link is not the page the sentence is about, or the sentence never ended.
+    no('check this page and fix the call to https://api.example.com/confirm?t=1');
+    no('check this page. it broke after the deploy: https://ci.example.com/build/42');
+    no('read this email and tell me why I got it: https://example.com/unsubscribe?t=abc123');
+    no('why did I get this pdf? https://example.com/report.pdf');
   });
 
   it('a URL inside an error, a log line, or a commit body is not a request', () => {
@@ -186,15 +221,16 @@ describe('expandPastedUrls — incidental links (#448)', () => {
   });
 
   it("under 'apply' with nobody asked, fetches it — with the host policy kept", async () => {
-    const r = await expandPastedUrls(incidental, { mode: 'apply' });
-    expect(extractUrl).toHaveBeenCalledWith('https://api.example.com/v1/users', {
-      allowPrivate: false,
-    });
+    const r = await expandPastedUrls(incidental, { mode: 'apply', cwd: '/tmp' });
+    expect(extractUrl).toHaveBeenCalledWith(
+      'https://api.example.com/v1/users',
+      expect.objectContaining({ allowPrivate: false }),
+    );
     expect(r.fetched).toEqual(['https://api.example.com/v1/users']);
   });
 
   it('a decline in the dialog leaves it silently — the dialog was the line', async () => {
-    const r = await expandPastedUrls(incidental, { ...ask, incidental: false });
+    const r = await expandPastedUrls(incidental, { ...ask, incidental: 'as-typed' });
     expect(extractUrl).not.toHaveBeenCalled();
     expect(r.notices).toEqual([]);
   });
@@ -202,14 +238,56 @@ describe('expandPastedUrls — incidental links (#448)', () => {
   it('a confirmed fetch opens the host policy, since a human vouched for the address', async () => {
     await expandPastedUrls('why is http://localhost:3000/api 500ing?', {
       ...ask,
-      incidental: true,
+      incidental: 'fetch',
     });
-    expect(extractUrl).toHaveBeenCalledWith('http://localhost:3000/api', { allowPrivate: true });
+    expect(extractUrl).toHaveBeenCalledWith(
+      'http://localhost:3000/api',
+      expect.objectContaining({ allowPrivate: true }),
+    );
   });
 
   it('a request-shaped prompt opens the host policy on its own', async () => {
     await expandPastedUrls('read http://localhost:3000/api', ask);
-    expect(extractUrl).toHaveBeenCalledWith('http://localhost:3000/api', { allowPrivate: true });
+    expect(extractUrl).toHaveBeenCalledWith(
+      'http://localhost:3000/api',
+      expect.objectContaining({ allowPrivate: true }),
+    );
+  });
+
+  // #1307: 'always' asks about every pasted link, a bare one included.
+  it("under 'always' a bare link is left alone with a receipt headless, and fetched on a yes", async () => {
+    const alone = await expandPastedUrls('https://example.com/docs', {
+      mode: 'always',
+      cwd: '/tmp',
+    });
+    expect(extractUrl).not.toHaveBeenCalled();
+    expect(alone.notices[0]).toMatchObject({ tone: 'info' });
+    expect(alone.notices[0].text).toContain('REIKA_PASTE_FETCH=always');
+
+    const yes = await expandPastedUrls('https://example.com/docs', {
+      mode: 'always',
+      cwd: '/tmp',
+      incidental: 'fetch',
+    });
+    expect(yes.fetched).toEqual(['https://example.com/docs']);
+  });
+
+  it("under 'always' a bare link does not open the host policy without a yes", async () => {
+    const r = await expandPastedUrls('read http://localhost:3000/api', {
+      mode: 'always',
+      cwd: '/tmp',
+    });
+    expect(r.fetched).toEqual([]);
+    expect(extractUrl).not.toHaveBeenCalled();
+    await expandPastedUrls('read http://localhost:3000/api', {
+      mode: 'always',
+      cwd: '/tmp',
+      incidental: 'fetch',
+    });
+    expect(extractUrl).toHaveBeenCalledWith(
+      'http://localhost:3000/api',
+      expect.objectContaining({ allowPrivate: true }),
+    );
   });
 
   it('refuses a credentialed URL in every mode, with a receipt that does not echo the secret', async () => {
@@ -217,7 +295,8 @@ describe('expandPastedUrls — incidental links (#448)', () => {
       extractUrl.mockClear();
       const r = await expandPastedUrls('read https://user:hunter2@example.com/private', {
         mode,
-        incidental: true,
+        cwd: '/tmp',
+        incidental: 'fetch',
       });
       expect(extractUrl).not.toHaveBeenCalled();
       expect(r.blocks).toEqual([]);

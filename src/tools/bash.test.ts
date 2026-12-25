@@ -9,6 +9,8 @@ import {
   decideSandbox,
   execStream,
   heredocSubstitutionHint,
+  heredocSubstitutionRefusal,
+  missingRgHint,
   readOnlyBashTool,
   sandboxDenialNotice,
   sandboxNoticed,
@@ -26,7 +28,7 @@ import {
   runningSandboxed,
 } from './_sandbox.js';
 import { READ_ONLY_COMMAND_LIST } from './_readonly.js';
-import { planTools } from './index.js';
+import { grindTools, minimalTools, planTools } from './index.js';
 import { resetSpillDir } from './_spill.js';
 
 // Tests run under a throwaway HOME inside temp, which the sandbox allows writing to; a refused
@@ -221,6 +223,10 @@ describe('heredocSubstitutionHint (#446)', () => {
     expect(hint("git commit -F - <<'EOF'\nit's\nEOF", 2, message)).toBe('');
     // A here-string is not a heredoc: the `<` after `<<` is the third one, not a marker.
     expect(hint('x=$(cat <<< "it\'s")', 2, message)).toBe('');
+    // A heredoc inside backticks is not in front of any pre-scan — that scan skips the region whole,
+    // quotes and all (measured: it prints `it's` intact) — so a command holding one that fails this
+    // way has another cause, here the stray backtick after it, and this remedy would not fix it.
+    expect(hint("echo \"`cat <<'EOF'\nplain\nEOF\n`\" ; echo 'unpaired `", 2, message)).toBe('');
   });
 
   it('says nothing off darwin, where /bin/sh parses the command and the message is a real error', () => {
@@ -253,6 +259,189 @@ describe('heredocSubstitutionHint (#446)', () => {
     );
     expect(result.exitCode).toBe(2);
     expect(result.payload).toContain('bash 3.2');
+  });
+});
+
+// A host without ripgrep (#323). Mostly pinned on the pure function with the message passed
+// explicitly, because `rg` IS installed on some machines and not others: a test that drove a real
+// 127 by running `rg` would pass or fail on what happens to be on PATH, which is the one thing this
+// hint exists to stop mattering.
+describe('missingRgHint (#323)', () => {
+  // bash 3.2's spelling, which is what /bin/sh prints on darwin; dash's and xargs's follow below.
+  const missing = 'sh: rg: command not found';
+  // An ordinary agent turn's list: the one shape where naming the grep tool is earned.
+  const agent = ['bash', 'read', 'grep', 'edit', 'write'];
+  const hint = (command: string, output: string, tools?: string[]) =>
+    missingRgHint(command, output, tools ? new Set(tools) : undefined);
+
+  it('names the grep tool, and why it beats the shell, at the moment of failure', () => {
+    const out = hint('rg -n "ripgrep" src', missing, agent);
+    expect(out).toContain('grep tool');
+    expect(out).toContain('context');
+    // The second route stays offered: the tool may be narrowed or withdrawn by then.
+    expect(out).toContain('grep -rn');
+  });
+
+  it('covers the same absence in dash, ash and xargs spellings', () => {
+    expect(hint('rg foo .', 'sh: 1: rg: not found', agent)).not.toBe('');
+    expect(
+      hint('git ls-files | xargs rg foo', 'xargs: rg: No such file or directory', agent),
+    ).not.toBe('');
+    // The prefix-less spelling some /bin/sh produce (`rg: not found`): rg is the whole message.
+    expect(hint('rg foo .', 'rg: not found', agent)).not.toBe('');
+  });
+
+  it('points at `grep -rn` alone when the turn offers no grep tool', () => {
+    // The real lists, not a hand-written one: a mode that adds or drops tools without meaning to
+    // must not leave this hint naming a tool the turn does not have.
+    for (const tools of [minimalTools(), grindTools()]) {
+      const out = missingRgHint('rg foo .', missing, new Set(tools.map(t => t.name)));
+      expect(out).toContain('grep -rn');
+      expect(out).not.toContain('grep tool');
+    }
+  });
+
+  it('names no tool when the list is unknown (shell mode holds its output for the next prompt)', () => {
+    // Shell mode runs execStream with no ctx.toolNames and prepends the run to whatever mode the
+    // next prompt is in, so the pointer cannot name a tool it has not seen offered.
+    const out = hint('rg foo .', missing);
+    expect(out).toContain('grep -rn');
+    expect(out).not.toContain('grep tool');
+  });
+
+  it('covers a numbered bash line and a quoted name', () => {
+    expect(hint('rg foo .', 'bash: line 1: rg: command not found\n', agent)).not.toBe('');
+    expect(hint('env rg foo .', 'env: ‘rg’: No such file or directory\n', agent)).not.toBe('');
+  });
+
+  it('says nothing when rg ran and reported a bad path', () => {
+    // rg is installed here; the 127 is nosuchcmd's.
+    const output =
+      'rg: nosuchdir: IO error for operation on nosuchdir: No such file or directory (os error 2)\n' +
+      '/bin/sh: nosuchcmd: command not found\n';
+    expect(hint('rg foo nosuchdir; nosuchcmd', output, agent)).toBe('');
+  });
+
+  it('says nothing when the output only quotes the error', () => {
+    expect(hint('rg "not found" logs', `logs/ci.log:3:${missing}\n`, agent)).toBe('');
+    expect(hint('rg -n missing src', `12:  const missing = '${missing}';\n`, agent)).toBe('');
+    expect(hint('cat rg', 'cat: rg: No such file or directory\n', agent)).toBe('');
+  });
+
+  it('says nothing when the word that was missing is not rg', () => {
+    // The sighting that did show up on darwin: /bin/sh has no `mapfile` either.
+    expect(hint('mapfile -t lines < f', 'sh: mapfile: command not found', agent)).toBe('');
+    expect(hint('grep -rn rg src', 'sh: grep: command not found', agent)).toBe('');
+  });
+
+  it('does not blame rg when the 127 came from a sibling in the same command', () => {
+    // `rg` ran — the exit is its neighbour's. The gate is on the message naming the missing word,
+    // not on the status plus the command text, which would tell a model holding ripgrep it is gone.
+    expect(hint('rg -n x . && nosuchcmd', 'sh: nosuchcmd: command not found', agent)).toBe('');
+  });
+
+  it('does not blame rg when the missing word is a name containing rg', () => {
+    // A hyphen is a word boundary, so `\brg\b` matches the rg inside `rg-helper`/`my-rg`. The
+    // missing word must sit in the message's own slot (`: rg:`), not merely appear on the line.
+    expect(hint('./rg-helper', 'sh: ./rg-helper: not found', agent)).toBe('');
+    expect(hint('my-rg foo', 'sh: my-rg: not found', agent)).toBe('');
+  });
+
+  // PATH is emptied inside the command, so rg is missing on any machine and `head` is absolute.
+  it.each(['rg foo .', 'rg foo . | /usr/bin/head -5', 'rg foo . || true'])(
+    'reaches the payload when the shell cannot find rg: %s',
+    async command => {
+      const result = await execStream(`PATH=/nonexistent; ${command}`, {
+        cwd: process.cwd(),
+        toolNames: new Set(['bash', 'grep']),
+      });
+      expect(result.exitCode).toBe(command === 'rg foo .' ? 127 : 0);
+      expect(result.payload).toContain('grep tool');
+    },
+  );
+
+  it('says only `grep -rn` in the payload of a minimal-mode run', async () => {
+    const result = await execStream(
+      'printf \'%s\\n\' "sh: rg: command not found" >&2\nexit 127\n',
+      { cwd: process.cwd(), toolNames: new Set(minimalTools().map(t => t.name)) },
+    );
+    expect(result.exitCode).toBe(127);
+    expect(result.payload).toContain('grep -rn');
+    expect(result.payload).not.toContain('grep tool');
+  });
+});
+
+// The same bug stopped before the command runs. PR #1318 is why: its `gh pr create` came back exit 0
+// with the body mangled and a whole `pnpm test` run pasted into the PR, and nothing in the result
+// said so — the hint above only fires on the exit-2 spelling, and only afterwards.
+describe('heredocSubstitutionRefusal (#446)', () => {
+  // The command that produced PR #1318's corrupted body, with the parts that do not matter cut.
+  const prBody =
+    'gh pr create --title "fix(ui): keep the key hint on one row while a turn waits" --body ' +
+    "\"$(cat <<'EOF'\n" +
+    '## What and why\n\n' +
+    "With no `tok/s` chip the two lines are a column or two apart, so a round's numbers flip " +
+    'which line is shorter.\n' +
+    "- **`restick`** applies the hold (the cache chip coming or going, `#948`'s row hold).\n" +
+    'EOF\n)" 2>&1 | tail -5';
+
+  it('names the cause and the way out for the body that started this', () => {
+    const out = heredocSubstitutionRefusal(prBody, 'darwin');
+    expect(out).toBeDefined();
+    expect(out).toContain('Bash refused');
+    expect(out).toContain('bash 3.2');
+    expect(out).toContain('--body-file');
+    expect(out).toContain('git commit -F');
+  });
+
+  it('says nothing for the bodies that parse, which is most of them', () => {
+    // Both triggers taken out — no apostrophe to open a bogus quote, and no `#` for the scan to read
+    // as a comment — so the parens count and the scan finds the closer the real parse finds.
+    const fine = prBody
+      .replace("a round's numbers", 'a round of numbers')
+      .replace("`#948`'s row hold", 'row 948 hold');
+    expect(heredocSubstitutionRefusal(fine, 'darwin')).toBeUndefined();
+    // A heredoc outside a `$(…)` is a heredoc on every shell.
+    expect(
+      heredocSubstitutionRefusal("git commit -F - <<'EOF'\nit's (fine)\nEOF", 'darwin'),
+    ).toBeUndefined();
+    expect(
+      heredocSubstitutionRefusal('gh pr create --body-file /tmp/b.md', 'darwin'),
+    ).toBeUndefined();
+  });
+
+  it('says nothing off darwin, where /bin/sh parses the command', () => {
+    expect(heredocSubstitutionRefusal(prBody, 'linux')).toBeUndefined();
+    expect(heredocSubstitutionRefusal(prBody, 'win32')).toBeUndefined();
+  });
+
+  // Refused before `clearBashCommand`, so no modal is raised for a command that cannot run as
+  // written — the same reason the read-only refusal never prompts. The command is a `printf` so
+  // that a guard regression runs nothing worse than a line of output.
+  const flagged =
+    "printf '%s\\n' \"$(cat <<'EOF'\na round's numbers\n(the chip, #948 row hold).\nEOF\n)\"";
+
+  it('refuses the call before approval, and runs nothing', async () => {
+    let asked = 0;
+    const result = await bashTool.run(
+      { command: flagged },
+      {
+        cwd: process.cwd(),
+        requestApproval: async () => {
+          asked++;
+          return true;
+        },
+      },
+    );
+    if (process.platform === 'darwin') {
+      expect(result.summary).toContain('Bash refused');
+      expect(asked).toBe(0);
+      expect(result.exitCode).toBeUndefined();
+    } else {
+      // Off darwin the guard is not in the way at all: the call reaches approval as it always did.
+      expect(asked).toBe(1);
+      expect(result.summary).toMatch(/^Ran:/);
+    }
   });
 });
 

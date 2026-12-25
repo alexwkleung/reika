@@ -18,6 +18,7 @@ import type {
 } from './types.js';
 import { DEFAULT_MIN_GEN_TOKENS } from './provider/budget.js';
 import { DEFAULT_BASE_URL } from './provider/transport.js';
+import { PDF_VISION_PAGES } from './ocr/select.js';
 import { parseMcpServers } from './mcp/config.js';
 import { parseSandboxWritePaths } from './tools/_sandboxpaths.js';
 
@@ -33,6 +34,7 @@ const PROJECT_ENV_DENIED = new Set([
   'REIKA_MCP',
   'REIKA_MCP_SERVERS',
   'REIKA_PASTE_FETCH',
+  'REIKA_PDF_VISION_PAGES',
   'REIKA_SKILL_AUTO',
   'REIKA_URL_GROUNDING',
   'REIKA_CDP_SEARCH',
@@ -141,6 +143,9 @@ export function loadConfig(): Config {
   };
   // Named once: the per-mode map (#616) resolves its entries against the same set.
   const profiles = loadProfiles(defaultProfile, models);
+  const envNumberErrors: string[] = [];
+  const limit = (name: string, fallback: number, min?: number) =>
+    readEnvLimit(name, fallback, envNumberErrors, min);
   return {
     baseURL,
     apiKey,
@@ -153,7 +158,7 @@ export function loadConfig(): Config {
     // A termination backstop for the spiral shapes the loop detectors miss, not a cost cap: a
     // cached round is nearly free on both local and API, so it is sized where a healthy complex
     // turn never lands and a spiral in headless (no ctrl-c) still ends in hours, not days.
-    maxTurns: parseInt(process.env.REIKA_MAX_TURNS ?? '400', 10),
+    maxTurns: limit('REIKA_MAX_TURNS', 400, 1),
     repoMapBudget: parseIntOrUndef(process.env.REIKA_REPO_MAP_BUDGET),
     autoApprove: parseAutoApprove(process.env.REIKA_AUTO_APPROVE),
     autoApproveExplicit: (process.env.REIKA_AUTO_APPROVE ?? '').trim() !== '',
@@ -162,10 +167,11 @@ export function loadConfig(): Config {
     subagentBaseURL: emptyToUndefined(process.env.REIKA_SUBAGENT_BASE_URL),
     subagentApiKey: emptyToUndefined(process.env.REIKA_SUBAGENT_API_KEY),
     // Not a backstop: the last round IS the report round (#340), so this stays tight.
-    subagentMaxTurns: parseInt(process.env.REIKA_SUBAGENT_MAX_TURNS ?? '30', 10),
+    subagentMaxTurns: limit('REIKA_SUBAGENT_MAX_TURNS', 30, 1),
     visionModel: emptyToUndefined(process.env.REIKA_VISION_MODEL),
     visionBaseURL,
     visionApiKey: emptyToUndefined(process.env.REIKA_VISION_API_KEY),
+    pdfVisionPages: limit('REIKA_PDF_VISION_PAGES', PDF_VISION_PAGES, 0),
     visionWithOcr: process.env.REIKA_VISION_OCR !== '0',
     vision,
     searxngUrl: emptyToUndefined(process.env.REIKA_SEARXNG_URL),
@@ -174,10 +180,11 @@ export function loadConfig(): Config {
     profiles,
     ...parseModeModels(process.env.REIKA_MODE_MODELS, profiles, models),
     projectEnvNotice: projectEnvNotice(ignoredProjectEnvKeys),
-    maxSearchesPerTurn: parseInt(process.env.REIKA_MAX_SEARCHES_PER_TURN ?? '30', 10),
-    maxFetchesPerTurn: parseInt(process.env.REIKA_MAX_FETCHES_PER_TURN ?? '30', 10),
-    bashTimeoutMs: parseInt(process.env.REIKA_BASH_TIMEOUT_MS ?? '1800000', 10),
-    bashIdleMs: parseInt(process.env.REIKA_BASH_IDLE_MS ?? '300000', 10),
+    maxSearchesPerTurn: limit('REIKA_MAX_SEARCHES_PER_TURN', 30),
+    maxFetchesPerTurn: limit('REIKA_MAX_FETCHES_PER_TURN', 30),
+    bashTimeoutMs: limit('REIKA_BASH_TIMEOUT_MS', 1_800_000),
+    bashIdleMs: limit('REIKA_BASH_IDLE_MS', 300_000),
+    envNumberErrors,
     // Floor at 1 so the active tool-call round always keeps its reasoning (required for
     // the reasoning roundtrip on providers that validate it).
     reasoningRounds: Math.max(1, parseIntOrUndef(process.env.REIKA_REASONING_ROUNDS) ?? 2),
@@ -441,9 +448,10 @@ function parseVision(raw: string | undefined): VisionRoute | undefined {
   }
 }
 
-// REIKA_PASTE_FETCH, the same shape as REIKA_SKILL_AUTO (#448). '1'/'true' map to 'apply' because
-// before the shape gate they meant "fetch every pasted URL", which is what 'apply' still does
-// headless. Anything unrecognized is 'off': a typo should cost a fetch, not cause one.
+// REIKA_PASTE_FETCH, the same shape as REIKA_SKILL_AUTO (#448), plus 'always' (#1307): ask about
+// every pasted link, a bare one included. '1'/'true' map to 'apply' because before the shape gate
+// they meant "fetch every pasted URL", which is what 'apply' still does headless. Anything
+// unrecognized is 'off': a typo should cost a fetch, not cause one.
 function parsePasteFetch(raw: string | undefined): PasteFetchMode {
   switch ((raw ?? '').trim().toLowerCase()) {
     case '':
@@ -453,6 +461,8 @@ function parsePasteFetch(raw: string | undefined): PasteFetchMode {
     case '1':
     case 'true':
       return 'apply';
+    case 'always':
+      return 'always';
     default:
       return 'off';
   }
@@ -505,6 +515,18 @@ function parseList(s: string | undefined): string[] | undefined {
     .map(v => v.trim())
     .filter(Boolean);
   return items.length > 0 ? items : undefined;
+}
+
+// A NaN limit fails every comparison it meets: `REIKA_MAX_TURNS=abc` ended each turn before its
+// first round (#1161). Strict, since parseInt reads `30m` as 30 and `1e3` as 1.
+function readEnvLimit(name: string, fallback: number, errors: string[], min?: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const n = /^-?\d+$/.test(raw) ? Number(raw) : NaN;
+  if (n >= (min ?? -Infinity)) return n;
+  const wanted = min == null ? 'a whole number' : `a whole number of ${min} or more`;
+  errors.push(`${name}: '${raw}' is not ${wanted}, so the default ${fallback} is used.`);
+  return fallback;
 }
 
 function parseIntOrUndef(s: string | undefined): number | undefined {

@@ -38,10 +38,10 @@ const BOUNDARY_SEARCH_FRACTION = 0.25;
 
 // Consecutive continuations allowed without progress, where progress is a tool call or a committed
 // answer. A count is the wrong unit on its own — it cannot separate a long session that legitimately
-// truncates five times from one that truncates five times at the same spot — so this bounds only the
+// truncates eight times from one that truncates eight times at the same spot — so this bounds only the
 // *unproductive* run and resets the moment the model does something. There is deliberately no
 // ceiling on how many times a session may continue in total.
-export const MAX_CONSECUTIVE_CONTINUATIONS = envInt('REIKA_CONTINUE_MAX', 5);
+export const MAX_CONSECUTIVE_CONTINUATIONS = envInt('REIKA_CONTINUE_MAX', 8);
 
 // Jaccard bar above which a continuation is not continuing but repeating. Sits well above the ~0.2
 // healthy 8-gram base rate noted in reasoningtrace.ts: a continuation legitimately shares vocabulary

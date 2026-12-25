@@ -137,6 +137,20 @@ describe('shell-mode runs reach the model', () => {
     expect(turnInput(1)).toBe('and now');
   });
 
+  it('runs a ! line from agent mode under the $ prompt, and hands it to the next prompt', async () => {
+    const app = await mountApp();
+    app.stdin.write('! echo bangmarker');
+    await waitFor(app, '$ ! echo bangmarker');
+    app.stdin.write('\r');
+    await waitFor(app, '$ echo bangmarker');
+    await tick(150);
+    expect(inputLine(app)).toContain('> ');
+    await submit(app, 'explain that');
+    await waitForTurns(1);
+    expect(turnInput(0)).toContain('$ echo bangmarker  (exit 0)');
+    app.unmount();
+  });
+
   // #985: the streamed block is cleared before the committed `shell` message lands.
   it('never draws a run’s output both streaming and committed', async () => {
     const app = await mountApp();

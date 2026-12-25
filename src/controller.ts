@@ -24,6 +24,11 @@ import { createPrefixWarmer } from './agent/warm.js';
 import { imageReadLabel, readImageAttachment, type ImageRead } from './agent/imageattach.js';
 import { expandTypedAnswer } from './agent/answerinput.js';
 import { isWarmableInput } from './ui/warmtrigger.js';
+import {
+  isShellShortcut,
+  shellShortcutCommand,
+  shellShortcutRefusal,
+} from './display/shellline.js';
 import { resolveReplyCommand, unknownCommandText } from './agent/replycommands.js';
 import { copyReceipt, pickCopyText } from './agent/copycommand.js';
 import { writeClipboardText } from './ui/clipboard.js';
@@ -103,6 +108,7 @@ import { computeSuggestions, type SuggestionState } from './ui/suggest.js';
 import {
   CONFIRM_ACCEPT,
   implementModeConfirmSpec,
+  pastedUrlAnswer,
   pastedUrlConfirmSpec,
   skillConfirmSpec,
   TOGGLE_CANCEL,
@@ -111,6 +117,7 @@ import {
   toggleConfirmSpec,
   type ConfirmSpec,
 } from './ui/dialogspecs.js';
+import type { PastedUrlAnswer } from './agent/pastedurls.js';
 import type { Approvals } from './ui/summary.js';
 import { resolvePr, type PrRef } from './ui/pr.js';
 import type {
@@ -236,6 +243,8 @@ export type TurnOptions = {
   // Stamped on the turn's user message: compaction needs to know its opening tool call was a
   // skill's mandate rather than picked by position (#275), and the content is just the body.
   skill?: string;
+  // Pasted links the user declined in the confirm dialog (#1307): fetch_url refuses them this turn.
+  declinedUrls?: string[];
   notices?: Message[];
 };
 
@@ -301,6 +310,8 @@ export type LiveTurn = {
   plan: EventArg<'onPlanProgress'> | null;
   usage: NonNullable<EventArg<'onLiveUsage'>> | null;
   subagent: EventArg<'onSubagent'>;
+  // Subagents running side by side (#1140), a row each; null when none are.
+  subagents: EventArg<'onSubagentRows'> | null;
   note: EventArg<'onCompactionNote'>;
   typechecking: EventArg<'onTypecheck'>;
   recovering: EventArg<'onRecovering'>;
@@ -310,6 +321,9 @@ export type LiveTurn = {
   // this is set from the moment one starts, so a front end can show it while the model streams.
   backgroundRunning: EventArg<'onBackgroundRunning'>;
   promptProgress: NonNullable<EventArg<'onPromptProgress'>> | null;
+  // Milliseconds left in a wait for a rate-limited endpoint (#1312); 0 when the request is not
+  // waiting one out. Ephemeral in-progress status, so the busy label and not a scrollback line.
+  rateLimitWait: EventArg<'onRateLimitWait'>;
   // The reasoning block may be looping (the live hint, not a verdict).
   looping: EventArg<'onReasoningStatus'>;
 };
@@ -333,12 +347,14 @@ export function emptyLive(): LiveTurn {
     plan: null,
     usage: null,
     subagent: false,
+    subagents: null,
     note: false,
     typechecking: false,
     recovering: false,
     backgroundWait: 0,
     backgroundRunning: 0,
     promptProgress: null,
+    rateLimitWait: 0,
     looping: false,
   };
 }
@@ -524,7 +540,9 @@ export type Controller = {
   submitPrompt(text: string, input: SubmitPromptInput, front: TurnFrontEnd): Promise<void>;
   // A shell-mode command: raw bash, no model. Echoed and shown, and held for the next prompt,
   // which is how the model sees it.
-  runShell(command: string, front: ShellFrontEnd): Promise<void>;
+  // `typed` is the line as entered when that is not the command itself (`! ls`): the echo shows
+  // it, and ↑ after a resume is rebuilt from the echo.
+  runShell(command: string, front: ShellFrontEnd, typed?: string): Promise<void>;
   // A slash-invoked MCP tool (#265), shown as a shell message and never in the model history.
   runMcpCommand(raw: string, command: McpCommand, args: string): Promise<void>;
   // Stops the turn, shell command or MCP call that is running, or the prompt still being expanded.
@@ -999,6 +1017,7 @@ export function createController(opts: {
       skill: turn.skill,
       nativeImages: turn.nativeImages,
       manualCompact: turn.manualCompact,
+      declinedUrls: turn.declinedUrls,
       requestApproval:
         cfg.autoApprove === 'bypass' ? undefined : (front.requestApproval ?? requestApproval),
       requestQuestion: front.requestQuestion ?? openQuestion,
@@ -1051,8 +1070,13 @@ export function createController(opts: {
           front.events?.onPhase?.(phase);
         },
         onSubagent: subagent => {
-          setLive({ subagent });
+          // The nested task message draws the call's row above itself, so the live one ends here.
+          setLive({ subagent, ...(subagent ? { pending: null } : {}) });
           front.events?.onSubagent?.(subagent);
+        },
+        onSubagentRows: subagents => {
+          setLive({ subagents });
+          front.events?.onSubagentRows?.(subagents);
         },
         onCompactionNote: note => {
           setLive({ note });
@@ -1082,6 +1106,10 @@ export function createController(opts: {
         onPromptProgress: progress => {
           setLive({ promptProgress: progress ?? null });
           front.events?.onPromptProgress?.(progress);
+        },
+        onRateLimitWait: rateLimitWait => {
+          setLive({ rateLimitWait });
+          front.events?.onRateLimitWait?.(rateLimitWait);
         },
         onLiveUsage: usage => {
           setLive({ usage: usage ?? null });
@@ -1401,20 +1429,21 @@ export function createController(opts: {
     return choice === 'abort' ? 'abort' : choice === CONFIRM_ACCEPT ? match.skill.name : null;
   };
 
-  // The pasted-link confirm (#448): a URL that is not what the prompt is about — one inside a
-  // pasted error, a log line — is asked about rather than fetched, since a GET on a confirm or
-  // tracking link has already acted. A URL the prompt IS about (agent/pastedurls.ts's shape gate)
-  // needs no dialog.
+  // The pasted-link confirm (#448, #1307): a URL the prompt is not a request for — one inside a
+  // pasted error, a log line, a link that merely starts or ends the prompt — is asked about rather
+  // than fetched, since a GET on a confirm or tracking link has already acted. A URL the prompt IS
+  // a request for (agent/pastedurls.ts's shape gate) needs no dialog unless the mode is 'always'.
+  // Only the row that says not to open them refuses the turn's own fetch_url calls on those links.
   const decidePastedUrls = async (
     prompt: string,
     front: InputFrontEnd,
-  ): Promise<boolean | 'abort' | undefined> => {
+  ): Promise<PastedUrlAnswer | 'abort' | undefined> => {
     const cfg = config();
     if (!cfg) return undefined;
     const urls = urlsToConfirm(prompt, { pasteFetch: cfg.pasteFetch, mode: snapshot.mode });
     if (!urls) return undefined;
     const choice = await ask(front, pastedUrlConfirmSpec(urls));
-    return choice === 'abort' ? 'abort' : choice === CONFIRM_ACCEPT;
+    return choice === 'abort' ? 'abort' : pastedUrlAnswer(choice);
   };
 
   // Which mode /implement hands the plan to (#561). Asked only from plan mode, where the old answer
@@ -1436,6 +1465,8 @@ export function createController(opts: {
     front: InputFrontEnd,
     carried: SubmitAnswers = {},
   ): Promise<SubmitAnswers | 'abort'> => {
+    // A shell command, not a prompt: a link or a skill's words in it are its arguments.
+    if (isShellShortcut(prompt, snapshot.mode)) return {};
     const skill =
       carried.skill !== undefined ? carried.skill : await decideSkillRoute(prompt, front);
     if (skill === 'abort') return 'abort';
@@ -1483,6 +1514,13 @@ export function createController(opts: {
       await runCommand(trimmed, front);
       return;
     }
+    const refusal = shellShortcutRefusal(trimmed, snapshot.mode, front.images);
+    if (refusal) {
+      // Left in the box to fix. A replayed line has left it, so ↑ is the way back to that one.
+      if (carried) recordHistory(trimmed);
+      append({ role: 'system', content: refusal, tone: 'warn' });
+      return;
+    }
     // Held while a turn runs, another line is being prepared or the session boots, and replayed
     // through here once idle; the receipt records what was queued.
     if (!session || held) {
@@ -1526,6 +1564,11 @@ export function createController(opts: {
     }
     if (snapshot.mode === 'shell') {
       await controller.runShell(expandPastes(trimmed, front.pastes), front.shell);
+      return;
+    }
+    if (isShellShortcut(trimmed, snapshot.mode)) {
+      const command = expandPastes(shellShortcutCommand(trimmed), front.pastes);
+      await controller.runShell(command, front.shell, trimmed);
       return;
     }
     await controller.submitPrompt(
@@ -1986,6 +2029,7 @@ export function createController(opts: {
       try {
         const building = buildSubmitInput(text, {
           cwd: s.bundle.cwd,
+          mode: snapshot.mode,
           skills: s.bundle.skills,
           config: resolveProfile(cfg, s.profile),
           skillRoute: input.answers.skill,
@@ -2031,17 +2075,18 @@ export function createController(opts: {
           display: built.display !== modelText ? built.display : undefined,
           nativeImages: built.nativeImages,
           skill: built.skill,
+          declinedUrls: built.declinedUrls,
           notices: built.notices.map(n => ({ role: 'system' as const, ...n })),
         },
         front,
       );
     },
-    runShell: async (command, front) => {
+    runShell: async (command, front, typed) => {
       const s = session;
       if (!s || stopped) return;
       // Shell mode is "raw bash, no model": the echo and the `shell` message are UI-only. The model
       // sees the run through the held copy, attached to the next prompt.
-      append({ role: 'user', content: command, meta: true });
+      append({ role: 'user', content: typed ?? command, meta: true });
       setStatus('busy');
       setLive({ tool: null });
       front.onStart?.();

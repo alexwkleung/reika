@@ -5,19 +5,21 @@
 // line and is followed by a space or the end is one (`/Users/…` and `/tmp/x` are not). A wrong
 // bubble costs a tint, nothing more.
 
-export type Segment = { text: string; token?: 'command' | 'marker' | 'file' };
+export type Segment = { text: string; token?: 'command' | 'shell' | 'marker' | 'file' };
 
 const COMMAND = /^\/[a-z][a-z0-9_-]*(?::[a-z0-9_-]+)?(?=\s|$)/;
+const SHELL_BANG = /^\s*!/;
 // A marker, or an `@file` mention: an `@` that opens the line or follows a space, as the mention
 // parser (agent/mentions.ts) reads one, so an email address is not a mention.
 const MARKER = /\[Pasted text #\d+ \+[^\]\n]+\]|\[Image \d+\]|(?<=^|\s)@\S+/g;
 
-export function composerTokens(text: string): Segment[] {
+// `shellLine`: a `!` line that will run as a shell command, whose `!` is marked to say so.
+export function composerTokens(text: string, shellLine = false): Segment[] {
   const out: Segment[] = [];
   let at = 0;
-  const command = COMMAND.exec(text);
+  const command = (shellLine ? SHELL_BANG : COMMAND).exec(text);
   if (command) {
-    out.push({ text: command[0], token: 'command' });
+    out.push({ text: command[0], token: shellLine ? 'shell' : 'command' });
     at = command[0].length;
   }
   MARKER.lastIndex = at;
