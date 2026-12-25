@@ -7,6 +7,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- `REIKA_CONTEXT_NOTICE=1` adds one standing line to what the model sees once a turn passes about
+  60% of the point where older tool output starts getting summarized. It says how much of the limit
+  is in use, roughly how many default reads would cross it, and to read narrowly — offset/limit
+  ranges, `grep` first, `subagent` where that tool is offered — rather than re-read or keep reading
+  before an edit it already knows how to make. Off by default.
+
 - `reika debug` follows a running session's debug log from a second terminal and says in plain words
   how each round went: how much of the cache was reused, how full the context is, and when something
   was trimmed, cut, paused or refused. `--list` shows recent sessions, an id opens a finished one, and

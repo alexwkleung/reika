@@ -90,6 +90,7 @@ rather than experiments, and are covered in [Tools](tools.md) and [Configuration
 | Parallel subagents on an API   | `REIKA_PARALLEL_SUBAGENTS=1` | **Unmeasured.** Waiting on runs that show the time saved and whether models set `edits` correctly.                                                                                                                               | #1140        |
 | Engine logprobs                | `REIKA_ENTROPY=1`            | **Measurement only.** Nothing reads the numbers yet; they are being observed before anything is built on them.                                                                                                                   | #134         |
 | Spill size log                 | `REIKA_SPILL_STATS=1`        | **Measurement only.** Records how often and how big over-cap tool output is in real use, sizes only.                                                                                                                             |              |
+| Context-pressure notice        | `REIKA_CONTEXT_NOTICE=1`     | **Unmeasured.** A replay over 1,368 saved logs puts the lost-track columns at the shed rather than below it, so a line before it is unproven until it is run against a baseline; the band (60%) is a guess until then.           |              |
 
 ## Removed or never built
 

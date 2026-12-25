@@ -183,6 +183,13 @@ import {
   subagentPressureEnabled,
   underPressure,
 } from './subagentpressure.js';
+import {
+  PRESSURE_LINE_MARKER,
+  contextNoticeEnabled,
+  contextNoticeScope,
+  contextPressureBand,
+  contextPressureNotice,
+} from './contextpressure.js';
 import { foldAfterShed, wouldFold, type CompactionNote } from './compaction.js';
 import {
   ceilingPressure,
@@ -3379,6 +3386,35 @@ async function runTurnRounds(opts: {
     }
     const sentTools = subagentForceReport && lastSentTools ? lastSentTools : callTools;
     lastSentTools = sentTools;
+    // Context-pressure notice (`agent/contextpressure.ts`): the standing, band-gated line that says
+    // where the window sits BEFORE a shed. Composed here, after the fold/shed above, so the fill it
+    // states is the one this request carries — the suffix was composed before the shed, the same
+    // ordering the dropped ledger's after-shed pass exists for. Rides the trailing note (a
+    // regenerated tail, so the warm prefix and buildSteadySystem need no mirror) and carries a
+    // marker so a re-entry into this round cannot stack a second copy. Deliberately not on the
+    // compaction-note request above: that one is pre-shed with `tool_choice: 'none'`, so read/edit
+    // advice there has nothing to act on.
+    if (window && contextNoticeEnabled() && contextNoticeScope(opts)) {
+      const threshold = compactThreshold(window, minGen());
+      const fill = (rawEstimate(callHistory, sentTools) * compactCalibration) / threshold;
+      const notice = contextPressureNotice({
+        fill,
+        thresholdTokens: threshold,
+        canSubagent: sentTools.some(t => t.name === 'subagent'),
+      });
+      if (notice && !roundSuffix?.includes(PRESSURE_LINE_MARKER)) {
+        // Prefix-stable only: `roundSuffix` is set exactly under `prefixStable` (a windowed session
+        // without REIKA_PREFIX_STABLE composes its ledgers into `system` before the shed, and would
+        // need a post-shed append plus the `buildSteadySystem`/warm mirror the tail needs none of).
+        if (prefixStable) {
+          roundSuffix = roundSuffix ? `${notice}\n\n${roundSuffix}` : notice;
+          debugLog(
+            `[reika:debug] round=${i} context-notice band=${contextPressureBand(fill)} ` +
+              `fill=${fill.toFixed(2)} via=tail\n`,
+          );
+        }
+      }
+    }
     const sentEstimate = rawEstimate(callHistory, sentTools);
     opts.onContextEstimate?.(Math.round(sentEstimate * calibration));
     // Live reasoning-spin hint (human-only): accumulate THIS round's reasoning and, debounced every
