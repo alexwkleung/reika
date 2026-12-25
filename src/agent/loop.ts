@@ -5202,6 +5202,11 @@ function commitAgentLoopStop(
 
 type RunTurnOpts = Parameters<typeof runTurn>[0];
 
+// Every `on…` callback a turn takes. The subagent's call must name each one, so a new callback fails
+// the typecheck until somebody decides whether a subagent forwards it: a missing one is otherwise
+// silent, as the compaction note's was.
+type TurnCallbackName = Extract<keyof RunTurnOpts, `on${string}`>;
+
 // What the subagent changed on disk (#1137): the tree diff around the run when there is one, which
 // gives net counts and catches what no tool result names; otherwise the subagent's own records.
 // changesSince's null means both "nothing changed" and "git could not answer", so it falls back to
@@ -5235,6 +5240,9 @@ function withoutLiveCallbacks(opts: RunTurnOpts): RunTurnOpts {
     onReasoningStatus: undefined,
     onReasoningReset: undefined,
     onSubagent: undefined,
+    onCompactionNote: undefined,
+    onTypecheck: undefined,
+    onRecovering: undefined,
     onSubagentRows: undefined,
   };
 }
@@ -5342,13 +5350,30 @@ function makeSpawnSubagent(
         // `onToolStart` is the one callback deliberately NOT forwarded (#509): the live row is a
         // single slot for the parent's own round. Its "Delegating…" row is committed above the
         // nested task message instead, and the nested stream shows what the subagent is doing.
+        onToolStart: undefined,
         onPhase: parent.onPhase,
         onReasoningStatus: parent.onReasoningStatus,
         onReasoningReset: parent.onReasoningReset,
+        onCompactionNote: parent.onCompactionNote,
+        onTypecheck: parent.onTypecheck,
+        onRecovering: parent.onRecovering,
+        // A subagent has no `subagent` and no `background_task`, so these never fire.
+        onSubagent: undefined,
+        onSubagentRows: undefined,
+        onBackgroundWait: undefined,
+        onBackgroundRunning: undefined,
+        // The parent's own context gauge, shrink counts, learned rates and plan checklist.
+        onContextEstimate: undefined,
+        onShrink: undefined,
+        onCalibration: undefined,
+        onPrefillRate: undefined,
+        onPlanProgress: undefined,
         reportAtCap: true,
         readOnlySubagent: readOnly,
-      });
+      } satisfies RunTurnOpts & Record<TurnCallbackName, unknown>);
     } finally {
+      // A request that throws ends the run between a recovery round's start and its clear.
+      parent.onRecovering?.(false);
       debugLog('[reika:debug] subagent end\n');
       parent.onSubagent?.(false);
       if (!sameEngine) parent.onDecodeRate?.(parentDecodeRate.get());
