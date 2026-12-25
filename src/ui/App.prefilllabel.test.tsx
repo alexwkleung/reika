@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import React from 'react';
 import { render } from 'ink-testing-library';
-import type { Config, ContextBundle, PromptProgress } from '../types.js';
+import type { Config, ContextBundle, PromptProgress, ToolCallProgress } from '../types.js';
 import type * as ConfigModule from '../config.js';
 import type * as LastStateModule from '../laststate.js';
 import type * as WorkingModule from './Working.js';
@@ -80,6 +80,8 @@ type Turn = {
   onBackgroundWait?: (tasks: number) => void;
   onPromptProgress?: (p: PromptProgress | undefined) => void;
   onRateLimitWait?: (msLeft: number) => void;
+  onToolCallProgress?: (p: ToolCallProgress | undefined) => void;
+  onSubagent?: (active: boolean) => void;
 };
 let turn: Turn | undefined;
 let finishTurn: () => void = () => {};
@@ -268,6 +270,26 @@ describe('rate limit wait (#1312)', { timeout: 30_000 }, () => {
     expect(clearSpy).toHaveBeenCalledWith(timer);
     await waitFor(app, 'Rate limited, retrying in 12s');
     expect(plain(app.lastFrame())).not.toContain('Typechecking');
+    app.unmount();
+  });
+});
+
+describe('the label for a call being written', { timeout: 30_000 }, () => {
+  beforeEach(() => {
+    turn = undefined;
+    runTurn.mockClear();
+  });
+  afterEach(() => finishTurn());
+
+  it("names it over a subagent's label, then hands back", async () => {
+    const app = await busyApp();
+    turn!.onSubagent!(true);
+    await waitFor(app, 'Subagent working');
+    turn!.onToolCallProgress!({ name: 'bash', chars: 17003 });
+    await waitFor(app, 'Writing bash call · 17k chars');
+    expect(workingAccent).toBe(theme.subagent);
+    turn!.onToolCallProgress!(undefined);
+    await waitFor(app, 'Subagent working');
     app.unmount();
   });
 });

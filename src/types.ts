@@ -172,6 +172,9 @@ export type PromptProgress = {
   elapsedMs: number;
 };
 
+// The tool call a reply is writing: how many characters of its arguments have arrived.
+export type ToolCallProgress = { name: string; chars: number };
+
 export type Usage = {
   promptTokens: number;
   completionTokens: number;

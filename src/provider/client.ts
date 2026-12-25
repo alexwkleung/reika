@@ -6,11 +6,13 @@ import type {
   SampledToken,
   Tool,
   ToolCall,
+  ToolCallProgress,
   Usage,
 } from '../types.js';
 import type { NativeImage } from '../agent/attachments.js';
 import { debugLog } from '../debug.js';
 import type { AgedStats, CapStats } from './toolcall.js';
+import { trackCallProgress } from './callprogress.js';
 import { cacheControlFor, promptCacheKeyFor } from './cachehints.js';
 import { chatTemplateKwargsFor, isLocalEngine } from './templatekwargs.js';
 import { latchesFor, resetEndpointLatches } from './latches.js';
@@ -78,6 +80,8 @@ export async function callModel(opts: {
   // Prefill progress from a local engine (#912), then `undefined` once the wait is over. Requested
   // only when set, so warm and probe calls stay byte-identical.
   onPromptProgress?: (progress: PromptProgress | undefined) => void;
+  // The call being written once it has taken a second (`callprogress.ts`), `undefined` when it ends.
+  onToolCallProgress?: (progress: ToolCallProgress | undefined) => void;
   // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when it
   // is over. Progress, so it drives the busy label and nothing else is remembered.
   onRateLimitWait?: (msLeft: number) => void;
@@ -170,6 +174,7 @@ export async function callModel(opts: {
   const timing = (): ModelResponse['timing'] =>
     ttftMs == null ? undefined : { ttftMs, totalMs: Date.now() - startedAt };
 
+  const callProgress = trackCallProgress(p => opts.onToolCallProgress?.(p));
   let promptProgressLive = false;
   const endPromptProgress = (): void => {
     if (!promptProgressLive) return;
@@ -338,6 +343,7 @@ export async function callModel(opts: {
             acc.args += tc.function.arguments;
             opts.onOutputDelta?.(tc.function.arguments);
           }
+          callProgress.add(sanitizeToolName(acc.name), acc.args.length);
         }
       }
     }
@@ -481,6 +487,7 @@ export async function callModel(opts: {
     throw e;
   } finally {
     endPromptProgress();
+    callProgress.end();
   }
 
   const nativeToolCalls: ToolCall[] = [];
