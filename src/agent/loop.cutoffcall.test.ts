@@ -74,6 +74,7 @@ async function run(...replies: ChatCompletionChunk[][]) {
   const ran: string[] = [];
   const approvals: string[] = [];
   const messages: Message[] = [];
+  const usage: number[] = [];
   const tool = (name: string): Tool => ({
     name,
     description: name,
@@ -106,12 +107,13 @@ async function run(...replies: ChatCompletionChunk[][]) {
       return true;
     },
     onMessage: m => messages.push(m),
+    onUsage: u => usage.push(u.completionTokens),
   });
   const summaries = messages.flatMap(m => (m.role === 'tool' ? [m.summary] : []));
-  return { ran, approvals, summaries };
+  return { ran, approvals, summaries, usage };
 }
 
-describe('a tool call cut off by the token limit', () => {
+describe('a tool call cut off before it was finished', () => {
   beforeEach(() => {
     h.replies.length = 0;
     h.sent.length = 0;
@@ -163,6 +165,60 @@ describe('a tool call cut off by the token limit', () => {
       ),
     );
     expect(ran).toEqual(['read {"path":"a.ts"}']);
+  });
+
+  // Streamed in pieces, as an engine does; the check runs between them.
+  function streamed(args: string, first: { name: string; args: string }[] = []) {
+    const pieces = args.match(/[\s\S]{1,400}/g) ?? [];
+    return [
+      ...reply(first, 'tool_calls').slice(0, -1),
+      ...pieces.map((piece, n) => ({
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: first.length,
+                  id: 'long',
+                  function: { ...(n === 0 && { name: 'bash' }), arguments: piece },
+                },
+              ],
+            },
+          },
+        ],
+      })),
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ] as ChatCompletionChunk[];
+  }
+  const runaway = JSON.stringify({
+    command: `grep -rn X src ${"| grep -v 'REIKA_MODEL' | grep -v 'REIKA_BASE_URL' ".repeat(400)}`,
+  });
+
+  it('is stopped mid-stream when its arguments repeat, and earlier calls still run', async () => {
+    const { ran, summaries, usage } = await run(
+      streamed(runaway, [{ name: 'read', args: '{"path":"a.ts"}' }]),
+    );
+    expect(ran).toEqual(['read {"path":"a.ts"}']);
+    const stoppedAt = Number(/after (\d+) characters, it was repeating/.exec(summaries[1])?.[1]);
+    expect(stoppedAt).toBeGreaterThanOrEqual(6000);
+    expect(stoppedAt).toBeLessThan(8000);
+    const next = JSON.stringify(h.sent[1].messages);
+    expect(next).toContain('kept repeating the same text');
+    expect(next).not.toContain('reached the token limit');
+    // The stopped call's whole length is billed, not the clipped copy that is kept.
+    expect(usage[0]).toBeGreaterThan(stoppedAt / 5);
+  });
+
+  it('is stopped once per turn, so a call that must repeat goes through when sent again', async () => {
+    const { ran } = await run(streamed(runaway), streamed(runaway));
+    expect(ran).toEqual([`bash ${runaway}`]);
+  });
+
+  it('runs a long call that does not repeat', async () => {
+    const lines = Array.from({ length: 900 }, (_, n) => `export const item${n} = ${n * 7};`);
+    const args = JSON.stringify({ command: lines.join('\n') });
+    const { ran } = await run(streamed(args));
+    expect(ran).toEqual([`bash ${args}`]);
   });
 
   it('still repairs and runs a malformed call the model finished', async () => {

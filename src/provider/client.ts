@@ -79,6 +79,9 @@ export async function callModel(opts: {
   // Prefill progress from a local engine (#912), then `undefined` once the wait is over. Requested
   // only when set, so warm and probe calls stay byte-identical.
   onPromptProgress?: (progress: PromptProgress | undefined) => void;
+  // A call's arguments so far, on every piece of them. True ends the reply inside that call, which
+  // comes back marked as cut off; the caller aborts `signal` itself so the engine stops too.
+  stopCallArgs?: (args: string, name: string) => boolean;
   // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when it
   // is over. Progress, so it drives the busy label and nothing else is remembered.
   onRateLimitWait?: (msLeft: number) => void;
@@ -171,6 +174,7 @@ export async function callModel(opts: {
   const timing = (): ModelResponse['timing'] =>
     ttftMs == null ? undefined : { ttftMs, totalMs: Date.now() - startedAt };
 
+  let callRepeating = false;
   let promptProgressLive = false;
   const endPromptProgress = (): void => {
     if (!promptProgressLive) return;
@@ -338,6 +342,10 @@ export async function callModel(opts: {
           if (tc.function?.arguments) {
             acc.args += tc.function.arguments;
             opts.onOutputDelta?.(tc.function.arguments);
+            if (opts.stopCallArgs?.(acc.args, sanitizeToolName(acc.name))) {
+              callRepeating = true;
+              return;
+            }
           }
         }
       }
@@ -485,19 +493,21 @@ export async function callModel(opts: {
   }
 
   const parsedToolCalls: ToolCall[] = [];
+  const cutShort = finishReason === 'length' || callRepeating;
+  const lastCall = [...callsByIndex.values()].at(-1);
   for (const [, acc] of callsByIndex) {
     const name = sanitizeToolName(acc.name);
     const { args, repaired } = tryParseJson(acc.args || '{}');
-    if (repaired) {
+    // A call cut short is refused, not repaired, so there is nothing to report.
+    if (repaired && !(cutShort && acc === lastCall)) {
       process.stderr.write(`[reika] repaired malformed JSON in tool args for ${name}\n`);
     }
     parsedToolCalls.push({ id: acc.id, name, args });
   }
   // Native calls only: a text dialect's parser needs the closing tag, so it never sees a cut call.
-  const nativeToolCalls =
-    finishReason === 'length'
-      ? markCutOffCall(parsedToolCalls, [...callsByIndex.values()].at(-1)?.args.length ?? 0)
-      : parsedToolCalls;
+  const nativeToolCalls = cutShort
+    ? markCutOffCall(parsedToolCalls, lastCall?.args.length ?? 0, callRepeating)
+    : parsedToolCalls;
 
   const resolved = resolveResponseText(
     contentParts.join(''),
