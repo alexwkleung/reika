@@ -20,6 +20,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Overlapping reads of a file sent in one parallel batch now count as one pass, so a single batch no
+  longer pauses the model's reads (#1366).
 - OCR language tags now accept a three-letter language code with a region (`eng-US`) and
   map `zho` like `zh`, so `zho-TW` and `zho-Hant` select Traditional Chinese. The message for a
   missing tesseract now says to restart reika after installing it, since the miss is remembered for
