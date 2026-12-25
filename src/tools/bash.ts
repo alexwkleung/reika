@@ -581,6 +581,7 @@ export function execStream(
       const base =
         (rawOutput + truncated || '(no output)') +
         searchHint(command, rawOutput) +
+        missingRgHint(command, rawOutput, ctx.toolNames) +
         heredocSubstitutionHint(command, code, rawOutput) +
         (argv && sandbox
           ? sandboxFooter(command, code, rawOutput, {
@@ -742,6 +743,50 @@ function searchHint(command: string, output: string): string {
   return (
     '\n\n(reika: these are matching lines only, not the full file. Use the read tool at the ' +
     'listed line numbers to see the surrounding code instead of re-running the search.)'
+  );
+}
+
+// A host without ripgrep (#323): `rg` is the search instinct a Claude-Code-trained model carries,
+// and on a machine that has none it gets the shell's own `rg: command not found` (exit 127) and
+// spends a round finding that out. Naming the alternative at the failure is the #102 move — and
+// deliberately *not* a bundled binary: 3-4MB per platform to save one round in the intersection of
+// (the model chose rg) × (the host lacks it), and `@vscode/ripgrep` downloads at postinstall, which
+// breaks the offline installs a local-model CLI is built for.
+//
+// Gated on the message, never the exit status. `rg x | head` and `rg x || true` exit 0 with the
+// error in their output, and a 127 only says that some word was missing, maybe a sibling of an `rg`
+// that ran. The remedy follows `ctx.toolNames` the way fetch_url's spill locator does (#377):
+// minimal mode's list is bash alone, where "use the grep tool" names a tool that turn lacks.
+const RG_WORD_RE = /\brg\b/;
+// A whole line, in the spellings a shell (`sh: rg: command not found`, `sh: 1: rg: not found`,
+// `bash: line 1: rg: …`, `rg: not found`) and a program that runs rg (`xargs: rg: No such file or
+// directory`, GNU's quoted `env: 'rg': …`) print. Anchored at both ends and strict about the prefix
+// because no exit status backs it up: a grep hit quoting the error (`ci.log:3:sh: rg: …`), rg's own
+// bad-path error (`rg: dir: … No such file or directory (os error 2)`) and `cat: rg: No such file or
+// directory` must not match.
+const RG_MISSING_RE =
+  /^(?:(?:[\w./+-]+: )?(?:(?:line )?\d+: )?rg: (?:command )?not found|(?:[\w./+-]*\/)?(?:env|find|nice|nohup|xargs): ['‘]?rg['’]?: No such file or directory)$/m;
+
+export function missingRgHint(
+  command: string,
+  output: string,
+  toolNames?: ReadonlySet<string>,
+): string {
+  if (!RG_WORD_RE.test(command) || !RG_MISSING_RE.test(output)) return '';
+  // Only a confirmed grep tool earns the named pointer (#377). Every model-issued bash call carries
+  // the turn's real list (loop.ts passes `toolNames` to its one `tool.run`), so an undefined set
+  // here is not an agent turn: it is shell mode's own `execStream`, whose output is held and shown
+  // to the next prompt's model in whatever mode that is. Unknown therefore reads as absent, the
+  // opposite of fetch.ts/sandboxFooter, where undefined can only mean the un-narrowed agent set.
+  if (toolNames?.has('grep') !== true) {
+    return '\n\n(reika: rg is not installed on this host. Use `grep -rn` through bash instead.)';
+  }
+  // The context-line half is the reason to prefer the tool over the shell's `grep -rn`, which
+  // returns bare matches and is what searchHint above then has to warn about.
+  return (
+    '\n\n(reika: rg is not installed on this host. Use the grep tool instead — regex, ' +
+    'gitignore-aware, and it returns a few lines of context around each match rather than bare ' +
+    'matches — or `grep -rn` through bash.)'
   );
 }
 

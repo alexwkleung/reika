@@ -12,6 +12,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
   (#1362).
 
+### Changed
+
+- A `bash` call that prints `rg: command not found`, piped or not, now says ripgrep is not installed and
+  points at the grep tool, which returns context lines, or at `grep -rn` when the turn does not
+  confirm that tool is offered, instead of leaving the model to retry blindly (#1303).
+
 ### Fixed
 
 - OCR language tags now accept a three-letter language code with a region (`eng-US`) and
