@@ -438,6 +438,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   swallowed the lines after it. The tail now starts at the beginning of the paragraph it cut into
   and keeps a cut fence's opening line (#1223).
 
+- A subagent's compaction note now streams in its own blue "Compaction note" block, in the terminal
+  and the web page, as the main agent's does. It used to stream as an ordinary reply and change into
+  the block only when it finished.
+
 ### Security
 
 - A sandboxed command can no longer send a local file out through `gh` without asking. `xargs gh` and

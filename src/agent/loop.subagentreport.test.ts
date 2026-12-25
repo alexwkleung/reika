@@ -365,6 +365,57 @@ describe('subagent bounded return (#340)', () => {
     expect(events[end + 1]).toBe('phase:tool');
   });
 
+  // The front ends pick the live block's look from this flag alone, so without it a subagent's note
+  // streamed as an ordinary reply and turned into the barred block when it committed.
+  it("brackets a subagent's compaction note with onCompactionNote", async () => {
+    const NOTE = 'Established: the gate is in bash.ts.';
+    const events: string[] = [];
+    const heavyRead: Tool = {
+      ...readTool,
+      run: async () => ({ summary: 'Read a.ts', payload: 'x'.repeat(3000) }),
+    };
+    vi.stubEnv('REIKA_COMPACTION_REPORT', '1');
+    vi.stubEnv('REIKA_NOTE_PREFILL', '0');
+    h.scripted.push(subagentResponse('look at src/a.ts'));
+    // The filler is assistant prose, which no shed can drop, so the subagent has to fold.
+    for (let i = 0; i < 5; i++) {
+      h.scripted.push({ ...readResponse(`f${i}.ts`, `r${i}`), content: 'y'.repeat(8000) });
+    }
+    h.scripted.push(final(NOTE), final('sub report'), final('done'));
+    try {
+      await runTurn({
+        userInput: 'go',
+        history: [],
+        bundle: makeBundle(cwd),
+        config: makeConfig({ contextWindow: 14000, subagentMaxTurns: 12 }),
+        tools: [heavyRead, subagentTool],
+        payloads: new PayloadStore(),
+        onMessage: m => {
+          if (m.role === 'assistant' && m.compactionNote) {
+            events.push(`msg:note${m.nested ? ':nested' : ''}:${m.content}`);
+          }
+        },
+        onContentDelta: t => events.push(`content:${t}`),
+        onReasoningReset: () => events.push('reset'),
+        onSubagent: a => events.push(`subagent:${a}`),
+        onCompactionNote: a => events.push(`note:${a}`),
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const start = events.indexOf('note:true');
+    expect(start).toBeGreaterThan(events.indexOf('subagent:true'));
+    // The reset comes before the flag drops, so the front end still knows whose stream is ending.
+    expect(events.slice(start, start + 5)).toEqual([
+      'note:true',
+      'content:typing…',
+      `msg:note:nested:${NOTE}`,
+      'reset',
+      'note:false',
+    ]);
+    expect(events.indexOf('subagent:false')).toBeGreaterThan(start + 4);
+  });
+
   // #346: a subagent call is exclusive in its round. The observed hedge — "call subagent
   // (mandatory first call) and read a few core files in parallel" — truncated the report itself on
   // the next round's cap. Sibling inspection calls are held; the report is the round's only payload.

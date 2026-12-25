@@ -5235,6 +5235,7 @@ function withoutLiveCallbacks(opts: RunTurnOpts): RunTurnOpts {
     onReasoningStatus: undefined,
     onReasoningReset: undefined,
     onSubagent: undefined,
+    onCompactionNote: undefined,
     onSubagentRows: undefined,
   };
 }
@@ -5345,6 +5346,7 @@ function makeSpawnSubagent(
         onPhase: parent.onPhase,
         onReasoningStatus: parent.onReasoningStatus,
         onReasoningReset: parent.onReasoningReset,
+        onCompactionNote: parent.onCompactionNote,
         reportAtCap: true,
         readOnlySubagent: readOnly,
       });

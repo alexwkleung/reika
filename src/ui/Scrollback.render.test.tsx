@@ -606,6 +606,27 @@ describe('Scrollback nested (subagent) messages', () => {
     expect(live).toEqual(committed);
   });
 
+  it("streams a subagent's compaction note where it will commit", () => {
+    const reasoning = 'deriving it';
+    const live = noteRows(
+      liveFrame({
+        streamingReasoning: reasoning,
+        streaming: NOTE,
+        streamingNote: true,
+        streamingNested: true,
+      }),
+    );
+    const note: Message = {
+      role: 'assistant',
+      content: NOTE,
+      reasoning,
+      compactionNote: true,
+      nested: true,
+    };
+    expect(live.join('\n')).toContain('Compaction note');
+    expect(live).toEqual(noteRows(framePlusApp([note])));
+  });
+
   // Blank rows count here: a note with no Thinking above it took the block's margin and the body's,
   // so it dropped a row on commit, under the notice that announced it.
   it('keeps one gap above a compaction note, live and committed', () => {
