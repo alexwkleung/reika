@@ -9,6 +9,10 @@ export type ToolCall = {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  // Set when the reply ended inside this call: how much of its arguments arrived.
+  cutOffAtChars?: number;
+  // Reika ended it, because the arguments were repeating themselves. Absent, the token limit did.
+  cutOffRepeating?: boolean;
 };
 
 export type PlanChecks = {

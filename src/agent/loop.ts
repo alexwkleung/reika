@@ -72,6 +72,8 @@ import {
   reprocessedTokens,
   sampleTokens,
 } from './prefillcost.js';
+import { cutOffCallDirective, cutOffCallSummary, isCutOff } from './cutoffcall.js';
+import { callSpinWatch } from './callspin.js';
 import { DecodeRate, decodeSample, formatRate } from './decoderate.js';
 import { LiveRound, type LiveUsage } from './liveusage.js';
 import { GenReserve, resolveGenReserve, withGenReserve } from './genreserve.js';
@@ -533,11 +535,14 @@ const REASONING_HARD_CEIL = ceilFromEnv('REIKA_REASONING_CEIL', 32000);
 const FORCE_WRITE_REASONING_CEIL = 12000;
 const VERBATIM_ABORT = process.env.REIKA_VERBATIM_ABORT !== '0';
 // Content-channel spin cut (#944): the cut above reads reasoning only. Rules and evidence: AGENTS.md.
+// Covers a tool call's arguments too (`callspin.ts`), on a budget of their own.
 const CONTENT_SPIN = process.env.REIKA_CONTENT_SPIN !== '0';
 // One cut-retry per turn, then fall through to the round's normal recovery. A model that loops in
 // its output twice is stuck, and its next repeat simply runs to the token wall, where the length
 // path already handles it.
 const MAX_CONTENT_SPIN_RECOVERIES = 1;
+// One per turn, so a call that has to be repetitive goes through when the model sends it again.
+const MAX_CALL_SPIN_CUTS = 1;
 // EXPERIMENT (#284): generation cut off mid-thought carries the model's own work forward instead of
 // discarding it and nudging a restart. The retry this replaces destroyed a measured 30,270-char
 // block that was cut ONE CLAUSE after solving its problem (selfRepeatRatio 0.014 — below the p90 of
@@ -1946,6 +1951,7 @@ async function runTurnRounds(opts: {
   // than sharing lengthRetries: a repeat cut and a token-wall cut are different faults, and spending
   // the length budget on the former would silence the retry for the latter in the same turn.
   let contentSpinRecoveries = 0;
+  let callSpinCuts = 0;
   // Truncation continuation (#284). `continuation` bounds *unproductive* continuing (a consecutive
   // count that resets on progress, plus a novelty check); the pending accumulators below hold a
   // truncated round's work so the split thought is recorded in the reasoning trace as ONE entry
@@ -2193,7 +2199,7 @@ async function runTurnRounds(opts: {
   // no decode happened. Goes to onUsage only, never onto the response: calibration, the decode rate
   // and the reserve read `response.usage`, and a learned value must not be fitted to our own guess.
   const reportUsage = (
-    response: Pick<ModelResponse, 'usage' | 'content' | 'reasoning'>,
+    response: Pick<ModelResponse, 'usage' | 'content' | 'reasoning' | 'toolCalls'>,
     cut: boolean,
     promptEstimate: () => number,
   ): void => {
@@ -2202,7 +2208,12 @@ async function runTurnRounds(opts: {
       opts.onUsage?.(response.usage);
       return;
     }
-    const output = (response.reasoning ?? '') + (response.content ?? '');
+    // A stopped call keeps only the start of its arguments, so it is counted by the length it had.
+    const callChars = (response.toolCalls ?? []).reduce(
+      (n, c) => n + (c.cutOffAtChars ?? JSON.stringify(c.args).length),
+      0,
+    );
+    const output = (response.reasoning ?? '') + (response.content ?? '') + ' '.repeat(callChars);
     if (!cut || !output) return;
     opts.onUsage?.({
       promptTokens: Math.round(promptEstimate() * calibration),
@@ -3550,6 +3561,31 @@ async function runTurnRounds(opts: {
             }
           }
         : opts.onContentDelta;
+    const judgeCallArgs = callSpinWatch();
+    const stopCallArgs = (args: string, name: string): boolean => {
+      const reading = judgeCallArgs(args);
+      if (!reading) return false;
+      const cut =
+        reading.spinning && CONTENT_SPIN && !contentSpinExempt && callSpinCuts < MAX_CALL_SPIN_CUTS;
+      const gate = cut
+        ? 'cut'
+        : !reading.spinning
+          ? 'measure'
+          : !CONTENT_SPIN
+            ? 'off'
+            : contentSpinExempt
+              ? 'exempt'
+              : 'spent';
+      debugLog(
+        `[reika:debug] call-spin round=${i} tool=${name} ratio=${reading.ratio.toFixed(2)} ` +
+          `chars=${reading.chars} gate=${gate}\n`,
+      );
+      if (cut) {
+        callSpinCuts++;
+        callAbort.abort();
+      }
+      return cut;
+    };
     // After a carried tail, a reply that opens by copying its marker is thinking written as the
     // reply (#1214): routed to the reasoning handler, so it draws as thinking and the ceiling
     // above counts it. Other rounds pass through untouched.
@@ -3568,6 +3604,7 @@ async function runTurnRounds(opts: {
       onContentDelta: routedContentDelta,
       onReasoningDelta,
       onOutputDelta: live && (text => live.add(text)),
+      stopCallArgs,
       onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
       onPromptProgress: opts.onPromptProgress,
       onToolCallProgress: opts.onToolCallProgress,
@@ -4469,7 +4506,7 @@ async function runTurnRounds(opts: {
     // front — the siblings are held whichever side of the subagent call they were listed on. Not
     // when the spawn itself would be refused (per-turn cap), which would leave the model with
     // nothing this round.
-    const roundHasSubagent = toolCalls.some(c => c.name === 'subagent');
+    const roundHasSubagent = toolCalls.some(c => c.name === 'subagent' && !isCutOff(c));
     if (roundHasSubagent) {
       subagentCalls.rounds += 1;
       subagentCalls.inRound = 0;
@@ -4480,7 +4517,7 @@ async function runTurnRounds(opts: {
       opts.tools.some(t => t.name === 'subagent') &&
       !toolCalls.some(c => agedArgEcho(c.args))
         ? parallelSubagentCalls(
-            toolCalls,
+            toolCalls.filter(c => !isCutOff(c)),
             opts.config.subagentBaseURL ?? opts.config.baseURL,
             c =>
               INSPECTION_TOOLS.has(c.name) ||
@@ -4517,6 +4554,21 @@ async function runTurnRounds(opts: {
     const roundDeclineFeedback: string[] = [];
     for (const call of toolCalls) {
       if (opts.signal?.aborted) return;
+      // Ahead of every other gate: half a call must not prompt, count as an edit or ground a file.
+      if (isCutOff(call)) {
+        const cutOffMsg: Message = {
+          role: 'tool',
+          callId: call.id,
+          summary: cutOffCallSummary(call),
+          payload: cutOffCallDirective(call),
+        };
+        opts.history.push(cutOffMsg);
+        opts.onMessage(cutOffMsg);
+        debugLog(
+          `[reika:debug] round=${i} cut-off-call tool=${call.name} chars=${call.cutOffAtChars}\n`,
+        );
+        continue;
+      }
       const tool = opts.tools.find(t => t.name === call.name);
       // Loop break: refuse a withdrawn inspection call at dispatch — covers the in-band caller that
       // routes around the omitted tool list. No execution, no content; just the directive. An
