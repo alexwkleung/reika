@@ -456,6 +456,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   command's own text, `gh api` loses it when a field or `--input` reads a file, and a link to an
   unknown host is now noticed behind `timeout`, `env`, `xargs` or a loop (#1315).
 
+### Contributors
+
+- @CoolCoder54323: local `tesseract` OCR for images on Linux (#1239)
+- @saurabhbhoir456: `tesseract` OCR refuses files that are not images (#1301)
+
 ## [0.19.0] - 2026-12-19
 
 ### Added
