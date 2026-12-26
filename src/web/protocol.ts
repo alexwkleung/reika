@@ -323,7 +323,8 @@ export function sessionDialog(list: { heading: string; entries: SessionEntry[] }
 
 // The in-flight turn, sent whole on each change rather than patched: a tab that missed one
 // update is right again at the next. The controller holds it and applies its rules.
-export type WireLive = LiveTurn;
+// Without the token estimate: it moves with every chunk, and no tab draws it (#1387).
+export type WireLive = Omit<LiveTurn, 'usage'>;
 
 // Committed events are numbered and replayed to a tab that reconnects; live ones are not.
 export type CommittedEvent =

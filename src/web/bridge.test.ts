@@ -760,6 +760,44 @@ describe('history drawer', () => {
 });
 
 describe('live', () => {
+  it('sends a tab only the new text while a token estimate moves with every chunk (#1387)', async () => {
+    const { session, bridge, events } = setup();
+    const gate = deferred();
+    const streamedAll = deferred();
+    const chunks = Array.from({ length: 200 }, (_, i) => `word${i} `);
+    session.turn = async (text, opts) => {
+      opts.onTurnStart?.();
+      const ev = opts.events!;
+      ev.onMessage!(user(text));
+      ev.onPhase!('thinking');
+      events.length = 0;
+      ev.onLiveUsage!({ promptTokens: 9, completionTokens: 0 });
+      chunks.forEach((chunk, i) => {
+        ev.onContentDelta!(chunk);
+        ev.onLiveUsage!({ promptTokens: 9, completionTokens: i + 1 });
+      });
+      ev.onLiveUsage!(undefined);
+      ev.onUsage!({ promptTokens: 10, completionTokens: 200 });
+      streamedAll.resolve();
+      await gate.promise;
+      opts.onTurnEnd?.();
+      return [];
+    };
+    bridge.handle({ type: 'submit', text: 'go' });
+    await streamedAll.promise;
+    expect(types(events).filter(t => t === 'live')).toEqual([]);
+    const streamed = events.flatMap(e => (e.type === 'delta' ? [e.text] : [])).join('');
+    expect(streamed).toBe(chunks.join(''));
+    // The real count still reaches the tab, and one that connects now gets the text whole.
+    const state = events.filter(e => e.type === 'state').at(-1);
+    expect(state).toMatchObject({ state: { usage: { promptTokens: 10, completionTokens: 200 } } });
+    const joined = lastLive(bridge.connect());
+    expect(joined.content).toBe(chunks.join(''));
+    expect(joined).not.toHaveProperty('usage');
+    gate.resolve();
+    await flush();
+  });
+
   it('streams a turn: deltas, live for the rest, and clears at commits and turn end', async () => {
     const { session, bridge, events } = setup();
     const gate = deferred();

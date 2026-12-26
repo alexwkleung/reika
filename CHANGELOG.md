@@ -46,6 +46,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   line they take the line break and carry on. `ctrl-c` still clears the box (#1379).
 - The web page no longer re-colours every code block in a reply on every frame while it streams: a
   finished block keeps its colours, and only the one still being written is coloured again (#1382).
+- `reika web` no longer resends the whole reply so far to every open tab with each streamed chunk; it
+  sends only the new text (#1388).
 
 ### Fixed
 
