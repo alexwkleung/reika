@@ -382,9 +382,15 @@ export function Input({
       // ctrl-c twice and a stray ctrl-d would end the session with no confirm.
       else if (input === 'd')
         update(value.slice(0, cursor) + value.slice(nextBoundary(value, cursor)), cursor);
-      else if (input === 'u') update(value.slice(cursor), 0);
-      else if (input === 'k') update(value.slice(0, cursor), cursor);
-      else if (input === 'w') {
+      // The current line, as ctrl-a and ctrl-e move by. At its edge the line break goes instead, so a
+      // repeat carries on into the next line.
+      else if (input === 'u') {
+        const start = Math.min(lineStart(value, cursor), Math.max(0, cursor - 1));
+        update(value.slice(0, start) + value.slice(cursor), start);
+      } else if (input === 'k') {
+        const end = Math.max(lineEnd(value, cursor), Math.min(value.length, cursor + 1));
+        update(value.slice(0, cursor) + value.slice(end), cursor);
+      } else if (input === 'w') {
         const start = wordBackward(value, cursor);
         update(value.slice(0, start) + value.slice(cursor), start);
       } else if (input === 'v') onPasteImage?.();

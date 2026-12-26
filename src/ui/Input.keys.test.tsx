@@ -14,8 +14,12 @@ type Stdin = ReturnType<typeof render>['stdin'];
 const listening = (stdin: Stdin): Promise<void> =>
   until(() => expect(stdin.listenerCount('readable')).toBeGreaterThan(0));
 
+// The buffer as it stands: a multi-line one is more than the one row boxText reads.
+let buffer = '';
+
 function Harness() {
   const [value, setValue] = useState('');
+  buffer = value;
   return (
     <Input
       value={value}
@@ -50,6 +54,8 @@ const CTRL_A = '\x01';
 const CTRL_B = '\x02';
 const CTRL_D = '\x04';
 const CTRL_F = '\x06';
+const CTRL_K = '\x0b';
+const CTRL_U = '\x15';
 const CTRL_W = '\x17';
 const ALT_D = '\x1bd';
 
@@ -115,5 +121,32 @@ describe('Input editing keys', () => {
     // With ctrl, the word ahead.
     app.stdin.write('\x1b[3;5~');
     await until(() => expect(boxText(app.lastFrame()).trim()).toBe('def'));
+  });
+
+  it('ctrl-u and ctrl-k stop at the current line, then take the line break', async () => {
+    const press = async (app: { stdin: Stdin }, key: string, want: string) => {
+      app.stdin.write(key);
+      await until(() => expect(buffer).toBe(want));
+    };
+    const twoLines = async () => {
+      const app = await typed('one');
+      await press(app, '\\', 'one\\');
+      await press(app, '\r', 'one\n');
+      await press(app, 'two', 'one\ntwo');
+      return app;
+    };
+    const up = await twoLines();
+    await press(up, CTRL_U, 'one\n');
+    await press(up, CTRL_U, 'one');
+    await press(up, CTRL_U, '');
+    up.unmount();
+
+    const down = await twoLines();
+    down.stdin.write('\x1b[A');
+    down.stdin.write(CTRL_A);
+    await press(down, CTRL_K, '\ntwo');
+    await press(down, CTRL_K, 'two');
+    await press(down, CTRL_K, '');
+    down.unmount();
   });
 });

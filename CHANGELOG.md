@@ -35,6 +35,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   (#1375).
 - The web page's approval buttons say Approve, Decline and Always (this session), as the terminal's
   do. They were Yes, No and Always this session. The keys are the same (#1380).
+- `ctrl-u` and `ctrl-k` in the terminal's input box delete to the start and end of the current line
+  instead of the whole message, so clearing one line keeps the others. Pressed again at the edge of a
+  line they take the line break and carry on. `ctrl-c` still clears the box (#1379).
 
 ### Fixed
 
