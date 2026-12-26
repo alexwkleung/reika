@@ -101,7 +101,7 @@ describe('a dialog that opens while the input box is being typed in', () => {
     expect(focused).toEqual([]);
     await m.wait(200);
     expect(m.box().disabled).toBe(true);
-    expect(focused).toEqual(['Yes1']);
+    expect(focused).toEqual(['Approve1']);
     await m.unmount();
   });
 
@@ -119,7 +119,7 @@ describe('a dialog that opens while the input box is being typed in', () => {
       for (const k of keys) await m.key(k);
       await m.render([APPROVAL]);
       expect(m.box().disabled).toBe(true);
-      expect(focused).toContain('Yes1');
+      expect(focused).toContain('Approve1');
       await m.unmount();
     }
   });

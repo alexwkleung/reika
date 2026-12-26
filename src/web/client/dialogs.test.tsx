@@ -138,14 +138,14 @@ const approval: WireDialog = {
 };
 
 describe('approval', () => {
-  it('Yes, Always and No send exactly the approval answers', async () => {
+  it('Approve, Always and Decline send exactly the approval answers', async () => {
     for (const [label, expected] of [
-      ['Yes', { type: 'answer', id: 'd1', kind: 'approval', answer: true }],
+      ['Approve', { type: 'answer', id: 'd1', kind: 'approval', answer: true }],
       [
-        'Always this session',
+        'Always (this session)',
         { type: 'answer', id: 'd1', kind: 'approval', answer: true, always: true },
       ],
-      ['No', { type: 'answer', id: 'd1', kind: 'approval', answer: false }],
+      ['Decline', { type: 'answer', id: 'd1', kind: 'approval', answer: false }],
     ] as const) {
       const m = await mount(approval);
       expect(m.container.textContent).toContain('rm -rf build');
@@ -159,8 +159,8 @@ describe('approval', () => {
   it('No with a typed reason declines with feedback', async () => {
     const m = await mount(approval);
     await m.type('  use the clean script  ');
-    expect(m.button('No, with reason')).toBeDefined();
-    await m.click('No');
+    expect(m.button('Decline, with reason')).toBeDefined();
+    await m.click('Decline');
     expect(m.sent).toEqual([
       { type: 'answer', id: 'd1', kind: 'approval', answer: { feedback: 'use the clean script' } },
     ]);
@@ -174,7 +174,7 @@ describe('approval', () => {
       options: [{ label: 'A' }],
     };
     for (const [dialog, label] of [
-      [approval, 'Reason to send with No'],
+      [approval, 'Reason for declining'],
       [question, 'Something else'],
     ] as const) {
       const m = await mount(dialog);
@@ -239,11 +239,11 @@ describe('approval', () => {
 
   it('a double click answers once', async () => {
     const m = await mount(approval, { hold: true });
-    await m.click('Yes');
-    await m.click('Yes');
-    await m.click('No');
+    await m.click('Approve');
+    await m.click('Approve');
+    await m.click('Decline');
     expect(m.sent).toHaveLength(1);
-    expect(m.button('Yes').disabled).toBe(true);
+    expect(m.button('Approve').disabled).toBe(true);
     await act(async () => m.pending[0]!.resolve({ kind: 'ok' }));
     await m.unmount();
   });
@@ -252,9 +252,9 @@ describe('approval', () => {
     const m = await mount(approval, {
       reply: { kind: 'conflict', error: 'no open approval dialog d1' },
     });
-    await m.click('Yes');
+    await m.click('Approve');
     expect(m.container.textContent).toContain(ANSWERED_ELSEWHERE);
-    expect(m.button('No').disabled).toBe(true);
+    expect(m.button('Decline').disabled).toBe(true);
     await m.unmount();
   });
 
@@ -262,9 +262,9 @@ describe('approval', () => {
     const m = await mount(approval, {
       reply: { kind: 'failed', status: 400, error: 'bad answer' },
     });
-    await m.click('Yes');
+    await m.click('Approve');
     expect(m.container.textContent).toContain('bad answer');
-    expect(m.button('Yes').disabled).toBe(false);
+    expect(m.button('Approve').disabled).toBe(false);
     await m.unmount();
   });
 
@@ -286,7 +286,7 @@ describe('approval', () => {
       await m.key('y');
       await m.key('n');
       // Digits ride in the button's own <kbd>.
-      expect(focused).toEqual(['No2', 'Always this session3', 'Yes1', 'No2']);
+      expect(focused).toEqual(['Decline2', 'Always (this session)3', 'Approve1', 'Decline2']);
       expect(m.sent).toEqual([]);
       await m.unmount();
     } finally {
@@ -311,11 +311,11 @@ describe('approval', () => {
     try {
       const m = await mount(approval);
       focused.length = 0;
-      await m.key('ArrowRight', m.button('Yes'));
-      await m.key('ArrowLeft', m.button('No'));
+      await m.key('ArrowRight', m.button('Approve'));
+      await m.key('ArrowLeft', m.button('Decline'));
       await m.key('ArrowRight', m.button('Always'));
       await m.key('ArrowLeft', m.container.querySelector('input')!);
-      expect(focused).toEqual(['No2', 'Yes1', 'Always this session3']);
+      expect(focused).toEqual(['Decline2', 'Approve1', 'Always (this session)3']);
       await m.unmount();
       // The quiet text button is one more stop: a confirm's "Don't send" is reached from its rows.
       const c = await mount({
@@ -335,8 +335,8 @@ describe('approval', () => {
       focused.length = 0;
       // A dialog opening under a resting pointer reports no movement, and must not move focus.
       await move(m2.button('Always'), false);
-      await move(m2.button('No'), true);
-      expect(focused).toEqual(['No2']);
+      await move(m2.button('Decline'), true);
+      expect(focused).toEqual(['Decline2']);
       expect(m2.sent).toEqual([]);
       await m2.unmount();
     } finally {
@@ -344,12 +344,12 @@ describe('approval', () => {
     }
   });
 
-  it('the buttons run in the TUI order: Yes, No, Always', async () => {
+  it('the buttons run in the TUI order: Approve, Decline, Always', async () => {
     const m = await mount(approval);
     const labels = [...m.container.querySelectorAll('.dialog-actions button')].map(
       b => b.textContent,
     );
-    expect(labels).toEqual(['Yes1', 'No2', 'Always this session3']);
+    expect(labels).toEqual(['Approve1', 'Decline2', 'Always (this session)3']);
     await m.unmount();
   });
 });
@@ -572,16 +572,16 @@ describe('images in answers (#1247)', () => {
   it('a pasted image in the decline reason rides the decline as an upload id', async () => {
     const u = uploading();
     const m = await mount(approval, { upload: u.upload });
-    await m.paste('Reason to send with No', [shot()]);
-    expect(m.field('Reason to send with No').value).toBe('[Image 1] ');
+    await m.paste('Reason for declining', [shot()]);
+    expect(m.field('Reason for declining').value).toBe('[Image 1] ');
     expect(m.container.textContent).toContain('Reading…');
     // Answering while it is read is held back, with the composer's line.
-    await m.click('No, with reason');
+    await m.click('Decline, with reason');
     expect(m.sent).toEqual([]);
     expect(m.container.textContent).toContain('An image is still being read.');
     await u.answer({ kind: 'ok', upload: { id, chars: 812 } });
     expect(m.container.querySelector('.composer-image-ready')?.textContent).toContain('812 chars');
-    await m.click('No, with reason');
+    await m.click('Decline, with reason');
     expect(m.sent).toEqual([
       {
         type: 'answer',
@@ -666,13 +666,13 @@ describe('images in answers (#1247)', () => {
       error: 'No text found in the pasted image.',
     }));
     const m = await mount(approval, { upload });
-    await m.paste('Reason to send with No', [shot('image/svg+xml')]);
+    await m.paste('Reason for declining', [shot('image/svg+xml')]);
     expect(m.container.textContent).toContain('Only PNG, JPEG, WebP and GIF');
-    expect(m.field('Reason to send with No').value).toBe('');
+    expect(m.field('Reason for declining').value).toBe('');
     expect(upload).not.toHaveBeenCalled();
-    await m.paste('Reason to send with No', [shot()]);
+    await m.paste('Reason for declining', [shot()]);
     expect(m.container.textContent).toContain('No text found in the pasted image.');
-    expect(m.field('Reason to send with No').value).toBe('');
+    expect(m.field('Reason for declining').value).toBe('');
     expect(m.container.querySelector('.composer-image-failed')).not.toBeNull();
     await m.unmount();
   });
@@ -680,7 +680,7 @@ describe('images in answers (#1247)', () => {
   it('removing a chip discards the upload and its marker, and a closed dialog hands its uploads back', async () => {
     const u = uploading();
     const m = await mount(approval, { upload: u.upload });
-    await m.paste('Reason to send with No', [shot()]);
+    await m.paste('Reason for declining', [shot()]);
     await u.answer({ kind: 'ok', upload: { id, chars: null } });
     const remove = m.container.querySelector(
       'button[aria-label="Remove [Image 1]"]',
@@ -689,14 +689,14 @@ describe('images in answers (#1247)', () => {
       remove.dispatchEvent(new window.Event('click', { bubbles: true }));
     });
     expect(m.sent).toEqual([{ type: 'discard', ids: [id] }]);
-    expect(m.field('Reason to send with No').value).toBe('');
+    expect(m.field('Reason for declining').value).toBe('');
     await m.unmount();
 
     // A dialog that closes with a ready upload still held hands it back.
     const n = await mount(approval, {
       upload: async () => ({ kind: 'ok', upload: { id, chars: 5 } }),
     });
-    await n.paste('Reason to send with No', [shot()]);
+    await n.paste('Reason for declining', [shot()]);
     await n.unmount();
     expect(n.sent).toEqual([{ type: 'discard', ids: [id] }]);
   });
