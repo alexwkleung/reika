@@ -68,10 +68,11 @@ export function prefillLabel(progress: PromptProgress | undefined): string | und
   return `Processing context ${percent}%${estimate}`;
 }
 
-// `Writing tool call: bash · 4.2k chars`, for the busy line while a long call is generated.
+// `Writing tool call (bash) · 4.2k chars`, for the busy line while a long call is generated.
 export function callProgressLabel(progress: ToolCallProgress | null): string | undefined {
   if (!progress) return undefined;
-  return `Writing tool call: ${progress.name} · ${kFormat(progress.chars)} chars`;
+  const unit = progress.chars === 1 ? 'char' : 'chars';
+  return `Writing tool call (${progress.name}) · ${kFormat(progress.chars)} ${unit}`;
 }
 
 // Compact token counts: `999`, `1.2k`, `126k`, `1.3M`, `2.5B`. Lives here rather than in the
@@ -272,6 +273,48 @@ export function diffStatRuns(text: string): StatRun[] {
     );
   }
   return runs.filter(r => r.text);
+}
+
+export type OutcomeRun = { text: string; tone?: 'info' | 'warn' | 'error' };
+
+// The tool labels a call that never completed opens with (`Edit failed:`, `Bash timeout:`). A
+// decline or an abort is the user's own choice, so those stay in the row's color.
+const FAILED_LABEL =
+  /^(?:[A-Z][a-z]+(?: task)? (?:failed|timeout)(?=:)|Tool error(?=:)|mcp \S+ failed(?=:| —|$))/;
+// Anchored to the end, so an `(exit 1, …)` quoted inside the command is not read as the status.
+// Whitespace may be a wrap break, as in TRAILING_STAT.
+const TRAILING_STATUS = /\((exit\s+\d+|killed\s+by\s+\w+),\s+[\d,.]+\S*\s+bytes\s+output\)$/;
+
+// A call reika's own rules turned away (`Write refused:`, `Bash refused (read-only mode):`). Yellow,
+// not red: nothing broke, but the call did not happen.
+const REFUSED_LABEL = /^[A-Z][a-z]+ refused(?=:| \()/;
+// A `bash` call the harness moved to the background (agent/backgroundtasks.ts): its result comes
+// later as an `info` receipt, and nothing on its grey call row says so (callGlyphSlot).
+const MOVED_LABEL = /^Moved to background(?=:)/;
+const OUTCOME_LABELS = [
+  [FAILED_LABEL, 'error'],
+  [REFUSED_LABEL, 'warn'],
+  [MOVED_LABEL, 'info'],
+] as const;
+
+// The words of a result summary that say the call went wrong, or has not finished. A non-zero exit is a warning, not an
+// error: grep with no match and diff with differences exit 1 as ordinary answers (#200).
+export function outcomeRuns(text: string): OutcomeRun[] {
+  for (const [re, tone] of OUTCOME_LABELS) {
+    const label = re.exec(text)?.[0];
+    if (!label) continue;
+    const rest = text.slice(label.length);
+    return [{ text: label, tone }, ...(rest ? [{ text: rest }] : [])];
+  }
+  const status = TRAILING_STATUS.exec(text);
+  if (!status) return [{ text }];
+  const from = status.index + 1;
+  const to = from + status[1]!.length;
+  return [
+    { text: text.slice(0, from) },
+    { text: text.slice(from, to), tone: status[1]!.startsWith('exit') ? 'warn' : 'error' },
+    { text: text.slice(to) },
+  ];
 }
 
 // `100% context (16k/16k)` against the usable ceiling when it is known — the number that says how

@@ -44,6 +44,11 @@ function UserRow({ m }: { m: Of<'user'> }) {
   );
 }
 
+function partClass(p: Part): string | undefined {
+  const tint = p.side ? `stat-${p.side}` : p.tone ? `outcome-${p.tone}` : '';
+  return [p.muted || p.side ? 'tool-detail' : '', tint].filter(Boolean).join(' ') || undefined;
+}
+
 // A call or a result as words, the literal they act on as code, and the detail muted.
 function Parts({ parts }: { parts: Part[] }) {
   return parts.map((p, i) =>
@@ -52,10 +57,7 @@ function Parts({ parts }: { parts: Part[] }) {
         {p.text}
       </code>
     ) : (
-      <span
-        key={i}
-        className={p.side ? `tool-detail stat-${p.side}` : p.muted ? 'tool-detail' : undefined}
-      >
+      <span key={i} className={partClass(p)}>
         {p.text}
       </span>
     ),

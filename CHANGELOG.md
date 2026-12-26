@@ -21,6 +21,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `/model` shows the whole sequence (`# models: qwen3.8-27b (turns 1-2) → kimi-k3 (turn 4)`,
   `modelRuns` on the JSONL header) instead of only the model it ended on, which the header's `model`
   is now labelled as (`at save`) (#1372).
+- A failed tool call now stands out in the transcript, in the terminal and on the web page: `exit 1` and
+  `Write refused` are yellow, and `killed by SIGTERM`, `Edit failed` or `Bash timeout` is red. A
+  command moved to the background is marked in cyan. The rest of the row and the output stay grey
+  (#1373).
 - A `bash` call that prints `rg: command not found`, piped or not, now says ripgrep is not installed and
   points at the grep tool, which returns context lines, or at `grep -rn` when the turn does not
   confirm that tool is offered, instead of leaving the model to retry blindly (#1303).
