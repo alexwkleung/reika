@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { sniffKnownImageMime } from '../ocr/vision.js';
 
 const run = promisify(execFile);
 
@@ -145,6 +146,13 @@ export function missingClipboardToolNotice(
     : `Image paste needs ${cmd} installed (wl-clipboard on Wayland, xclip on X11) — the clipboard could not be read. Install it, then copy an image again.`;
 }
 
+// PNG bytes from a reader's stdout, or null for anything else. The check matters on X11: when xclip
+// owns the selection (our own text copy uses it) it answers a request for image/png with its text.
+export function parseLinuxClipboardOutput(stdout: Buffer, encoding?: 'base64'): Buffer | null {
+  const bytes = encoding === 'base64' ? Buffer.from(stdout.toString('latin1'), 'base64') : stdout;
+  return sniffKnownImageMime(bytes) === 'image/png' ? bytes : null;
+}
+
 async function readLinux(): Promise<Buffer | null> {
   const reader = linuxClipboardImageReader(process.env);
   if (!reader) return null;
@@ -157,12 +165,7 @@ async function readLinux(): Promise<Buffer | null> {
       encoding: 'buffer',
       timeout: 10_000,
     });
-    const out = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
-    if (reader.encoding === 'base64') {
-      const encoded = out.toString('utf8').trim();
-      return encoded ? Buffer.from(encoded, 'base64') : null;
-    }
-    return out.length > 0 ? out : null;
+    return parseLinuxClipboardOutput(stdout, reader.encoding);
   } catch {
     // Missing tool, a text-only clipboard, or no display: all read as "no image".
     return null;

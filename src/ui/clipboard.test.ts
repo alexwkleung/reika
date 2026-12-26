@@ -7,6 +7,7 @@ import {
   missingClipboardToolNotice,
   osc52Sequence,
   parseAppleScriptData,
+  parseLinuxClipboardOutput,
 } from './clipboard.js';
 
 describe('parseAppleScriptData', () => {
@@ -53,6 +54,23 @@ describe('linuxClipboardImageReader', () => {
 
   it('has no reader without a display', () => {
     expect(linuxClipboardImageReader({})).toBeNull();
+  });
+});
+
+describe('parseLinuxClipboardOutput', () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00]);
+
+  it('keeps PNG bytes as they are, raw or base64', () => {
+    expect(parseLinuxClipboardOutput(png)).toEqual(png);
+    expect(
+      parseLinuxClipboardOutput(Buffer.from(`${png.toString('base64')}\r\n`), 'base64'),
+    ).toEqual(png);
+  });
+
+  it('reads text or nothing as no image: xclip answers image/png with text it owns', () => {
+    expect(parseLinuxClipboardOutput(Buffer.from('just text'))).toBeNull();
+    expect(parseLinuxClipboardOutput(Buffer.alloc(0))).toBeNull();
+    expect(parseLinuxClipboardOutput(Buffer.alloc(0), 'base64')).toBeNull();
   });
 });
 
