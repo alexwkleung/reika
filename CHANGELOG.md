@@ -35,6 +35,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - `REIKA_SUBAGENT_MAX_PER_ROUND` (8) and `REIKA_SUBAGENT_MAX_ROUNDS` (4) set the two subagent spawn
   caps above, so a turn's ceiling on subagent calls can be raised or lowered without a release
   (#1403).
+- Grind mode now gets the background shell task and the context-pressure notice that the other
+  work modes have. A slow test suite or build in step 5 can be moved to the background
+  (`background_task`, and `REIKA_BACKGROUND_AUTO` moving a `bash` run still going after 30s)
+  instead of blocking the round, and a long gathering turn gets the standing line saying how much
+  of the window is in use. Both were previously withheld because grind was treated as a fixed work
+  surface, which is what minimal is and grind is not (#556, #1401).
 - A reasoning block cut off mid-thought is now carried forward up to 32 times in a row without a
   tool call or an answer, up from 8 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
   previous one is still stopped at once (#1399).

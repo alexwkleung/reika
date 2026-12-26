@@ -39,8 +39,9 @@ export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[
     ...webTools(config, opts),
   ];
   if (askEnabled()) tools.push(askUserTool);
-  // Agent mode only for now (#1174): plan mode cannot mutate, and grind and minimal are a fixed
-  // work surface whose runs are what is being measured.
+  // Agent mode and grind (#1174): plan mode cannot mutate, and minimal is a fixed work surface whose
+  // runs are what is being measured. Grind is not — its step 5 runs the suite, the slow command this
+  // tool exists for, so it carries the tool exactly as agent mode does.
   if (backgroundTaskEnabled()) tools.push(backgroundTaskTool);
   return tools;
 }
@@ -144,10 +145,16 @@ export function minimalTools(): Tool[] {
 // which prompts on every call under `safe` and is denied the network under `bypass` or unattended
 // — the long unattended grind is exactly where the model would be left guessing. Same gating as
 // agent and plan mode.
+//
+// `background_task` is in on the same argument: step 5 is "run the existing tests", and that is the
+// slow command the tool exists for. Grind is the longest-running turn shape, so blocking a round on
+// a full suite costs it more than it costs agent mode. Gated like agent mode's copy, and the same
+// reasoning extends to REIKA_BACKGROUND_AUTO in `runTurn`, which needs no tool in the list.
 export function grindTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
   const tools: Tool[] = [readToolFor(config), editToolForSession(), grindBashTool];
   if (askEnabled()) tools.push(askUserTool);
   tools.push(...webTools(config, opts));
+  if (backgroundTaskEnabled()) tools.push(backgroundTaskTool);
   return tools;
 }
 

@@ -1585,14 +1585,14 @@ export async function runTurn(
   opts: Omit<Parameters<typeof runTurnRounds>[0], 'background'>,
 ): Promise<void> {
   // REIKA_BACKGROUND_AUTO gives an agent turn with plain `bash` the registry too, so a slow command
-  // can be moved there without the tool in the list — the shell-first case. Never plan, minimal or
-  // grind (a fixed surface), and never a subagent (`reportAtCap`), for the tool's own reasons.
+  // can be moved there without the tool in the list — the shell-first case. Never plan or minimal (a
+  // fixed surface), and never a subagent (`reportAtCap`), for the tool's own reasons. Grind gets it:
+  // its step 5 runs the suite, the same slow command, and it is the longest turn shape there is.
   const autoBackground =
     backgroundAutoEnabled() &&
     (opts.promptMode ?? 'agent') === 'agent' &&
     !opts.reportAtCap &&
     !opts.minimalPrompt &&
-    !opts.grindPrompt &&
     opts.tools.some(t => t.name === 'bash');
   const background =
     autoBackground || opts.tools.some(t => t.name === 'background_task')

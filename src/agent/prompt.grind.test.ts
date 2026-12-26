@@ -114,12 +114,23 @@ describe('grind system prompt', () => {
 });
 
 describe('grind tool list', () => {
-  it('offers bash, read and edit, plus the web tools (#589), and nothing else that works', async () => {
+  it('offers bash, read and edit, plus background_task, the web tools (#589), and nothing else that works', async () => {
     const { grindTools } = await import('../tools/index.js');
     const names = grindTools(undefined, { offline: true }).map(t => t.name);
-    expect(names.filter(n => n !== 'ask_user')).toEqual(['read', 'edit', 'bash']);
+    expect(names.filter(n => n !== 'ask_user')).toEqual([
+      'read',
+      'edit',
+      'bash',
+      'background_task',
+    ]);
     const online = grindTools().map(t => t.name);
-    expect(online.filter(n => n !== 'ask_user')).toEqual(['read', 'edit', 'bash', 'fetch_url']);
+    expect(online.filter(n => n !== 'ask_user')).toEqual([
+      'read',
+      'edit',
+      'bash',
+      'fetch_url',
+      'background_task',
+    ]);
   });
 
   it('describes bash without steering at tools grind lacks', async () => {
