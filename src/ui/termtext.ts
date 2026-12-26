@@ -108,6 +108,20 @@ const ASKS_FOR_EMOJI = /\uFE0F/;
 const ASKS_FOR_TEXT = /\uFE0E/;
 const segmenter = new Intl.Segmenter();
 
+// Cut to `max` columns as Ink measures them, so a one-row list entry stays one row: a CJK title is
+// two columns a character.
+export function truncateToWidth(text: string, max: number): string {
+  if (stringWidth(text) <= max) return text;
+  let out = '';
+  let width = 0;
+  for (const { segment } of segmenter.segment(text)) {
+    width += stringWidth(segment);
+    if (width > max - 1) break;
+    out += segment;
+  }
+  return `${out}…`;
+}
+
 export function drawnWidth(text: string): number {
   const plain = stripAnsi(text);
   // Printable ASCII is one cell a character on every path below; skip the segmenter for it.

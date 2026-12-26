@@ -69,7 +69,7 @@ import { nextMode } from '../agent/modes.js';
 import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../display/shellline.js';
 import { acceptSuggestion, type SuggestionState } from './suggest.js';
 import { buildSummary, hasActivity } from './summary.js';
-import { QueuedList } from './QueuedList.js';
+import { QueuedList, queuedRows } from './QueuedList.js';
 import { createController, type InputFrontEnd, type TurnFrontEnd } from '../controller.js';
 import { useLiveView } from './liveview.js';
 import { type SubmitAnswers } from '../agent/busyqueue.js';
@@ -792,7 +792,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     setExitRequested(true);
   };
 
-  const onInputChange = (value: string): void => {
+  const onInputChange = (value: string, recalled = false): void => {
     // First keystroke of a new prompt (read against the pre-render ref) while idle:
     // speculatively warm the server's KV cache with the prefix the submit will send. The edge is
     // the buffer becoming a prompt, not merely becoming non-empty — a leading '/' or '@', or a
@@ -806,7 +806,9 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       return;
     }
     if (edge) controller.warm(value);
-    const next = controller.completions(value);
+    // A recalled line opens no list, as on the page: the list takes ↑/↓, so a line ending in
+    // `@file` stopped the walk through history there.
+    const next = recalled ? null : controller.completions(value);
     setSuggestionState(next);
     setSuggestionSelected(0);
   };
@@ -1180,7 +1182,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const dialogReservedRows =
     statusExtraRows +
     (planSteps && (mode === 'agent' || mode === 'vibe') ? planProgressRows(planSteps) : 0) +
-    (queue.length > 0 ? queue.length + 1 : 0);
+    queuedRows(queue.length);
 
   const otherChromeRows = dialogReservedRows + suggestionRows(suggestionState);
   // Hidden under a dialog like the running row, so it never takes rows a dialog budgets for.
@@ -1410,6 +1412,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             <ModelSelect
               targets={modelSelect}
               selectedIndex={modelSelected}
+              reservedRows={dialogReservedRows}
               currentModel={config?.profiles[activeProfile]?.model ?? config?.model ?? ''}
               baseURL={config?.baseURL ?? ''}
               subagent={
@@ -1424,6 +1427,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
               entries={resumeSelect.entries}
               selectedIndex={resumeSelected}
               heading={resumeSelect.heading}
+              reservedRows={dialogReservedRows}
             />
           ) : confirm ? (
             <Confirm spec={confirm} selectedIndex={confirmSelected} />

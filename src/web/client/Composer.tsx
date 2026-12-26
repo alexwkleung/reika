@@ -27,12 +27,13 @@ import {
   type Completion,
 } from './completion.js';
 import { afterSend, parkPaste, pastesFor } from './composerpastes.js';
+import { loadDraft, saveDraft } from './draftstore.js';
 import type { ImageChip } from './composerimages.js';
 import { connectionNotice } from './connection.js';
 import { useImageChips, type ImageFieldText } from './imagechips.js';
 import { ImageChipList } from './ImageChipList.js';
 import { notRecalling, recallStep, type Recall } from './inputhistory.js';
-import { caretLines, carriesImage, composerKeyAction } from './keys.js';
+import { caretLines, carriesImage, composerKeyAction, pageKeyAction } from './keys.js';
 import { PillMenu, type PillOption } from './PillMenu.js';
 import { ProjectPath } from './ProjectPath.js';
 import type { SendResult, UploadResult } from './send.js';
@@ -124,6 +125,8 @@ function selection(el: HTMLTextAreaElement): { start: number; end: number } {
   return { start: el.selectionStart ?? end, end: el.selectionEnd ?? end };
 }
 
+const tabStorage = () => window.sessionStorage;
+
 export function Composer({
   send,
   upload,
@@ -151,9 +154,10 @@ export function Composer({
   // A line being prepared stops like a turn: its image may be with a vision model, which has no
   // time limit.
   const busy = session?.status === 'busy' || session?.preparing === true;
-  const [text, setText] = useState('');
+  const [saved] = useState(() => loadDraft(tabStorage));
+  const [text, setText] = useState(saved.text);
   const [error, setError] = useState<string | null>(null);
-  const [parked, setParked] = useState<PastedText[]>([]);
+  const [parked, setParked] = useState<PastedText[]>(saved.pastes);
   // The box's images (#979): each goes up as it arrives, and its marker lands at the caret. A
   // dialog field keeps its own with the same rules (#1247).
   const attached = useImageChips({
@@ -184,7 +188,7 @@ export function Composer({
   };
   const completionList = useRef<HTMLUListElement>(null);
   // Where to put the caret once a programmatic change has rendered.
-  const caret = useRef<number | null>(null);
+  const caret = useRef<number | null>(saved.text.length || null);
   // Only the newest completion request's answer is shown.
   const completionSeq = useRef(0);
   // A line this tab sent while nothing else ran, so the one now being prepared, until that ends.
@@ -357,6 +361,34 @@ export function Composer({
     if (failure) ownLine.current = line;
     else putBack(line);
   };
+
+  const draft = useRef({ text, pastes: parked });
+  draft.current = { text, pastes: pastesFor(text, parked) };
+  useEffect(() => {
+    // `visibilitychange` too: a browser may drop a hidden tab without a `pagehide`.
+    const save = () => saveDraft(tabStorage, draft.current);
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', save);
+    return () => {
+      window.removeEventListener('pagehide', save);
+      document.removeEventListener('visibilitychange', save);
+    };
+  }, []);
+
+  // A key pressed with the focus on the page (a click in the transcript puts it there) is the
+  // box's: a character moves the focus before the browser inserts it, and Escape stops the turn.
+  const onPageKey = useRef<(e: globalThis.KeyboardEvent) => void>(() => {});
+  onPageKey.current = e => {
+    if (!box.current || box.current.disabled) return;
+    const action = pageKeyAction(e, { text, busy });
+    if (action === 'focus') box.current.focus();
+    else if (action === 'abort') void abort();
+  };
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => onPageKey.current(e);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 
   // Focus stays on the pill the pick came from (PillMenu hands it back), not the box: a switch is
   // not a request to type.

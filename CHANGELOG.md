@@ -48,6 +48,15 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A tool call that keeps repeating the same text is now stopped after a few thousand characters and not
   run, instead of being generated until the token limit. It happens at most once per turn, and
   `REIKA_CONTENT_SPIN=0` turns it off (#1369).
+- In the terminal's input box, Backspace, Delete and the arrow keys treat an emoji as one character
+  instead of leaving half of it behind, and fn-delete (forward Delete) deletes forward.
+- `↑` in the terminal no longer gets stuck on an earlier line that ends in `@file` or is a command: a
+  recalled line does not open the completion list.
+- The terminal's `/model` list scrolls when it is longer than the screen, a long Chinese or Japanese
+  title in `/resume` keeps to one row, and queued messages take one row each, with those past five
+  counted. A long one could fill the screen and wipe the terminal's scrollback.
+- On the web page, typing with the focus on the conversation goes to the input box, Esc there stops
+  the turn, and an unsent message survives a reload.
 
 ## [0.20.0] - 2026-12-25
 

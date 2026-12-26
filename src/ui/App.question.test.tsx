@@ -39,7 +39,7 @@ const BUNDLE: ContextBundle = {
   instructions: '',
   cwd: '/tmp/app-question-test',
   hash: 'deadbeef',
-  fileIndex: [],
+  fileIndex: ['src/app.ts'],
   ignore: { ignores: () => false } as unknown as ContextBundle['ignore'],
   skills: [],
 };
@@ -209,6 +209,28 @@ describe('ask_user dialog: backing out of the answer field (#651)', () => {
     await press(app, '\r');
     for (let i = 0; i < 100 && answers.length === 0; i++) await tick(20);
     expect(answers).toEqual([{ text: 'both' }]);
+    app.unmount();
+  });
+
+  it('↑ walks past a sent line ending in @file, with no completion list in the way', async () => {
+    const app = await mountApp();
+    const answer = async (): Promise<void> => {
+      await until(app, 'Flag only inline bodies', 'the question dialog');
+      const before = answers.length;
+      await press(app, '\r');
+      for (let i = 0; i < 100 && answers.length === before; i++) await tick(20);
+    };
+    await ask(app);
+    await answer();
+    await press(app, 'see ', '> see');
+    await press(app, '@src/a', 'tab/enter accept', 'the list while typing');
+    await press(app, '\x1b');
+    await tick(100);
+    await press(app, '\r');
+    await answer();
+    await press(app, '\x1b[A', '> see @src/a', 'the newest line');
+    expect(plain(app.lastFrame())).not.toContain('tab/enter accept');
+    await press(app, '\x1b[A', '> ask me', 'the line before it');
     app.unmount();
   });
 });

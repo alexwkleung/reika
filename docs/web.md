@@ -61,6 +61,9 @@ points it at another. Without any of those it opens a tab in your default browse
   waits, since switching then would change what the waiting line was typed for. The project
   folder's name sits beside Send, with its full path on hover; on a narrow screen it gives way to
   the pills.
+- **Typing goes to the input box** even when you last clicked in the conversation, and Esc there
+  stops the turn when the box is empty. An unsent message survives a reload of the tab, without its
+  images. The browser keeps it in the tab's session storage, which goes when the tab closes.
 - **The status line** follows the terminal's order: the mode and approvals, then the model and its
   decode speed, then how full the context is and the cache share, then the token counts and the
   branch's PR. While a background task runs, a `1 background task` chip sits there too.

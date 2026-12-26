@@ -75,7 +75,7 @@ export const TUI_HELP_KEYS: readonly string[] = [
   '  alt-← / alt-→      back / forward one word (alt-b / alt-f too)',
   '  ctrl-w / alt-d     delete the word before / after the cursor',
   '  ctrl-u / ctrl-k    delete to the start / end of the box',
-  '  ctrl-d             delete the character under the cursor',
+  '  ctrl-d / fn-delete delete the character under the cursor',
 ];
 
 export function helpText(keys: readonly string[] = TUI_HELP_KEYS): string {
