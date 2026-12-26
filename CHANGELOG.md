@@ -7,6 +7,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- `alt-v` pastes an image in the terminal, as `ctrl-v` does. Windows Terminal keeps `ctrl-v` for its own
+  paste by default (#1386).
 - With `REIKA_VISION_MODEL` set on macOS, `read` and `@report.pdf` also describe the charts, diagrams
   and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
   the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
