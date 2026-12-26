@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import React, { useState } from 'react';
 import { render } from 'ink-testing-library';
 import { Input } from './Input.js';
-import { FOCUS_REPORT_OFF, FOCUS_REPORT_ON, isFocusKeypress, parseFocusEvent } from './focus.js';
+import {
+  FOCUS_REPORT_OFF,
+  FOCUS_REPORT_ON,
+  isFocusKeypress,
+  parseFocusEvent,
+  stripFocusReports,
+} from './focus.js';
 
 const FOCUS_IN = '\x1b[I';
 const FOCUS_OUT = '\x1b[O';
@@ -44,6 +50,18 @@ describe('focus sequences', () => {
     expect(isFocusKeypress('[O')).toBe(true);
     expect(isFocusKeypress('[')).toBe(false);
     expect(isFocusKeypress('I')).toBe(false);
+  });
+
+  it('reads several reports in one chunk, the last one winning', () => {
+    expect(parseFocusEvent(FOCUS_OUT + FOCUS_IN)).toBe('in');
+    expect(parseFocusEvent(FOCUS_IN + FOCUS_OUT)).toBe('out');
+    expect(isFocusKeypress(`[O${FOCUS_IN}`)).toBe(true);
+    expect(isFocusKeypress(`[O${FOCUS_IN}${FOCUS_OUT}`)).toBe(true);
+  });
+
+  it('leaves real text that starts the same way alone', () => {
+    expect(isFocusKeypress('[Info] ready')).toBe(false);
+    expect(stripFocusReports('[Info] ready', false)).toBe('[Info] ready');
   });
 });
 
@@ -103,6 +121,31 @@ describe('Input on window focus change', () => {
     expect(plain(lastFrame())).toContain('> ab');
     expect(plain(lastFrame())).not.toContain('[I');
     expect(plain(lastFrame())).not.toContain('[O');
+  });
+
+  it('never inserts reports that arrive together, or glued to typed text', async () => {
+    const { stdin, lastFrame } = render(<Harness />);
+    await tick();
+    stdin.write(FOCUS_OUT + FOCUS_IN);
+    await tick();
+    stdin.write(`a${FOCUS_OUT}${FOCUS_IN}`);
+    await tick();
+    stdin.write(`${FOCUS_OUT}${FOCUS_IN}b`);
+    await tick();
+    stdin.write(`${FOCUS_IN}c`);
+    await tick();
+    expect(plain(lastFrame())).toContain('> abc');
+    expect(plain(lastFrame())).not.toMatch(/\[[IO]/);
+  });
+
+  it('keeps pasted text that opens like a report', async () => {
+    const { stdin, lastFrame } = render(<Harness />);
+    await tick();
+    stdin.write(FOCUS_IN);
+    await tick();
+    stdin.write('[Info] ok');
+    await tick();
+    expect(plain(lastFrame())).toContain('> [Info] ok');
   });
 
   it('switches focus reporting on for a TTY and off again on unmount', async () => {

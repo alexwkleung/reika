@@ -48,7 +48,7 @@ Reika's design choices were measured rather than assumed, and the results are pu
 
 - Node.js 22 or newer (macOS 11+ or glibc 2.28+ Linux — see [Platforms](docs/platforms.md)).
 - An OpenAI-compatible model server: llama.cpp, MLX, vLLM, or a cloud API.
-- macOS is the primary platform. Linux works without the shell sandbox or ctrl-v clipboard image paste; local image OCR uses `tesseract` if installed (or set `REIKA_VISION_MODEL` to describe images with a vision model). Windows may work under WSL2.
+- macOS is the primary platform. Linux works without the shell sandbox; ctrl-v image paste needs `wl-clipboard` or `xclip` there, and local image OCR uses `tesseract` if installed (or set `REIKA_VISION_MODEL` to describe images with a vision model). Windows may work under WSL2.
 - A modern terminal such as iTerm2, Ghostty or Kitty, so the TUI renders properly.
 
 ## Quick start

@@ -6,7 +6,7 @@ import { glyphs } from './glyphs.js';
 import { theme } from './theme.js';
 import { isLargePaste } from '../display/pastes.js';
 import { unwrapBoxPaste } from './boxpaste.js';
-import { isFocusKeypress, useTerminalFocus } from './focus.js';
+import { isFocusKeypress, stripFocusReports, useTerminalFocus } from './focus.js';
 import { nextBoundary, previousBoundary, snapToBoundary } from './graphemes.js';
 import type { Mode } from '../types.js';
 
@@ -78,7 +78,8 @@ export function Input({
   history: string[];
   // Ctrl+V: pull an image off the system clipboard. Bound to Ctrl rather than Cmd
   // because macOS terminals never forward ⌘, and Cmd+V is the terminal's own paste
-  // (which delivers text only — an image on the clipboard arrives as nothing at all).
+  // (which delivers text only — an image on the clipboard arrives as nothing at all). Alt+V does
+  // the same, because Windows Terminal's default settings keep Ctrl+V for its own paste (#1384).
   onPasteImage?: () => void;
   // Hands a large pasted block to App and returns the marker to put in the buffer instead
   // (see pastes.ts). Without it a paste lands verbatim, which is what breaks the frame.
@@ -87,7 +88,7 @@ export function Input({
   const [cursor, setCursor] = useState(value.length);
   const [blinkOn, setBlinkOn] = useState(true);
   const lastValueRef = useRef(value);
-  const windowFocused = useTerminalFocus();
+  const { focused: windowFocused, opensWithReportRef } = useTerminalFocus();
   const { stdout } = useStdout();
 
   // Blink the drawn cursor (~530ms, the classic terminal rate). We draw our own
@@ -246,10 +247,11 @@ export function Input({
     (input, key) => handleKeyRef.current(input, key),
     [],
   );
-  handleKeyRef.current = (input, key) => {
+  handleKeyRef.current = (rawInput, key) => {
     // A focus report, not a keystroke (focus.ts): it would otherwise be inserted as text —
     // or, mid-paste, glued into the paste.
-    if (isFocusKeypress(input) && !key.ctrl && !key.meta) return;
+    if (isFocusKeypress(rawInput) && !key.ctrl && !key.meta) return;
+    const input = stripFocusReports(rawInput, opensWithReportRef.current);
 
     // Mid-paste. Chunk boundaries land anywhere, so whatever arrives inside the window is
     // paste content — including a fragment Ink parsed as Return (a chunk that begins at a
@@ -370,6 +372,11 @@ export function Input({
     // Alt+D deletes the word ahead, readline's counterpart of ctrl-w.
     if (key.meta && input === 'd') {
       update(value.slice(0, cursor) + value.slice(wordForward(value, cursor)), cursor);
+      return;
+    }
+
+    if (key.meta && input === 'v') {
+      onPasteImage?.();
       return;
     }
 

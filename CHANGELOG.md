@@ -7,6 +7,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- `alt-v` pastes an image in the terminal, as `ctrl-v` does. Windows Terminal keeps `ctrl-v` for its own
+  paste by default (#1386).
 - With `REIKA_VISION_MODEL` set on macOS, `read` and `@report.pdf` also describe the charts, diagrams
   and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
   the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
@@ -14,6 +16,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - While the model writes a long tool call, the busy line says which one and how much has arrived
   (`Writing tool call: bash · 4.2k chars`), in a subagent too. Before, nothing moved until the call was
   finished, which looked like a hang (#1368).
+
+- Pasting an image with ctrl-v now works on Linux, reading the clipboard with `wl-paste` on Wayland or
+  `xclip` on X11, and in WSL through PowerShell. Wayland and WSL are not yet confirmed on a real desktop
+  (#1384). When the tool is missing, the notice names the package to install (#1304).
 
 ### Changed
 
@@ -44,6 +50,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - The line that says the sandbox refused a write to a repo's git metadata now opens in yellow
   (`Sandbox refused a git metadata write — …`), so it stands out from the grey rows around it. Its
   opening words were too long to be tinted, so the whole line stayed grey (#1383).
+- Switching windows quickly no longer types `[O[I` into the terminal's input box (#1385).
 - An approval or question that opens while you are typing no longer takes the keys you meant for the
   input box, in the terminal and on the web page. A `y` or a space in your next message could approve
   a command you had not read. Your keys now stay in the box until you pause for a second (#1376).

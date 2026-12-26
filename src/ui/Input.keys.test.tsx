@@ -17,7 +17,7 @@ const listening = (stdin: Stdin): Promise<void> =>
 // The buffer as it stands: a multi-line one is more than the one row boxText reads.
 let buffer = '';
 
-function Harness() {
+function Harness({ onPasteImage }: { onPasteImage?: () => void }) {
   const [value, setValue] = useState('');
   buffer = value;
   return (
@@ -29,6 +29,7 @@ function Harness() {
       mode="agent"
       suggesting={false}
       history={[]}
+      onPasteImage={onPasteImage}
     />
   );
 }
@@ -58,6 +59,24 @@ const CTRL_K = '\x0b';
 const CTRL_U = '\x15';
 const CTRL_W = '\x17';
 const ALT_D = '\x1bd';
+const CTRL_V = '\x16';
+const ALT_V = '\x1bv';
+
+describe('Input image paste keys', () => {
+  it.each([
+    ['ctrl-v', CTRL_V],
+    ['alt-v', ALT_V],
+  ])('%s asks for the clipboard image and types nothing', async (_name, sequence) => {
+    const onPasteImage = vi.fn();
+    const app = render(<Harness onPasteImage={onPasteImage} />);
+    await listening(app.stdin);
+    app.stdin.write('a');
+    app.stdin.write(sequence);
+    app.stdin.write('b');
+    await until(() => expect(boxText(app.lastFrame())).toBe('ab'));
+    expect(onPasteImage).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('Input editing keys', () => {
   it('ctrl-d deletes the character under the cursor', async () => {
