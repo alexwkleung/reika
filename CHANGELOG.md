@@ -17,6 +17,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A saved session now records which model produced each turn, so one that switched models with
+  `/model` shows the whole sequence (`# models: qwen3.8-27b (turns 1-2) → kimi-k3 (turn 4)`,
+  `modelRuns` on the JSONL header) instead of only the model it ended on, which the header's `model`
+  is now labelled as (`at save`) (#1372).
 - A `bash` call that prints `rg: command not found`, piped or not, now says ripgrep is not installed and
   points at the grep tool, which returns context lines, or at `grep -rn` when the turn does not
   confirm that tool is offered, instead of leaving the model to retry blindly (#1303).
