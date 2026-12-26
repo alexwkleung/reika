@@ -38,11 +38,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - An approval or question that opens while you are typing no longer takes the keys you meant for the
   input box, in the terminal and on the web page. A `y` or a space in your next message could approve
-  a command you had not read. Your keys now stay in the box until you pause for a second.
+  a command you had not read. Your keys now stay in the box until you pause for a second (#1376).
 - Answering a question in the terminal no longer starts from the prompt you were typing, and that
-  draft comes back afterwards.
+  draft comes back afterwards (#1376).
 - On the web page, the Enter that confirms a Chinese or Japanese word no longer sends a half-typed
-  answer or decline reason.
+  answer or decline reason (#1376).
 - Overlapping reads of a file sent in one parallel batch now count as one pass, so a single batch no
   longer pauses the model's reads (#1366).
 - OCR language tags now accept a three-letter language code with a region (`eng-US`) and
