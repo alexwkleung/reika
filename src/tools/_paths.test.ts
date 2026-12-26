@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -192,6 +193,35 @@ describe('gitMetadataWarning — the GITDIR group for a git dir with no .git nam
     // differs exactly there must not read as this repo's metadata.
     const sibling = cwd.replace('git.dir', 'gitxdir');
     expect(gitMetadataWarning(sibling, join(sibling, 'config'))).toBeUndefined();
+  });
+
+  it('does not run git at all when no repository exists for the cwd', async () => {
+    // The probe runs on every edit and write and its null is deliberately uncached (above), so the
+    // subprocess is what has to go: a `git` earlier in PATH records whether it was ever called. The
+    // whole spawn is synchronous with a 5s timeout, on the event loop both front ends share.
+    const base = await mkdtemp(join(tmpdir(), 'reika-nogit-'));
+    const bin = join(base, 'bin');
+    const dir = join(base, 'work');
+    const marker = join(base, 'spawned');
+    const path = process.env.PATH;
+    try {
+      await mkdir(bin);
+      await mkdir(dir);
+      await writeFile(join(bin, 'git'), `#!/bin/sh\ntouch '${marker}'\nexit 128\n`);
+      await chmod(join(bin, 'git'), 0o755);
+      process.env.PATH = `${bin}:${path ?? ''}`;
+      expect(gitMetadataWarning(dir, join(dir, 'config'))).toBeUndefined();
+      expect(existsSync(marker)).toBe(false);
+      // A bare repo's own layout is a repository git would answer for, so the pre-check has to let
+      // it through to the real probe rather than reading it as "no .git anywhere above".
+      await writeFile(join(dir, 'HEAD'), 'ref: refs/heads/main\n');
+      await mkdir(join(dir, 'objects'));
+      expect(gitMetadataWarning(dir, join(dir, 'config'))).toBeUndefined();
+      expect(existsSync(marker)).toBe(true);
+    } finally {
+      process.env.PATH = path;
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).

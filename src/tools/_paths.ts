@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -123,15 +123,39 @@ const GIT_DIR_DENY_RE = (g: string): RegExp => {
 
 const commonGitDirs = new Map<string, string>();
 
+// Whether `git rev-parse` could answer at all for this cwd: a `.git` entry (a directory, or the file
+// a worktree / `--separate-git-dir` repo writes) in cwd or any ancestor, or a bare repo's own layout
+// (`HEAD` beside `objects`) at one of them. git discovers a repository by walking exactly that, so
+// "neither anywhere" means the answer is null and asking costs nothing.
+//
+// Asking is the point. `commonGitDir` runs from `gitMetadataWarning` on EVERY edit and write, and
+// its null is deliberately not cached (below), so in a directory with no repository — a scratch
+// project, a repo whose `git` is not on PATH — each write spawned a git subprocess up to its 5s
+// timeout on the event loop this session shares with both front ends, freezing the TUI's frame
+// timer and the web SSE heartbeat for the length of it. A directory walk is a handful of `stat`s
+// where the spawn was ~15ms, and unlike caching the miss it cannot go stale: it recomputes every
+// time, so a repo created mid-session is seen on the next write as before.
+function mayBeRepo(cwd: string): boolean {
+  // git's own override, which no walk of the filesystem can stand in for.
+  if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR) return true;
+  for (let d = cwd; ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) return true;
+    if (existsSync(join(d, 'HEAD')) && existsSync(join(d, 'objects'))) return true;
+    const up = dirname(d);
+    if (up === d) return false;
+  }
+}
+
 // The session cwd's common git dir, normalized, or null when there is none. Mirrors the sandbox's
 // `gitDirToBind` (src/tools/_sandbox.ts) minus its "cwd's own `.git`" skip:
 // for the file tools the name rules already cover a `.git`-named dir, and protecting it again here
 // changes nothing, so the skip is a comparison that cannot differ in outcome. A found dir is cached
 // per cwd; a null is not, so a `--separate-git-dir`/bare repo the user creates mid-session is still
-// probed for on the next write.
+// probed for on the next write — which costs a directory walk, not the subprocess it used to.
 function commonGitDir(cwd: string): string | null {
   const cached = commonGitDirs.get(cwd);
   if (cached !== undefined) return cached;
+  if (!mayBeRepo(cwd)) return null;
   let dir: string | null = null;
   try {
     const out = execFileSync('git', ['rev-parse', '--git-common-dir'], {
