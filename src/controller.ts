@@ -334,13 +334,15 @@ export type LiveTurn = {
 // front end can key a per-call delay on it (#951).
 export type RunningCall = { name: string; since: number; call: number };
 
-// A delta for streamed text, `live` for anything else; the new value is read off `live`.
+// A delta for streamed text, `usage` for the in-flight token estimate, `live` for anything else; the
+// new value is read off `live`. `usage` has its own type because it moves with every chunk (#1387).
 export type LiveChange =
   // `at` is the channel's streamed length before this chunk, so a consumer that keeps its own copy
   // of the text can tell whether the chunk continues it without joining and comparing the whole
   // thing per delta (the web bridge's scrubbers, which did exactly that: ~90MB of short-lived
   // strings over a 90KB reply).
   | { type: 'delta'; channel: 'content' | 'reasoning' | 'tool'; text: string; at: number }
+  | { type: 'usage' }
   | { type: 'live' };
 
 export function emptyLive(): LiveTurn {
@@ -710,7 +712,7 @@ export function createController(opts: {
       }
     }
   };
-  const setLive = (next: Partial<LiveTurn>): void => {
+  const setLive = (next: Partial<LiveTurn>, type: 'live' | 'usage' = 'live'): void => {
     // A change that overwrites a channel drops that channel's pending chunks instead of joining
     // them first: a clear after a commit would otherwise build a string it immediately throws away.
     if ('content' in next) contentChunks = [];
@@ -718,7 +720,7 @@ export function createController(opts: {
     if ('tool' in next) toolChunks = [];
     foldLiveText();
     live = { ...live, ...next };
-    notifyLive({ type: 'live' });
+    notifyLive({ type });
   };
   const pendingHidden = (): boolean => snapshot.approval !== null || snapshot.question !== null;
   // A chunk for another tool than the one streaming starts a block of its own.
@@ -1131,7 +1133,7 @@ export function createController(opts: {
           front.events?.onRateLimitWait?.(rateLimitWait);
         },
         onLiveUsage: usage => {
-          setLive({ usage: usage ?? null });
+          setLive({ usage: usage ?? null }, 'usage');
           front.events?.onLiveUsage?.(usage);
         },
         onReasoningStatus: looping => {
@@ -1171,7 +1173,7 @@ export function createController(opts: {
             },
           });
           // The real count is in; the estimate it replaces is shown no more.
-          if (live.usage !== null) setLive({ usage: null });
+          if (live.usage !== null) setLive({ usage: null }, 'usage');
           front.events?.onUsage?.(u);
         },
         onContextEstimate: tokens => {

@@ -1849,13 +1849,16 @@ describe('controller live turn state', () => {
   });
 
   it('drops the in-flight estimate when the real count lands', async () => {
-    const { controller, turn } = live();
+    const { controller, changes, turn } = live();
     const seen: (LiveTurn['usage'] | undefined)[] = [];
     await turn(opts => {
+      changes.length = 0;
       opts.events!.onLiveUsage!({ promptTokens: 9 } as never);
       seen.push(controller.live.usage);
       opts.events!.onUsage!({ promptTokens: 10, completionTokens: 2 });
       seen.push(controller.live.usage);
+      // Told apart from `live`, so a front end that draws no estimate can skip them (#1387).
+      expect(changes).toEqual([{ type: 'usage' }, { type: 'usage' }]);
     });
     expect(seen).toEqual([{ promptTokens: 9 }, null]);
   });

@@ -63,7 +63,6 @@ describe('committed rows are memoised', () => {
         tool: null,
         pending: null,
         plan: null,
-        usage: null,
         subagent: false,
         subagents: null,
         note: false,

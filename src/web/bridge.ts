@@ -890,6 +890,8 @@ export function createWebBridge(
 
   const unsubscribeController = controller.subscribe(sync);
   const unsubscribeLive = controller.subscribeLive(change => {
+    // No tab draws the estimate, and a `live` event per chunk resends the whole reply (#1387).
+    if (change.type === 'usage') return;
     if (change.type === 'delta') {
       const scrubber = streamed[change.channel];
       // The offset the controller stamped says the chunk continues what the scrubber holds, in

@@ -8,6 +8,7 @@ import type { SuggestionState } from '../ui/suggest.js';
 import {
   wireMessage,
   type WireDialog,
+  type WireLive,
   type WireMessage,
   type WireSessionList,
   type WireState,
@@ -281,10 +282,11 @@ export function scrubLive(
   live: LiveTurn,
   streamed: Record<LiveChannel, string>,
   cwd: string,
-): LiveTurn {
+): WireLive {
   const display: Scrub = s => scrubDisplay(s, cwd);
+  const { usage: _estimate, ...rest } = live;
   return {
-    ...live,
+    ...rest,
     content: streamed.content,
     reasoning: streamed.reasoning,
     tool: live.tool ? { name: live.tool.name, output: streamed.tool } : null,
