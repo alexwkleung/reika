@@ -155,8 +155,7 @@ import {
   SUBAGENT_REPORT_DIRECTIVE,
   SUBAGENT_REPORT_FRAME,
   SUBAGENT_HOLD_NOTE,
-  MAX_SUBAGENTS_PER_TURN,
-  MAX_SUBAGENTS_PER_ROUND,
+  subagentCaps,
   type SubagentBudget,
   type SubagentChanges,
   buildChangedFilesNote,
@@ -4523,7 +4522,8 @@ async function runTurnRounds(opts: {
       subagentCalls.rounds += 1;
       subagentCalls.inRound = 0;
     }
-    const subagentInRound = roundHasSubagent && subagentCalls.rounds <= MAX_SUBAGENTS_PER_TURN;
+    const subagentInRound =
+      roundHasSubagent && subagentCalls.rounds <= subagentCaps(opts.config).rounds;
     const parallelCalls =
       subagentInRound &&
       opts.tools.some(t => t.name === 'subagent') &&
@@ -5375,22 +5375,23 @@ function makeSpawnSubagent(
   readOnly = false,
 ) {
   return async (sub: { task: string }): Promise<ToolResult> => {
+    const caps = subagentCaps(parent.config);
     // `rounds` was advanced at dispatch for this round, so the cap reads as "more rounds than
     // allowed", and the width check is against the calls already honoured in this round.
-    if (budget.rounds > MAX_SUBAGENTS_PER_TURN) {
+    if (budget.rounds > caps.rounds) {
       return {
-        summary: `Subagent budget for this turn exhausted (${MAX_SUBAGENTS_PER_TURN} rounds)`,
+        summary: `Subagent budget for this turn exhausted (${caps.rounds} rounds)`,
         payload:
-          `(reika: subagents have been dispatched in ${MAX_SUBAGENTS_PER_TURN} rounds this turn ` +
+          `(reika: subagents have been dispatched in ${caps.rounds} rounds this turn ` +
           'already. Answer from their reports and your own reads; if something is still missing, ' +
           'say what.)',
       };
     }
-    if (budget.inRound >= MAX_SUBAGENTS_PER_ROUND) {
+    if (budget.inRound >= caps.perRound) {
       return {
-        summary: `Subagent width for this round exhausted (${MAX_SUBAGENTS_PER_ROUND})`,
+        summary: `Subagent width for this round exhausted (${caps.perRound})`,
         payload:
-          `(reika: ${MAX_SUBAGENTS_PER_ROUND} subagents already run in this round, one after ` +
+          `(reika: ${caps.perRound} subagents already run in this round, one after ` +
           'another. Fold this task into a later round once their reports are in.)',
       };
     }
