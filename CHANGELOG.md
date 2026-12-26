@@ -16,7 +16,6 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - While the model writes a long tool call, the busy line says which one and how much has arrived
   (`Writing tool call: bash · 4.2k chars`), in a subagent too. Before, nothing moved until the call was
   finished, which looked like a hang (#1368).
-
 - Pasting an image with ctrl-v now works on Linux, reading the clipboard with `wl-paste` on Wayland or
   `xclip` on X11, and in WSL through PowerShell. Wayland and WSL are not yet confirmed on a real desktop
   (#1384). When the tool is missing, the notice names the package to install (#1304).
