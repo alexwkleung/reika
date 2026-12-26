@@ -291,10 +291,14 @@ const REFUSED_LABEL = /^[A-Z][a-z]+ refused(?=:| \()/;
 // A `bash` call the harness moved to the background (agent/backgroundtasks.ts): its result comes
 // later as an `info` receipt, and nothing on its grey call row says so (callGlyphSlot).
 const MOVED_LABEL = /^Moved to background(?=:)/;
+// A `background_task` launch (tools/background.ts): same family as MOVED_LABEL, and the receipt it
+// pairs with is `info` too. The id rides in the label so the tint never breaks mid-phrase.
+const STARTED_LABEL = /^Started background task \d+(?=:)/;
 const OUTCOME_LABELS = [
   [FAILED_LABEL, 'error'],
   [REFUSED_LABEL, 'warn'],
   [MOVED_LABEL, 'info'],
+  [STARTED_LABEL, 'info'],
 ] as const;
 
 // The words of a result summary that say the call went wrong, or has not finished. A non-zero exit is a warning, not an

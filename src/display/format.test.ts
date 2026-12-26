@@ -396,6 +396,19 @@ describe('outcomeRuns', () => {
       { text: 'Moved to background', tone: 'info' },
     ]);
   });
+  it('marks a background task launch, id and all', () => {
+    expect(outcomeRuns('Started background task 12: pnpm test (slow suite)')).toEqual([
+      { text: 'Started background task 12', tone: 'info' },
+      { text: ': pnpm test (slow suite)' },
+    ]);
+    // A launch refused or unavailable before the task exists is not a launch.
+    expect(toned('Background task failed: empty command')).toEqual([
+      { text: 'Background task failed', tone: 'error' },
+    ]);
+    expect(toned('Background task not started: npm test (not available here; use bash)')).toEqual(
+      [],
+    );
+  });
   it('marks an MCP failure and a tool that threw', () => {
     const mcp = { text: 'mcp docs:find failed', tone: 'error' };
     expect(outcomeRuns('mcp docs:find failed')).toEqual([mcp]);
