@@ -27,6 +27,8 @@ const result = await build({
   // read against the source. Full `minify` would take another 850KB for that.
   minifyWhitespace: true,
   minifySyntax: true,
+  // Node prints the whole source line under an uncaught error, and unwrapped that is up to 188KB.
+  lineLimit: 200,
   // The OCR binary is resolved and loaded by a child process, never by reika (see ocr/system.ts).
   external: ['@napi-rs/system-ocr'],
   // React and Ink's reconciler pick a build from NODE_ENV; fixed here, the development ones are
