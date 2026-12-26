@@ -1119,12 +1119,10 @@ function shallowestIndent(contents: string[]): number {
   return min === Infinity ? 0 : min;
 }
 
-// How much of a subagent report an aged message keeps. Sized like a compaction note
-// (agent/compactionreport.ts COMPACTION_NOTE_MAX_CHARS): the same class of artifact — the model's
-// own digest of reads — and the same argument for keeping it, that it is already the compressed
-// form. Head-first because the report directive (#344) puts the chain first and "Not covered"
-// last, so a cut tail loses the list of gaps, not the findings. Whole lines, so a cut never lands
-// mid-reference.
+// How much of a subagent report an aged message keeps, for the reason a compaction note is kept: it
+// is the model's own digest of reads, already the compressed form. Head-first because the report
+// directive (#344) puts the chain first and "Not covered" last, so a cut tail loses the list of
+// gaps, not the findings. Whole lines, so a cut never lands mid-reference.
 const REPORT_HEAD_CHARS = 2400;
 // The subagent tool's summary shapes (`tools/subagent.ts` via makeSpawnSubagent): "Subagent
 // completed (N chars)" and "Subagent (model) completed (N chars)". A budget refusal is also

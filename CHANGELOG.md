@@ -53,6 +53,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A compaction note is no longer cut at 4,000 characters when the recap has room for more. A note that
+  is still too long now loses its middle instead of its end, so the list of what is still open
+  survives (#1394).
 - An answer no longer ends up inside the Thinking block when the model writes a literal `</think>` in
   its thinking and the API takes it for the real one. The terminal, the web page and `/save` now show
   the answer as the reply (#1392).
