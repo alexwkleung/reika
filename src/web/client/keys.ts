@@ -36,6 +36,12 @@ export type ComposerContext = {
 
 const plain = (e: ComposerKey): boolean => !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
 
+// An Enter that commits an IME composition, which must never send. Safari ends the composition
+// before the keydown, so there only the legacy key code says so.
+export function isComposingKey(e: { isComposing: boolean; keyCode?: number }): boolean {
+  return e.isComposing || e.keyCode === 229;
+}
+
 export function composerKeyAction(e: ComposerKey, ctx: ComposerContext): ComposerAction {
   if (e.isComposing) return 'none';
   if (ctx.completing) {

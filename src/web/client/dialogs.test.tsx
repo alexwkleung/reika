@@ -72,10 +72,16 @@ async function mount(
       setValue(input, value);
       input.dispatchEvent(new window.Event('input', { bubbles: true }));
     });
-  const key = (k: string, target: EventTarget = document.body) =>
+  const key = (
+    k: string,
+    target: EventTarget = document.body,
+    extra: Record<string, unknown> = {},
+  ) =>
     act(async () => {
       const e = new window.Event('keydown', { bubbles: true, cancelable: true });
-      Object.defineProperty(e, 'key', { value: k });
+      for (const [name, value] of Object.entries({ key: k, ...extra })) {
+        Object.defineProperty(e, name, { value });
+      }
       target.dispatchEvent(e);
     });
   const field = (label: string) =>
@@ -159,6 +165,28 @@ describe('approval', () => {
       { type: 'answer', id: 'd1', kind: 'approval', answer: { feedback: 'use the clean script' } },
     ]);
     await m.unmount();
+  });
+
+  it('an Enter that commits an IME composition sends neither a reason nor an own answer', async () => {
+    const question: WireDialog = {
+      kind: 'question',
+      question: 'Which?',
+      options: [{ label: 'A' }],
+    };
+    for (const [dialog, label] of [
+      [approval, 'Reason to send with No'],
+      [question, 'Something else'],
+    ] as const) {
+      const m = await mount(dialog);
+      await m.type('ni', label);
+      await m.key('Enter', m.field(label), { isComposing: true });
+      // Safari's: the composition has already ended, and only the key code says so.
+      await m.key('Enter', m.field(label), { isComposing: false, keyCode: 229 });
+      expect(m.sent).toEqual([]);
+      await m.key('Enter', m.field(label));
+      expect(m.sent).toHaveLength(1);
+      await m.unmount();
+    }
   });
 
   it('a diff-shaped preview draws as a diff; a bash one as text', async () => {

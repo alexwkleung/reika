@@ -68,13 +68,17 @@ type TurnOpts = {
 };
 
 const answers: ApprovalAnswer[] = [];
+// Set by a test that types while the turn runs, before the approval opens.
+let gate: Promise<void> | null = null;
 const runTurn = vi.fn(async (opts: TurnOpts) => {
   opts.onMessage({ role: 'user', content: opts.userInput });
+  if (gate) await gate;
   answers.push(await opts.requestApproval!(REQUEST));
 });
 vi.mock('../agent/loop.js', () => ({ runTurn: (...a: unknown[]) => runTurn(...(a as [never])) }));
 
 const { App } = await import('./App.js');
+const { TYPING_PAUSE_MS } = await import('../display/typinghold.js');
 
 function plain(frame: string | undefined): string {
   return (frame ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -194,6 +198,78 @@ describe('approval: Always (this session)', () => {
     for (let i = 0; i < 100 && answers.length < 2; i++) await tick(20);
     expect(answers).toEqual([true, true]);
     expect(plain(app.lastFrame())).not.toContain('Decline, and say what to do instead');
+    app.unmount();
+  });
+});
+
+describe('an approval that opens while a prompt is being typed', () => {
+  beforeEach(() => {
+    answers.length = 0;
+    gate = null;
+  });
+
+  async function openMidWord(): Promise<Awaited<ReturnType<typeof mountApp>>> {
+    let release!: () => void;
+    gate = new Promise(r => (release = r));
+    const app = await mountApp();
+    for (let i = 0; i < 200 && !plain(app.lastFrame()).includes('run it'); i++) {
+      app.stdin.write('run it');
+      await tick(20);
+    }
+    await press(app, '\r');
+    await press(app, 'summar', 'summar', 'the draft');
+    release();
+    await until(app, 'Decline, and say what to do instead', 'the approval dialog');
+    return app;
+  }
+
+  it('keeps the keys in the draft until they pause, then answers', async () => {
+    const app = await openMidWord();
+    for (const c of 'y any') await press(app, c);
+    await until(app, 'summary any', 'the whole draft');
+    expect(answers).toEqual([]);
+
+    await tick(TYPING_PAUSE_MS + 100);
+    await press(app, 'y');
+    for (let i = 0; i < 100 && answers.length === 0; i++) await tick(20);
+    expect(answers).toEqual([true]);
+    await until(app, '> summary any', 'the draft, still in the box');
+    app.unmount();
+  });
+
+  it('an Enter still in flight queues the line and does not approve', async () => {
+    const app = await openMidWord();
+    await press(app, '\r', '[Queued] summar', 'the queued line');
+    await press(app, '\r');
+    expect(answers).toEqual([]);
+    expect(plain(app.lastFrame())).toContain('Decline, and say what to do instead');
+    app.unmount();
+  });
+
+  it('opens no completion list under the held dialog', async () => {
+    const app = await openMidWord();
+    await press(app, '\x15');
+    await press(app, '/', '> /', 'the slash');
+    expect(plain(app.lastFrame())).not.toContain('tab/enter accept');
+    app.unmount();
+  });
+
+  it('an auto-approved call mid-typing leaves the completion list alone', async () => {
+    const app = await mountApp();
+    await openApproval(app);
+    for (let i = 0; i < 2; i++) await press(app, DOWN);
+    await press(app, '\r');
+    for (let i = 0; i < 100 && answers.length === 0; i++) await tick(20);
+    let release!: () => void;
+    gate = new Promise(r => (release = r));
+    await press(app, 'again', '> again');
+    await press(app, '\r');
+    await press(app, 'x', '> x');
+    release();
+    for (let i = 0; i < 100 && answers.length < 2; i++) await tick(20);
+    expect(answers).toEqual([true, true]);
+    await press(app, '\x7f');
+    await press(app, '/', 'tab/enter accept', 'the completion list');
     app.unmount();
   });
 });
