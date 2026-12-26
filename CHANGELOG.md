@@ -34,7 +34,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - Links are clickable in kitty, which now gets a markdown link's text instead of `text (url)`
   (#1375).
 - The web page's approval buttons say Approve, Decline and Always (this session), as the terminal's
-  do. They were Yes, No and Always this session. The keys are the same.
+  do. They were Yes, No and Always this session. The keys are the same (#1380).
 
 ### Fixed
 
