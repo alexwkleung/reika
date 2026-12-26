@@ -541,6 +541,17 @@ describe('createSession', () => {
       await s.setProfile('adhoc');
       expect(s.config.model).toBe('try-me');
     });
+
+    it('stamps each prompt with the model its turn ran on, so a switch shows per turn', async () => {
+      const s = await createSession({ cwd: '/repo', config: TWO });
+      const first = await s.submit('first', { mode: 'agent' });
+      await s.setProfile('vl');
+      const second = await s.submit('second', { mode: 'agent' });
+      expect(first[0]).toMatchObject({ role: 'user', model: 'test-model' });
+      expect(second[0]).toMatchObject({ role: 'user', model: 'vl-model' });
+      // Transcript-only, like `mode`: the model-facing history keeps the bare message.
+      expect(s.history[0]).not.toHaveProperty('model');
+    });
   });
 
   describe('conversation state', () => {

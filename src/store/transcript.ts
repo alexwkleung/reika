@@ -160,10 +160,17 @@ export function buildTranscriptMeta(opts: {
 // can say "turns 4–6 were plan turns" without walking the messages.
 export type ModeRun = { mode: Mode; from: number; to: number };
 
-// What the serializers write alongside the caller's meta: the title and the mode timeline, both
-// derived here so the .jsonl header and the .txt header are the same record. `title` is absent
-// (not empty) when no turn was ever typed, so a loader can tell "untitled" from "" without a rule.
-type FullMeta = TranscriptMeta & { title?: string; modes: ModeRun[] };
+// One unbroken run of turns on the same model, in that same turn numbering — so a reader can say
+// "turns 1–6 were qwen3.8-27b, turns 7–9 were kimi-k3" from the header, and pair it with the mode
+// runs above. A turn nothing is known about (a shell command, a file saved before turns carried a
+// model, a resumed session's older turns) is left out rather than attributed to a neighbour.
+export type ModelRun = { model: string; from: number; to: number };
+
+// What the serializers write alongside the caller's meta: the title and the mode and model
+// timelines, all derived here so the .jsonl header and the .txt header are the same record.
+// `title` is absent (not empty) when no turn was ever typed, so a loader can tell "untitled" from
+// "" without a rule.
+type FullMeta = TranscriptMeta & { title?: string; modes: ModeRun[]; modelRuns: ModelRun[] };
 
 export const TITLE_MAX_CHARS = 80;
 
@@ -215,6 +222,31 @@ export function summarizeModes(messages: Message[]): ModeRun[] {
   return runs;
 }
 
+// Collapse the per-turn models into consecutive runs, in order — the same walk summarizeModes
+// runs, over the `model` stamp the session puts on each prompt beside its `mode`, and counting
+// turns the same way so the two timelines' numbers agree. Shell commands count as turns (they
+// number the modes' `shell` runs) and have no model; an untagged turn — a file saved before
+// prompts were stamped, or an older half of a resumed session — is skipped rather than guessed
+// at, so its model reads as unknown instead of as whatever ran last.
+export function summarizeModels(messages: Message[]): ModelRun[] {
+  const runs: ModelRun[] = [];
+  let turn = 0;
+  for (const msg of messages) {
+    let model: string | undefined;
+    if (msg.role === 'user' && !msg.meta) {
+      turn += 1;
+      model = msg.model;
+    } else if (msg.role === 'shell') {
+      turn += 1;
+    } else continue;
+    if (model === undefined) continue;
+    const last = runs[runs.length - 1];
+    if (last && last.model === model && last.to === turn - 1) last.to = turn;
+    else runs.push({ model, from: turn, to: turn });
+  }
+  return runs;
+}
+
 // The usage block as .txt header lines, in the status line's own order: turns, sent/received,
 // context, cache. Only what's actually known is emitted — a session with no call yet gets the
 // counts and nothing else, and a provider that reports no cache hits gets no cache line, so an
@@ -261,9 +293,20 @@ export function formatUsageHeader(usage: TranscriptUsage): string[] {
 
 // `agent (turns 1-3) → plan (turn 4)`. One line, for the .txt header.
 export function formatModeRuns(runs: ModeRun[]): string {
+  return formatRuns(runs.map(r => ({ name: r.mode, from: r.from, to: r.to })));
+}
+
+// `qwen3.8-27b (turns 1-6) → kimi-k3 (turns 7-9)`: which model produced which turns. Says
+// `(none recorded)` when no turn carried a stamp, never the save-time `model`, which is only the
+// last one to run.
+export function formatModelRuns(runs: ModelRun[]): string {
+  return formatRuns(runs.map(r => ({ name: r.model, from: r.from, to: r.to })));
+}
+
+function formatRuns(runs: { name: string; from: number; to: number }[]): string {
   if (runs.length === 0) return '(none recorded)';
   return runs
-    .map(r => `${r.mode} (${r.from === r.to ? `turn ${r.from}` : `turns ${r.from}-${r.to}`})`)
+    .map(r => `${r.name} (${r.from === r.to ? `turn ${r.from}` : `turns ${r.from}-${r.to}`})`)
     .join(' → ');
 }
 
@@ -272,7 +315,12 @@ export function formatModeRuns(runs: ModeRun[]): string {
 // of a file whose body scrubbed it.
 function withDerived(messages: Message[], meta: TranscriptMeta): FullMeta {
   const title = deriveTitle(messages);
-  return { ...meta, ...(title !== undefined ? { title } : {}), modes: summarizeModes(messages) };
+  return {
+    ...meta,
+    ...(title !== undefined ? { title } : {}),
+    modes: summarizeModes(messages),
+    modelRuns: summarizeModels(messages),
+  };
 }
 
 type SerializeOptions = {
@@ -322,7 +370,9 @@ export function renderTxt(
     // First, so the one line a reader skims is the one that says what the session was about.
     ...(full.title !== undefined ? [`# title:    ${full.title}`] : []),
     `# saved:    ${meta.savedAt}`,
-    `# model:    ${meta.model}`,
+    // `(at save)` like the mode line below: after a /model switch this is the model that ran last,
+    // not the one the whole session ran on — `models` says which turns each model produced.
+    `# model:    ${meta.model} (at save)`,
     `# base:     ${meta.baseURL}`,
     `# cwd:      ${full.cwd}`,
     `# messages: ${meta.messageCount}`,
@@ -337,6 +387,9 @@ export function renderTxt(
     // The whole arc up front, so a reader knows what kind of session this was before reading it;
     // each turn below repeats its own mode in the `You [mode]:` label.
     `# modes:    ${formatModeRuns(full.modes)}`,
+    // Which model produced which turns — the header's `model` alone would call a switched session
+    // by the model that happened to run last.
+    `# models:   ${formatModelRuns(full.modelRuns)}`,
     `# version:  ${meta.version}`,
     '='.repeat(72),
   ];

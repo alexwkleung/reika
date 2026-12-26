@@ -342,6 +342,9 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
     const pending: Message[] = [];
     try {
       pending.push(...(await retryWindowProbe()));
+      // The turn's endpoint, read once: a /model switch while the turn runs lands on the next one,
+      // so this is both what its rounds send and what its prompt is stamped with below.
+      const turnConfig = resolveProfile(cfg, profile);
       await runTurn({
         ...events,
         userInput: text,
@@ -351,7 +354,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         declinedUrls: submit.declinedUrls,
         history,
         bundle,
-        config: resolveProfile(cfg, profile),
+        config: turnConfig,
         tools: submit.tools ?? turnTools(active, lists),
         payloads,
         signal: signal ?? undefined,
@@ -370,10 +373,11 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         // turn's first request, never between rounds.
         beforeFirstRequest: () =>
           ensureNoteSlot(resolveProfile(cfg, profile), undefined, signal ?? undefined),
-        // The prompt carries the turn's mode from here on (the loop has no notion of one), so a
-        // saved transcript can say what each turn was.
+        // The prompt carries the turn's mode and model from here on (the loop has no notion of
+        // either), so a saved transcript can say what each turn was and which model produced it.
         onMessage: raw => {
-          const msg: Message = raw.role === 'user' ? { ...raw, mode: recorded } : raw;
+          const msg: Message =
+            raw.role === 'user' ? { ...raw, mode: recorded, model: turnConfig.model } : raw;
           emit(msg);
           for (const n of pending.splice(0)) emit(n);
         },

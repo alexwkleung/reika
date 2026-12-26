@@ -361,6 +361,11 @@ in `# modes: agent (turns 1-3) → plan (turn 4) → agent (turn 5)`. A vibe tur
 not as the plan and agent phases it runs internally. So a transcript shows how the work was done, not
 just what was said.
 
+Which model produced which turn is recorded the same way (`model` on each JSONL prompt, `modelRuns`
+on the header, `# models: qwen3.8-27b (turns 1-6) → kimi-k3 (turns 7-9)` in the `.txt`), so a
+session that switched models with `/model` says which turns each one answered — the header's single
+`model` is only the one at save time, and both header lines are marked `(at save)`.
+
 `/save` also works while a turn is running. It saves everything up to the last completed round and the
 turn carries on, so you can capture a run that looks off and hand the file to another agent without
 aborting first. A transcript saved this way is marked (`midTurn` on the JSONL meta line,
