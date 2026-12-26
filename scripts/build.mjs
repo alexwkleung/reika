@@ -20,6 +20,13 @@ const result = await build({
   target: 'node22',
   entryNames: '[name]',
   chunkNames: '[name]-[hash]',
+  // Whitespace and syntax only, never identifiers. The point is install footprint — 5.5MB of JS
+  // becomes 3.6MB — and it buys no startup time: loading the TUI chain is 73ms either way, because
+  // that is module init (ink/react, grammar registration), not parse. Identifiers stay because a
+  // stack trace out of a minified bundle names nothing, and `REIKA_DEBUG` logs and bug reports are
+  // read against the source. Full `minify` would take another 850KB for that.
+  minifyWhitespace: true,
+  minifySyntax: true,
   // The OCR binary is resolved and loaded by a child process, never by reika (see ocr/system.ts).
   external: ['@napi-rs/system-ocr'],
   // React and Ink's reconciler pick a build from NODE_ENV; fixed here, the development ones are
