@@ -32,6 +32,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   (was 4 per round and 3 rounds, at most 12). The narrow per-round width was what refused the fifth
   stage of a broad fan-out while the turn's budget sat unused; the per-turn cap still stops a model
   from re-spawning on every return (#1403).
+- `REIKA_SUBAGENT_MAX_PER_ROUND` (8) and `REIKA_SUBAGENT_MAX_ROUNDS` (4) set the two subagent spawn
+  caps above, so a turn's ceiling on subagent calls can be raised or lowered without a release
+  (#1403).
 - A reasoning block cut off mid-thought is now carried forward up to 32 times in a row without a
   tool call or an answer, up from 8 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
   previous one is still stopped at once (#1399).

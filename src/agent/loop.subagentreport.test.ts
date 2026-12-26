@@ -655,6 +655,45 @@ describe('subagent bounded return (#340)', () => {
       expect(tools[MAX_SUBAGENTS_PER_ROUND].summary).toContain('width for this round exhausted');
       expect(tools[MAX_SUBAGENTS_PER_ROUND].payload).toContain('Fold this task into a later round');
     });
+
+    // #1403: both caps are env-overridable — Config carries the numbers, the constants are the
+    // fallback a hand-built Config gets.
+    it('honours a narrower per-round cap and names it in the refusal', async () => {
+      const history: Message[] = [];
+      h.scripted.push(parallel(3, 'p'));
+      for (let i = 0; i < 2; i++) h.scripted.push(final(`report ${i}`));
+      h.scripted.push(final('done'));
+      await runTurn({
+        userInput: 'go',
+        history,
+        bundle: makeBundle(cwd),
+        config: makeConfig({ subagentMaxPerRound: 2 }),
+        tools: [readTool, subagentTool],
+        payloads: new PayloadStore(),
+        onMessage: () => {},
+      });
+      const tools = toolMsgs(history);
+      expect(tools).toHaveLength(3);
+      expect(tools[2].summary).toContain('width for this round exhausted (2)');
+    });
+
+    it('honours a shorter per-turn budget, with width left in the round', async () => {
+      const history: Message[] = [];
+      h.scripted.push(subagentResponse('one', 'a'), final('report a'));
+      h.scripted.push(subagentResponse('two', 'b'), final('done'));
+      await runTurn({
+        userInput: 'go',
+        history,
+        bundle: makeBundle(cwd),
+        config: makeConfig({ subagentMaxRounds: 1 }),
+        tools: [readTool, subagentTool],
+        payloads: new PayloadStore(),
+        onMessage: () => {},
+      });
+      const tools = toolMsgs(history);
+      expect(tools).toHaveLength(2);
+      expect(tools[1].summary).toContain('budget for this turn exhausted (1 rounds)');
+    });
   });
 
   it('refuses a spawn past the per-turn cap with a payload that says so', async () => {

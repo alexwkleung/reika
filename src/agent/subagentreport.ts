@@ -1,4 +1,4 @@
-import type { Message } from '../types.js';
+import type { Config, Message } from '../types.js';
 
 // Subagent bounded return (#340). A subagent's end product is a report, exactly as plan mode's is a
 // plan, and it needs the same closure signal: without one, a subagent under aging re-reads what it
@@ -41,6 +41,15 @@ export const MAX_SUBAGENTS_PER_TURN = 4;
 // decomposition; with the turn cap above, the ceiling is 32 subagent calls per turn.
 export const MAX_SUBAGENTS_PER_ROUND = 8;
 export type SubagentBudget = { rounds: number; inRound: number };
+
+// Both caps are env-overridable (#1403, REIKA_SUBAGENT_MAX_PER_ROUND / REIKA_SUBAGENT_MAX_ROUNDS);
+// the constants above are the defaults and the fallback for a hand-built Config.
+export function subagentCaps(config: Config): { perRound: number; rounds: number } {
+  return {
+    perRound: config.subagentMaxPerRound ?? MAX_SUBAGENTS_PER_ROUND,
+    rounds: config.subagentMaxRounds ?? MAX_SUBAGENTS_PER_TURN,
+  };
+}
 
 // A subagent call is exclusive in its round (#346). Returned in place of a sibling inspection call
 // (read/grep/glob/list, or an inspection-shaped bash) issued alongside `subagent`. The first
