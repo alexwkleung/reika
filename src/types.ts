@@ -49,6 +49,12 @@ export type Message =
       // turns are stamped 'vibe' rather than their internal plan→agent phases. See
       // store/transcript.ts summarizeModes.
       mode?: Mode;
+      // The model this turn ran on, stamped with `mode` and at the same moment (the session's
+      // model at submit — a /model switch during a turn takes effect on the next). A saved
+      // transcript's `modelRuns` timeline is derived from these, so a session that switched models
+      // says which turns each one produced instead of the header's last-write `model` speaking for
+      // all of them. See store/transcript.ts summarizeModels.
+      model?: string;
       // Name of the skill this turn was opened with (typed `/name`, or auto-injected by skill
       // routing). Stamped at submit, where it is known — nothing downstream can infer it, since a
       // skill turn's content is just the skill body. Compaction reads it to tell a MANDATED opening

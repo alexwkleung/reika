@@ -17,6 +17,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A saved session now records which model produced each turn, so one that switched models with
+  `/model` shows the whole sequence (`# models: qwen3.8-27b (turns 1-2) → kimi-k3 (turn 4)`,
+  `modelRuns` on the JSONL header) instead of only the model it ended on, which the header's `model`
+  is now labelled as (`at save`) (#1372).
 - A failed tool call now stands out in the transcript, in the terminal and on the web page: `exit 1` and
   `Write refused` are yellow, and `killed by SIGTERM`, `Edit failed` or `Bash timeout` is red. A
   command moved to the background is marked in cyan. The rest of the row and the output stay grey

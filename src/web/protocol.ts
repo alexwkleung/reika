@@ -88,6 +88,9 @@ export const DROPPED_MESSAGE_KEYS = [
   'argsAged',
   'continuationTail',
   'background',
+  // Which model ran the turn: the saved transcript's `modelRuns` timeline reads it, no renderer
+  // draws it, and it rides every prompt on a wire that already states the session's model.
+  'model',
 ] as const satisfies readonly KeysOfUnion<Message>[];
 
 type DroppedKey = (typeof DROPPED_MESSAGE_KEYS)[number];
