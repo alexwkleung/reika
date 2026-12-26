@@ -28,6 +28,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- Plan mode on a large window explores for more rounds before it is made to write the plan. The
+  round ceiling stays 12 without a known window, and 12 once the plan write can no longer hold what
+  was gathered; while it still can, the ceiling is now at least 30 and grows by one round per 32k
+  chars of that budget, so a 1M-token window gets 105 instead of 30. A stronger model on a big
+  window was hitting the fixed 30 as it earlier hit the fixed 12.
 - While a local model writes its compaction note, the reply now stops after at most 4000 tokens
   instead of running on to the end of the window. A model that kept planning after the note held up
   the fold, though that text was already discarded. A note that is itself cut off at a token limit
