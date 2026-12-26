@@ -2901,6 +2901,9 @@ describe('Scrollback failed call', () => {
     expect(frame('Moved to background: npm test (still running after 1m, task 1)')).toContain(
       themeChalk(theme.info)('Moved to background').replace(/\u001b\[39m$/, ''),
     );
+    expect(frame('Started background task 1: npm test')).toContain(
+      themeChalk(theme.info)('Started background task 1').replace(/\u001b\[39m$/, ''),
+    );
     expect(frame('Edit failed: old_string is empty')).toContain(
       themeChalk(theme.callFailed)('Edit failed').replace(/\u001b\[39m$/, ''),
     );
