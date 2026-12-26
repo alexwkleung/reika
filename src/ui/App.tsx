@@ -22,6 +22,8 @@ import { liveRegionRows, pendingToolGap, Scrollback } from './Scrollback.js';
 import { VERSION } from '../version.js';
 import { Input } from './Input.js';
 import { Working } from './Working.js';
+import { isFocusKeypress } from './focus.js';
+import { TYPING_PAUSE_MS, typingPauseLeft } from '../display/typinghold.js';
 import { WORKING_WORDS } from '../display/workingwords.js';
 import { usePendingRow } from './pendingrow.js';
 import { SubagentProgress, subagentProgressRows } from './SubagentProgress.js';
@@ -358,6 +360,32 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   inputValueRef.current = inputValue;
   // What the box held when the ask_user answer field opened, so backing out discards only the answer.
   const preAnswerDraftRef = useRef('');
+  // An approval or question that opened mid-word: the keys stay the input box's until they pause
+  // (display/typinghold.ts).
+  const [dialogHeld, setDialogHeld] = useState(false);
+  const dialogHeldRef = useRef(false);
+  const lastTypedAtRef = useRef(0);
+  const dialogHeldTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const holdDialogKeys = (ms = TYPING_PAUSE_MS): void => {
+    if (dialogHeldTimerRef.current) clearTimeout(dialogHeldTimerRef.current);
+    dialogHeldRef.current = true;
+    setDialogHeld(true);
+    dialogHeldTimerRef.current = setTimeout(() => {
+      dialogHeldTimerRef.current = null;
+      dialogHeldRef.current = false;
+      setDialogHeld(false);
+    }, ms);
+  };
+  const holdIfTyping = (): void => {
+    const left = typingPauseLeft(lastTypedAtRef.current, Date.now());
+    if (left > 0) holdDialogKeys(left);
+  };
+  useEffect(
+    () => () => {
+      if (dialogHeldTimerRef.current) clearTimeout(dialogHeldTimerRef.current);
+    },
+    [],
+  );
   const suggestionStateRef = useRef<SuggestionState | null>(null);
   suggestionStateRef.current = suggestionState;
   const suggestionSelectedRef = useRef(0);
@@ -539,7 +567,10 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       }, 1500);
       return;
     }
-    if (controller.approval) {
+    const heldKeys =
+      dialogHeldRef.current && (controller.approval !== null || controller.question !== null);
+    if (heldKeys && !isFocusKeypress(input)) holdDialogKeys();
+    if (controller.approval && !heldKeys) {
       // Input owns the keyboard while the reason is typed; a key consumed here is a lost character.
       if (approvalTypingRef.current) return;
       if (key.upArrow) {
@@ -572,7 +603,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       return;
     }
     const q = controller.question;
-    if (q) {
+    if (q && !heldKeys) {
       // Typing the answer: Input owns the keyboard. Nothing here may consume the keystroke, or the
       // answer loses characters to the dialog that asked for it.
       if (questionTypingRef.current) return;
@@ -596,6 +627,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       if (key.tab && questionSelectedRef.current < last) {
         const forIndex = questionSelectedRef.current;
         preAnswerDraftRef.current = inputValueRef.current;
+        setInputValue('');
         queueMicrotask(() => setQuestionTyping({ forIndex }));
         return;
       }
@@ -606,6 +638,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
           // re-renders in between, so enabling Input synchronously hands it the very Enter that
           // opened it and submits an empty answer.
           preAnswerDraftRef.current = inputValueRef.current;
+          setInputValue('');
           queueMicrotask(() => setQuestionTyping({}));
           return;
         }
@@ -682,6 +715,10 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       // has anywhere to go.
       return;
     }
+    // Past every dialog and picker, so this key is the prompt's. Enter ends the line: a dialog it
+    // raises is answerable at once.
+    if (key.return) lastTypedAtRef.current = 0;
+    else if (!key.escape && !isFocusKeypress(input)) lastTypedAtRef.current = Date.now();
     // Shift+Tab cycles agent → plan → minimal → vibe → grind → chat → shell. Only while idle — mode picks the
     // in-flight turn's tools and prompt, the same reason /plan et al. refuse while busy; a
     // keystroke shouldn't spam that refusal into scrollback, so it just no-ops.
@@ -806,7 +843,9 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       return;
     }
     if (edge) controller.warm(value);
-    const next = controller.completions(value);
+    // No list under a held dialog, whose height was not measured with one.
+    const dialogOpen = controller.approval !== null || controller.question !== null;
+    const next = dialogOpen && dialogHeldRef.current ? null : controller.completions(value);
     setSuggestionState(next);
     setSuggestionSelected(0);
   };
@@ -816,7 +855,10 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const requestApproval = (req: ApprovalRequest): Promise<ApprovalAnswer> => {
     setApprovalSelected(0);
     setApprovalTyping(false);
-    return controller.requestApproval(req);
+    const answer = controller.requestApproval(req);
+    // An auto-approved call opens no dialog.
+    if (controller.approval) holdIfTyping();
+    return answer;
   };
 
   // Answers the open approval. The frame hold and the dialog's close land in one tick, so no
@@ -841,6 +883,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const requestQuestion = (req: QuestionRequest): Promise<QuestionAnswer | null> => {
     setQuestionSelected(0);
     setQuestionTyping(null);
+    holdIfTyping();
     return controller.openQuestion(req);
   };
 
@@ -1100,7 +1143,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       if (typing.forIndex === undefined && !text) return;
       const expanded = text ? await expandAnswer(text) : undefined;
       if (expanded === 'busy' || controller.question !== q) return;
-      setInputValue('');
+      setInputValue(preAnswerDraftRef.current);
       setSuggestionState(null);
       setQuestionTyping(null);
       const typed = expanded ? { expanded } : {};
@@ -1432,11 +1475,11 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             // The question dialog is modal only while its list is up; once the user is typing an
             // answer the input has to be live, since it IS the answer field.
             disabled={
-              (pending !== null && !approvalTyping) ||
+              (pending !== null && !approvalTyping && !dialogHeld) ||
               modelSelect !== null ||
               resumeSelect !== null ||
               confirm !== null ||
-              (question !== null && questionTyping === null)
+              (question !== null && questionTyping === null && !dialogHeld)
             }
             attachedAbove={
               pending !== null ||
