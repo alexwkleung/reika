@@ -13,6 +13,7 @@ import { Composer, type Send, type Upload } from './Composer.js';
 import { connectionNotice, type Connection } from './connection.js';
 import { Dialogs } from './Dialogs.js';
 import { pageTitle } from './dialogtext.js';
+import { useTypingHold } from './usetypinghold.js';
 import { isScrollUpWheel, nextFollow, type FollowEvent } from './follow.js';
 import { frameBatched, type FrameScheduler } from './framebatch.js';
 import { History } from './History.js';
@@ -155,6 +156,7 @@ export function App({
     document.title = title;
   }, [title]);
   const restoreLine = useRef<() => void>(() => {});
+  const hold = useTypingHold(s.dialogs[0]?.id ?? null);
   return (
     <div className="app">
       <TooltipLayer />
@@ -213,6 +215,7 @@ export function App({
             send={send}
             upload={upload}
             onDontSend={() => restoreLine.current()}
+            held={hold.held}
           />
           <Composer
             send={send}
@@ -220,9 +223,10 @@ export function App({
             session={s.session}
             catalog={s.catalog}
             history={s.history}
-            waiting={s.dialogs.length > 0}
+            waiting={s.dialogs.length > 0 && !hold.held}
             locked={s.versionMismatch !== null}
             restoreLine={restoreLine}
+            onKey={hold.onKey}
           />
           <StatusLine
             session={s.session}

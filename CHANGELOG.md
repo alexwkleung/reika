@@ -36,6 +36,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- An approval or question that opens while you are typing no longer takes the keys you meant for the
+  input box, in the terminal and on the web page. A `y` or a space in your next message could approve
+  a command you had not read. Your keys now stay in the box until you pause for a second (#1376).
+- Answering a question in the terminal no longer starts from the prompt you were typing, and that
+  draft comes back afterwards (#1376).
+- On the web page, the Enter that confirms a Chinese or Japanese word no longer sends a half-typed
+  answer or decline reason (#1376).
 - Small mismatches between the terminal and the web page: approvals in the terminal number their rows
   and take a digit to move to one, as questions do; `y` and `n` move to the yes and the no of a web
   confirm; the browser tab's title says when an approval or a question is waiting; the page's `/help`
@@ -52,6 +59,15 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A tool call that keeps repeating the same text is now stopped after a few thousand characters and not
   run, instead of being generated until the token limit. It happens at most once per turn, and
   `REIKA_CONTENT_SPIN=0` turns it off (#1369).
+- In the terminal's input box, Backspace, Delete and the arrow keys treat an emoji as one character
+  instead of leaving half of it behind, and fn-delete (forward Delete) deletes forward (#1377).
+- `↑` in the terminal no longer gets stuck on an earlier line that ends in `@file` or is a command: a
+  recalled line does not open the completion list (#1377).
+- The terminal's `/model` list scrolls when it is longer than the screen, a long Chinese or Japanese
+  title in `/resume` keeps to one row, and queued messages take one row each, with those past five
+  counted. A long one could fill the screen and wipe the terminal's scrollback (#1377).
+- On the web page, typing with the focus on the conversation goes to the input box, Esc there stops
+  the turn, and an unsent message survives a reload (#1377).
 
 ## [0.20.0] - 2026-12-25
 

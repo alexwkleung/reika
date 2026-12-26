@@ -2,12 +2,17 @@ import { Box, Text } from 'ink';
 import { useMemo } from 'react';
 import type { SessionEntry } from '../store/sessions.js';
 import { glyphs } from './glyphs.js';
+import { truncateToWidth } from './termtext.js';
 import { theme } from './theme.js';
+import stringWidth from 'string-width';
+import { pickerRows, windowStart } from './pickerwindow.js';
 
 // A project can collect hundreds of sessions, and the picker lives in the dynamic frame, where a
 // frame as tall as the viewport repaints the whole terminal (see Scrollback.tsx). So the list is
 // a fixed-height window that scrolls with the cursor.
 export const RESUME_VISIBLE_ROWS = 8;
+// Margin, border, heading, the list's margin and its two arrow rows, and the hint with its margin.
+const CHROME_ROWS = 8;
 
 // Interactive /resume picker. Same frame as ModelSelect: the top half of one continuous box whose
 // bottom half is the input.
@@ -15,16 +20,20 @@ export function ResumeSelect({
   entries,
   selectedIndex,
   heading,
+  reservedRows = 0,
 }: {
   entries: SessionEntry[];
   selectedIndex: number;
   // Which list this is ("this project", "saved (root)"), since the project list falls back to root.
   heading: string;
+  // Other live rows (plan checklist, queued messages, a wrapped status bar) the list leaves room for.
+  reservedRows?: number;
 }) {
   const termWidth = process.stdout.columns || 100;
   const maxDisplay = Math.max(20, termWidth - 8);
-  const start = windowStart(entries.length, selectedIndex, RESUME_VISIBLE_ROWS);
-  const shown = entries.slice(start, start + RESUME_VISIBLE_ROWS);
+  const visible = Math.min(RESUME_VISIBLE_ROWS, pickerRows(CHROME_ROWS + reservedRows));
+  const start = windowStart(entries.length, selectedIndex, visible);
+  const shown = entries.slice(start, start + visible);
   const below = entries.length - start - shown.length;
   // Locale formats vary in width ("9:05 a.m." vs "11:28 p.m."); padding over every entry, not just
   // the visible ones, keeps the title column still while the window scrolls. Formatted once per
@@ -32,8 +41,8 @@ export function ResumeSelect({
   const whens = useMemo(() => {
     const now = new Date();
     const formatted = entries.map(e => formatSavedAt(e.savedAt, now));
-    const width = Math.max(0, ...formatted.map(w => w.length));
-    return formatted.map(w => w.padEnd(width));
+    const width = Math.max(0, ...formatted.map(w => stringWidth(w)));
+    return formatted.map(w => w + ' '.repeat(width - stringWidth(w)));
   }, [entries]);
   return (
     <Box
@@ -57,13 +66,15 @@ export function ResumeSelect({
           // The model is what tells apart two sessions opened with the same prompt; `chat` marks a
           // session holding a chat (#875), which otherwise reads like any other.
           const tail = `  ${e.messageCount} ${e.messageCount === 1 ? 'msg' : 'msgs'}${e.chat ? ' · chat' : ''}${e.model ? ` · ${e.model}` : ''}`;
-          const budget = Math.max(10, maxDisplay - when.length - tail.length - 2);
+          const budget = Math.max(10, maxDisplay - stringWidth(when) - stringWidth(tail) - 2);
           // One Text with nested runs: on wrap Ink drops the char at a sibling boundary.
           return (
-            <Text key={e.path}>
+            <Text key={e.path} wrap="truncate-end">
               <Text color={selected ? theme.accent : undefined}>{selected ? '› ' : '  '}</Text>
               <Text color={theme.muted}>{`${when}  `}</Text>
-              <Text color={selected ? theme.accent : undefined}>{truncate(label, budget)}</Text>
+              <Text color={selected ? theme.accent : undefined}>
+                {truncateToWidth(label, budget)}
+              </Text>
               <Text color={theme.muted}>{tail}</Text>
             </Text>
           );
@@ -75,12 +86,6 @@ export function ResumeSelect({
       </Box>
     </Box>
   );
-}
-
-// Keeps the cursor inside the window, scrolling only when it would leave it.
-export function windowStart(total: number, selected: number, rows: number): number {
-  if (total <= rows) return 0;
-  return Math.min(Math.max(0, selected - Math.floor(rows / 2)), total - rows);
 }
 
 // Local time in the user's own convention (`Sep 22, 11:28 p.m.` under en-CA), with the year only
@@ -95,8 +100,4 @@ export function formatSavedAt(iso: string, now: Date = new Date(), locale?: stri
     hour: 'numeric',
     minute: '2-digit',
   });
-}
-
-function truncate(s: string, max: number): string {
-  return s.length > max ? s.slice(0, max - 1) + '…' : s;
 }

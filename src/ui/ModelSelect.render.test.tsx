@@ -95,4 +95,31 @@ describe('ModelSelect', () => {
     );
     expect(lastFrame() ?? '').not.toContain('subagent:');
   });
+
+  it('scrolls a long list with the cursor inside the viewport, and says what is out of view', () => {
+    const many: ModelTarget[] = Array.from({ length: 60 }, (_, i) => ({
+      name: `model-${i}-${'x'.repeat(120)}`,
+      model: `Model-${i}-${'x'.repeat(120)}`,
+      baseURL: BASE,
+      kind: 'model',
+      active: false,
+    }));
+    const rows = process.stdout.rows || 24;
+    for (const selectedIndex of [0, 30, 59]) {
+      const frame =
+        render(
+          <ModelSelect
+            targets={many}
+            selectedIndex={selectedIndex}
+            currentModel="m"
+            baseURL={BASE}
+          />,
+        ).lastFrame() ?? '';
+      expect(frame).toContain(`› Model-${selectedIndex}-`);
+      // The input box and the status bar sit under it.
+      expect(frame.split('\n').length).toBeLessThan(rows - 3);
+      expect(/↑ \d+ more/.test(frame)).toBe(selectedIndex > 0);
+      expect(/↓ \d+ more/.test(frame)).toBe(selectedIndex < 59);
+    }
+  });
 });

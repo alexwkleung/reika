@@ -1,6 +1,7 @@
 import { Box, Text } from 'ink';
 import type { SuggestionState } from './suggest.js';
 import { glyphs } from './glyphs.js';
+import { truncateToWidth } from './termtext.js';
 import { theme } from './theme.js';
 
 const MAX_VISIBLE_SUGGESTIONS = 8;
@@ -65,7 +66,7 @@ export function Suggestions({
               {start + visible < total && j === visible - 1 ? '↓ ' : selected ? '› ' : '  '}
             </Text>
             <Text color={selected ? theme.accent : undefined}>
-              {truncate(item.display, maxDisplay)}
+              {truncateToWidth(item.display, maxDisplay)}
             </Text>
           </Text>
         );
@@ -80,8 +81,4 @@ export function Suggestions({
       </Box>
     </Box>
   );
-}
-
-function truncate(s: string, max: number): string {
-  return s.length > max ? s.slice(0, max - 1) + '…' : s;
 }

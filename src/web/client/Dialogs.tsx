@@ -1,4 +1,14 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type { ClientMessage, WireDialog } from '../protocol.js';
 import { approvalHeading, diffStat } from './dialogtext.js';
 import { sessionMeta } from './sessionlist.js';
@@ -7,7 +17,7 @@ import { shortenMiddle } from './statuschips.js';
 const WHERE_MAX_CHARS = 48;
 import { DiffView } from './DiffView.js';
 import { highlightShellLineNodes, toReact } from './highlight.js';
-import { digitPick } from './keys.js';
+import { digitPick, isComposingKey } from './keys.js';
 import type { Send, Upload } from './Composer.js';
 import { useDialogField } from './dialogfield.js';
 import type { OpenDialog } from './store.js';
@@ -129,8 +139,9 @@ function useFocusKeys(count: number, disabled: boolean, letters: Record<string, 
 function useEscape(cancel: () => void, disabled: boolean): void {
   const latest = useRef(cancel);
   latest.current = cancel;
+  const held = useContext(Held);
   useEffect(() => {
-    if (disabled) return;
+    if (disabled || held) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey) return;
       // An image at full size over the dialog shuts itself on Esc; the dialog stays.
@@ -141,7 +152,21 @@ function useEscape(cancel: () => void, disabled: boolean): void {
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [disabled]);
+  }, [disabled, held]);
+}
+
+// The dialog opened while the input box was being typed in: it takes no key and no focus until the
+// typing pauses (usetypinghold.ts).
+const Held = createContext(false);
+
+function useFirstFocus(ref: RefObject<HTMLButtonElement>, autoFocus: boolean | undefined): void {
+  const held = useContext(Held);
+  useEffect(() => {
+    if (!autoFocus || held) return;
+    // Clicked into while held, the dialog already has the focus where the user put it.
+    if (ref.current?.closest('.dialog')?.contains(document.activeElement)) return;
+    ref.current?.focus();
+  }, [ref, autoFocus, held]);
 }
 
 function Frame({
@@ -189,9 +214,7 @@ function Action({
   title?: string;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
+  useFirstFocus(ref, autoFocus);
   const kind = primary ? ' dialog-button--primary' : current ? ' dialog-button--current' : '';
   return (
     <button
@@ -232,9 +255,7 @@ function Row({
   autoFocus?: boolean;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
+  useFirstFocus(ref, autoFocus);
   return (
     <li>
       <button
@@ -429,7 +450,7 @@ function ApprovalDialog({
           onDragOver={reason.onDragOver}
           onDrop={reason.onDrop}
           onKeyDown={e => {
-            if (e.key === 'Enter' && reason.text.trim()) pick(1);
+            if (e.key === 'Enter' && !isComposingKey(e.nativeEvent) && reason.text.trim()) pick(1);
           }}
         />
         {reason.chips}
@@ -537,7 +558,7 @@ function QuestionDialog({
             onDragOver={free.onDragOver}
             onDrop={free.onDrop}
             onKeyDown={e => {
-              if (e.key === 'Enter') sendFree();
+              if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) sendFree();
             }}
           />
           {free.chips}
@@ -697,19 +718,24 @@ function SessionDialog({ id, d, send }: { id: string; d: Of<'session'>; send: Se
   );
 }
 
-export function Dialogs({
-  dialogs,
-  send,
-  upload,
-  onDontSend = () => {},
-}: {
+type DialogsProps = {
   dialogs: OpenDialog[];
   send: Send;
   // Images pasted into an answer or a decline reason go up the composer's way (#1247).
   upload?: Upload;
   // A confirm's "Don't send": the input box takes its line back if it was this tab's.
   onDontSend?: () => void;
-}) {
+};
+
+export function Dialogs(props: DialogsProps & { held?: boolean }) {
+  return (
+    <Held.Provider value={props.held ?? false}>
+      <OpenDialogView {...props} />
+    </Held.Provider>
+  );
+}
+
+function OpenDialogView({ dialogs, send, upload, onDontSend = () => {} }: DialogsProps) {
   const first = dialogs[0];
   if (!first) return null;
   const { id, dialog: d } = first;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatSavedAt, windowStart } from './ResumeSelect.js';
+import { windowStart } from './pickerwindow.js';
+import { formatSavedAt } from './ResumeSelect.js';
 
 describe('windowStart', () => {
   it('does not scroll a list that fits', () => {
