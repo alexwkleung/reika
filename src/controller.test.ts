@@ -1742,11 +1742,13 @@ describe('controller live turn state', () => {
       mid = controller.live;
     });
     expect(changes).toEqual([
-      { type: 'delta', channel: 'reasoning', text: 'let me ' },
-      { type: 'delta', channel: 'reasoning', text: 'see' },
-      { type: 'delta', channel: 'content', text: 'Hi' },
+      // `at` is the channel's streamed length before the chunk: a consumer keeping its own copy
+      // checks it against what it holds instead of comparing two whole copies per delta.
+      { type: 'delta', channel: 'reasoning', text: 'let me ', at: 0 },
+      { type: 'delta', channel: 'reasoning', text: 'see', at: 7 },
+      { type: 'delta', channel: 'content', text: 'Hi', at: 0 },
       { type: 'live' },
-      { type: 'delta', channel: 'tool', text: 'put' },
+      { type: 'delta', channel: 'tool', text: 'put', at: 3 },
       { type: 'live' },
       { type: 'live' },
       { type: 'live' },

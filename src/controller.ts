@@ -336,7 +336,11 @@ export type RunningCall = { name: string; since: number; call: number };
 
 // A delta for streamed text, `live` for anything else; the new value is read off `live`.
 export type LiveChange =
-  | { type: 'delta'; channel: 'content' | 'reasoning' | 'tool'; text: string }
+  // `at` is the channel's streamed length before this chunk, so a consumer that keeps its own copy
+  // of the text can tell whether the chunk continues it without joining and comparing the whole
+  // thing per delta (the web bridge's scrubbers, which did exactly that: ~90MB of short-lived
+  // strings over a 90KB reply).
+  | { type: 'delta'; channel: 'content' | 'reasoning' | 'tool'; text: string; at: number }
   | { type: 'live' };
 
 export function emptyLive(): LiveTurn {
@@ -690,6 +694,11 @@ export function createController(opts: {
       toolChunks = [];
     }
   };
+  // How much text a channel holds right now: what is already folded into `live` plus the chunks
+  // still waiting to be joined. Read once per delta, for the `at` it carries. Summing the chunks
+  // is O(chunks), not O(text) — the fold they are waiting for is the O(text) one this avoids.
+  const channelLen = (folded: string, chunks: string[]): number =>
+    chunks.reduce((n, c) => n + c.length, folded.length);
   let callsStarted = 0;
   const liveListeners = new Set<(change: LiveChange) => void>();
   const notifyLive = (change: LiveChange): void => {
@@ -715,8 +724,9 @@ export function createController(opts: {
   // A chunk for another tool than the one streaming starts a block of its own.
   const liveToolProgress = (chunk: string, name: string): void => {
     if (live.tool && live.tool.name === name) {
+      const at = channelLen(live.tool.output, toolChunks);
       toolChunks.push(chunk);
-      notifyLive({ type: 'delta', channel: 'tool', text: chunk });
+      notifyLive({ type: 'delta', channel: 'tool', text: chunk, at });
       return;
     }
     setLive({ tool: { name, output: chunk } });
@@ -1049,13 +1059,15 @@ export function createController(opts: {
       events: {
         ...front.events,
         onContentDelta: delta => {
+          const at = channelLen(live.content, contentChunks);
           contentChunks.push(delta);
-          notifyLive({ type: 'delta', channel: 'content', text: delta });
+          notifyLive({ type: 'delta', channel: 'content', text: delta, at });
           front.events?.onContentDelta?.(delta);
         },
         onReasoningDelta: delta => {
+          const at = channelLen(live.reasoning, reasoningChunks);
           reasoningChunks.push(delta);
-          notifyLive({ type: 'delta', channel: 'reasoning', text: delta });
+          notifyLive({ type: 'delta', channel: 'reasoning', text: delta, at });
           front.events?.onReasoningDelta?.(delta);
         },
         onToolProgress: (chunk, tool) => {

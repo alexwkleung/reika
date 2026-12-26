@@ -94,12 +94,49 @@ function knownLanguage(language: string | undefined): string | undefined {
   return lang && hljs.getLanguage(lang) ? lang : undefined;
 }
 
+// The live message re-renders on every animation frame, and only the fence being written has new
+// bytes. That fence adds an entry per frame, so a hit moves to the back: evicted by insertion age,
+// the finished fences would go first and all be coloured again in one frame. The entry cap must
+// stay above the fences one message holds, or each frame evicts what the next one asks for.
+const HIGHLIGHT_CACHE_MAX_CHARS = 256_000;
+const HIGHLIGHT_CACHE_MAX_ENTRIES = 256;
+const highlightCache = new Map<string, HljsNode[]>();
+let highlightCacheChars = 0;
+
+function cacheHighlight(key: string, value: HljsNode[]): HljsNode[] {
+  highlightCache.set(key, value);
+  highlightCacheChars += key.length;
+  for (const oldest of highlightCache.keys()) {
+    if (
+      highlightCacheChars <= HIGHLIGHT_CACHE_MAX_CHARS &&
+      highlightCache.size <= HIGHLIGHT_CACHE_MAX_ENTRIES
+    )
+      break;
+    highlightCache.delete(oldest);
+    highlightCacheChars -= oldest.length;
+  }
+  return value;
+}
+
 // Plain text for a language highlight.js does not know, as the TUI does.
+//
+// The tree is read-only downstream (`toReact` maps it, `sliceNodes` builds a new one), so handing
+// back the same tree across renders is not observable.
 export function highlightNodes(code: string, language: string | undefined): HljsNode[] {
   const lang = knownLanguage(language);
   if (!lang) return [code];
+  const key = `${lang}\u0000${code}`;
+  const hit = highlightCache.get(key);
+  if (hit !== undefined) {
+    highlightCache.delete(key);
+    highlightCache.set(key, hit);
+    return hit;
+  }
   try {
-    return parseHljsHtml(hljs.highlight(code, { language: lang, ignoreIllegals: true }).value);
+    return cacheHighlight(
+      key,
+      parseHljsHtml(hljs.highlight(code, { language: lang, ignoreIllegals: true }).value),
+    );
   } catch {
     return [code];
   }
