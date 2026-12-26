@@ -286,7 +286,7 @@ describe('the label for a call being written', { timeout: 30_000 }, () => {
     turn!.onSubagent!(true);
     await waitFor(app, 'Subagent working');
     turn!.onToolCallProgress!({ name: 'bash', chars: 17003 });
-    await waitFor(app, 'Writing tool call: bash · 17k chars');
+    await waitFor(app, 'Writing tool call (bash) · 17k chars');
     expect(workingAccent).toBe(theme.subagent);
     turn!.onToolCallProgress!(undefined);
     await waitFor(app, 'Subagent working');

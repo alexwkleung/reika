@@ -68,10 +68,11 @@ export function prefillLabel(progress: PromptProgress | undefined): string | und
   return `Processing context ${percent}%${estimate}`;
 }
 
-// `Writing tool call: bash · 4.2k chars`, for the busy line while a long call is generated.
+// `Writing tool call (bash) · 4.2k chars`, for the busy line while a long call is generated.
 export function callProgressLabel(progress: ToolCallProgress | null): string | undefined {
   if (!progress) return undefined;
-  return `Writing tool call: ${progress.name} · ${kFormat(progress.chars)} chars`;
+  const unit = progress.chars === 1 ? 'char' : 'chars';
+  return `Writing tool call (${progress.name}) · ${kFormat(progress.chars)} ${unit}`;
 }
 
 // Compact token counts: `999`, `1.2k`, `126k`, `1.3M`, `2.5B`. Lives here rather than in the

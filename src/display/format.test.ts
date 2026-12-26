@@ -15,6 +15,7 @@ import {
   TIMER_AFTER_S,
   toolLabel,
   callGlyphSlot,
+  callProgressLabel,
   toolTimer,
   toolVerb,
 } from './format.js';
@@ -274,6 +275,25 @@ describe('prefillLabel (#912)', () => {
   it('survives a fully cached prompt and a processed count behind the cache', () => {
     expect(at(28156, 0, 28156)).toBeUndefined();
     expect(at(1000, 500, 2000, 8000)).toBe('Processing context 0%');
+  });
+});
+
+describe('callProgressLabel', () => {
+  it('braces the tool name and counts chars', () => {
+    expect(callProgressLabel({ name: 'bash', chars: 4200 })).toBe(
+      'Writing tool call (bash) · 4.2k chars',
+    );
+  });
+
+  it('says one char, not one chars', () => {
+    expect(callProgressLabel({ name: 'grep', chars: 1 })).toBe('Writing tool call (grep) · 1 char');
+    expect(callProgressLabel({ name: 'grep', chars: 0 })).toBe(
+      'Writing tool call (grep) · 0 chars',
+    );
+  });
+
+  it('says nothing with no call in flight', () => {
+    expect(callProgressLabel(null)).toBeUndefined();
   });
 });
 

@@ -174,7 +174,7 @@ describe('busyLabel', () => {
     expect(busyLabel(live({ looping: true })).text).toBe('Thinking — may be looping');
     const callProgress = { name: 'bash', chars: 4200 };
     expect(busyLabel(live({ callProgress, looping: true, subagent: true }))).toEqual({
-      text: 'Writing tool call: bash · 4.2k chars',
+      text: 'Writing tool call (bash) · 4.2k chars',
       tone: 'subagent',
     });
     // The ordinary turn, thinking or running tools, rotates the working verbs.
