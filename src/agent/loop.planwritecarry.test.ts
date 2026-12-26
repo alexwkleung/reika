@@ -106,7 +106,10 @@ function makeConfig(): Config {
     apiKey: 'x',
     model: 'test',
     models: ['test'],
-    maxTurns: 25,
+    // Room for the 12-round exploration ceiling, the whole continuation ladder (REIKA_CONTINUE_MAX
+    // default) and the one steered retry — a smaller cap would end the ladder test on maxTurns
+    // instead of on the count refusal it is pinning.
+    maxTurns: 60,
     repoMapBudget: 1000,
     autoApprove: 'bypass',
     subagentMaxTurns: 5,
