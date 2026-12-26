@@ -28,6 +28,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 30 to 40. Thirty rounds still cut off a subagent
+  exploring a large codebase before it could write a useful report, and the parent had to re-spawn.
 - A turn can now dispatch up to 32 subagents: 8 in one round, across up to 4 rounds that delegate
   (was 4 per round and 3 rounds, at most 12). The narrow per-round width was what refused the fifth
   stage of a broad fan-out while the turn's budget sat unused; the per-turn cap still stops a model

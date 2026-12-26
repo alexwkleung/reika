@@ -160,7 +160,7 @@ export function loadConfig(): Config {
     subagentBaseURL: emptyToUndefined(process.env.REIKA_SUBAGENT_BASE_URL),
     subagentApiKey: emptyToUndefined(process.env.REIKA_SUBAGENT_API_KEY),
     // Not a backstop: the last round IS the report round (#340), so this stays tight.
-    subagentMaxTurns: limit('REIKA_SUBAGENT_MAX_TURNS', 30, 1),
+    subagentMaxTurns: limit('REIKA_SUBAGENT_MAX_TURNS', 40, 1),
     // Spawn caps (#1403): calls honoured in one round, rounds of a turn that may dispatch one. A
     // turn's ceiling on subagent calls is their product (8 × 4 = 32).
     subagentMaxPerRound: limit('REIKA_SUBAGENT_MAX_PER_ROUND', MAX_SUBAGENTS_PER_ROUND, 1),

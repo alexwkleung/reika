@@ -993,7 +993,7 @@ describe('REIKA_MODE_MODELS (#616)', () => {
 describe('numeric limits (#1161)', () => {
   const LIMITS = [
     ['REIKA_MAX_TURNS', 'maxTurns', 400],
-    ['REIKA_SUBAGENT_MAX_TURNS', 'subagentMaxTurns', 30],
+    ['REIKA_SUBAGENT_MAX_TURNS', 'subagentMaxTurns', 40],
     ['REIKA_SUBAGENT_MAX_PER_ROUND', 'subagentMaxPerRound', 8],
     ['REIKA_SUBAGENT_MAX_ROUNDS', 'subagentMaxRounds', 4],
     ['REIKA_MAX_SEARCHES_PER_TURN', 'maxSearchesPerTurn', 30],
