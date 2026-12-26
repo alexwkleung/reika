@@ -1,6 +1,6 @@
 import { commandTail } from '../../display/commandtail.js';
 import { CommandChip } from './MessageRow.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   backgroundWaitLabel,
   outputUnderRow,
@@ -75,28 +75,32 @@ export function BusyLine({
   words: boolean;
 }) {
   const pool = text === null && words ? WORKING_WORDS : null;
-  const [frame, setFrame] = useState(0);
-  const [word, setWord] = useState(() => (pool ? Math.floor(Math.random() * pool.length) : 0));
-  const since = useRef(0);
+  // One clock, never restarted: harness labels come and go every round, and the word's hold is
+  // counted across them (as the TUI's Working does).
+  const [clock, setClock] = useState(() => ({
+    tick: 0,
+    word: Math.floor(Math.random() * WORKING_WORDS.length),
+    since: 0,
+  }));
   useEffect(() => {
-    let tick = 0;
-    const id = setInterval(() => {
-      tick++;
-      setFrame(tick % BRAILLE_SPINNER.length);
-      if (!pool) return;
-      setWord(w => {
-        if (tick - since.current < ticksPerWord(pool[w % pool.length]!)) return w;
-        since.current = tick;
-        return nextWordIndex(w, pool.length);
-      });
-    }, TICK_MS);
+    const id = setInterval(
+      () =>
+        setClock(c => {
+          const tick = c.tick + 1;
+          if (pool && tick - c.since >= ticksPerWord(pool[c.word % pool.length]!)) {
+            return { tick, word: nextWordIndex(c.word, pool.length), since: tick };
+          }
+          return { ...c, tick };
+        }),
+      TICK_MS,
+    );
     return () => clearInterval(id);
   }, [pool]);
-  const label = `${text ?? (pool ? pool[word % pool.length]! : 'Working')}…`;
+  const label = `${text ?? (pool ? pool[clock.word % pool.length]! : 'Working')}…`;
   return (
     <div className={`busy busy--${tone}`} role="status">
       <span className="busy-spinner" aria-hidden="true">
-        {BRAILLE_SPINNER[frame]}
+        {BRAILLE_SPINNER[clock.tick % BRAILLE_SPINNER.length]}
       </span>
       <SweepLabel
         // A new working word opens on a fresh sweep. A harness label keeps its sweep while its
