@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -110,14 +111,51 @@ export function linuxClipboardImageReader(env: NodeJS.ProcessEnv): ClipboardImag
   return null;
 }
 
+// Whether `cmd` resolves on PATH (or is an existing path). A heuristic for the missing-tool
+// notice only — the read itself still surfaces any real failure as "no image".
+function commandExists(cmd: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): boolean {
+  if (cmd.includes('/') || cmd.includes('\\')) return existsSync(cmd);
+  const dirs = (env.PATH ?? '').split(platform === 'win32' ? ';' : ':');
+  const names = platform === 'win32' ? [cmd, `${cmd}.exe`] : [cmd];
+  return dirs.some(dir => dir !== '' && names.some(name => existsSync(join(dir, name))));
+}
+
+// The Linux/WSL reader tool, when this environment calls for one but it is not on PATH.
+// Separate from a plain "no image" read failure: wl-paste/xclip/powershell.exe missing is
+// actionable in a way a text-only clipboard is not. `exists` is injectable for tests.
+export function linuxClipboardToolMissing(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists: (cmd: string) => boolean = cmd => commandExists(cmd, env, platform),
+): string | null {
+  if (platform !== 'linux') return null;
+  const reader = linuxClipboardImageReader(env);
+  return reader !== null && !exists(reader.cmd) ? reader.cmd : null;
+}
+
+// The warning shown when the reader tool itself is missing. WSL reads the Windows clipboard
+// through PowerShell, so suggesting wl-clipboard/xclip there would send the user to the wrong
+// fix. Exported for tests: the WSL/Linux split is the decision.
+export function missingClipboardToolNotice(
+  cmd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return isWsl(env)
+    ? `Image paste in WSL needs ${cmd} on PATH — it reads the Windows clipboard through PowerShell. Restore it, then copy an image again.`
+    : `Image paste needs ${cmd} installed (wl-clipboard on Wayland, xclip on X11) — the clipboard could not be read. Install it, then copy an image again.`;
+}
+
 async function readLinux(): Promise<Buffer | null> {
   const reader = linuxClipboardImageReader(process.env);
   if (!reader) return null;
   try {
     // Raw bytes: a PNG read as utf8 would be corrupted, so stdout is kept as a buffer.
+    // The timeout bounds a hung tool (a clipboard owner that never answers must not hang
+    // ctrl-v); 10s leaves PowerShell cold-start in WSL ample room.
     const { stdout } = await run(reader.cmd, reader.args, {
       maxBuffer: MAX_BUFFER,
       encoding: 'buffer',
+      timeout: 10_000,
     });
     const out = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
     if (reader.encoding === 'base64') {

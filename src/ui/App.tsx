@@ -50,7 +50,13 @@ import { compactThreshold } from '../agent/compaction.js';
 import { withLiveUsage } from '../agent/liveusage.js';
 import { hasImageMarker, nextImageMarker, type ImageAttachment } from '../agent/attachments.js';
 import { submitStageLabel } from '../agent/submitinput.js';
-import { clipboardImageSupported, isWsl, readClipboardImage } from './clipboard.js';
+import {
+  clipboardImageSupported,
+  isWsl,
+  linuxClipboardToolMissing,
+  missingClipboardToolNotice,
+  readClipboardImage,
+} from './clipboard.js';
 import { isWarmEdge } from './warmtrigger.js';
 import { Suggestions, suggestionRows } from './Suggestions.js';
 import { ModelSelect } from './ModelSelect.js';
@@ -1018,10 +1024,15 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       return;
     }
     if (!bytes) {
+      // A missing reader tool is not "no image": say which tool to install (on WSL that is
+      // powershell.exe on the Windows PATH, not wl-clipboard/xclip).
+      const missingTool = linuxClipboardToolMissing();
       notice(
-        process.platform === 'linux'
-          ? 'No image on the clipboard (Linux reads it with wl-clipboard on Wayland or xclip on X11).'
-          : 'No image on the clipboard.',
+        missingTool !== null
+          ? missingClipboardToolNotice(missingTool)
+          : process.platform === 'linux' && !isWsl(process.env)
+            ? 'No image on the clipboard (Linux reads it with wl-clipboard on Wayland or xclip on X11).'
+            : 'No image on the clipboard.',
         'warn',
       );
       return;

@@ -3,6 +3,8 @@ import {
   clipboardImageSupported,
   clipboardWriters,
   linuxClipboardImageReader,
+  linuxClipboardToolMissing,
+  missingClipboardToolNotice,
   osc52Sequence,
   parseAppleScriptData,
 } from './clipboard.js';
@@ -51,6 +53,42 @@ describe('linuxClipboardImageReader', () => {
 
   it('has no reader without a display', () => {
     expect(linuxClipboardImageReader({})).toBeNull();
+  });
+});
+
+describe('linuxClipboardToolMissing', () => {
+  const missing = (): boolean => false;
+  const present = (): boolean => true;
+
+  it('names the reader tool that is not on PATH', () => {
+    expect(linuxClipboardToolMissing({ WAYLAND_DISPLAY: 'wayland-0' }, 'linux', missing)).toBe(
+      'wl-paste',
+    );
+    expect(linuxClipboardToolMissing({ DISPLAY: ':0' }, 'linux', missing)).toBe('xclip');
+    expect(linuxClipboardToolMissing({ WSL_DISTRO_NAME: 'Ubuntu' }, 'linux', missing)).toBe(
+      'powershell.exe',
+    );
+  });
+
+  it('reports nothing when the tool is present, non-Linux, or no reader applies', () => {
+    expect(
+      linuxClipboardToolMissing({ WAYLAND_DISPLAY: 'wayland-0' }, 'linux', present),
+    ).toBeNull();
+    expect(
+      linuxClipboardToolMissing({ WAYLAND_DISPLAY: 'wayland-0' }, 'darwin', missing),
+    ).toBeNull();
+    expect(linuxClipboardToolMissing({}, 'linux', missing)).toBeNull();
+  });
+
+  it('gives WSL the PowerShell notice, never the wl-clipboard/xclip one', () => {
+    const wsl = missingClipboardToolNotice('powershell.exe', { WSL_DISTRO_NAME: 'Ubuntu' });
+    expect(wsl).toContain('WSL');
+    expect(wsl).toContain('powershell.exe');
+    expect(wsl).not.toContain('wl-clipboard');
+    const linux = missingClipboardToolNotice('wl-paste', { WAYLAND_DISPLAY: 'wayland-0' });
+    expect(linux).toContain('wl-paste');
+    expect(linux).toContain('wl-clipboard');
+    expect(linux).not.toContain('WSL');
   });
 });
 
