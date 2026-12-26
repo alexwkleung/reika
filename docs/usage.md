@@ -167,8 +167,9 @@ being asked, written down for one that might not.
 - It's slower than agent mode (about 3× on the measured fixtures), and it's the one mode that reliably
   reviews its own diff and says what it left unverified. It's meant for harder changes where that care
   is worth the time.
-- Tools are `bash`, `read` and `edit`, plus `ask_user` and the web tools under the same conditions as
-  agent mode (`fetch_url` when online, `search` with a provider). Project context stays in.
+- Tools are `bash`, `read` and `edit`, plus `ask_user`, `background_task` and the web tools under the
+  same conditions as agent mode (`fetch_url` when online, `search` with a provider). A slow suite or
+  build can be moved to the background rather than blocking the round. Project context stays in.
 - The loop detectors work as in agent mode. The prompt asks the model to verify by running commands
   rather than by thinking it over again, which keeps it clear of them.
 - `REIKA_DEFAULT_MODE=grind` launches in it. Compare modes with
