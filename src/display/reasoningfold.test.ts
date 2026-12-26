@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { foldSpilledReasoning, foldedAssistantFields } from './reasoningfold.js';
+import { foldSpilledReasoning, foldedAssistantFields, foldedLiveFields } from './reasoningfold.js';
 
 describe('foldSpilledReasoning', () => {
   // The sighted shape: the endpoint's reasoning parser ended the thinking channel at a literal tag
@@ -83,6 +83,50 @@ describe('foldSpilledReasoning', () => {
   });
 });
 
+describe('foldSpilledReasoning with the real closing tag in the tail', () => {
+  const reasoning = 'a reply that closes `';
+
+  it('gives back the answer behind the real tag', () => {
+    expect(
+      foldSpilledReasoning(reasoning, '` at once is fine.\n\nKeep concise.</think>Yes — safe.'),
+    ).toEqual({
+      reasoning: 'a reply that closes `` at once is fine.\n\nKeep concise.',
+      content: 'Yes — safe.',
+    });
+  });
+
+  it('drops a real tag that ends the reply, as in a round that goes on to call a tool', () => {
+    expect(foldSpilledReasoning(reasoning, '` first. Let me grep for "935".</think>')).toEqual({
+      reasoning: 'a reply that closes `` first. Let me grep for "935".',
+      content: '',
+    });
+  });
+
+  it('accepts a tag on a line of its own', () => {
+    expect(foldSpilledReasoning(reasoning, '` first\n</think>\n\nDone.').content).toBe('Done.');
+  });
+
+  it('skips mentions ahead of the real tag and leaves one in the answer alone', () => {
+    const folded = foldSpilledReasoning(
+      reasoning,
+      "` and stops: ['</think>'].\nIt cuts at `</think>` too.</think>It closes `</think>` first.",
+    );
+    expect(folded.reasoning.endsWith('It cuts at `</think>` too.')).toBe(true);
+    expect(folded.content).toBe('It closes `</think>` first.');
+  });
+
+  it.each([
+    ['mid-sentence', '` tag, then + <think></think>.\n- Tools: works natively'],
+    ['quoted after a full stop', '` tag. "It ends.</think>" is the shape'],
+    ['inside a code fence', '` tag:\n```\nthought\n</think>\nanswer\n```\nHmm'],
+  ])('keeps the whole tail in the reasoning when the only tag is %s', (_name, content) => {
+    expect(foldSpilledReasoning(reasoning, content)).toEqual({
+      reasoning: reasoning + content,
+      content: '',
+    });
+  });
+});
+
 describe('foldedAssistantFields', () => {
   it('drops the folded content and keeps the reasoning, ignoring the other fields', () => {
     const out = foldedAssistantFields({
@@ -98,5 +142,16 @@ describe('foldedAssistantFields', () => {
     expect(foldedAssistantFields({ role: 'assistant', content: 'done' })).toEqual({
       content: 'done',
     });
+  });
+});
+
+describe('foldedLiveFields', () => {
+  it('starts the answer once the real tag has streamed in, and only grows it from there', () => {
+    const tail = '` at once is fine. Keep concise.';
+    const live = (content: string) => foldedLiveFields('a reply that closes `', content).content;
+    expect(live(tail)).toBe('');
+    expect(live(`${tail}</think>`)).toBe('');
+    expect(live(`${tail}</think>Yes`)).toBe('Yes');
+    expect(live(`${tail}</think>Yes — safe.`)).toBe('Yes — safe.');
   });
 });

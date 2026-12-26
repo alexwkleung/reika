@@ -53,6 +53,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- An answer no longer ends up inside the Thinking block when the model writes a literal `</think>` in
+  its thinking and the API takes it for the real one. The terminal, the web page and `/save` now show
+  the answer as the reply (#1392).
 - The line that says the sandbox refused a write to a repo's git metadata now opens in yellow
   (`Sandbox refused a git metadata write — …`), so it stands out from the grey rows around it. Its
   opening words were too long to be tinted, so the whole line stayed grey (#1383).

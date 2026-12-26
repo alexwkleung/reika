@@ -23,12 +23,31 @@ type AssistantMessage = Extract<Message, { role: 'assistant' }>;
 // loop keeps, sends back, or writes to the session history (/resume reads that one into context, so
 // folding there would edit the request — see store/sessions.ts). The consumed tag is not restored:
 // the tail is simply carried back into the thinking block it came from.
+//
+// The tail can also hold the answer: once the parser has left the thinking channel, the model's
+// real closing tag arrives as plain text with the reply behind it, and folding everything hid that
+// reply inside Thinking. So the fold stops at the real tag (`findRealClosingTag`) and drops it.
 const RUN_DELIMITERS = ['`', "'", '"'] as const;
 
 function countChar(line: string, ch: string): number {
   let n = 0;
   for (const c of line) if (c === ch) n++;
   return n;
+}
+
+// The tail is by definition a thought about think tags, so most tags in it are mentions. The real
+// one closes a finished sentence or stands on its own line, outside a code fence, and nothing after
+// it carries the sentence on. A miss keeps the whole tail in Thinking.
+function findRealClosingTag(content: string): { start: number; end: number } | null {
+  for (const match of content.matchAll(/<\/think>/g)) {
+    const before = content.slice(0, match.index);
+    const end = match.index + match[0].length;
+    const endsThought = /(?:[.!?:…][)\]"'`*]*|\n)[ \t]*$/.test(before);
+    const continuesSentence = /^[`'".,;:)\]}]/.test(content.slice(end));
+    const insideFence = (before.match(/^[ \t]*```/gm)?.length ?? 0) % 2 === 1;
+    if (endsThought && !continuesSentence && !insideFence) return { start: match.index, end };
+  }
+  return null;
 }
 
 export function foldSpilledReasoning(
@@ -45,7 +64,9 @@ export function foldSpilledReasoning(
       const j = lastLine.lastIndexOf("'");
       if (j > 0 && /\p{L}/u.test(lastLine[j - 1])) continue;
     }
-    return { reasoning: r + c, content: '' };
+    const tag = findRealClosingTag(c);
+    if (!tag) return { reasoning: r + c, content: '' };
+    return { reasoning: r + c.slice(0, tag.start), content: c.slice(tag.end).trimStart() };
   }
   return { reasoning: r, content: c };
 }
