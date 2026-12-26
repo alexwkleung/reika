@@ -178,13 +178,23 @@ describe('splitNodeRows', () => {
 
 describe('highlightNodes — the per-frame cache', () => {
   it('hands back the same tree for an unchanged block, and a fresh one otherwise', () => {
-    // The live message re-renders on every animation frame of a stream and the fences already
-    // written are byte-identical on all of them; highlighting is ~16ms a frame on a 60KB reply.
     const code = 'const a = 1;\n';
     const first = highlightNodes(code, 'ts');
     expect(highlightNodes(code, 'ts')).toBe(first);
     expect(highlightNodes(`${code}// more\n`, 'ts')).not.toBe(first);
     // The language is in the key, so the same bytes cannot answer for another one.
     expect(highlightNodes(code, 'js')).not.toBe(first);
+  });
+
+  it('keeps the finished blocks while the one being written adds an entry per frame', () => {
+    const finished = Array.from({ length: 70 }, (_, i) => `const finished${i} = ${i};\n`);
+    const trees = finished.map(code => highlightNodes(code, 'ts'));
+    let growing = '';
+    for (let frame = 0; frame < 400; frame++) {
+      growing += 'x = 1;\n';
+      const again = finished.map(code => highlightNodes(code, 'ts'));
+      highlightNodes(growing, 'ts');
+      expect(again.every((tree, i) => tree === trees[i])).toBe(true);
+    }
   });
 });

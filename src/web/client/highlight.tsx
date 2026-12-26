@@ -94,15 +94,12 @@ function knownLanguage(language: string | undefined): string | undefined {
   return lang && hljs.getLanguage(lang) ? lang : undefined;
 }
 
-// A block's colouring is a pure function of its text and its language, and the same block is asked
-// for again on every frame of a stream: the live message re-renders each animation frame while its
-// fence list stays put, and the fence being written is the only one whose bytes moved. Measured on
-// a 60KB reply, highlight.js across its fences is ~16ms a frame against ~1ms for the lex that finds
-// them — the whole of a 60fps budget. The TUI keeps the same cache for the same reason
-// (ui/highlight.ts, whose bounds these copy): bounded by the bytes it holds, evicted oldest-first,
-// so a long session cannot pin its scrollback's code here.
+// The live message re-renders on every animation frame, and only the fence being written has new
+// bytes. That fence adds an entry per frame, so a hit moves to the back: evicted by insertion age,
+// the finished fences would go first and all be coloured again in one frame. The entry cap must
+// stay above the fences one message holds, or each frame evicts what the next one asks for.
 const HIGHLIGHT_CACHE_MAX_CHARS = 256_000;
-const HIGHLIGHT_CACHE_MAX_ENTRIES = 64;
+const HIGHLIGHT_CACHE_MAX_ENTRIES = 256;
 const highlightCache = new Map<string, HljsNode[]>();
 let highlightCacheChars = 0;
 
@@ -130,7 +127,11 @@ export function highlightNodes(code: string, language: string | undefined): Hljs
   if (!lang) return [code];
   const key = `${lang}\u0000${code}`;
   const hit = highlightCache.get(key);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    highlightCache.delete(key);
+    highlightCache.set(key, hit);
+    return hit;
+  }
   try {
     return cacheHighlight(
       key,

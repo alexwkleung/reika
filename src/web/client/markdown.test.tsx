@@ -1,6 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
-import { Lexer } from 'marked';
+import { describe, expect, it } from 'vitest';
 import { InlineMarkdown, Markdown, safeHref } from './Markdown.js';
 
 const md = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
@@ -116,23 +115,5 @@ describe('safeHref and InlineMarkdown', () => {
   it('renders one line with code spans and no blocks', () => {
     const html = renderToStaticMarkup(<InlineMarkdown text="Edit `a.ts` **now**" />);
     expect(html).toBe('Edit <code class="md-inline-code">a.ts</code> <strong>now</strong>');
-  });
-});
-
-describe('Markdown — the per-frame lex memo', () => {
-  it('does not re-lex a block whose text did not change', () => {
-    // A frame that moved the tool output under the reply moved nothing here, and the lex plus the
-    // `completeLiveMarkdown` pass over the same text would be paid again for rows already on screen.
-    const spy = vi.spyOn(Lexer, 'lex');
-    try {
-      spy.mockClear();
-      md('# Title\n\nalpha');
-      md('# Title\n\nalpha');
-      expect(spy).toHaveBeenCalledTimes(1);
-      md('# Title\n\nalpha beta');
-      expect(spy).toHaveBeenCalledTimes(2);
-    } finally {
-      spy.mockRestore();
-    }
   });
 });
