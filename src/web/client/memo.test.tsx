@@ -73,6 +73,7 @@ describe('committed rows are memoised', () => {
         promptProgress: null,
         callProgress: null,
         rateLimitWait: 0,
+        streamStall: 0,
         looping: false,
       },
     });

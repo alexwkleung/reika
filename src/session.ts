@@ -68,6 +68,7 @@ export type SessionEvents = Partial<
     | 'onPromptProgress'
     | 'onToolCallProgress'
     | 'onRateLimitWait'
+    | 'onStreamStall'
     | 'onPhase'
     | 'onSubagent'
     | 'onSubagentRows'

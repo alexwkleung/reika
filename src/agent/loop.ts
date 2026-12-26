@@ -1695,6 +1695,8 @@ async function runTurnRounds(opts: {
   // is over. Progress, so it drives the busy label rather than the scrollback; nothing here is
   // remembered once the wait ends.
   onRateLimitWait?: (msLeft: number) => void;
+  // A hosted reply gone quiet part-way (#1355): milliseconds of silence so far, then 0. Busy label only.
+  onStreamStall?: (quietMs: number) => void;
   onPhase?: (phase: 'thinking' | 'tool') => void;
   // A subagent is running under one of this turn's tool calls (#342): true when it starts, false
   // when it returns. The parent is blocked inside the call with its own assistant message already
@@ -2774,6 +2776,7 @@ async function runTurnRounds(opts: {
               onReasoningDelta: opts.onReasoningDelta,
               onPromptProgress: opts.onPromptProgress,
               onRateLimitWait: opts.onRateLimitWait,
+              onStreamStall: opts.onStreamStall,
               signal: opts.signal,
               calibration,
               maxTokens: window
@@ -3124,6 +3127,7 @@ async function runTurnRounds(opts: {
             onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
             onPromptProgress: opts.onPromptProgress,
             onRateLimitWait: opts.onRateLimitWait,
+            onStreamStall: opts.onStreamStall,
             signal: opts.signal,
             calibration,
             // The prefilled attempt has its own ceiling, for the text a model writes after the note
@@ -3616,6 +3620,7 @@ async function runTurnRounds(opts: {
       onPromptProgress: opts.onPromptProgress,
       onToolCallProgress: opts.onToolCallProgress,
       onRateLimitWait: opts.onRateLimitWait,
+      onStreamStall: opts.onStreamStall,
       signal: callAbort.signal,
       calibration,
       // Per-turn backstop: cap generation to the room actually left in the window so a
@@ -5349,6 +5354,7 @@ function withoutLiveCallbacks(opts: RunTurnOpts): RunTurnOpts {
     onReasoningDelta: undefined,
     onPromptProgress: undefined,
     onToolCallProgress: undefined,
+    onStreamStall: undefined,
     onToolProgress: undefined,
     onPhase: undefined,
     onReasoningStatus: undefined,
@@ -5461,6 +5467,7 @@ function makeSpawnSubagent(
         onPromptProgress: parent.onPromptProgress,
         onToolCallProgress: parent.onToolCallProgress,
         onRateLimitWait: parent.onRateLimitWait,
+        onStreamStall: parent.onStreamStall,
         onToolProgress: parent.onToolProgress,
         // `onToolStart` is the one callback deliberately NOT forwarded (#509): the live row is a
         // single slot for the parent's own round. Its "Delegating…" row is committed above the

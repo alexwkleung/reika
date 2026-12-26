@@ -22,6 +22,7 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   promptProgress: null,
   callProgress: null,
   rateLimitWait: 0,
+  streamStall: 0,
   looping: false,
   ...over,
 });
@@ -175,6 +176,10 @@ describe('busyLabel', () => {
     expect(busyLabel(live({ callProgress, looping: true, subagent: true }))).toEqual({
       text: 'Writing tool call (bash) · 4.2k chars',
       tone: 'subagent',
+    });
+    expect(busyLabel(live({ streamStall: 3000, callProgress, looping: true }))).toEqual({
+      text: 'Waiting 3s for the API',
+      tone: 'info',
     });
     // The ordinary turn, thinking or running tools, rotates the working verbs.
     expect(busyLabel(live({ phase: 'tool' }))).toEqual({ text: null, tone: 'accent' });
