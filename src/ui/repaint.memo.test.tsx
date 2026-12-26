@@ -4,6 +4,7 @@ import { Box } from 'ink';
 import { render } from 'ink-testing-library';
 import type wrapAnsi from 'wrap-ansi';
 import type { PlanStep } from '../agent/plantrack.js';
+import type { ApprovalRequest } from '../types.js';
 import type * as MarkdownModule from './markdown.js';
 import type * as TermtextModule from './termtext.js';
 
@@ -51,6 +52,7 @@ vi.mock('wrap-ansi', async importOriginal => {
 });
 
 const { DiffView } = await import('./DiffView.js');
+const { Approval } = await import('./Approval.js');
 const { PlanProgress } = await import('./PlanProgress.js');
 const { Input } = await import('./Input.js');
 
@@ -79,6 +81,28 @@ describe('repaints with unchanged inputs', () => {
     expect(counts.sanitize).toBe(after);
     // A new diff is a new parse.
     app.rerender(<DiffView {...props} diff={`${DIFF}\n+ const epsilon = five(5);`} />);
+    expect(counts.sanitize).toBeGreaterThan(after);
+  });
+
+  it('the approval command preview scrubs and fits once until the command changes', () => {
+    const dialog = (preview: string) => (
+      <Approval
+        request={{ tool: 'bash', subject: '~/repo', preview } as ApprovalRequest}
+        selectedIndex={0}
+        width={80}
+        rows={40}
+      />
+    );
+    const command = 'for f in *.ts; do\n  grep -n needle "$f"\ndone';
+    const app = render(dialog(command));
+    const after = counts.sanitize;
+    expect(after).toBeGreaterThan(0);
+    // Every keystroke in the decline field and every hold-ease frame (32ms) repaints the dialog.
+    app.rerender(dialog(command));
+    app.rerender(dialog(command));
+    expect(counts.sanitize).toBe(after);
+    // A different command is a new fit and a new paint.
+    app.rerender(dialog(`${command}\necho done`));
     expect(counts.sanitize).toBeGreaterThan(after);
   });
 
