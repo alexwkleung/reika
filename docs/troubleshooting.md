@@ -54,6 +54,9 @@ context trim costs](context.md#what-happens-as-the-window-fills).
 
 A hosted provider that answers with a rate limit is waited out, with a countdown on the busy line.
 
+A hosted provider can also stop sending part-way through a reply, then send the rest at once. After a
+second of that the busy line reads `Waiting 3s for the API`, counting up until more arrives.
+
 ### Tool calls appear as text, or the model says it will act and doesn't
 
 The server is probably not using the model's own tool-calling template. On llama.cpp, start it with

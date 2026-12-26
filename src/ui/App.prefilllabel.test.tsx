@@ -81,6 +81,7 @@ type Turn = {
   onPromptProgress?: (p: PromptProgress | undefined) => void;
   onRateLimitWait?: (msLeft: number) => void;
   onToolCallProgress?: (p: ToolCallProgress | undefined) => void;
+  onStreamStall?: (quietMs: number) => void;
   onSubagent?: (active: boolean) => void;
 };
 let turn: Turn | undefined;
@@ -290,6 +291,18 @@ describe('the label for a call being written', { timeout: 30_000 }, () => {
     expect(workingAccent).toBe(theme.subagent);
     turn!.onToolCallProgress!(undefined);
     await waitFor(app, 'Subagent working');
+    app.unmount();
+  });
+
+  it('gives way to a stalled stream, and comes back when output resumes', async () => {
+    const app = await busyApp();
+    turn!.onToolCallProgress!({ name: 'bash', chars: 4200 });
+    await waitFor(app, 'Writing tool call (bash)');
+    turn!.onStreamStall!(3000);
+    await waitFor(app, 'Waiting 3s for the API');
+    expect(workingAccent).toBe(theme.info);
+    turn!.onStreamStall!(0);
+    await waitFor(app, 'Writing tool call (bash)');
     app.unmount();
   });
 });

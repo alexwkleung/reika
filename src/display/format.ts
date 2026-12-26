@@ -352,6 +352,11 @@ export function rateLimitLabel(msLeft: number): string {
   return `Rate limited, retrying in ${Math.ceil(msLeft / 1000)}s`;
 }
 
+// The busy label while a hosted reply is quiet part-way (#1355), in both front ends.
+export function streamStallLabel(quietMs: number): string | undefined {
+  return quietMs > 0 ? `Waiting ${formatDurationMs(quietMs)} for the API` : undefined;
+}
+
 // The busy label while a turn is held for its background tasks (#1174), in both front ends.
 export function backgroundWaitLabel(tasks: number): string {
   return tasks === 1 ? 'Waiting for a background task' : `Waiting for ${tasks} background tasks`;

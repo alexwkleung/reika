@@ -14,6 +14,7 @@ import { markCutOffCall } from '../agent/cutoffcall.js';
 import { debugLog } from '../debug.js';
 import type { AgedStats, CapStats } from './toolcall.js';
 import { trackCallProgress } from './callprogress.js';
+import { trackStreamStall } from './streamstall.js';
 import { cacheControlFor, promptCacheKeyFor } from './cachehints.js';
 import { chatTemplateKwargsFor, isLocalEngine } from './templatekwargs.js';
 import { latchesFor, resetEndpointLatches } from './latches.js';
@@ -89,6 +90,9 @@ export async function callModel(opts: {
   // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when it
   // is over. Progress, so it drives the busy label and nothing else is remembered.
   onRateLimitWait?: (msLeft: number) => void;
+  // A hosted reply gone quiet after its first token (`streamstall.ts`): milliseconds of silence so
+  // far, then 0. Display only.
+  onStreamStall?: (quietMs: number) => void;
   signal?: AbortSignal;
   // Learned char→token calibration, used to size the fit-to-window payload cap.
   calibration?: number;
@@ -179,6 +183,11 @@ export async function callModel(opts: {
     ttftMs == null ? undefined : { ttftMs, totalMs: Date.now() - startedAt };
 
   const callProgress = trackCallProgress(p => opts.onToolCallProgress?.(p));
+  // Not for a local engine: a slow one can take over a second a token, and the label would flicker.
+  const stall =
+    opts.onStreamStall && !isLocalEngine(opts.config.baseURL)
+      ? trackStreamStall(opts.onStreamStall)
+      : undefined;
   let callRepeating = false;
   let promptProgressLive = false;
   const endPromptProgress = (): void => {
@@ -317,6 +326,7 @@ export async function callModel(opts: {
       ) {
         ttftMs ??= Date.now() - startedAt;
         endPromptProgress();
+        stall?.heard();
       }
       if (delta.content) {
         contentParts.push(delta.content);
@@ -497,6 +507,7 @@ export async function callModel(opts: {
   } finally {
     endPromptProgress();
     callProgress.end();
+    stall?.end();
   }
 
   const parsedToolCalls: ToolCall[] = [];

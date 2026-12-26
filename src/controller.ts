@@ -328,6 +328,8 @@ export type LiveTurn = {
   // Milliseconds left in a wait for a rate-limited endpoint (#1312); 0 when the request is not
   // waiting one out. Ephemeral in-progress status, so the busy label and not a scrollback line.
   rateLimitWait: EventArg<'onRateLimitWait'>;
+  // Milliseconds a hosted reply has been quiet part-way (#1355); 0 while it is arriving.
+  streamStall: EventArg<'onStreamStall'>;
   // The reasoning block may be looping (the live hint, not a verdict).
   looping: EventArg<'onReasoningStatus'>;
 };
@@ -366,6 +368,7 @@ export function emptyLive(): LiveTurn {
     promptProgress: null,
     callProgress: null,
     rateLimitWait: 0,
+    streamStall: 0,
     looping: false,
   };
 }
@@ -1138,6 +1141,10 @@ export function createController(opts: {
         onRateLimitWait: rateLimitWait => {
           setLive({ rateLimitWait });
           front.events?.onRateLimitWait?.(rateLimitWait);
+        },
+        onStreamStall: streamStall => {
+          setLive({ streamStall });
+          front.events?.onStreamStall?.(streamStall);
         },
         onLiveUsage: usage => {
           setLive({ usage: usage ?? null }, 'usage');

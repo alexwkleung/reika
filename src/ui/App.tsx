@@ -67,6 +67,7 @@ import {
   callProgressLabel,
   prefillLabel,
   rateLimitLabel,
+  streamStallLabel,
 } from '../display/format.js';
 import { useContentWidth } from './layout.js';
 import { ResumeSelect } from './ResumeSelect.js';
@@ -182,6 +183,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     promptProgress,
     callProgress,
     rateLimitWait,
+    streamStall,
   } = liveView.view;
   const streamingTool = streamingToolBlock?.output ?? '';
   const streamingToolName = streamingToolBlock?.name ?? '';
@@ -1209,6 +1211,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const prefilling = prefillLabel(promptProgress ?? undefined);
   const writingCall = callProgressLabel(callProgress);
   const rateLimited = rateLimitWait > 0 ? rateLimitLabel(rateLimitWait) : undefined;
+  const stalled = streamStallLabel(streamStall);
   const statusWidth = useContentWidth();
   const statusProps: StatusProps = {
     model: config?.profiles[activeProfile]?.model ?? config?.model ?? '',
@@ -1404,12 +1407,14 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
               // recovery (#916): the scrollback already records the recovery, and the wait is longer.
               // A rate-limit wait is a wait with a clock, so it outranks the prefill estimate; the
               // two cannot overlap anyway (the wait is before the response, the prefill after it).
+              // A quiet stream outranks the call being written, whose count has stopped moving.
               // A call being written outranks recovery and the spin hint: their reasoning has ended.
               label={
                 typechecking
                   ? 'Typechecking'
                   : (rateLimited ??
                     prefilling ??
+                    stalled ??
                     writingCall ??
                     (backgroundWait > 0
                       ? backgroundWaitLabel(backgroundWait)
@@ -1434,13 +1439,15 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
                     ? theme.info
                     : prefilling
                       ? theme.prefill
-                      : !writingCall && (recovering || noteLive || backgroundWait > 0)
+                      : stalled
                         ? theme.info
-                        : !writingCall && reasoningSpin
-                          ? theme.warning
-                          : subagentLive || subagentPanel
-                            ? theme.subagent
-                            : undefined
+                        : !writingCall && (recovering || noteLive || backgroundWait > 0)
+                          ? theme.info
+                          : !writingCall && reasoningSpin
+                            ? theme.warning
+                            : subagentLive || subagentPanel
+                              ? theme.subagent
+                              : undefined
               }
             />
           ) : (pasting ?? expanding ?? resuming) ? (
