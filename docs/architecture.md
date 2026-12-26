@@ -56,7 +56,7 @@ Quality depends on the model, and three rules keep a weak one useful:
 - It always returns something: its last budgeted round is a forced report.
 - The report ends with a note naming any file the task listed that it never read, so the parent can
   hand the remainder to a second subagent rather than reading it.
-- A turn dispatches at most 3 subagent rounds, up to 4 subagents per round. An aged report keeps its
+- A turn dispatches at most 4 subagent rounds, up to 8 subagents per round. An aged report keeps its
   head (the chain of what it did) rather than collapsing to a byte count like an ordinary payload.
 
 ## Terminal

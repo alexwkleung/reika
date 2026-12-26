@@ -28,6 +28,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A turn can now dispatch up to 32 subagents: 8 in one round, across up to 4 rounds that delegate
+  (was 4 per round and 3 rounds, at most 12). The narrow per-round width was what refused the fifth
+  stage of a broad fan-out while the turn's budget sat unused; the per-turn cap still stops a model
+  from re-spawning on every return.
 - A reasoning block cut off mid-thought is now carried forward up to 32 times in a row without a
   tool call or an answer, up from 8 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
   previous one is still stopped at once (#1399).
