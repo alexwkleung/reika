@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -123,6 +123,21 @@ const GIT_DIR_DENY_RE = (g: string): RegExp => {
 
 const commonGitDirs = new Map<string, string>();
 
+// Whether git could find a repository from this cwd: a `.git` entry, or a bare repo's `HEAD` beside
+// `objects`, here or in any ancestor. Runs on every edit and write, so it must stay a few `stat`s:
+// spawning git to hear "no" blocks the event loop. Walks the real path, as git does, because `/cd`
+// keeps a symlink unresolved and the repo above its target is not above the link.
+function mayBeRepo(cwd: string): boolean {
+  // git's own override, which no walk of the filesystem can stand in for.
+  if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR) return true;
+  for (let d = realTarget(cwd); ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) return true;
+    if (existsSync(join(d, 'HEAD')) && existsSync(join(d, 'objects'))) return true;
+    const up = dirname(d);
+    if (up === d) return false;
+  }
+}
+
 // The session cwd's common git dir, normalized, or null when there is none. Mirrors the sandbox's
 // `gitDirToBind` (src/tools/_sandbox.ts) minus its "cwd's own `.git`" skip:
 // for the file tools the name rules already cover a `.git`-named dir, and protecting it again here
@@ -132,6 +147,7 @@ const commonGitDirs = new Map<string, string>();
 function commonGitDir(cwd: string): string | null {
   const cached = commonGitDirs.get(cwd);
   if (cached !== undefined) return cached;
+  if (!mayBeRepo(cwd)) return null;
   let dir: string | null = null;
   try {
     const out = execFileSync('git', ['rev-parse', '--git-common-dir'], {
