@@ -50,6 +50,7 @@ const session = (over: Partial<WireState> = {}): WireState => ({
   session: null,
   offScreen: null,
   workingWords: false,
+  busySince: null,
   pr: null,
   ...over,
 });

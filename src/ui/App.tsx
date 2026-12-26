@@ -257,6 +257,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     messages,
     mode,
     status,
+    busySince,
     queue,
     replaying,
     preparing,
@@ -326,7 +327,6 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   // Held for the whole resume, slices included: a submit or a mode switch between two slices would
   // land its rows in the middle of the resumed scrollback, or swap it for the other side's.
   const resumingRef = useRef(false);
-  const startedAtRef = useRef<number | null>(null);
   const exitArmedRef = useRef(false);
   exitArmedRef.current = exitArmed;
   const exitTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -459,27 +459,19 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   }, [exitRequested, exit]);
 
   useEffect(() => {
-    if (status !== 'busy') {
-      setElapsed(0);
-      startedAtRef.current = null;
-      return;
-    }
-    startedAtRef.current = Date.now();
     setElapsed(0);
-  }, [status]);
+  }, [busySince]);
 
   useEffect(() => {
     // Pause the elapsed-time interval while an approval is pending — every tick
     // re-renders the live region, which trips the xterm.js scroll-jump bug.
     if (status !== 'busy' || pending !== null || question !== null) return;
     const id = setInterval(() => {
-      if (startedAtRef.current != null) {
-        setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
-      }
+      if (busySince !== null) setElapsed(Math.floor((Date.now() - busySince) / 1000));
       tickLiveUsage();
     }, 1000);
     return () => clearInterval(id);
-  }, [status, pending, question, tickLiveUsage]);
+  }, [status, busySince, pending, question, tickLiveUsage]);
 
   // The image read ctrl-c can end: a ctrl-v paste, or an image in an answer being typed. One in a
   // prompt being sent is the controller's (`abort`). A vision request has no time limit, so this is
