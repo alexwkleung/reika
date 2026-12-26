@@ -26,7 +26,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   command moved to the background is marked in cyan. The rest of the row and the output stay grey
   (#1373).
 - A `background_task` launch is marked in cyan too (`Started background task 1: …`), so the row
-  stands out in the scrollback, where the call's glyph is easy to miss. The command stays grey.
+  stands out in the scrollback, where the call's glyph is easy to miss. The command stays grey
+  (#1374).
 - A `bash` call that prints `rg: command not found`, piped or not, now says ripgrep is not installed and
   points at the grep tool, which returns context lines, or at `grep -rn` when the turn does not
   confirm that tool is offered, instead of leaving the model to retry blindly (#1303).
