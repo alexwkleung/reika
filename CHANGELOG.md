@@ -31,7 +31,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A `bash` call that prints `rg: command not found`, piped or not, now says ripgrep is not installed and
   points at the grep tool, which returns context lines, or at `grep -rn` when the turn does not
   confirm that tool is offered, instead of leaving the model to retry blindly (#1303).
-- Links are clickable in kitty, which now gets a markdown link's text instead of `text (url)`.
+- Links are clickable in kitty, which now gets a markdown link's text instead of `text (url)`
+  (#1375).
 
 ### Fixed
 
