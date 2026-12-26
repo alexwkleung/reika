@@ -48,6 +48,9 @@ export const palette = {
   // the same severity ladder, and off the `queued` orange that also lives in the chrome.
   autoApprove: '#e8a090',
   error: '#ef7b7b',
+  // A failed call's label. Its own slot because the TUI draws `error` in the terminal's own red,
+  // which outweighs the pastel `warning` an exit status takes on the same rows.
+  callFailed: '#ef7b7b',
   success: '#9fd49f',
   userBg: '#303030',
   // Status-line mode tags. Every mode gets its own soft hue so the tag reads at a glance

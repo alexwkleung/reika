@@ -30,7 +30,9 @@ describe('summaryParts', () => {
     expect(summaryParts('Ran: pnpm test (exit 1, 2048 bytes output)')).toEqual([
       { text: 'Ran ' },
       { text: 'pnpm test', code: true },
-      { text: ' (exit 1, 2048 bytes output)', muted: true },
+      { text: ' (', muted: true },
+      { text: 'exit 1', tone: 'warn', muted: true },
+      { text: ', 2048 bytes output)', muted: true },
     ]);
     expect(summaryParts('Read src/a.ts lines 1-40 of 120')).toEqual([
       { text: 'Read ' },
@@ -54,9 +56,10 @@ describe('summaryParts', () => {
     ]);
   });
 
-  it('leaves a shape it does not know as plain text', () => {
+  it('leaves a shape it does not know as plain text, but for a failure label', () => {
     expect(summaryParts('Edit failed: old_string not found in a.ts.')).toEqual([
-      { text: 'Edit failed: old_string not found in a.ts.' },
+      { text: 'Edit failed', tone: 'error' },
+      { text: ': old_string not found in a.ts.' },
     ]);
     expect(summaryParts('Subagent completed (6400 chars)')).toEqual([
       { text: 'Subagent completed (6400 chars)' },
