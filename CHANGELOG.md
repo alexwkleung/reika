@@ -54,7 +54,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 ### Fixed
 
 - After a compaction, the recap still says how a long command ended (`exit 1`, `killed`). Before, a
-  command past about 200 characters lost its exit status, so a failed run read like one that worked.
+  command past about 200 characters lost its exit status, so a failed run read like one that worked
+  (#1396).
 - A compaction note is no longer cut at 4,000 characters when the recap has room for more. A note that
   is still too long now loses its middle instead of its end, so the list of what is still open
   survives (#1394).
