@@ -1,4 +1,4 @@
-import type { Message } from '../types.js';
+import type { Config, Message } from '../types.js';
 
 // Subagent bounded return (#340). A subagent's end product is a report, exactly as plan mode's is a
 // plan, and it needs the same closure signal: without one, a subagent under aging re-reads what it
@@ -30,17 +30,26 @@ export const SUBAGENT_REPORT_FRAME = [
 // Subagent DECISIONS per parent turn — rounds that dispatched at least one subagent. The coverage
 // note invites a re-spawn for what a subagent left unread, so the loop needs a floor under it: a
 // model that re-spawns on every return would burn N × the subagent cap in rounds and evict the
-// parent's KV prefix each time. 3 covers a task, its remainder, and one retry.
+// parent's KV prefix each time. 4 covers a task, its remainder, and a retry with slack.
 //
-// Counted per round, not per call (#354): a parent that decomposes a task into four stage-wise
-// subagents in ONE round has made one decision, and the fourth call being refused by a cap sized
+// Counted per round, not per call (#354): a parent that decomposes a task into several stage-wise
+// subagents in ONE round has made one decision, and a later call being refused by a cap sized
 // for serial re-spawns left a stage untraced. Width within a round is bounded separately below.
-export const MAX_SUBAGENTS_PER_TURN = 3;
+export const MAX_SUBAGENTS_PER_TURN = 4;
 // Parallel subagent calls honoured within one round. On a single-slot server they run one after
-// another at up to a full subagent budget each, so width is wall-clock: 4 stages is a decomposition,
-// "one per file" is a runaway.
-export const MAX_SUBAGENTS_PER_ROUND = 4;
+// another at up to a full subagent budget each, so width is wall-clock: 8 stages is still a
+// decomposition; with the turn cap above, the ceiling is 32 subagent calls per turn.
+export const MAX_SUBAGENTS_PER_ROUND = 8;
 export type SubagentBudget = { rounds: number; inRound: number };
+
+// Both caps are env-overridable (#1403, REIKA_SUBAGENT_MAX_PER_ROUND / REIKA_SUBAGENT_MAX_ROUNDS);
+// the constants above are the defaults and the fallback for a hand-built Config.
+export function subagentCaps(config: Config): { perRound: number; rounds: number } {
+  return {
+    perRound: config.subagentMaxPerRound ?? MAX_SUBAGENTS_PER_ROUND,
+    rounds: config.subagentMaxRounds ?? MAX_SUBAGENTS_PER_TURN,
+  };
+}
 
 // A subagent call is exclusive in its round (#346). Returned in place of a sibling inspection call
 // (read/grep/glob/list, or an inspection-shaped bash) issued alongside `subagent`. The first

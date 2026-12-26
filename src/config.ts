@@ -20,6 +20,7 @@ import { DEFAULT_BASE_URL } from './provider/transport.js';
 import { PDF_VISION_PAGES } from './ocr/select.js';
 import { parseMcpServers } from './mcp/config.js';
 import { parseSandboxWritePaths } from './tools/_sandboxpaths.js';
+import { MAX_SUBAGENTS_PER_ROUND, MAX_SUBAGENTS_PER_TURN } from './agent/subagentreport.js';
 
 // The cwd .env belongs to whatever repo reika was opened in, which may not be the user's. A cloned
 // repo's file must not turn the sandbox or approvals off, start a program (MCP), redirect where
@@ -159,7 +160,11 @@ export function loadConfig(): Config {
     subagentBaseURL: emptyToUndefined(process.env.REIKA_SUBAGENT_BASE_URL),
     subagentApiKey: emptyToUndefined(process.env.REIKA_SUBAGENT_API_KEY),
     // Not a backstop: the last round IS the report round (#340), so this stays tight.
-    subagentMaxTurns: limit('REIKA_SUBAGENT_MAX_TURNS', 30, 1),
+    subagentMaxTurns: limit('REIKA_SUBAGENT_MAX_TURNS', 40, 1),
+    // Spawn caps (#1403): calls honoured in one round, rounds of a turn that may dispatch one. A
+    // turn's ceiling on subagent calls is their product (8 × 4 = 32).
+    subagentMaxPerRound: limit('REIKA_SUBAGENT_MAX_PER_ROUND', MAX_SUBAGENTS_PER_ROUND, 1),
+    subagentMaxRounds: limit('REIKA_SUBAGENT_MAX_ROUNDS', MAX_SUBAGENTS_PER_TURN, 1),
     visionModel: emptyToUndefined(process.env.REIKA_VISION_MODEL),
     visionBaseURL,
     visionApiKey: emptyToUndefined(process.env.REIKA_VISION_API_KEY),

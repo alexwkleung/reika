@@ -28,11 +28,28 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The web page's Thinking block grows to the height of the conversation view before it starts fading out
+  its oldest lines. Before, it stopped at 8 rows, which was often too few to follow a thought as it
+  streamed (#1405).
+- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 30 to 40. Thirty rounds still cut off a subagent
+  exploring a large codebase before it could write a useful report, and the parent had to re-spawn.
+- A turn can now dispatch up to 32 subagents: 8 in one round, across up to 4 rounds that delegate
+  (was 4 per round and 3 rounds, at most 12). The narrow per-round width was what refused the fifth
+  stage of a broad fan-out while the turn's budget sat unused; the per-turn cap still stops a model
+  from re-spawning on every return (#1403).
+- `REIKA_SUBAGENT_MAX_PER_ROUND` (8) and `REIKA_SUBAGENT_MAX_ROUNDS` (4) set the two subagent spawn
+  caps above, so a turn's ceiling on subagent calls can be raised or lowered without a release
+  (#1403).
+- Grind mode now gets the background shell task and the context-pressure notice that the other
+  work modes have. A slow test suite or build in step 5 can be moved to the background
+  (`background_task`, and `REIKA_BACKGROUND_AUTO` moving a `bash` run still going after 30s)
+  instead of blocking the round, and a long gathering turn gets the standing line saying how much
+  of the window is in use. Both were previously withheld because grind was treated as a fixed work
+  surface, which is what minimal is and grind is not (#556, #1401).
 - With `REIKA_PARALLEL_SUBAGENTS=1`, subagents running at the same time can now edit files. The first
   to edit a file keeps it for that round, and the main agent makes any change another one was refused.
   They still can't run tests or builds; a subagent sent on its own can. The `subagent` tool no longer
   has an `edits` argument (#1402).
-
 - A reasoning block cut off mid-thought is now carried forward up to 32 times in a row without a
   tool call or an answer, up from 8 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
   previous one is still stopped at once (#1399).

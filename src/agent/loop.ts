@@ -156,8 +156,7 @@ import {
   SUBAGENT_REPORT_DIRECTIVE,
   SUBAGENT_REPORT_FRAME,
   SUBAGENT_HOLD_NOTE,
-  MAX_SUBAGENTS_PER_TURN,
-  MAX_SUBAGENTS_PER_ROUND,
+  subagentCaps,
   type SubagentBudget,
   type SubagentChanges,
   buildChangedFilesNote,
@@ -1587,14 +1586,14 @@ export async function runTurn(
   opts: Omit<Parameters<typeof runTurnRounds>[0], 'background'>,
 ): Promise<void> {
   // REIKA_BACKGROUND_AUTO gives an agent turn with plain `bash` the registry too, so a slow command
-  // can be moved there without the tool in the list — the shell-first case. Never plan, minimal or
-  // grind (a fixed surface), and never a subagent (`reportAtCap`), for the tool's own reasons.
+  // can be moved there without the tool in the list — the shell-first case. Never plan or minimal (a
+  // fixed surface), and never a subagent (`reportAtCap`), for the tool's own reasons. Grind gets it:
+  // its step 5 runs the suite, the same slow command, and it is the longest turn shape there is.
   const autoBackground =
     backgroundAutoEnabled() &&
     (opts.promptMode ?? 'agent') === 'agent' &&
     !opts.reportAtCap &&
     !opts.minimalPrompt &&
-    !opts.grindPrompt &&
     opts.tools.some(t => t.name === 'bash');
   const background =
     autoBackground || opts.tools.some(t => t.name === 'background_task')
@@ -4553,7 +4552,8 @@ async function runTurnRounds(opts: {
       subagentCalls.rounds += 1;
       subagentCalls.inRound = 0;
     }
-    const subagentInRound = roundHasSubagent && subagentCalls.rounds <= MAX_SUBAGENTS_PER_TURN;
+    const subagentInRound =
+      roundHasSubagent && subagentCalls.rounds <= subagentCaps(opts.config).rounds;
     const parallelCalls =
       subagentInRound &&
       opts.tools.some(t => t.name === 'subagent') &&
@@ -5404,22 +5404,23 @@ function makeSpawnSubagent(
   parallel?: ParallelSubagent,
 ) {
   return async (sub: { task: string }): Promise<ToolResult> => {
+    const caps = subagentCaps(parent.config);
     // `rounds` was advanced at dispatch for this round, so the cap reads as "more rounds than
     // allowed", and the width check is against the calls already honoured in this round.
-    if (budget.rounds > MAX_SUBAGENTS_PER_TURN) {
+    if (budget.rounds > caps.rounds) {
       return {
-        summary: `Subagent budget for this turn exhausted (${MAX_SUBAGENTS_PER_TURN} rounds)`,
+        summary: `Subagent budget for this turn exhausted (${caps.rounds} rounds)`,
         payload:
-          `(reika: subagents have been dispatched in ${MAX_SUBAGENTS_PER_TURN} rounds this turn ` +
+          `(reika: subagents have been dispatched in ${caps.rounds} rounds this turn ` +
           'already. Answer from their reports and your own reads; if something is still missing, ' +
           'say what.)',
       };
     }
-    if (budget.inRound >= MAX_SUBAGENTS_PER_ROUND) {
+    if (budget.inRound >= caps.perRound) {
       return {
-        summary: `Subagent width for this round exhausted (${MAX_SUBAGENTS_PER_ROUND})`,
+        summary: `Subagent width for this round exhausted (${caps.perRound})`,
         payload:
-          `(reika: ${MAX_SUBAGENTS_PER_ROUND} subagents already run in this round, one after ` +
+          `(reika: ${caps.perRound} subagents already run in this round, one after ` +
           'another. Fold this task into a later round once their reports are in.)',
       };
     }

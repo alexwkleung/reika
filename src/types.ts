@@ -619,6 +619,11 @@ export type Config = {
   subagentBaseURL?: string;
   subagentApiKey?: string;
   subagentMaxTurns: number;
+  // Subagent spawn caps (#1403): calls honoured in one round, and rounds of one turn that may
+  // dispatch at least one. The ceiling per turn is their product. Optional so a hand-built Config
+  // keeps the defaults (`MAX_SUBAGENTS_PER_ROUND` / `MAX_SUBAGENTS_PER_TURN`).
+  subagentMaxPerRound?: number;
+  subagentMaxRounds?: number;
   // Vision model for pasted/dragged-in images (REIKA_VISION_MODEL, #130). When set, images are
   // described by this model instead of run through system OCR; the description reaches the main
   // model as text, so the main model can stay text-only. Used for nothing else. Base URL and key
