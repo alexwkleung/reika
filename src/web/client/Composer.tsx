@@ -33,7 +33,13 @@ import { connectionNotice } from './connection.js';
 import { useImageChips, type ImageFieldText } from './imagechips.js';
 import { ImageChipList } from './ImageChipList.js';
 import { notRecalling, recallStep, type Recall } from './inputhistory.js';
-import { caretLines, carriesImage, composerKeyAction, pageKeyAction } from './keys.js';
+import {
+  caretLines,
+  carriesImage,
+  composerKeyAction,
+  isComposingKey,
+  pageKeyAction,
+} from './keys.js';
 import { PillMenu, type PillOption } from './PillMenu.js';
 import { ProjectPath } from './ProjectPath.js';
 import type { SendResult, UploadResult } from './send.js';
@@ -136,6 +142,7 @@ export function Composer({
   waiting,
   locked,
   restoreLine,
+  onKey,
 }: {
   send: Send;
   // Absent: images are refused with a line saying so, as before uploads existed.
@@ -149,6 +156,8 @@ export function Composer({
   locked: boolean;
   // Set here, called by a confirm's "Don't send": the TUI leaves a cancelled prompt in its box.
   restoreLine?: MutableRefObject<() => void>;
+  // Each key typed in the box, so a dialog opening mid-word can wait (usetypinghold.ts).
+  onKey?: (key: string) => void;
 }) {
   const mode = session?.mode ?? 'agent';
   // A line being prepared stops like a turn: its image may be with a vision model, which has no
@@ -381,8 +390,10 @@ export function Composer({
   onPageKey.current = e => {
     if (!box.current || box.current.disabled) return;
     const action = pageKeyAction(e, { text, busy });
-    if (action === 'focus') box.current.focus();
-    else if (action === 'abort') void abort();
+    if (action === 'focus') {
+      onKey?.(e.key);
+      box.current.focus();
+    } else if (action === 'abort') void abort();
   };
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => onPageKey.current(e);
@@ -413,6 +424,7 @@ export function Composer({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+    onKey?.(e.key);
     const el = e.currentTarget;
     const { start, end } = selection(el);
     const action = composerKeyAction(
@@ -422,7 +434,7 @@ export function Composer({
         altKey: e.altKey,
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
-        isComposing: e.nativeEvent.isComposing,
+        isComposing: isComposingKey(e.nativeEvent),
       },
       {
         text,
@@ -431,7 +443,7 @@ export function Composer({
         ...caretLines(el.value, start, end),
       },
     );
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) e.preventDefault();
+    if (e.key === 'Enter' && !e.shiftKey && !isComposingKey(e.nativeEvent)) e.preventDefault();
     switch (action) {
       case 'submit':
         void submit(text);

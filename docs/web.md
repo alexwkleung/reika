@@ -68,7 +68,8 @@ points it at another. Without any of those it opens a tab in your default browse
   decode speed, then how full the context is and the cache share, then the token counts and the
   branch's PR. While a background task runs, a `1 background task` chip sits there too.
 - **Approvals and questions** open as a card above the input. A number key moves to that option
-  and Enter answers, so a stray key never answers for you. On an approval, `y` and `n` move to Yes
+  and Enter answers, so a stray key never answers for you. One that opens while you are typing waits for a
+  one-second pause before it takes your keys. On an approval, `y` and `n` move to Yes
   and No. The arrow keys and the pointer also step through the options. An approval can take a
   reason to send with No. A question can take your own answer instead of an option, or a note to
   send with the option you pick. Esc cancels a model or session picker, or a question asked before
