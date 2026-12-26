@@ -143,10 +143,17 @@ export function Scrollback({
   const { log: scrollback, held } = useScrollbackLog(messages);
   const pendingGap = pendingTool ? pendingToolGap(pendingTool, scrollback.at(-1)) : 0;
   const commandWidth = contentWidth(COMMAND_MARGIN + indent);
-  const commandLines =
-    pendingTool && pendingCommand
-      ? hangingWrap(scrubOutput(pendingCommand), commandWidth, SHELL_MARKER.length).split('\n')
-      : [];
+  // Held on its own arguments, like the live blocks above: an answered approval's command is drawn
+  // under its row for the whole hold, which eases out over ~32ms frames while the stream is also
+  // flushing — the same command scrubbed and wrapped again on every one of them, for nothing. The
+  // scrub is a pass of regexes over the command and the wrap is a pass of string-width per line.
+  const commandLines = useMemo(
+    () =>
+      pendingTool && pendingCommand
+        ? hangingWrap(scrubOutput(pendingCommand), commandWidth, SHELL_MARKER.length).split('\n')
+        : [],
+    [pendingTool, pendingCommand, commandWidth],
+  );
   const poolBeforeCommand =
     region - (pendingTool ? 1 + pendingGap : 0) - blocks.reduce((sum, b) => sum + b.fixed, 0);
   // The output tail keeps its room (the rows the chip will show), and a long command gives up

@@ -97,19 +97,38 @@ export function acceptSuggestion(value: string, selected: Suggestion, partial: s
   return value.slice(0, value.length - partial.length) + selected.value;
 }
 
+// Each path's lowercased forms, built once. The scan runs on every keystroke of an `@` mention,
+// over the whole index until 200 hits fill it — and a partial that matches little walks all of it:
+// `file.toLowerCase()` plus the basename slice was two allocations a path per keystroke, 2ms on a
+// 20k-file repo when nothing matched. A pure function of the path string, so nothing about it is
+// session state: the same path is its own answer whenever it is seen again. Bounded so a long
+// session that `cd`s across many repos cannot hold every path it has walked.
+const LOWERED_MAX_ENTRIES = 50_000;
+const loweredPaths = new Map<string, { base: string; full: string }>();
+
+function lowered(file: string): { base: string; full: string } {
+  const hit = loweredPaths.get(file);
+  if (hit) return hit;
+  const entry = {
+    base: file.slice(file.lastIndexOf('/') + 1).toLowerCase(),
+    full: file.toLowerCase(),
+  };
+  if (loweredPaths.size >= LOWERED_MAX_ENTRIES) loweredPaths.clear();
+  loweredPaths.set(file, entry);
+  return entry;
+}
+
 function matchFiles(files: string[], partial: string): string[] {
   if (!partial) return files.slice(0, MAX_FILE_SUGGESTIONS);
   const lower = partial.toLowerCase();
   type Hit = { file: string; score: number };
   const hits: Hit[] = [];
   for (const file of files) {
-    const baseStart = file.lastIndexOf('/') + 1;
-    const basename = file.slice(baseStart).toLowerCase();
-    const fullLower = file.toLowerCase();
+    const { base, full } = lowered(file);
     let score = 0;
-    if (basename.startsWith(lower)) score = 3;
-    else if (basename.includes(lower)) score = 2;
-    else if (fullLower.includes(lower)) score = 1;
+    if (base.startsWith(lower)) score = 3;
+    else if (base.includes(lower)) score = 2;
+    else if (full.includes(lower)) score = 1;
     if (score > 0) hits.push({ file, score });
     if (hits.length >= 200) break;
   }
