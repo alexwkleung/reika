@@ -251,6 +251,28 @@ function partialStopTail(text: string): number {
 // window above ~16k and cut notes the recap had room for.
 export const COMPACTION_NOTE_MAX_CHARS = 12_000;
 
+// Ceiling on the note round's OWN generation, on the prefilled attempt only. `max_tokens`
+// is a hard server stop, not an instruction — the model cannot see it, so this only ends a
+// generation that has already run past anything the recap can keep: the prefill puts the note
+// first and the model then writes its next-step thinking after it, which `prefilledReply` cuts
+// away once the reply arrives. Without a ceiling that tail decodes to the model's own stop or the
+// whole remaining window budget, and the round sits "Writing compaction note" through all of it.
+// every measured note and more: over 393 saved notes the longest kept is 4000 chars = 2500 tokens
+// at that density, none of which reach the cap. (`clampCompactionNote` is a 12000-char runaway
+// guard and `fitNote` bounds the note at NOTE_SHARE of a recap budget that grows with the window,
+// so a very long note at a wide window can exceed 3000 tokens — the measured form does not.)
+// Prefilled only — an unprefilled reply reasons before it writes, and those tokens count against
+// `max_tokens` too, so a cap there would starve the note itself.
+export const NOTE_MAX_TOKENS = 3000;
+
+export function noteRoundMaxTokens(
+  computed: number | undefined,
+  prefilled: boolean,
+): number | undefined {
+  if (!prefilled) return computed;
+  return computed === undefined ? NOTE_MAX_TOKENS : Math.min(computed, NOTE_MAX_TOKENS);
+}
+
 export function buildCompactionReportDirective(n: number): string {
   return (
     '(reika: the context is about to be compacted — older tool output will be folded into a ' +
