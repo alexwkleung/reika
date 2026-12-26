@@ -202,6 +202,18 @@ describe('BusyLine', () => {
     );
   });
 
+  it('times the turn from the server’s clock, outside what a screen reader is told', () => {
+    const now = Date.now();
+    const html = renderToStaticMarkup(
+      // This tab's clock runs a minute behind the server's.
+      <BusyLine text="Typechecking" tone="info" words since={now + 18_000} clockOffset={60_000} />,
+    );
+    expect(html).toContain('<span class="busy-elapsed" aria-hidden="true">· 42s</span>');
+    expect(renderToStaticMarkup(<BusyLine text={null} tone="accent" words />)).not.toContain(
+      'busy-elapsed',
+    );
+  });
+
   it('sweeps at the TUI’s pace for the label’s length', () => {
     const html = renderToStaticMarkup(<BusyLine text="Typechecking" tone="info" words={false} />);
     // (13 chars + 6 pause) × 2 ticks × 80ms.

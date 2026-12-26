@@ -222,6 +222,7 @@ describe('createController', () => {
       messages: [],
       mode: 'plan',
       status: 'loading',
+      busySince: null,
       queue: [],
       replaying: false,
       history: [],
@@ -1341,7 +1342,9 @@ describe('controller commands on disk', () => {
 
       const moving = controller.changeDirectory('pkg', echo('/cd pkg'));
       expect(controller.status).toBe('busy');
+      expect(controller.getSnapshot().busySince).toBeGreaterThan(0);
       await moving;
+      expect(controller.getSnapshot().busySince).toBeNull();
 
       const target = join(root, 'app', 'pkg');
       expect(session!.bundle.cwd).toBe(target);

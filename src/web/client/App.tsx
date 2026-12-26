@@ -208,7 +208,12 @@ export function App({
           {/* Pinned above the input as the TUI's is, so it never scrolls under it; hidden while a
               dialog is up, as the TUI hides it behind an approval or a question. */}
           {busy && s.live && s.dialogs.length === 0 ? (
-            <BusyLine {...busyLabel(s.live)} words={s.session?.workingWords ?? false} />
+            <BusyLine
+              {...busyLabel(s.live)}
+              words={s.session?.workingWords ?? false}
+              since={s.session?.busySince ?? null}
+              clockOffset={s.clockOffset}
+            />
           ) : null}
           <Dialogs
             dialogs={s.dialogs}
