@@ -147,12 +147,16 @@ export function Scrollback({
   // under its row for the whole hold, which eases out over ~32ms frames while the stream is also
   // flushing — the same command scrubbed and wrapped again on every one of them, for nothing. The
   // scrub is a pass of regexes over the command and the wrap is a pass of string-width per line.
+  // `scrubGeneration()` for the same reason as the live blocks' paintKey above: `scrubOutput` bakes
+  // the rule list in, and `/anon` can swap it under rows whose command text has not changed.
+  const scrubAt = scrubGeneration();
   const commandLines = useMemo(
     () =>
       pendingTool && pendingCommand
         ? hangingWrap(scrubOutput(pendingCommand), commandWidth, SHELL_MARKER.length).split('\n')
         : [],
-    [pendingTool, pendingCommand, commandWidth],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pendingTool, pendingCommand, commandWidth, scrubAt],
   );
   const poolBeforeCommand =
     region - (pendingTool ? 1 + pendingGap : 0) - blocks.reduce((sum, b) => sum + b.fixed, 0);

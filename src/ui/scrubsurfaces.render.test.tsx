@@ -122,4 +122,45 @@ describe('display scrub on the surfaces #1015 names', () => {
       expect(out).toContain('~/elsewhere');
     }
   });
+
+  it('the /anon rules reach a plan checklist already on screen', () => {
+    const steps = [
+      {
+        n: 1,
+        text: 'Ask octocat to review the diff',
+        paths: [],
+        snippets: [],
+        commands: [],
+        done: false,
+        waived: false,
+      },
+    ];
+    const app = render(<PlanProgress steps={steps} />);
+    expect(stripAnsi(app.lastFrame() ?? '')).toContain('octocat');
+    setIdentity({ names: ['octocat'], emails: [] });
+    // The same steps array, as App hands it back on the re-render /anon's receipt causes: the
+    // memo holds the scrubbed labels, so it has to be keyed on the rule generation too.
+    app.rerender(<PlanProgress steps={steps} />);
+    const out = stripAnsi(app.lastFrame() ?? '');
+    expect(out).not.toContain('octocat');
+    expect(out).toContain('<user>');
+  });
+
+  it('the /anon rules reach a held approval command already on screen', () => {
+    const props = {
+      messages: [],
+      streaming: '',
+      streamingReasoning: '',
+      streamingTool: '',
+      pendingTool: 'bash',
+      pendingCommand: 'echo octocat',
+    };
+    const app = render(<Scrollback {...props} />);
+    expect(stripAnsi(app.lastFrame() ?? '')).toContain('octocat');
+    setIdentity({ names: ['octocat'], emails: [] });
+    app.rerender(<Scrollback {...props} />);
+    const out = stripAnsi(app.lastFrame() ?? '');
+    expect(out).not.toContain('octocat');
+    expect(out).toContain('<user>');
+  });
 });
