@@ -99,7 +99,7 @@ describe('LiveTurn', () => {
     const pending = { name: 'subagent', since: now - 8000, call: 1 };
     const html = draw(live({ subagents, pending }), true, true, skew);
     expect(html.match(/Delegating…/g)).toHaveLength(1);
-    expect(text(html)).toContain('Delegating… 2/3 finished in parallel (read-only)');
+    expect(text(html)).toContain('Delegating… 2/3 finished in parallel');
     expect(text(html)).toContain('✓trace the gate2 calls · 4s · done');
     expect(text(html)).toContain('2trace the gate2 calls · 4s · failed');
     expect(text(html)).toContain('3trace the gate2 calls · 8s · Reading loop.ts');

@@ -9,6 +9,7 @@ import { positionalEditsEnabled } from './_lineref.js';
 import { writeTool } from './write.js';
 import { bashTool, grindBashTool, minimalBashTool, readOnlyBashTool } from './bash.js';
 import { parallelSubagentTool, subagentTool } from './subagent.js';
+import { canRunSubagentsInParallel } from '../agent/parallelsubagents.js';
 import { backgroundTaskEnabled, backgroundTaskTool } from './background.js';
 import { askUserTool } from './ask.js';
 import { fetchUrlTool } from './fetch.js';
@@ -24,7 +25,9 @@ import type { SearchProvider } from '../search/types.js';
 // fail. Decided once at startup and held for the session on purpose: the tool list is part of the
 // round-0 prefix, and changing it mid-session throws away the KV cache (#69/#81). The caller
 // prints the reason to the scrollback so a missing `search` is not a mystery.
-export type ToolListOptions = { offline?: boolean };
+// `subagentBaseURL`: where the session's subagents run as it starts. Held for the session too, so a
+// `/model` switch moves whether a round runs in parallel but never the description.
+export type ToolListOptions = { offline?: boolean; subagentBaseURL?: string };
 
 export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
   const tools: Tool[] = [
@@ -35,7 +38,9 @@ export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[
     editToolForSession(),
     writeTool,
     bashTool,
-    process.env.REIKA_PARALLEL_SUBAGENTS === '1' ? parallelSubagentTool : subagentTool,
+    opts.subagentBaseURL !== undefined && canRunSubagentsInParallel(opts.subagentBaseURL)
+      ? parallelSubagentTool
+      : subagentTool,
     ...webTools(config, opts),
   ];
   if (askEnabled()) tools.push(askUserTool);

@@ -552,7 +552,7 @@ flags mostly matter for small or quantized local models; on a strong cloud model
 | Key                        | What `1` does                                                                                                                                                                                                                                                                                                                                       |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `REIKA_SUBAGENT_NUDGE`     | Adds one routing rule to the agent prompt (rule 3, next to the grep rule): a request to trace, explain or summarize how something works across several files goes to `subagent` as the very first call, with the paths and symbols the model already knows, so those reads land in the main context as one digest instead of many separate results. |
-| `REIKA_PARALLEL_SUBAGENTS` | Runs two or more subagents called in the same round at the same time instead of one after another, when the subagent endpoint is not a local one. They are read-only while they do.                                                                                                                                                                 |
+| `REIKA_PARALLEL_SUBAGENTS` | Runs two or more subagents called in the same round at the same time instead of one after another, when the subagent endpoint is not a local one. They can edit files while they do, but not run tests or builds.                                                                                                                                   |
 | `REIKA_URL_GROUNDING`      | Fetches the http(s) URLs a write, edit or finished plan introduces, on the model's behalf, and appends a ✓/✗ result, catching a plausible but wrong link that would otherwise fail silently at runtime.                                                                                                                                             |
 | `REIKA_WARM`               | Warms the KV cache ahead of time: the first keystroke of a prompt sends a throwaway 1-token request with the exact prefix the real request will send (system prompt and history), so a llama.cpp-style server fills its cache while you type and the real request only processes your message.                                                      |
 | `REIKA_ANON`               | Replaces your own git author name/email and your GitHub/GitLab/HuggingFace account slug with `<user>`/`<email>` in the scrollback and in saved transcripts, for screenshots and shared logs.                                                                                                                                                        |
@@ -560,9 +560,11 @@ flags mostly matter for small or quantized local models; on a strong cloud model
 - **`REIKA_SUBAGENT_NUDGE`** — Questions about one or two files are still read directly. It covers
   exploration only; the tool and its own trigger text are unchanged. When off, the prompt is
   byte-identical, so it compares cleanly in A/B runs
-- **`REIKA_PARALLEL_SUBAGENTS`** — The `subagent` tool gains an `edits` argument: a round where any
-  call sets it runs one after another, with the full tools. Local endpoints and single subagents are
-  unchanged. More requests in flight can reach a provider's rate limit sooner
+- **`REIKA_PARALLEL_SUBAGENTS`** — The first subagent to edit a file keeps it for that round. Another
+  one's edit to it is refused and named in its report, so the main agent makes that change. Shell
+  commands are limited to read-only ones, and the typecheck runs once after all of them finish. A
+  subagent sent on its own still has the full tools, and local endpoints are unchanged. More requests
+  in flight can reach a provider's rate limit sooner
 - **`REIKA_URL_GROUNDING`** — At most 2 URLs per call, each checked once per turn, and safe offline:
   a URL that gets no response is called dead only when another URL in the same batch got through.
   Only a 404/410 or a name that doesn't resolve counts as a dead link; a refusal (401/403/429), a

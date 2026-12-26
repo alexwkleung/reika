@@ -211,6 +211,24 @@ describe('createSession', () => {
     expect(asking.lists.agent.map(t => t.name)).toContain('ask_user');
   });
 
+  it('describes parallel subagents only when they run on an API (#1329)', async () => {
+    vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '1');
+    try {
+      const api = 'https://api.example.com/v1';
+      const mentionsParallel = async (config: Config, profile?: string) => {
+        const s = await createSession({ cwd: '/repo', config, profile });
+        const tool = s.lists.agent.find(t => t.name === 'subagent')!;
+        return tool.description.includes('at the same time');
+      };
+      const profiles = { ...CONFIG.profiles, api: { model: 'm', baseURL: api, apiKey: 'x' } };
+      expect(await mentionsParallel(CONFIG)).toBe(false);
+      expect(await mentionsParallel({ ...CONFIG, profiles }, 'api')).toBe(true);
+      expect(await mentionsParallel({ ...CONFIG, subagentBaseURL: api })).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("uses a submit's tool override over the mode's list", async () => {
     const s = await createSession({ cwd: '/repo', config: CONFIG });
     await s.submit('find it', { mode: 'agent', tools: s.lists.plan });
