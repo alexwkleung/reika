@@ -245,6 +245,24 @@ describe('gitMetadataWarning — the GITDIR group for a git dir with no .git nam
     },
   );
 
+  it.skipIf(runningSandboxed())(
+    'finds the repo above the target of a symlinked cwd, not above the link',
+    async () => {
+      const base = await mkdtemp(join(tmpdir(), 'reika-sublink-'));
+      try {
+        const proj = join(base, 'proj');
+        execFileSync('git', ['init', '-q', '--separate-git-dir', join(base, 'gd'), proj]);
+        await mkdir(join(proj, 'pkg'));
+        await symlink(join(proj, 'pkg'), join(base, 'link'), 'dir');
+        expect(gitMetadataWarning(join(base, 'link'), join(base, 'gd/hooks/pre-commit'))).toBe(
+          GIT_METADATA_WARNING,
+        );
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('finds a repo created after an earlier probe of the same cwd', async () => {
     // A null answer is not cached: a `--separate-git-dir`/bare repo the user creates mid-session
     // must still reach the GITDIR group on the next write.

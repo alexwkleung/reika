@@ -123,22 +123,14 @@ const GIT_DIR_DENY_RE = (g: string): RegExp => {
 
 const commonGitDirs = new Map<string, string>();
 
-// Whether `git rev-parse` could answer at all for this cwd: a `.git` entry (a directory, or the file
-// a worktree / `--separate-git-dir` repo writes) in cwd or any ancestor, or a bare repo's own layout
-// (`HEAD` beside `objects`) at one of them. git discovers a repository by walking exactly that, so
-// "neither anywhere" means the answer is null and asking costs nothing.
-//
-// Asking is the point. `commonGitDir` runs from `gitMetadataWarning` on EVERY edit and write, and
-// its null is deliberately not cached (below), so in a directory with no repository — a scratch
-// project, a repo whose `git` is not on PATH — each write spawned a git subprocess up to its 5s
-// timeout on the event loop this session shares with both front ends, freezing the TUI's frame
-// timer and the web SSE heartbeat for the length of it. A directory walk is a handful of `stat`s
-// where the spawn was ~15ms, and unlike caching the miss it cannot go stale: it recomputes every
-// time, so a repo created mid-session is seen on the next write as before.
+// Whether git could find a repository from this cwd: a `.git` entry, or a bare repo's `HEAD` beside
+// `objects`, here or in any ancestor. Runs on every edit and write, so it must stay a few `stat`s:
+// spawning git to hear "no" blocks the event loop. Walks the real path, as git does, because `/cd`
+// keeps a symlink unresolved and the repo above its target is not above the link.
 function mayBeRepo(cwd: string): boolean {
   // git's own override, which no walk of the filesystem can stand in for.
   if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR) return true;
-  for (let d = cwd; ; d = dirname(d)) {
+  for (let d = realTarget(cwd); ; d = dirname(d)) {
     if (existsSync(join(d, '.git'))) return true;
     if (existsSync(join(d, 'HEAD')) && existsSync(join(d, 'objects'))) return true;
     const up = dirname(d);
@@ -151,7 +143,7 @@ function mayBeRepo(cwd: string): boolean {
 // for the file tools the name rules already cover a `.git`-named dir, and protecting it again here
 // changes nothing, so the skip is a comparison that cannot differ in outcome. A found dir is cached
 // per cwd; a null is not, so a `--separate-git-dir`/bare repo the user creates mid-session is still
-// probed for on the next write — which costs a directory walk, not the subprocess it used to.
+// probed for on the next write.
 function commonGitDir(cwd: string): string | null {
   const cached = commonGitDirs.get(cwd);
   if (cached !== undefined) return cached;
