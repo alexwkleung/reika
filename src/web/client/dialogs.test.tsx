@@ -398,6 +398,43 @@ describe('confirm, model and session', () => {
     await m.unmount();
   });
 
+  it('y and n focus the yes and the no of a confirm, wherever they sit, and never answer', async () => {
+    const focused: string[] = [];
+    const proto = window.HTMLElement.prototype as { focus: () => void };
+    const original = proto.focus;
+    proto.focus = function (this: HTMLElement) {
+      focused.push(this.textContent ?? '');
+    };
+    const ask = async (over: Partial<Extract<WireDialog, { kind: 'confirm' }>>) => {
+      const m = await mount({
+        kind: 'confirm',
+        title: 'Pasted link',
+        subtitle: 'fetch before the turn?',
+        details: [],
+        options: ['Send as typed', 'Fetch the link', 'Keep it closed'],
+        initial: 0,
+        ...over,
+      });
+      focused.length = 0;
+      await m.key('y');
+      await m.key('n');
+      expect(m.sent).toEqual([]);
+      await m.unmount();
+      return [...focused];
+    };
+    try {
+      expect(await ask({ accept: 'fetch', decline: 2 })).toEqual([
+        'Fetch the link2',
+        'Keep it closed3',
+      ]);
+      expect(await ask({ accept: 'apply' })).toEqual(['Fetch the link2', 'Send as typed1']);
+      // A pick among peers has no yes.
+      expect(await ask({})).toEqual([]);
+    } finally {
+      proto.focus = original;
+    }
+  });
+
   it('Esc cancels a confirm and the pickers, and stops the turn on an approval or a question', async () => {
     const confirm: WireDialog = {
       kind: 'confirm',

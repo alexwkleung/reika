@@ -119,7 +119,7 @@ async function openApproval(app: Harness): Promise<void> {
 
 async function openField(app: Harness): Promise<void> {
   for (let i = 0; i < 3; i++) await press(app, DOWN);
-  await until(app, '› Decline, and say what to do instead', 'the feedback row selected');
+  await until(app, '› 4. Decline, and say what to do instead', 'the feedback row selected');
   await press(app, '\r', 'type what to do instead below', 'the reason field');
 }
 
@@ -155,7 +155,7 @@ describe('approval: decline with a reason', () => {
     await openField(app);
     await press(app, 'never mind', 'never mind', 'the typed reason');
 
-    await press(app, CTRL_C, '› Decline, and say what to do instead', 'the option list');
+    await press(app, CTRL_C, '› 4. Decline, and say what to do instead', 'the option list');
     expect(answers).toEqual([]);
     expect(plain(app.lastFrame())).not.toContain('never mind');
 
@@ -179,7 +179,7 @@ describe('approval: Always (this session)', () => {
     expect(plain(app.lastFrame())).not.toContain('auto approve');
     await openApproval(app);
     for (let i = 0; i < 2; i++) await press(app, DOWN);
-    await until(app, '› Always (this session)', 'the Always row selected');
+    await until(app, '› 3. Always (this session)', 'the Always row selected');
     await press(app, '\r');
     for (let i = 0; i < 100 && answers.length === 0; i++) await tick(20);
     expect(answers).toEqual([true]);
@@ -194,6 +194,19 @@ describe('approval: Always (this session)', () => {
     for (let i = 0; i < 100 && answers.length < 2; i++) await tick(20);
     expect(answers).toEqual([true, true]);
     expect(plain(app.lastFrame())).not.toContain('Decline, and say what to do instead');
+    app.unmount();
+  });
+
+  it('a number moves to that row and Enter answers; it never answers by itself', async () => {
+    const app = await mountApp();
+    await openApproval(app);
+    await press(app, '3', '› 3. Always (this session)', 'row 3 selected');
+    await press(app, '9');
+    await press(app, '2', '› 2. Decline', 'row 2 selected');
+    expect(answers).toEqual([]);
+    await press(app, '\r');
+    for (let i = 0; i < 100 && answers.length === 0; i++) await tick(20);
+    expect(answers).toEqual([false]);
     app.unmount();
   });
 });

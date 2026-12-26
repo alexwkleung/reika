@@ -550,6 +550,11 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
         setApprovalSelected(i => Math.min(APPROVAL_OPTIONS.length - 1, i + 1));
         return;
       }
+      // Moves, never answers, as in the question: `3` would turn auto-approve on for the session.
+      if (/^[1-9]$/.test(input) && Number(input) <= APPROVAL_OPTIONS.length) {
+        setApprovalSelected(Number(input) - 1);
+        return;
+      }
       if (key.return) {
         const sel = approvalSelectedRef.current;
         if (sel === APPROVAL_FEEDBACK_INDEX) {

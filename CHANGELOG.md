@@ -36,6 +36,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Small mismatches between the terminal and the web page: approvals in the terminal number their rows
+  and take a digit to move to one, as questions do; `y` and `n` move to the yes and the no of a web
+  confirm; the browser tab's title says when an approval or a question is waiting; the page's `/help`
+  lists `↑`/`↓`; and session lists say `1 msg` and write times one way.
 - Overlapping reads of a file sent in one parallel batch now count as one pass, so a single batch no
   longer pauses the model's reads (#1366).
 - OCR language tags now accept a three-letter language code with a region (`eng-US`) and

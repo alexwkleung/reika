@@ -12,6 +12,7 @@ import { runningCommand } from './livecommand.js';
 import { Composer, type Send, type Upload } from './Composer.js';
 import { connectionNotice, type Connection } from './connection.js';
 import { Dialogs } from './Dialogs.js';
+import { pageTitle } from './dialogtext.js';
 import { isScrollUpWheel, nextFollow, type FollowEvent } from './follow.js';
 import { frameBatched, type FrameScheduler } from './framebatch.js';
 import { History } from './History.js';
@@ -149,6 +150,10 @@ export function App({
   const mode = s.session?.mode;
   const scroller = useRef<HTMLElement>(null);
   const { following, jump } = useFollowBottom(s, s.replaced, scroller);
+  const title = pageTitle(s.dialogs);
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
   const restoreLine = useRef<() => void>(() => {});
   return (
     <div className="app">

@@ -267,7 +267,10 @@ export type WireDialog =
       subtitle: string;
       details: string[];
       options: string[];
+      // Set when row 1 is a "yes", which is what binds `y` and `n`.
       accept?: string;
+      // The row `n` moves to, when that is not row 0.
+      decline?: number;
       initial: number;
     }
   | { kind: 'model'; targets: ModelTarget[] }
@@ -300,6 +303,7 @@ export function confirmDialog(spec: ConfirmSpec, initial = 0): WireDialog {
     details: [...spec.details],
     options: [...spec.options],
     ...(spec.accept !== undefined ? { accept: spec.accept } : {}),
+    ...(spec.decline !== undefined ? { decline: spec.decline.index } : {}),
     initial,
   };
 }

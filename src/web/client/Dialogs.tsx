@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ClientMessage, WireDialog } from '../protocol.js';
-import { approvalHeading, diffStat, savedAgo } from './dialogtext.js';
+import { approvalHeading, diffStat } from './dialogtext.js';
+import { sessionMeta } from './sessionlist.js';
 import { shortenMiddle } from './statuschips.js';
 
 const WHERE_MAX_CHARS = 48;
@@ -575,7 +576,8 @@ function ConfirmDialog({
 }) {
   const a = useAnswer(send);
   const pick = (choice: number) => void a.answer({ type: 'answer', id, kind: 'confirm', choice });
-  useFocusKeys(d.options.length, a.disabled);
+  // As in the TUI, only for a yes/no ask: a pick among peers has no "yes".
+  useFocusKeys(d.options.length, a.disabled, d.accept ? { y: 1, n: d.decline ?? 0 } : {});
   const dontSend = () => {
     // Before the answer: the line's preparation ends with it, and the box decides whether the
     // line was its own while that is still known.
@@ -676,9 +678,7 @@ function SessionDialog({ id, d, send }: { id: string; d: Of<'session'>; send: Se
             key={e.id}
             n={i + 1}
             label={e.title ?? 'untitled'}
-            detail={[savedAgo(e.savedAt, now), `${e.messageCount} msgs`, e.model]
-              .filter(Boolean)
-              .join(' · ')}
+            detail={sessionMeta(e, now)}
             tag={e.chat ? 'chat' : null}
             disabled={a.disabled}
             autoFocus={i === 0}
