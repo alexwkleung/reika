@@ -193,6 +193,8 @@ export type ControllerSnapshot = {
   messages: Message[];
   mode: Mode;
   status: ControllerStatus;
+  // When the status became busy, for both front ends' turn timers; null while it is not.
+  busySince: number | null;
   // Prompts submitted while a turn was running, oldest first.
   queue: QueuedMessage[];
   // A queued prompt has been handed back and its submit has not settled yet.
@@ -596,6 +598,7 @@ export function createController(opts: {
     messages: [],
     mode: opts.mode,
     status: 'loading',
+    busySince: null,
     queue: [],
     replaying: false,
     history: [],
@@ -734,7 +737,11 @@ export function createController(opts: {
 
   const set = (next: Partial<ControllerSnapshot>): void => {
     const hiddenBefore = pendingHidden();
+    const was = snapshot.status;
     snapshot = { ...snapshot, ...next };
+    // Derived here, so no route to a busy status can leave the turn timer behind.
+    if (snapshot.status !== was)
+      snapshot.busySince = snapshot.status === 'busy' ? Date.now() : null;
     for (const listener of listeners) listener();
     // After the snapshot listeners, so a front end has the dialog before the row it hides.
     if (live.pending && hiddenBefore !== pendingHidden()) notifyLive({ type: 'live' });

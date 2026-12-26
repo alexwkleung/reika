@@ -111,6 +111,8 @@ export function wireMessage(msg: Message): WireMessage {
 export type WireState = {
   mode: Mode;
   status: ControllerStatus;
+  // When the status became busy, on the server's clock (see LiveEvent's `now`); null otherwise.
+  busySince: number | null;
   error: string | null;
   model: string | null;
   profile: string | null;
@@ -169,6 +171,7 @@ export function wireState(
   return {
     mode: snap.mode,
     status: snap.status,
+    busySince: snap.busySince,
     error: snap.error,
     model: profile?.model ?? null,
     profile: session?.profile ?? null,

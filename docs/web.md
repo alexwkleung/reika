@@ -39,8 +39,8 @@ points it at another. Without any of those it opens a tab in your default browse
 
 - **The transcript** draws the turn as the terminal does: tool calls and their results, diffs,
   command output, Thinking blocks (the end of the thought in view, the rest behind the `· N lines`
-  toggle), the plan checklist, and the busy line with its spinner. The pages a turn fetched are
-  listed under its answer as links.
+  toggle), the plan checklist, and the busy line with its spinner and the turn's elapsed time. The
+  pages a turn fetched are listed under its answer as links.
 - **The input box** works like the terminal's: `/` for commands and `@` for files, both with
   completion, and ↑ and ↓ for the lines you sent. Shift+Enter, or a line ending in `\`, starts a new
   line instead of sending. A large paste is parked behind a marker, as in the terminal. While a turn

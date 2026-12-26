@@ -5,6 +5,7 @@ import {
   backgroundWaitLabel,
   outputUnderRow,
   callProgressLabel,
+  formatElapsed,
   prefillLabel,
   rateLimitLabel,
   toolTimer,
@@ -69,10 +70,15 @@ export function BusyLine({
   text,
   tone,
   words,
+  since = null,
+  clockOffset = null,
 }: {
   text: string | null;
   tone: string;
   words: boolean;
+  // When the turn started, on the server's clock, so a reload or a second tab reads the same time.
+  since?: number | null;
+  clockOffset?: number | null;
 }) {
   const pool = text === null && words ? WORKING_WORDS : null;
   // One clock, never restarted: harness labels come and go every round, and the word's hold is
@@ -110,6 +116,13 @@ export function BusyLine({
         label={label}
         tone={tone}
       />
+      {/* Outside the glow, as the TUI draws it, and hidden from the status role, which would read
+          it out every second. */}
+      {since !== null ? (
+        <span className="busy-elapsed" aria-hidden="true">
+          {`· ${formatElapsed(Math.floor(pendingElapsedMs(since, serverTime(Date.now(), clockOffset)) / 1000))}`}
+        </span>
+      ) : null}
     </div>
   );
 }

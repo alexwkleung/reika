@@ -20,6 +20,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - Pasting an image with ctrl-v now works on Linux, reading the clipboard with `wl-paste` on Wayland or
   `xclip` on X11, and in WSL through PowerShell. Wayland and WSL are not yet confirmed on a real desktop
   (#1384). When the tool is missing, the notice names the package to install (#1304).
+- The web page's busy line shows how long the turn has run (`Blooming… · 42s`), as the terminal's does,
+  and keeps the right time after a reload (#1390).
 
 ### Changed
 
