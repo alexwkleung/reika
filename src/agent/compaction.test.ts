@@ -959,6 +959,21 @@ describe('recap narrative and ranges (#247)', () => {
     expect(recap.split('Tools used:')[1] ?? '').not.toContain('PPPP');
   });
 
+  it('keeps how a long command ended when its line is cut', () => {
+    const command = `cd /repo && ${'npm test -- src/a.test.ts && '.repeat(12)}npm run lint`;
+    const history: Message[] = [
+      { role: 'user', content: 'go' },
+      ...call('c1', 'read', { path: 'a.ts' }, 'Read a.ts lines 1-40 of 244'),
+      ...call('c2', 'bash', { command }, `Ran: ${command} (exit 1, 812 bytes output)`),
+      ...filler(4),
+    ];
+    compactHistory(history, RW, 1, 0);
+    const recap = (history[1] as { content: string }).content;
+    const line = recap.split('\n').find(l => l.includes('Ran: cd /repo')) ?? '';
+    expect(line).toMatch(/… \(exit 1, 812 bytes output\)$/);
+    expect(line.length).toBe('  · '.length + 240);
+  });
+
   it('attaches the line ranges covered, merging adjacent reads of one file', () => {
     const history: Message[] = [
       { role: 'user', content: 'go' },

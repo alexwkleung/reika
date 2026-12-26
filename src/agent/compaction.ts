@@ -792,7 +792,7 @@ function buildRecap(span: Message[], avail: number, calib: number, note?: Compac
       noteFile(files, calls.get(m.callId), m.summary);
       notePage(pages, calls.get(m.callId), m.summary);
       noteSearch(searches, calls.get(m.callId), m.summary);
-      add(`  · ${trunc(m.summary)}`);
+      add(`  · ${truncKeepingOutcome(m.summary)}`);
     }
   }
   flush();
@@ -940,6 +940,15 @@ function fitEntry(entry: string, budget: number): string | null {
 function trunc(s: string): string {
   const flat = s.replace(/\s+/g, ' ').trim();
   return flat.length > MAX_TEXT ? flat.slice(0, MAX_TEXT - 1) + '…' : flat;
+}
+
+// A bash summary says how the run ended in its closing parenthesis, after the command. Cut from the
+// end, a long command that failed reads in the recap like one that worked.
+function truncKeepingOutcome(summary: string): string {
+  const flat = summary.replace(/\s+/g, ' ').trim();
+  const outcome = / \([^()]{1,80}\)$/.exec(flat)?.[0];
+  if (flat.length <= MAX_TEXT || !outcome) return trunc(flat);
+  return flat.slice(0, MAX_TEXT - outcome.length - 1) + '…' + outcome;
 }
 
 // The actual findings — tool results (file contents, search matches) carry the concrete facts a
