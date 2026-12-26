@@ -62,6 +62,22 @@ export function composerKeyAction(e: ComposerKey, ctx: ComposerContext): Compose
   return 'none';
 }
 
+// What owns its own keys, so a key pressed on one is never the input box's.
+const OWNS_KEYS =
+  'button, a, input, textarea, select, summary, [role="menu"], [role="dialog"], [contenteditable]';
+
+// A key pressed with the focus on the page itself. Space is left out: it scrolls the transcript.
+export function pageKeyAction(
+  e: Omit<ComposerKey, 'shiftKey'> & { target: unknown; defaultPrevented?: boolean },
+  ctx: { text: string; busy: boolean },
+): 'focus' | 'abort' | 'none' {
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return 'none';
+  const target = e.target as { closest?: (selector: string) => unknown } | null;
+  if (target?.closest?.(OWNS_KEYS)) return 'none';
+  if (e.key === 'Escape') return ctx.busy && ctx.text === '' ? 'abort' : 'none';
+  return e.key.length === 1 && e.key !== ' ' ? 'focus' : 'none';
+}
+
 // Where the caret sits, for the history rule: no selection, and no line break before (or after) it.
 export function caretLines(
   text: string,

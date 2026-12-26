@@ -4,6 +4,7 @@ import {
   carriesImage,
   composerKeyAction,
   digitPick,
+  pageKeyAction,
   type ComposerContext,
 } from './keys.js';
 
@@ -102,5 +103,31 @@ describe('carriesImage', () => {
     expect(carriesImage([{ type: 'text/plain' }, { type: 'image/png' }])).toBe(true);
     expect(carriesImage([{ type: 'text/plain' }])).toBe(false);
     expect(carriesImage(null)).toBe(false);
+  });
+});
+
+describe('pageKeyAction', () => {
+  const page = { closest: () => null };
+  const ctx = { text: '', busy: true };
+
+  it("a character goes to the box; a space, a named key and a chord stay the page's", () => {
+    expect(pageKeyAction({ ...key('h'), target: page }, ctx)).toBe('focus');
+    for (const k of [' ', 'Tab', 'PageDown', 'ArrowUp', 'Enter']) {
+      expect(pageKeyAction({ ...key(k), target: page }, ctx), k).toBe('none');
+    }
+    expect(pageKeyAction({ ...key('c', { metaKey: true }), target: page }, ctx)).toBe('none');
+  });
+
+  it("Escape stops a running turn by the box's rule: only when it is empty", () => {
+    expect(pageKeyAction({ ...key('Escape'), target: page }, ctx)).toBe('abort');
+    expect(pageKeyAction({ ...key('Escape'), target: page }, { ...ctx, busy: false })).toBe('none');
+    expect(pageKeyAction({ ...key('Escape'), target: page }, { ...ctx, text: 'x' })).toBe('none');
+  });
+
+  it('leaves a control its own keys', () => {
+    const control = { closest: () => ({}) };
+    for (const k of ['h', 'Escape']) {
+      expect(pageKeyAction({ ...key(k), target: control }, ctx)).toBe('none');
+    }
   });
 });

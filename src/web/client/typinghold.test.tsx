@@ -64,11 +64,11 @@ async function mount() {
     act(async () => root.render(<Wired dialogs={dialogs} />));
   await render([]);
   const box = () => container.querySelector('textarea') as HTMLTextAreaElement;
-  const key = (k: string) =>
+  const key = (k: string, target: EventTarget = box()) =>
     act(async () => {
       const e = new window.Event('keydown', { bubbles: true, cancelable: true });
       Object.defineProperty(e, 'key', { value: k });
-      box().dispatchEvent(e);
+      target.dispatchEvent(e);
     });
   const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
   focused = [];
@@ -102,6 +102,14 @@ describe('a dialog that opens while the input box is being typed in', () => {
     await m.wait(200);
     expect(m.box().disabled).toBe(true);
     expect(focused).toEqual(['Yes1']);
+    await m.unmount();
+  });
+
+  it('counts the key typed on the page that moved the focus to the box', async () => {
+    const m = await mount();
+    await m.key('a', document.body);
+    await m.render([APPROVAL]);
+    expect(m.box().disabled).toBe(false);
     await m.unmount();
   });
 

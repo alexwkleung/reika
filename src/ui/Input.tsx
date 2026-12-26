@@ -7,6 +7,7 @@ import { theme } from './theme.js';
 import { isLargePaste } from '../display/pastes.js';
 import { unwrapBoxPaste } from './boxpaste.js';
 import { isFocusKeypress, useTerminalFocus } from './focus.js';
+import { nextBoundary, previousBoundary, snapToBoundary } from './graphemes.js';
 import type { Mode } from '../types.js';
 
 const INVERSE_ON = '\x1b[7m';
@@ -31,6 +32,9 @@ const PASTE_CHUNK_MIN = 8;
 // chunk off Ink's input emitter instead (see the useEffect below).
 const HOME_SEQS = new Set(['\x1b[H', '\x1bOH', '\x1b[1~', '\x1b[7~']);
 const END_SEQS = new Set(['\x1b[F', '\x1bOF', '\x1b[4~', '\x1b[8~']);
+// The forward Delete key, alone or with a modifier. Ink reports it and Backspace's \x7f as the same
+// `key.delete`, so only the raw bytes tell them apart.
+const FORWARD_DELETE = /^\x1b\[3(?:;\d+)?~$/;
 
 export function Input({
   value,
@@ -48,7 +52,8 @@ export function Input({
   onPasteText,
 }: {
   value: string;
-  onChange: (value: string) => void;
+  // `recalled` marks a line brought back by Up/Down rather than typed.
+  onChange: (value: string, recalled?: boolean) => void;
   onSubmit: (value: string) => void;
   disabled: boolean;
   mode: Mode;
@@ -127,10 +132,13 @@ export function Input({
   // start/end ourselves. Ink still also dispatches them through useInput as an
   // empty keypress, which our handler ignores — no double-handling.
   const { internal_eventEmitter } = useStdin();
+  // Set here for the key handler below: this listener subscribes first, so it reads each chunk first.
+  const forwardDeleteRef = useRef(false);
   useEffect(() => {
     if (disabled || !internal_eventEmitter) return;
     const onInput = (chunk: string | Buffer): void => {
       const s = typeof chunk === 'string' ? chunk : chunk.toString();
+      forwardDeleteRef.current = FORWARD_DELETE.test(s);
       if (HOME_SEQS.has(s)) {
         goalColRef.current = null;
         setCursor(lineStart(valueRef.current, cursorRef.current));
@@ -158,10 +166,10 @@ export function Input({
     }
   }, [value]);
 
-  const update = (next: string, nextCursor: number): void => {
+  const update = (next: string, nextCursor: number, recalled = false): void => {
     lastValueRef.current = next;
     setCursor(nextCursor);
-    onChange(next);
+    onChange(next, recalled);
   };
 
   // A paste being assembled across stdin chunks; `timer` non-null means one is in flight.
@@ -201,7 +209,7 @@ export function Input({
   const recall = (index: number | null, text: string): void => {
     goalColRef.current = null;
     setHistoryIndex(index);
-    update(text, text.length);
+    update(text, text.length, true);
   };
 
   // Up on the first line: step toward older entries. The first step stashes the
@@ -293,6 +301,12 @@ export function Input({
       return;
     }
 
+    if (key.delete && forwardDeleteRef.current) {
+      const end = key.meta || key.ctrl ? wordForward(value, cursor) : nextBoundary(value, cursor);
+      update(value.slice(0, cursor) + value.slice(end), cursor);
+      return;
+    }
+
     // macOS terminals usually send Backspace as DEL (\x7f), which some Ink
     // configurations route to key.delete rather than key.backspace. Treat both
     // as backward delete so it works consistently across platforms.
@@ -301,7 +315,8 @@ export function Input({
         const start = wordBackward(value, cursor);
         update(value.slice(0, start) + value.slice(cursor), start);
       } else if (cursor > 0) {
-        update(value.slice(0, cursor - 1) + value.slice(cursor), cursor - 1);
+        const start = previousBoundary(value, cursor);
+        update(value.slice(0, start) + value.slice(cursor), start);
       }
       return;
     }
@@ -311,13 +326,13 @@ export function Input({
     if (key.leftArrow) {
       if (key.meta) setCursor(wordBackward(value, cursor));
       else if (key.ctrl) setCursor(lineStart(value, cursor));
-      else setCursor(Math.max(0, cursor - 1));
+      else setCursor(previousBoundary(value, cursor));
       return;
     }
     if (key.rightArrow) {
       if (key.meta) setCursor(wordForward(value, cursor));
       else if (key.ctrl) setCursor(lineEnd(value, cursor));
-      else setCursor(Math.min(value.length, cursor + 1));
+      else setCursor(nextBoundary(value, cursor));
       return;
     }
 
@@ -361,11 +376,12 @@ export function Input({
     if (key.ctrl) {
       if (input === 'a') setCursor(lineStart(value, cursor));
       else if (input === 'e') setCursor(lineEnd(value, cursor));
-      else if (input === 'b') setCursor(Math.max(0, cursor - 1));
-      else if (input === 'f') setCursor(Math.min(value.length, cursor + 1));
+      else if (input === 'b') setCursor(previousBoundary(value, cursor));
+      else if (input === 'f') setCursor(nextBoundary(value, cursor));
       // Forward delete only: an empty box does not exit, unlike a shell's ctrl-d, since exit is
       // ctrl-c twice and a stray ctrl-d would end the session with no confirm.
-      else if (input === 'd') update(value.slice(0, cursor) + value.slice(cursor + 1), cursor);
+      else if (input === 'd')
+        update(value.slice(0, cursor) + value.slice(nextBoundary(value, cursor)), cursor);
       else if (input === 'u') update(value.slice(cursor), 0);
       else if (input === 'k') update(value.slice(0, cursor), cursor);
       else if (input === 'w') {
@@ -578,10 +594,12 @@ export function moveByRow(
   if (target < 0 || target >= rows.length) return null;
   const col = goalCol ?? Math.max(0, cursor - rows[at].src);
   const t = rows[target];
-  let next = t.src + Math.min(col, t.body.length);
+  let next = snapToBoundary(text, t.src + Math.min(col, t.body.length));
   // A word broken mid-way leaves the head of the next row on the same position as the end of the
   // row before it, which draws on the earlier row; step one in so the cursor actually moves down.
-  if (rowOfCursor(rows, next, width) !== target && next < t.src + t.body.length) next += 1;
+  if (rowOfCursor(rows, next, width) !== target && next < t.src + t.body.length) {
+    next = nextBoundary(text, next);
+  }
   return { cursor: next, col };
 }
 
@@ -590,7 +608,8 @@ const NO_BREAK_SPACE = String.fromCharCode(0xa0);
 
 function renderWithCursor(value: string, cursor: number, visible: boolean): string {
   const before = value.slice(0, cursor);
-  const ch = value[cursor];
+  const end = nextBoundary(value, cursor);
+  const ch = cursor < value.length ? value.slice(cursor, end) : undefined;
   // At a line break or the end of the buffer there's no glyph to invert, so the
   // block would land on a zero-width newline and vanish. Draw it over a space
   // instead, and re-emit the newline after it so the line break is preserved.
@@ -599,7 +618,7 @@ function renderWithCursor(value: string, cursor: number, visible: boolean): stri
   const synthetic = ch === undefined || ch === '\n';
   if (!visible && !synthetic) return value;
   const at = synthetic ? NO_BREAK_SPACE : ch;
-  const after = ch === '\n' ? '\n' + value.slice(cursor + 1) : value.slice(cursor + 1);
+  const after = ch === '\n' ? '\n' + value.slice(end) : value.slice(end);
   return visible ? before + INVERSE_ON + at + INVERSE_OFF + after : before + at + after;
 }
 
