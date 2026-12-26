@@ -1,5 +1,6 @@
 import { parseHTML } from 'linkedom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TICK_MS, ticksPerWord, WORKING_WORDS } from '../../display/workingwords.js';
 
 const { window, document } = parseHTML('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, {
@@ -58,5 +59,58 @@ describe('sweepGradient', () => {
     expect(g).toContain(`${ramp[4]} 56.667%`);
     expect(g.startsWith(`linear-gradient(90deg, ${shimmerBase(tone)} 0,`)).toBe(true);
     expect(g.endsWith(`${shimmerBase(tone)} 100%)`)).toBe(true);
+  });
+});
+
+describe('BusyLine words', () => {
+  const longestHold = Math.max(...WORKING_WORDS.map(ticksPerWord));
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  async function mountWords() {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const show = (text: string | null) =>
+      act(async () => root.render(<BusyLine text={text} tone="accent" words />));
+    const advance = (ticks: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ticks * TICK_MS);
+      });
+    const word = () => container.querySelector('.busy-label')?.textContent;
+    await show(null);
+    return { show, advance, word, unmount: () => act(async () => root.unmount()) };
+  }
+
+  it('rotates again after a harness label late in a turn', async () => {
+    const b = await mountWords();
+    await b.advance(longestHold * 4);
+    await b.show('Writing tool call (bash) · 1.0k chars');
+    await b.advance(5);
+    await b.show(null);
+    await b.advance(2);
+    const first = b.word();
+    let ticks = 0;
+    while (b.word() === first && ticks <= longestHold) {
+      await b.advance(1);
+      ticks++;
+    }
+    expect(b.word()).not.toBe(first);
+    await b.unmount();
+  });
+
+  it('counts a hold across harness labels that come and go inside it', async () => {
+    const b = await mountWords();
+    const first = b.word();
+    const seen = new Set<string | null | undefined>();
+    for (let i = 0; i < 6; i++) {
+      await b.show('Processing context 40%');
+      await b.advance(5);
+      await b.show(null);
+      await b.advance(40);
+      seen.add(b.word());
+    }
+    seen.delete(first);
+    expect(seen.size).toBeGreaterThan(0);
+    await b.unmount();
   });
 });

@@ -87,6 +87,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   counted. A long one could fill the screen and wipe the terminal's scrollback (#1377).
 - On the web page, typing with the focus on the conversation goes to the input box, Esc there stops
   the turn, and an unsent message survives a reload (#1377).
+- On the web page, the working word (`Blooming…`) keeps changing through a long turn. It used to stick
+  after a status such as `Processing context 40%` had replaced it (#1389).
 
 ## [0.20.0] - 2026-12-25
 
