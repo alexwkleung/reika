@@ -552,6 +552,18 @@ describe('createSession', () => {
       // Transcript-only, like `mode`: the model-facing history keeps the bare message.
       expect(s.history[0]).not.toHaveProperty('model');
     });
+
+    it("leaves a subagent's task without a model, since it may run on another one", async () => {
+      const s = await createSession({ cwd: '/repo', config: TWO });
+      runTurn.mockImplementationOnce(async opts => {
+        opts.onMessage({ role: 'user', content: 'go' });
+        opts.onMessage({ role: 'user', content: 'trace it', nested: true });
+      });
+      const [prompt, task] = await s.submit('go', { mode: 'agent' });
+      expect(prompt).toHaveProperty('model', 'test-model');
+      expect(task).toMatchObject({ nested: true, mode: 'agent' });
+      expect(task).not.toHaveProperty('model');
+    });
   });
 
   describe('conversation state', () => {

@@ -101,6 +101,28 @@ describe('writeSession / loadSession', () => {
     expect(await listSessions(dir)).toMatchObject([{ chatTurns: 2 }]);
   });
 
+  it('records which model ran the chat turns beside the agent side, each numbered from 1', async () => {
+    const path = join(dir, 'models.jsonl');
+    await writeSession(
+      path,
+      {
+        agent: [{ role: 'user', content: 'fix the bug', mode: 'agent', model: 'qwen3.8-27b' }],
+        chat: [
+          { role: 'user', content: 'what is a monad', mode: 'chat', model: 'qwen3.8-27b' },
+          { role: 'user', content: 'and a functor', mode: 'chat', model: 'kimi-k3' },
+        ],
+      },
+      meta('2026-09-22T10:00:00Z'),
+    );
+    expect(JSON.parse((await readFile(path, 'utf8')).split('\n')[0]!)).toMatchObject({
+      modelRuns: [{ model: 'qwen3.8-27b', from: 1, to: 1 }],
+      chatModelRuns: [
+        { model: 'qwen3.8-27b', from: 1, to: 1 },
+        { model: 'kimi-k3', from: 2, to: 2 },
+      ],
+    });
+  });
+
   it('leaves the count out of a session with no chat side', async () => {
     const path = join(dir, 'agent.jsonl');
     await writeSession(

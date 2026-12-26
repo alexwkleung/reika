@@ -355,6 +355,16 @@ describe('summarizeModels', () => {
     ]);
   });
 
+  it("keeps one run across a subagent's task, numbered as the modes number it", () => {
+    const messages: Message[] = [
+      { role: 'user', content: 'a', mode: 'agent', model: 'qwen3.8-27b' },
+      { role: 'user', content: 'task', mode: 'agent', nested: true },
+      { role: 'user', content: 'b', mode: 'agent', model: 'qwen3.8-27b' },
+    ];
+    expect(summarizeModels(messages)).toEqual([{ model: 'qwen3.8-27b', from: 1, to: 3 }]);
+    expect(summarizeModes(messages)).toEqual([{ mode: 'agent', from: 1, to: 3 }]);
+  });
+
   it('records nothing for a conversation with no turns', () => {
     expect(summarizeModels([{ role: 'system', content: 'New session' }])).toEqual([]);
   });
@@ -388,6 +398,17 @@ describe('model in the saved record', () => {
     expect(txt).toContain(`# models:   ${formatModelRuns(summarizeModels(SWITCHED_MODELS))}`);
     // The single `model` is marked as the save-time one, as the `mode` line already is.
     expect(txt).toContain(`# model:    ${META.model} (at save)`);
+  });
+
+  it('scrubs a model id that is a local path everywhere it is written', () => {
+    const model = join(homedir(), 'models', 'qwen.gguf');
+    const msgs: Message[] = [{ role: 'user', content: 'hi', mode: 'agent', model }];
+    const meta = { ...META, model };
+    for (const out of [serializeJsonl(msgs, meta), renderTxt(msgs, meta)]) {
+      expect(out).not.toContain(homedir());
+      expect(out).toContain('~/models/qwen.gguf');
+    }
+    expect(serializeJsonl(msgs, meta, { redact: false })).toContain(model);
   });
 
   it('writes an empty timeline for a transcript saved before turns carried a model', () => {

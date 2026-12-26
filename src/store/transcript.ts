@@ -162,8 +162,8 @@ export type ModeRun = { mode: Mode; from: number; to: number };
 
 // One unbroken run of turns on the same model, in that same turn numbering — so a reader can say
 // "turns 1–6 were qwen3.8-27b, turns 7–9 were kimi-k3" from the header, and pair it with the mode
-// runs above. A turn nothing is known about (a shell command, a file saved before turns carried a
-// model, a resumed session's older turns) is left out rather than attributed to a neighbour.
+// runs above. A turn nothing is known about (a shell command, a turn saved before prompts carried a
+// model) is left out rather than attributed to a neighbour.
 export type ModelRun = { model: string; from: number; to: number };
 
 // What the serializers write alongside the caller's meta: the title and the mode and model
@@ -225,9 +225,10 @@ export function summarizeModes(messages: Message[]): ModeRun[] {
 // Collapse the per-turn models into consecutive runs, in order — the same walk summarizeModes
 // runs, over the `model` stamp the session puts on each prompt beside its `mode`, and counting
 // turns the same way so the two timelines' numbers agree. Shell commands count as turns (they
-// number the modes' `shell` runs) and have no model; an untagged turn — a file saved before
-// prompts were stamped, or an older half of a resumed session — is skipped rather than guessed
-// at, so its model reads as unknown instead of as whatever ran last.
+// number the modes' `shell` runs) and have no model; an untagged turn — one saved before prompts
+// were stamped — is skipped rather than guessed at, so its model reads as unknown instead of as
+// whatever ran last. A subagent's task takes a number too, but belongs to its parent's turn: it
+// extends that run, or every subagent call would split one model's run in two.
 export function summarizeModels(messages: Message[]): ModelRun[] {
   const runs: ModelRun[] = [];
   let turn = 0;
@@ -235,6 +236,11 @@ export function summarizeModels(messages: Message[]): ModelRun[] {
     let model: string | undefined;
     if (msg.role === 'user' && !msg.meta) {
       turn += 1;
+      if (msg.nested) {
+        const parent = runs[runs.length - 1];
+        if (parent && parent.to === turn - 1) parent.to = turn;
+        continue;
+      }
       model = msg.model;
     } else if (msg.role === 'shell') {
       turn += 1;
@@ -372,7 +378,7 @@ export function renderTxt(
     `# saved:    ${meta.savedAt}`,
     // `(at save)` like the mode line below: after a /model switch this is the model that ran last,
     // not the one the whole session ran on — `models` says which turns each model produced.
-    `# model:    ${meta.model} (at save)`,
+    `# model:    ${full.model} (at save)`,
     `# base:     ${meta.baseURL}`,
     `# cwd:      ${full.cwd}`,
     `# messages: ${meta.messageCount}`,
@@ -511,6 +517,8 @@ function redactMessage(msg: Message, cwd: string): Message {
         ...msg,
         content: red(msg.content),
         ...(msg.display ? { display: red(msg.display) } : {}),
+        // A local model's id can be a path under the home directory.
+        ...(msg.model ? { model: red(msg.model) } : {}),
       };
     case 'assistant': {
       // Folded before redacting so the JSONL and the .txt agree with each other and with
@@ -585,7 +593,7 @@ function scrub(s: string, cwd: string): string {
 // the field (the cwd-prefix rule needs a trailing separator), so it collapses to `~/…` via the
 // home rule and stays readable.
 function scrubMeta(meta: TranscriptMeta): TranscriptMeta {
-  return { ...meta, cwd: scrub(meta.cwd, meta.cwd) };
+  return { ...meta, cwd: scrub(meta.cwd, meta.cwd), model: scrub(meta.model, meta.cwd) };
 }
 
 function capitalize(s: string): string {
