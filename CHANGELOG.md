@@ -28,6 +28,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A reasoning block cut off mid-thought is now carried forward up to 32 times in a row without a
+  tool call or an answer, up from 8 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
+  previous one is still stopped at once.
 - While a local model writes its compaction note, the reply now stops after at most 4000 tokens
   instead of running on to the end of the window. A model that kept planning after the note held up
   the fold, though that text was already discarded. A note that is itself cut off at a token limit
