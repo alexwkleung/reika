@@ -95,7 +95,7 @@ function useFocusKeys(count: number, disabled: boolean, letters: Record<string, 
   useEffect(() => {
     if (disabled) return;
     // A real move only: a dialog opening under a resting pointer must not move focus off the first
-    // choice onto, say, "Always this session". Nor is a field being typed in robbed of focus.
+    // choice onto, say, "Always (this session)". Nor is a field being typed in robbed of focus.
     const onMove = (e: globalThis.MouseEvent) => {
       if (e.movementX === 0 && e.movementY === 0) return;
       if (isTextField(document.activeElement)) return;
@@ -346,9 +346,9 @@ function ApprovalDialog({
   // The TUI's order: Approve, Decline, Always. Its fourth row (decline and say why) is the reason
   // field under the buttons, which turns No into a decline with feedback.
   const answers: [string, () => Answer][] = [
-    ['Yes', () => ({ type: 'answer', id, kind: 'approval', answer: true })],
+    ['Approve', () => ({ type: 'answer', id, kind: 'approval', answer: true })],
     [
-      said ? 'No, with reason' : 'No',
+      said ? 'Decline, with reason' : 'Decline',
       () => {
         // An image in the reason rides the typed text, as in the TUI's box (#1241, #1247).
         const images = said ? reason.images() : [];
@@ -363,7 +363,7 @@ function ApprovalDialog({
     ],
     // Approves this one and turns the session's auto-approve on; a warning still prompts after it.
     [
-      'Always this session',
+      'Always (this session)',
       () => ({ type: 'answer', id, kind: 'approval', answer: true, always: true }),
     ],
   ];
@@ -374,7 +374,7 @@ function ApprovalDialog({
     }
     void a.answer(answers[i]![1]());
   };
-  // y and n focus Yes and No; unlike the TUI's y/n, they do not answer, as the digits do not.
+  // y and n focus Approve and Decline; unlike the TUI's y/n, they do not answer, as the digits do not.
   useFocusKeys(answers.length, a.disabled, { y: 0, n: 1 });
   useEscape(() => void send({ type: 'abort' }), a.disabled);
   return (
@@ -441,8 +441,8 @@ function ApprovalDialog({
           ref={reason.input}
           className="dialog-input"
           type="text"
-          aria-label="Reason to send with No"
-          placeholder="Tell the model why (optional, sent with No)"
+          aria-label="Reason for declining"
+          placeholder="Tell the model why (optional, sent with Decline)"
           value={reason.text}
           disabled={a.disabled}
           onChange={reason.onChange}
