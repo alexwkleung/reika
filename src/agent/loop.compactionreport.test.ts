@@ -9,6 +9,7 @@ import {
   buildCompactionReportDirective,
   compactionNoteHeader,
   compactionNotePrefill,
+  NOTE_MAX_TOKENS,
 } from './compactionreport.js';
 
 // #280: the report round before a fold, driven through the real runTurn with a scripted model and
@@ -30,6 +31,7 @@ const h = vi.hoisted(() => ({
     historyLen: number;
     history: Message[];
     assistantPrefill?: string;
+    maxTokens?: number;
   }[],
   rejectPrefill: false,
   rejectAll: false,
@@ -46,6 +48,7 @@ vi.mock('../provider/client.js', () => ({
       history: Message[];
       onContentDelta?: (t: string) => void;
       assistantPrefill?: string;
+      maxTokens?: number;
     }) => {
       if (h.rejectAll)
         throw new Error('chat/completions failed: 400 Bad Request — context too long');
@@ -65,6 +68,7 @@ vi.mock('../provider/client.js', () => ({
         historyLen: opts.history.length,
         history: opts.history,
         assistantPrefill: opts.assistantPrefill,
+        maxTokens: opts.maxTokens,
       });
       return next;
     },
@@ -125,9 +129,9 @@ const noopTool: Tool = {
 };
 
 // Heavy enough that round 0 of a new turn crosses the threshold (same shape as loop.recaplog.test).
-function bigHistory(): Message[] {
+function bigHistory(rounds = 12): Message[] {
   const out: Message[] = [];
-  for (let t = 0; t < 12; t++) {
+  for (let t = 0; t < rounds; t++) {
     out.push({ role: 'user', content: `task ${t}` });
     out.push({
       role: 'assistant',
@@ -514,6 +518,41 @@ describe('the note round starts the reply on a local engine (#806)', () => {
     const history = await fold();
     expect(h.captured.filter(c => c.toolChoice === 'none')).toHaveLength(1);
     expect(recapOf(history)).toContain('Established:\n- the gate is bashTool.run');
+  });
+
+  // The prefill cannot be seen by the model, so it does not shorten a run-on: the reply is only
+  // read, and cut, once it arrives. The ceiling is what bounds that decode.
+  it('bounds the prefilled note round, and only that round', async () => {
+    // A window wide enough that the round's own budget (window − prompt − margin) clears the cap
+    // while the fold still fires: the cap has to be what binds, not the window.
+    const wide = { ...makeConfig(), contextWindow: 100000 };
+    const run = async (): Promise<void> => {
+      const history = bigHistory(90);
+      await runTurn({
+        userInput: 'keep going',
+        history,
+        bundle: makeBundle(),
+        config: wide,
+        tools: [noopTool],
+        payloads: new PayloadStore(),
+        onMessage: () => {},
+      });
+    };
+    h.scripted.push(
+      {
+        content: `${prefill}- the gate is bashTool.run\n\nLet me read b.ts. ${'plan '.repeat(400)}`,
+      },
+      { content: 'final' },
+    );
+    await run();
+    expect(h.captured[0].maxTokens).toBe(NOTE_MAX_TOKENS);
+    // The real request after the fold keeps its own budget, and so does the plain ask.
+    expect(h.captured[1].maxTokens).toBeGreaterThan(NOTE_MAX_TOKENS);
+    h.captured.length = 0;
+    process.env.REIKA_NOTE_PREFILL = '0';
+    h.scripted.push({ content: 'Established: plain' }, { content: 'final' });
+    await run();
+    expect(h.captured[0].maxTokens).toBeGreaterThan(NOTE_MAX_TOKENS);
   });
 
   // #819: streamed raw, the thinking, the tag and the call drew and then vanished on commit.

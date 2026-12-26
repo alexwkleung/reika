@@ -3,6 +3,8 @@ import {
   COMPACTION_CALL_REFUSED,
   compactionNoteContent,
   compactionNotePrefill,
+  NOTE_MAX_TOKENS,
+  noteRoundMaxTokens,
   PREFILLED_NOTE_MIN_CHARS,
   prefilledNoteStream,
   prefilledReply,
@@ -233,5 +235,28 @@ describe('prefilledNoteStream (#819)', () => {
   it('matches what prefilledReply commits', () => {
     const reply = `${prefill}- x.ts: f()\n\nOpen:\n- y\n</think>\n\nstray`;
     expect(run(chars(reply))).toBe(prefilledReply({ content: reply }, prefill).content);
+  });
+});
+
+describe('noteRoundMaxTokens', () => {
+  it('bounds the prefilled attempt at NOTE_MAX_TOKENS', () => {
+    expect(noteRoundMaxTokens(undefined, true)).toBe(NOTE_MAX_TOKENS);
+    expect(noteRoundMaxTokens(9000, true)).toBe(NOTE_MAX_TOKENS);
+  });
+
+  it('keeps a smaller window room, prefilled or not', () => {
+    expect(noteRoundMaxTokens(1200, true)).toBe(1200);
+    expect(noteRoundMaxTokens(1200, false)).toBe(1200);
+  });
+
+  it('leaves the plain ask its whole budget — reasoning comes before the note', () => {
+    expect(noteRoundMaxTokens(9000, false)).toBe(9000);
+    expect(noteRoundMaxTokens(undefined, false)).toBeUndefined();
+  });
+
+  // The cap's whole safety argument: it sits above the largest note the fold can keep (the 4000
+  // char clamp, at the pessimistic 1.6 chars/token), so it only ever ends a run-on's tail.
+  it('clears the clamp, so no note the recap keeps is cut by it', () => {
+    expect(NOTE_MAX_TOKENS).toBeGreaterThanOrEqual(Math.ceil(4000 / 1.6));
   });
 });
