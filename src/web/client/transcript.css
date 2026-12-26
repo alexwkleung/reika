@@ -186,9 +186,10 @@
 .reasoning-details[open] ~ .reasoning-tail-toggle {
   display: none;
 }
-/* REASONING_WINDOW_ROWS (blocks.tsx) rows, filled from the bottom; once full, the oldest row fades at the top. */
+/* Capped to the transcript viewport less the Thinking header (--reika-transcript-h, measured in
+   App.tsx), filled from the bottom; once full, the oldest row fades at the top. */
 .reasoning-window {
-  max-height: calc(32 * 1.6em);
+  max-height: calc(var(--reika-transcript-h, 100dvh) - 1.6em);
   overflow: hidden;
   display: flex;
   flex-direction: column;

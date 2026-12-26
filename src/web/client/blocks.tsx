@@ -21,11 +21,9 @@ export const GLYPH = {
   shell: '$',
 } as const;
 
-// The window's height in rows; transcript.css's .reasoning-window holds the same number. A thought
-// with more source lines than this overflows it whatever the width, so the toggle is known before
-// the window is measured (and in a static render); one that overflows by wrapping gets it once
-// measured.
-export const REASONING_WINDOW_ROWS = 32;
+// The window is capped in transcript.css to the transcript viewport less the "Thinking" header
+// (--reika-transcript-h). A committed thought longer than that shows the toggle once the window
+// measures it overflowing: source lines alone cannot say, since the cap is the viewport's height.
 
 // Blank-line runs and edge whitespace would become empty rows inside the bar (ui/Scrollback.tsx
 // reasoningLines does the same).
@@ -33,7 +31,8 @@ export function reasoningText(text: string): string {
   return text.replace(/\n\s*\n/g, '\n').replace(/^\s*\n|\s+$/g, '');
 }
 
-// A fixed window onto the end of a thought: it grows to REASONING_WINDOW_ROWS rows and then holds that height,
+// A fixed window onto the end of a thought: it grows to the transcript viewport less the header
+// and then holds that height,
 // newest text at the bottom, the oldest fading out at the top once it overflows. The live block
 // and the row it commits as share it, so neither streaming nor the commit changes its height. A
 // tail of the last few lines changed height with every wrap, and the block and everything under
@@ -97,10 +96,10 @@ export function ReasoningBlock({
   const shown = reasoningText(text);
   const lines = shown.split('\n');
   const label = <span className="reasoning-label">Thinking</span>;
-  // Counting source lines alone missed a thought of a few long lines that wraps past the window:
-  // its start was clipped with no way to open it.
+  // The cap is the viewport, not a row count, so only the rendered overflow knows a thought is
+  // longer than its window; a short thought stays headless of any toggle.
   const [overflows, setOverflows] = useState(false);
-  const long = !live && (lines.length > REASONING_WINDOW_ROWS || overflows);
+  const long = !live && overflows;
   const details = useRef<HTMLDetailsElement>(null);
   return (
     <div className={`reasoning reasoning--${tone}${live ? ' reasoning--live' : ''}`}>

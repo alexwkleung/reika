@@ -238,15 +238,15 @@ describe('ReasoningBlock', () => {
     expect(html).not.toContain('**');
   });
 
-  it('live, offers no toggle; committed and long, the same window under one', () => {
+  it('live and committed, the whole thought sits in the same window', () => {
     const long = Array.from({ length: 33 }, (_, i) => `line ${i + 1}`).join('\n');
+    // The cap is the viewport, not a row count: SSR has no layout to measure the overflow with,
+    // so the toggle is exercised in reasoningwindow.test.tsx; here the preview itself is checked.
     expect(renderToStaticMarkup(<ReasoningBlock text={long} live />)).not.toContain('<details');
     const done = renderToStaticMarkup(<ReasoningBlock text={long} />);
-    expect(done).toContain('<details');
-    expect(done).toMatch(/33 lines<svg class="reasoning-chevron"/);
-    // The chip says it opens; the preview carries no title of its own.
-    expect(done).not.toContain('title=');
     expect(done).toMatch(/reasoning-window reasoning-tail/);
+    // The preview carries no title of its own; the label above is the title.
+    expect(done).not.toContain('title=');
   });
   it('committed and short, the window carries no toggle', () => {
     const short = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].join('\n');

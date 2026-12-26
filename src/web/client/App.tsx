@@ -98,7 +98,19 @@ function useFollowBottom(
     // after its delay, a Thinking block opening), which the content effect below never sees.
     // Content that shrinks to fit the view leaves nothing below it, so the reader is at the bottom
     // again whatever they scrolled before.
+    //
+    // The height is published for CSS: the Thinking window caps to the transcript viewport less its
+    // header (transcript.css), so a long thought fills the view but its title stays on screen. The
+    // main column's bottom padding sits under the last row, so it comes out of the room.
+    const syncRoom = () => {
+      const main = el.firstElementChild as HTMLElement | null;
+      const cs = main && typeof getComputedStyle === 'function' ? getComputedStyle(main) : null;
+      const pad = cs ? parseFloat(cs.paddingBottom) || 0 : 0;
+      el.style.setProperty('--reika-transcript-h', `${Math.max(0, el.clientHeight - pad)}px`);
+    };
+    syncRoom();
     const onResize = () => {
+      syncRoom();
       if (followingRef.current) toBottom();
       else if (el.scrollHeight <= el.clientHeight + 1) settle(true);
     };

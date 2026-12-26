@@ -95,11 +95,10 @@ describe('assistant rows', () => {
     expect(text(plain)).toContain('Sources:file:///tmp/page.html');
   });
 
-  it('shows long reasoning in its window, the whole of it behind a details element', () => {
+  it('keeps the whole thought in its window, the cap left to the viewport', () => {
     const html = row({ role: 'assistant', reasoning: 'a\nb\nc\nd\ne\nf\ng\nh\ni', content: '' });
-    expect(html).toContain('<details class="reasoning-details">');
-    expect(html).toContain('9 lines');
-    // The window holds the whole thought; CSS keeps its last rows in view.
+    // The window holds the whole thought; CSS keeps its last rows in view. The toggle appears when
+    // the rendered window overflows (reasoningwindow.test.tsx), not from a source-line count.
     expect(html).toMatch(
       /reasoning-tail"><div class="reasoning-text"><div class="reasoning-md">.*a\nb\nc\nd\ne\nf\ng\nh\ni/s,
     );
