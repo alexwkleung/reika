@@ -75,7 +75,8 @@ it at another binary.
 **Images.** Reika reads the clipboard itself: directly on macOS and Windows, through `wl-paste`
 (Wayland, from `wl-clipboard`) or `xclip` (X11) on Linux, and through `powershell.exe` in WSL.
 On Linux this is tested on X11 with xterm; Wayland and WSL haven't been confirmed on a real desktop yet.
-In WSL, Windows Terminal's default settings use ctrl-v for its own paste, so the key may not reach Reika.
+Windows Terminal's default settings use ctrl-v for its own paste, so the key may not reach Reika there;
+alt-v does the same thing.
 If you try either, please report how it went in [#1384](https://github.com/alexwkleung/reika/issues/1384).
 An image attached by path (or uploaded in the web front end) works everywhere,
 as long as something can read it. On macOS and Windows, Reika uses `@napi-rs/system-ocr`; on Linux
