@@ -56,7 +56,7 @@ Everything outside this table works the same everywhere.
 | --------------------------------------------- | ---------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | Command sandbox (`REIKA_SANDBOX`)             | on by default                | not available — commands run unconfined                              | not available — commands run unconfined                              |
 | Web search through Chrome                     | on when Chrome is found      | off by default, `REIKA_CDP_SEARCH=1`                                 | off by default, `REIKA_CDP_SEARCH=1`                                 |
-| Pasting an image from the clipboard (ctrl-v)  | yes                          | no                                                                   | no                                                                   |
+| Pasting an image from the clipboard (ctrl-v)  | yes                          | with `wl-clipboard` (Wayland) or `xclip` (X11)                       | through PowerShell, unconfirmed                                      |
 | Images attached by path (`@shot.png`)         | yes (system OCR by default)  | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` |
 | `read` on an image file                       | yes (system OCR by default)  | with `tesseract-ocr` or `REIKA_VISION_MODEL`                         | with `tesseract-ocr` or `REIKA_VISION_MODEL`                         |
 | PDF text (`read`, `@report.pdf`, `fetch_url`) | yes (PDFKit, or `pdftotext`) | with `pdftotext` (poppler-utils)                                     | with `pdftotext` (poppler-utils)                                     |
@@ -72,8 +72,12 @@ command still asks first. See `REIKA_SANDBOX` in [Configuration](configuration.m
 you to opt in. Reika looks for Chrome or Chromium in the usual install paths; `REIKA_CHROME_PATH` points
 it at another binary.
 
-**Images.** Reika reads the clipboard itself, and only has a clipboard reader for macOS and Windows;
-WSL counts as Linux. An image attached by path (or uploaded in the web front end) works everywhere,
+**Images.** Reika reads the clipboard itself: directly on macOS and Windows, through `wl-paste`
+(Wayland, from `wl-clipboard`) or `xclip` (X11) on Linux, and through `powershell.exe` in WSL.
+On Linux this is tested on X11 with xterm; Wayland and WSL haven't been confirmed on a real desktop yet.
+In WSL, Windows Terminal's default settings use ctrl-v for its own paste, so the key may not reach Reika.
+If you try either, please report how it went in [#1384](https://github.com/alexwkleung/reika/issues/1384).
+An image attached by path (or uploaded in the web front end) works everywhere,
 as long as something can read it. On macOS and Windows, Reika uses `@napi-rs/system-ocr`; on Linux
 (and WSL), it uses the local `tesseract` command when installed (with optional language packs such
 as `tesseract-ocr-jpn`, `tesseract-ocr-chi-sim`, `tesseract-ocr-chi-tra`, or `tesseract-ocr-kor`).

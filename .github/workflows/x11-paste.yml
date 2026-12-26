@@ -1,0 +1,36 @@
+name: x11-paste
+
+# Separate from check.yml, whose check-ok is required to merge: this one drives a real terminal, so
+# it stays advisory until it has proven steady (#1244).
+on:
+  pull_request:
+    paths:
+      - src/ui/clipboard.ts
+      - src/ui/Input.tsx
+      - src/ui/App.tsx
+      - scripts/x11-paste-check.mjs
+      - .github/workflows/x11-paste.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x11-paste-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  x11-paste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter reika
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xterm xclip xdotool
+      - run: pnpm run build
+      - run: xvfb-run -a node scripts/x11-paste-check.mjs
