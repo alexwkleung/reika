@@ -47,6 +47,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- The line that says the sandbox refused a write to a repo's git metadata now opens in yellow
+  (`Sandbox refused a git metadata write — …`), so it stands out from the grey rows around it. Its
+  opening words were too long to be tinted, so the whole line stayed grey (#1383).
 - Switching windows quickly no longer types `[O[I` into the terminal's input box (#1385).
 - An approval or question that opens while you are typing no longer takes the keys you meant for the
   input box, in the terminal and on the web page. A `y` or a space in your next message could approve
