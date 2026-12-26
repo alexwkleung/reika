@@ -29,7 +29,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   instead of running on to the window's whole remaining budget. A model that kept planning after
   the note held up the fold for all of it, though that text was already discarded. The cap sits
   above the 4000-character note the recap keeps, so no note is cut by it; a hosted or unprefilled
-  note keeps its full budget.
+  note keeps its full budget (#1393).
 - A saved session now records which model produced each turn, so one that switched models with
   `/model` shows the whole sequence (`# models: qwen3.8-27b (turns 1-2) → kimi-k3 (turn 4)`,
   `modelRuns` on the JSONL header) instead of only the model it ended on, which the header's `model`
