@@ -31,7 +31,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - With `REIKA_PARALLEL_SUBAGENTS=1`, subagents running at the same time can now edit files. The first
   to edit a file keeps it for that round, and the main agent makes any change another one was refused.
   They still can't run tests or builds; a subagent sent on its own can. The `subagent` tool no longer
-  has an `edits` argument (#PRNUM).
+  has an `edits` argument (#1402).
 
 - A reasoning block cut off mid-thought is now carried forward up to 32 times in a row without a
   tool call or an answer, up from 8 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
