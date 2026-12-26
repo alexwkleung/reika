@@ -343,17 +343,17 @@ function sandboxSentence(
 const DECIDE_ALONE_RULE =
   'No one can answer questions this session: when the request is ambiguous or the code contradicts it, pick the most reasonable reading, carry on, and name each such choice in your final reply.';
 
-// Commit-message hygiene (on by default; `REIKA_COMMIT_TRAILERS=0` is the baseline arm). Models
-// copy the attribution trailers a repo's own log or AGENTS.md carries — `Co-Authored-By:`,
-// `Signed-off-by:`, "Generated with …" — into commits nobody asked them to sign, and the imitation
-// prior is what the negative line here is up against: name the strings, not the category. Agent and
-// grind only, like the caller check: minimal's contract is no project information at all.
 export const READ_IMAGES_RULE =
   'When you need what an image file shows (a screenshot, mockup or diagram), read it: you get a description of it. Do not inspect its pixels with scripts or OCR tools.';
 
 export const READ_PDFS_RULE =
   'Open a PDF with read, not `pdftotext` or a script: read also describes its charts and pictures, which the text leaves out.';
 
+// Commit-message hygiene (on by default; `REIKA_COMMIT_TRAILERS=0` is the baseline arm). Models
+// copy the attribution trailers a repo's own log or AGENTS.md carries — `Co-Authored-By:`,
+// `Signed-off-by:`, "Generated with …" — into commits nobody asked them to sign, and the imitation
+// prior is what the negative line here is up against: name the strings, not the category. Agent and
+// grind only, like the caller check: minimal's contract is no project information at all.
 const COMMIT_TRAILER_RULE =
   'When you write a commit message or a PR description, write only the message: never add ' +
   'attribution trailers (`Co-Authored-By:`, `Signed-off-by:`) or "Generated with …" footers, ' +
