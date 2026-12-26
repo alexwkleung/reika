@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
-import { supportsHyperlink } from 'supports-hyperlinks';
+import { supportsHyperlink } from './hyperlinks.js';
 import { supplyTableDelimiters } from '../display/livemarkdown.js';
 import { theme, themeChalk } from './theme.js';
 import { highlightCode } from './highlight.js';

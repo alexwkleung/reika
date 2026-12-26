@@ -541,6 +541,29 @@ describe('createSession', () => {
       await s.setProfile('adhoc');
       expect(s.config.model).toBe('try-me');
     });
+
+    it('stamps each prompt with the model its turn ran on, so a switch shows per turn', async () => {
+      const s = await createSession({ cwd: '/repo', config: TWO });
+      const first = await s.submit('first', { mode: 'agent' });
+      await s.setProfile('vl');
+      const second = await s.submit('second', { mode: 'agent' });
+      expect(first[0]).toMatchObject({ role: 'user', model: 'test-model' });
+      expect(second[0]).toMatchObject({ role: 'user', model: 'vl-model' });
+      // Transcript-only, like `mode`: the model-facing history keeps the bare message.
+      expect(s.history[0]).not.toHaveProperty('model');
+    });
+
+    it("leaves a subagent's task without a model, since it may run on another one", async () => {
+      const s = await createSession({ cwd: '/repo', config: TWO });
+      runTurn.mockImplementationOnce(async opts => {
+        opts.onMessage({ role: 'user', content: 'go' });
+        opts.onMessage({ role: 'user', content: 'trace it', nested: true });
+      });
+      const [prompt, task] = await s.submit('go', { mode: 'agent' });
+      expect(prompt).toHaveProperty('model', 'test-model');
+      expect(task).toMatchObject({ nested: true, mode: 'agent' });
+      expect(task).not.toHaveProperty('model');
+    });
   });
 
   describe('conversation state', () => {

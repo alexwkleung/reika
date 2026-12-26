@@ -439,6 +439,15 @@
 .stat-removed {
   color: var(--reika-diff-removed-fg);
 }
+.outcome-info {
+  color: var(--reika-info);
+}
+.outcome-warn {
+  color: var(--reika-warning);
+}
+.outcome-error {
+  color: var(--reika-call-failed);
+}
 .change-label,
 .change-more {
   color: var(--reika-muted);

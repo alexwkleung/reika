@@ -1,5 +1,3 @@
-import dotenv from 'dotenv';
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type {
@@ -16,6 +14,7 @@ import type {
   SkillAutoMode,
   VisionRoute,
 } from './types.js';
+import { parseEnvFile, readTextOrEmpty, setMissingEnv } from './envfile.js';
 import { DEFAULT_MIN_GEN_TOKENS } from './provider/budget.js';
 import { DEFAULT_BASE_URL } from './provider/transport.js';
 import { PDF_VISION_PAGES } from './ocr/select.js';
@@ -61,7 +60,7 @@ export function isDeniedFromProjectEnv(key: string): boolean {
 // Returns the denied keys that would otherwise have taken effect, for the startup notice.
 export function applyProjectEnv(text: string, env: NodeJS.ProcessEnv): string[] {
   const ignored: string[] = [];
-  for (const [key, value] of Object.entries(dotenv.parse(text))) {
+  for (const [key, value] of Object.entries(parseEnvFile(text))) {
     // An empty line sets nothing, but would still claim the key ahead of ~/.config/reika/.env.
     if (!key.startsWith('REIKA_') || key in env || value.trim() === '') continue;
     if (isDeniedFromProjectEnv(key)) ignored.push(key);
@@ -75,24 +74,17 @@ export function projectEnvNotice(ignored: string[]): string | undefined {
   return `Ignored ${ignored.join(', ')} from ./.env: settings for the sandbox, approvals, endpoints, keys and MCP servers are read only from your shell or ~/.config/reika/.env.`;
 }
 
-function readTextOrEmpty(path: string): string {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return '';
-  }
-}
-
 // Precedence: shell env > cwd .env > ~/.config/reika/.env
 // Neither file overrides a key already set, so loading cwd first then global gives the right order.
-// The keys already present before dotenv runs are the ones set at launch (`REIKA_X=1 reika`, or an
-// export in the shell rc); the persisted session state (#365) defers to those and beats the files.
+// The keys already present before the files are read are the ones set at launch (`REIKA_X=1 reika`,
+// or an export in the shell rc); the persisted session state (#365) defers to those and beats the
+// files.
 const launchEnvKeys = new Set(Object.keys(process.env));
 const ignoredProjectEnvKeys = applyProjectEnv(
   readTextOrEmpty(join(process.cwd(), '.env')),
   process.env,
 );
-dotenv.config({ path: join(homedir(), '.config', 'reika', '.env') });
+setMissingEnv(readTextOrEmpty(join(homedir(), '.config', 'reika', '.env')), process.env);
 
 export function setAtLaunch(name: string): boolean {
   return launchEnvKeys.has(name);
@@ -475,7 +467,7 @@ function parsePasteFetch(raw: string | undefined): PasteFetchMode {
 // narrower spelling of REIKA_DEFAULT_MODE=plan, kept as an alias; an explicit REIKA_DEFAULT_MODE
 // wins when both are set.
 // Reads process.env directly rather than riding Config: App needs the value in its first-render
-// state initializer, before the async config load resolves. The dotenv side effect above makes
+// state initializer, before the async config load resolves. The .env loading above makes
 // .env values visible by then.
 export function resolveDefaultMode(): DefaultMode {
   switch ((process.env.REIKA_DEFAULT_MODE ?? '').trim().toLowerCase()) {

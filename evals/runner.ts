@@ -89,7 +89,7 @@ const FIXTURES: Fixture[] = [
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 
 // Web search auto-enables on a Mac with Chrome, which would put `search` in every fixture's prompt
-// on some machines and not others. Pinned off before loadConfig's dotenv runs, so only a shell
+// on some machines and not others. Pinned off before config.ts loads the .env files, so only a shell
 // value (not a .env one) opts an eval run back in.
 process.env.REIKA_CDP_SEARCH ??= '0';
 

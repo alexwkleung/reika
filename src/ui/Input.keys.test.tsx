@@ -90,4 +90,30 @@ describe('Input editing keys', () => {
     app.stdin.write(CTRL_W);
     await until(() => expect(boxText(app.lastFrame())).toBe('abc'));
   });
+
+  it('deletes and steps over an emoji whole', async () => {
+    const app = await typed('ab👍🏽c');
+    app.stdin.write(CTRL_B);
+    app.stdin.write('\x7f');
+    await until(() => expect(boxText(app.lastFrame())).toBe('abc'));
+
+    const steps = await typed('a👍b');
+    for (const key of [CTRL_B, CTRL_B, 'X']) steps.stdin.write(key);
+    await until(() => expect(boxText(steps.lastFrame())).toBe('aX👍b'));
+    steps.stdin.write(CTRL_D);
+    await until(() => expect(boxText(steps.lastFrame())).toBe('aXb'));
+  });
+
+  it('forward Delete removes what is after the cursor, and Backspace what is before', async () => {
+    const app = await typed('abc def');
+    app.stdin.write(CTRL_A);
+    app.stdin.write('\x1b[3~');
+    await until(() => expect(boxText(app.lastFrame())).toBe('bc def'));
+    app.stdin.write(CTRL_F);
+    app.stdin.write('\x7f');
+    await until(() => expect(boxText(app.lastFrame())).toBe('c def'));
+    // With ctrl, the word ahead.
+    app.stdin.write('\x1b[3;5~');
+    await until(() => expect(boxText(app.lastFrame()).trim()).toBe('def'));
+  });
 });

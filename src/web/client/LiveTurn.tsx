@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   backgroundWaitLabel,
   outputUnderRow,
+  callProgressLabel,
   prefillLabel,
   rateLimitLabel,
   toolTimer,
@@ -49,6 +50,9 @@ export function busyLabel(live: WireLive): { text: string | null; tone: string }
   // overlap anyway (the wait is before the response, the prefill after it).
   if (live.rateLimitWait > 0) return { text: rateLimitLabel(live.rateLimitWait), tone: 'info' };
   if (prefill) return { text: prefill, tone: 'prefill' };
+  // Ahead of the recovery and looping labels: the reasoning they were about has ended.
+  const writing = callProgressLabel(live.callProgress);
+  if (writing) return { text: writing, tone: live.subagent ? 'subagent' : 'accent' };
   if (live.backgroundWait > 0)
     return { text: backgroundWaitLabel(live.backgroundWait), tone: 'info' };
   if (live.recovering) return { text: 'Recovering from a loop', tone: 'info' };

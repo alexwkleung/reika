@@ -42,11 +42,11 @@ export const DIALOG_MARKER = glyphs.dialogCall;
 // and on a small pane the frame reached the viewport height and cleared the scrollback.
 const FRAME_ROWS = 4; // marginTop, top border, and both paddingY rows
 const GAP_ROWS = 1; // the margin above the preview, the warnings, the options and the hint
-const OPTION_HANG = 2; // '› ' — the marker every option row hangs under
+const OPTION_HANG = 5; // '› 1. ' — the marker and number every option row hangs under
 const BELOW_DIALOG_ROWS = 6; // the input box, the status bar, and slack
 const MIN_PREVIEW_ROWS = 3;
 
-export const APPROVAL_HINT = '↑↓ navigate  ·  enter select  ·  y/n shortcuts  ·  ctrl-c abort';
+export const APPROVAL_HINT = `↑↓ or 1-${APPROVAL_OPTIONS.length} navigate  ·  enter select  ·  y/n shortcuts  ·  ctrl-c abort`;
 export const APPROVAL_TYPING_HINT = 'enter send  ·  ctrl-c back to the options';
 const APPROVAL_TYPING_LINE = 'Declining — type what to do instead below';
 
@@ -190,6 +190,7 @@ export function Approval({
             return (
               <Text key={i}>
                 <Text color={selected ? theme.accent : undefined}>{selected ? '› ' : '  '}</Text>
+                <Text color={selected ? theme.accent : theme.secondary}>{`${i + 1}. `}</Text>
                 {/* Pre-wrapped so a label that outgrows a narrow pane hangs under itself instead
                     of landing flush left under the marker (#167's shape), and so the rows the
                     layout counted above are the rows drawn. */}

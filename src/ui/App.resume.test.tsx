@@ -306,7 +306,7 @@ describe('session auto-save and /resume', () => {
     await waitFor(() => plain(app.lastFrame()).includes('chats in this project · 1'), 'chats');
     const frame = plain(app.lastFrame());
     expect(frame).toContain('what is a monad');
-    expect(frame).toMatch(/what is a monad\s+1 msgs · chat/);
+    expect(frame).toMatch(/what is a monad\s+1 msg · chat/);
     expect(frame).not.toContain('fix the parser');
     app.stdin.write('\x1b');
     await tick(150);
@@ -505,8 +505,8 @@ describe('session auto-save and /resume', () => {
       'the root chats',
     );
     const frame = plain(app.lastFrame());
-    expect(frame).toMatch(/what is a monad\s+1 msgs · chat/);
-    expect(frame).toMatch(/what is a functor\s+1 msgs · chat/);
+    expect(frame).toMatch(/what is a monad\s+1 msg · chat/);
+    expect(frame).toMatch(/what is a functor\s+1 msg · chat/);
     expect(frame).not.toContain('an old manual save');
     expect(frame).not.toContain('fix the parser');
     app.unmount();

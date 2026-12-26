@@ -140,6 +140,7 @@ function startsWithByIdentity(next: Message[], prev: Message[]): boolean {
 export const WEB_HELP_KEYS: readonly string[] = [
   '  ⌘V/Ctrl+V, drop    attach an image; its text is read out and attached',
   '  shift+enter        new line in the input box',
+  '  ↑/↓                the lines you sent, from the first or last line of the box',
   '  esc                stop the running turn (from an empty input box)',
   '  mode pill          switch mode (the menu in the input box)',
 ];

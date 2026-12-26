@@ -33,16 +33,10 @@ export function diffStat(preview: string): { added: number; removed: number } | 
   return added || removed ? { added, removed } : null;
 }
 
-// `just now`, `5 min ago`, `2 h ago`, `3 d ago`, then the date: a resume list read at a glance.
-export function savedAgo(savedAt: string, now: number): string {
-  const at = Date.parse(savedAt);
-  if (!Number.isFinite(at)) return savedAt;
-  const minutes = Math.floor((now - at) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days} d ago`;
-  return new Date(at).toISOString().slice(0, 10);
+// The tab's title, so one in the background shows that the agent is waiting. Only what the agent
+// asked: the other dialogs answer something just typed here.
+export function pageTitle(dialogs: readonly { dialog: { kind: string } }[]): string {
+  const kinds = dialogs.map(d => d.dialog.kind);
+  if (kinds.includes('approval')) return 'Approval needed · reika';
+  return kinds.includes('question') ? 'Question · reika' : 'reika';
 }

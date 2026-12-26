@@ -250,6 +250,10 @@ export function createLogReader(): { read: (line: string) => LogRow[] } {
         return f.continue === 'true' ? row('info', 'picked up from where it was cut') : [];
       case 'content-spin':
         return f.gate === 'cut' ? row('bad', 'reply cut: it was repeating itself') : [];
+      case 'call-spin':
+        return f.gate === 'cut'
+          ? row('bad', `${f.tool ?? 'tool'} call cut: it was repeating itself`)
+          : [];
       case 'typecheck-at-stop':
         return f.tone === 'warn' ? row('warn', 'type errors left when the turn stopped') : [];
       // A read is logged as its trace instead of a tool-call line; through bash, as the bare path.

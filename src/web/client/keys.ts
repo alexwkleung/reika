@@ -36,6 +36,12 @@ export type ComposerContext = {
 
 const plain = (e: ComposerKey): boolean => !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
 
+// An Enter that commits an IME composition, which must never send. Safari ends the composition
+// before the keydown, so there only the legacy key code says so.
+export function isComposingKey(e: { isComposing: boolean; keyCode?: number }): boolean {
+  return e.isComposing || e.keyCode === 229;
+}
+
 export function composerKeyAction(e: ComposerKey, ctx: ComposerContext): ComposerAction {
   if (e.isComposing) return 'none';
   if (ctx.completing) {
@@ -54,6 +60,22 @@ export function composerKeyAction(e: ComposerKey, ctx: ComposerContext): Compose
   // Escape stops a turn only from an empty box, so a half-typed prompt is never a stop by accident.
   if (e.key === 'Escape' && ctx.busy && ctx.text === '') return 'abort';
   return 'none';
+}
+
+// What owns its own keys, so a key pressed on one is never the input box's.
+const OWNS_KEYS =
+  'button, a, input, textarea, select, summary, [role="menu"], [role="dialog"], [contenteditable]';
+
+// A key pressed with the focus on the page itself. Space is left out: it scrolls the transcript.
+export function pageKeyAction(
+  e: Omit<ComposerKey, 'shiftKey'> & { target: unknown; defaultPrevented?: boolean },
+  ctx: { text: string; busy: boolean },
+): 'focus' | 'abort' | 'none' {
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return 'none';
+  const target = e.target as { closest?: (selector: string) => unknown } | null;
+  if (target?.closest?.(OWNS_KEYS)) return 'none';
+  if (e.key === 'Escape') return ctx.busy && ctx.text === '' ? 'abort' : 'none';
+  return e.key.length === 1 && e.key !== ' ' ? 'focus' : 'none';
 }
 
 // Where the caret sits, for the history rule: no selection, and no line break before (or after) it.

@@ -10,10 +10,12 @@ import {
   TRANSCRIPT_VERSION,
   deriveTitle,
   formatModeRuns,
+  formatModelRuns,
   formatUsageHeader,
   renderTxt,
   saveTranscript,
   serializeJsonl,
+  summarizeModels,
   summarizeModes,
   type TranscriptMeta,
   type TranscriptUsage,
@@ -311,6 +313,107 @@ describe('mode in the saved record', () => {
     expect(txt).toContain('You [plan]:');
     // The `/plan` echo ran between turns — it has no mode of its own to claim.
     expect(txt).toContain('You:\n  /plan');
+  });
+});
+
+// A session launched on one model and switched midway: the header's `model` is the one that ran
+// last, so the turns each model produced are recorded as runs beside it.
+const SWITCHED_MODELS: Message[] = [
+  { role: 'user', content: 'fix the parser', mode: 'agent', model: 'qwen3.8-27b' },
+  { role: 'assistant', content: 'on it' },
+  { role: 'user', content: 'and the tests', mode: 'agent', model: 'qwen3.8-27b' },
+  { role: 'shell', command: 'npm test', output: '2 failed' },
+  { role: 'user', content: '/model kimi', meta: true },
+  { role: 'user', content: 'ship it', mode: 'agent', model: 'kimi-k3' },
+];
+
+describe('summarizeModels', () => {
+  it('collapses consecutive turns on one model into runs, and splits where it changed', () => {
+    expect(summarizeModels(SWITCHED_MODELS)).toEqual([
+      { model: 'qwen3.8-27b', from: 1, to: 2 },
+      { model: 'kimi-k3', from: 4, to: 4 },
+    ]);
+  });
+
+  it('numbers turns as summarizeModes does, so the two timelines line up', () => {
+    // Turn 3 is the shell command: it takes a number and claims no model, which is why the second
+    // run starts at 4 rather than 3 — and why the modes' `shell` run is turn 3 too.
+    const modes = summarizeModes(SWITCHED_MODELS);
+    expect(modes.find(r => r.mode === 'shell')).toEqual({ mode: 'shell', from: 3, to: 3 });
+    expect(summarizeModels(SWITCHED_MODELS).at(-1)).toEqual({ model: 'kimi-k3', from: 4, to: 4 });
+  });
+
+  it('leaves untagged turns out instead of guessing, and does not merge across the gap', () => {
+    const runs = summarizeModels([
+      { role: 'user', content: 'a', model: 'qwen3.8-27b' },
+      { role: 'user', content: 'b' },
+      { role: 'user', content: 'c', model: 'qwen3.8-27b' },
+    ]);
+    expect(runs).toEqual([
+      { model: 'qwen3.8-27b', from: 1, to: 1 },
+      { model: 'qwen3.8-27b', from: 3, to: 3 },
+    ]);
+  });
+
+  it("keeps one run across a subagent's task, numbered as the modes number it", () => {
+    const messages: Message[] = [
+      { role: 'user', content: 'a', mode: 'agent', model: 'qwen3.8-27b' },
+      { role: 'user', content: 'task', mode: 'agent', nested: true },
+      { role: 'user', content: 'b', mode: 'agent', model: 'qwen3.8-27b' },
+    ];
+    expect(summarizeModels(messages)).toEqual([{ model: 'qwen3.8-27b', from: 1, to: 3 }]);
+    expect(summarizeModes(messages)).toEqual([{ mode: 'agent', from: 1, to: 3 }]);
+  });
+
+  it('records nothing for a conversation with no turns', () => {
+    expect(summarizeModels([{ role: 'system', content: 'New session' }])).toEqual([]);
+  });
+});
+
+describe('formatModelRuns', () => {
+  it('renders the arc with singular and ranged turn numbers', () => {
+    expect(formatModelRuns(summarizeModels(SWITCHED_MODELS))).toBe(
+      'qwen3.8-27b (turns 1-2) → kimi-k3 (turn 4)',
+    );
+  });
+
+  it('says so when nothing was recorded, never naming the save-time model', () => {
+    expect(formatModelRuns([])).toBe('(none recorded)');
+  });
+});
+
+describe('model in the saved record', () => {
+  it('puts the per-turn model on the prompts the session stamped it on', () => {
+    const lines = serializeJsonl(SWITCHED_MODELS, META).trimEnd().split('\n').slice(1);
+    const parsed = lines.map(l => JSON.parse(l) as Message);
+    expect(parsed.filter(m => m.role === 'user').map(m => (m as { model?: string }).model)).toEqual(
+      ['qwen3.8-27b', 'qwen3.8-27b', undefined, 'kimi-k3'],
+    );
+  });
+
+  it('headers both the jsonl and the txt with the derived arc', () => {
+    const meta = JSON.parse(serializeJsonl(SWITCHED_MODELS, META).split('\n')[0]);
+    expect(meta.modelRuns).toEqual(summarizeModels(SWITCHED_MODELS));
+    const txt = renderTxt(SWITCHED_MODELS, META);
+    expect(txt).toContain(`# models:   ${formatModelRuns(summarizeModels(SWITCHED_MODELS))}`);
+    // The single `model` is marked as the save-time one, as the `mode` line already is.
+    expect(txt).toContain(`# model:    ${META.model} (at save)`);
+  });
+
+  it('scrubs a model id that is a local path everywhere it is written', () => {
+    const model = join(homedir(), 'models', 'qwen.gguf');
+    const msgs: Message[] = [{ role: 'user', content: 'hi', mode: 'agent', model }];
+    const meta = { ...META, model };
+    for (const out of [serializeJsonl(msgs, meta), renderTxt(msgs, meta)]) {
+      expect(out).not.toContain(homedir());
+      expect(out).toContain('~/models/qwen.gguf');
+    }
+    expect(serializeJsonl(msgs, meta, { redact: false })).toContain(model);
+  });
+
+  it('writes an empty timeline for a transcript saved before turns carried a model', () => {
+    const meta = JSON.parse(serializeJsonl(MIXED_MODES, META).split('\n')[0]);
+    expect(meta.modelRuns).toEqual([]);
   });
 });
 

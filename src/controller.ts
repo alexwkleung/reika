@@ -321,6 +321,8 @@ export type LiveTurn = {
   // this is set from the moment one starts, so a front end can show it while the model streams.
   backgroundRunning: EventArg<'onBackgroundRunning'>;
   promptProgress: NonNullable<EventArg<'onPromptProgress'>> | null;
+  // The call the model is writing, whose arguments are drawn nowhere until it commits.
+  callProgress: NonNullable<EventArg<'onToolCallProgress'>> | null;
   // Milliseconds left in a wait for a rate-limited endpoint (#1312); 0 when the request is not
   // waiting one out. Ephemeral in-progress status, so the busy label and not a scrollback line.
   rateLimitWait: EventArg<'onRateLimitWait'>;
@@ -354,6 +356,7 @@ export function emptyLive(): LiveTurn {
     backgroundWait: 0,
     backgroundRunning: 0,
     promptProgress: null,
+    callProgress: null,
     rateLimitWait: 0,
     looping: false,
   };
@@ -1106,6 +1109,10 @@ export function createController(opts: {
         onPromptProgress: progress => {
           setLive({ promptProgress: progress ?? null });
           front.events?.onPromptProgress?.(progress);
+        },
+        onToolCallProgress: progress => {
+          setLive({ callProgress: progress ?? null });
+          front.events?.onToolCallProgress?.(progress);
         },
         onRateLimitWait: rateLimitWait => {
           setLive({ rateLimitWait });

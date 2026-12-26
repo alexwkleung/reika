@@ -11,6 +11,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
   the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
   (#1362).
+- While the model writes a long tool call, the busy line says which one and how much has arrived
+  (`Writing tool call: bash · 4.2k chars`), in a subagent too. Before, nothing moved until the call was
+  finished, which looked like a hang (#1368).
 
 - Pasting an image with ctrl-v now works on Linux and WSL: the clipboard is read with
   `wl-paste` on Wayland or `xclip` on X11, and through PowerShell in WSL. When the tool
@@ -18,16 +21,57 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A saved session now records which model produced each turn, so one that switched models with
+  `/model` shows the whole sequence (`# models: qwen3.8-27b (turns 1-2) → kimi-k3 (turn 4)`,
+  `modelRuns` on the JSONL header) instead of only the model it ended on, which the header's `model`
+  is now labelled as (`at save`) (#1372).
+- A failed tool call now stands out in the transcript, in the terminal and on the web page: `exit 1` and
+  `Write refused` are yellow, and `killed by SIGTERM`, `Edit failed` or `Bash timeout` is red. A
+  command moved to the background is marked in cyan. The rest of the row and the output stay grey
+  (#1373).
+- A `background_task` launch is marked in cyan too (`Started background task 1: …`), so the row
+  stands out in the scrollback, where the call's glyph is easy to miss. The command stays grey
+  (#1374).
 - A `bash` call that prints `rg: command not found`, piped or not, now says ripgrep is not installed and
   points at the grep tool, which returns context lines, or at `grep -rn` when the turn does not
   confirm that tool is offered, instead of leaving the model to retry blindly (#1303).
+- Links are clickable in kitty, which now gets a markdown link's text instead of `text (url)`
+  (#1375).
 
 ### Fixed
 
+- An approval or question that opens while you are typing no longer takes the keys you meant for the
+  input box, in the terminal and on the web page. A `y` or a space in your next message could approve
+  a command you had not read. Your keys now stay in the box until you pause for a second (#1376).
+- Answering a question in the terminal no longer starts from the prompt you were typing, and that
+  draft comes back afterwards (#1376).
+- On the web page, the Enter that confirms a Chinese or Japanese word no longer sends a half-typed
+  answer or decline reason (#1376).
+- Small mismatches between the terminal and the web page: approvals in the terminal number their rows
+  and take a digit to move to one, as questions do; `y` and `n` move to the yes and the no of a web
+  confirm; the browser tab's title says when an approval or a question is waiting; the page's `/help`
+  lists `↑`/`↓`; and session lists say `1 msg` and write times one way (#1378).
+- Overlapping reads of a file sent in one parallel batch now count as one pass, so a single batch no
+  longer pauses the model's reads (#1366).
 - OCR language tags now accept a three-letter language code with a region (`eng-US`) and
   map `zho` like `zh`, so `zho-TW` and `zho-Hant` select Traditional Chinese. The message for a
   missing tesseract now says to restart reika after installing it, since the miss is remembered for
   the session (#1302).
+- A tool call cut off by the token limit is no longer run. Reika used to repair the unfinished
+  arguments and run them, so half a command could execute, or half a file could be written. The model
+  is now told the call was cut off and to send a shorter one (#1367).
+- A tool call that keeps repeating the same text is now stopped after a few thousand characters and not
+  run, instead of being generated until the token limit. It happens at most once per turn, and
+  `REIKA_CONTENT_SPIN=0` turns it off (#1369).
+- In the terminal's input box, Backspace, Delete and the arrow keys treat an emoji as one character
+  instead of leaving half of it behind, and fn-delete (forward Delete) deletes forward (#1377).
+- `↑` in the terminal no longer gets stuck on an earlier line that ends in `@file` or is a command: a
+  recalled line does not open the completion list (#1377).
+- The terminal's `/model` list scrolls when it is longer than the screen, a long Chinese or Japanese
+  title in `/resume` keeps to one row, and queued messages take one row each, with those past five
+  counted. A long one could fill the screen and wipe the terminal's scrollback (#1377).
+- On the web page, typing with the focus on the conversation goes to the input box, Esc there stops
+  the turn, and an unsent message survives a reload (#1377).
 
 ## [0.20.0] - 2026-12-25
 

@@ -42,6 +42,7 @@ const fullUser: Full<'user'> = {
   background: [{ id: 1, command: 'npm test', summary: 'Ran: npm test', exitCode: 0 }],
   mode: 'plan',
   skill: 'issue',
+  model: 'qwen3.8-27b',
 };
 const fullAssistant: Full<'assistant'> = {
   role: 'assistant',
@@ -102,7 +103,7 @@ const everyRole: Message[] = [
 ];
 
 describe('wireMessage', () => {
-  it('drops exactly the eight fields no renderer draws, across every role', () => {
+  it('drops exactly the nine fields no renderer draws, across every role', () => {
     const dropped = new Set<string>();
     for (const msg of everyRole) {
       const out = Object.keys(wireMessage(msg));
@@ -115,6 +116,7 @@ describe('wireMessage', () => {
         'argsAged',
         'background',
         'continuationTail',
+        'model',
         'payload',
         'payloadId',
         'reasoningAged',
@@ -139,8 +141,9 @@ describe('wireMessage', () => {
   });
 
   it('keeps every field of the roles with nothing to drop', () => {
-    const { background, ...userKept } = fullUser;
+    const { background, model, ...userKept } = fullUser;
     void background;
+    void model;
     expect(wireMessage(fullUser)).toEqual(userKept);
     for (const msg of [fullError, fullSystem, fullCompaction, fullShell]) {
       expect(wireMessage(msg)).toEqual(msg);
@@ -368,6 +371,9 @@ describe('dialog builders', () => {
     };
     expect(confirmDialog(spec)).toEqual({ kind: 'confirm', ...spec, initial: 0 });
     expect(Object.keys(confirmDialog(spec))).not.toContain('accept');
+    expect(
+      confirmDialog({ ...spec, accept: 'fetch', decline: { index: 2, label: 'keep closed' } }),
+    ).toMatchObject({ accept: 'fetch', decline: 2 });
     expect(confirmDialog({ ...spec, accept: 'apply' }, 1)).toEqual({
       kind: 'confirm',
       ...spec,
