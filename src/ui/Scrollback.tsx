@@ -3,7 +3,7 @@ import { useMemo, useRef } from 'react';
 import { Box, Static, Text } from 'ink';
 import chalk from 'chalk';
 import stringWidth from 'string-width';
-import { supportsHyperlink } from 'supports-hyperlinks';
+import { supportsHyperlink } from './hyperlinks.js';
 import type { Message, PlanChecks } from '../types.js';
 import { openFenceBefore, renderMarkdown, renderReasoningMarkdown } from './markdown.js';
 import { glyphs } from './glyphs.js';

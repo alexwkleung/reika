@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { supportsHyperlink } from 'supports-hyperlinks';
+import { supportsHyperlink } from '../ui/hyperlinks.js';
 import { resolveDefaultMode } from '../config.js';
 import { createController } from '../controller.js';
 import { startMode, type LastState } from '../laststate.js';

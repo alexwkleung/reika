@@ -187,7 +187,7 @@ describe('renderMarkdown links', () => {
   });
 
   // Under vitest stdout is a pipe, so the default is the no-hyperlink branch (the assertions
-  // above rely on that). FORCE_HYPERLINK=1 is supports-hyperlinks' override, re-read per render.
+  // above rely on that). FORCE_HYPERLINK=1 is supportsHyperlink's override, re-read per render.
   it('does not underline where the terminal has no OSC 8 hyperlinks', () => {
     chalk.level = 3;
     const out = renderMarkdown('see https://example.com/docs here');

@@ -142,7 +142,7 @@ describe('startProfile', () => {
 });
 
 describe('setAtLaunch', () => {
-  it('sees keys present before dotenv ran and not ones set afterwards', () => {
+  it('sees keys present before the .env files loaded and not ones set afterwards', () => {
     expect(setAtLaunch('PATH')).toBe(true);
     process.env.REIKA_LAST_STATE_TEST_KEY = '1';
     try {
