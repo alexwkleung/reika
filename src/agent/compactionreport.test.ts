@@ -254,9 +254,9 @@ describe('noteRoundMaxTokens', () => {
     expect(noteRoundMaxTokens(undefined, false)).toBeUndefined();
   });
 
-  // The cap's whole safety argument: it sits above the largest note the fold can keep (the 4000
-  // char clamp, at the pessimistic 1.6 chars/token), so it only ever ends a run-on's tail.
-  it('clears the clamp, so no note the recap keeps is cut by it', () => {
+  // The cap's safety argument: it clears the longest note measured (4000 chars) at the pessimistic
+  // 1.6 chars/token, so in practice it only ever ends a run-on's tail.
+  it('clears every measured note, so the recap keeps what it wrote', () => {
     expect(NOTE_MAX_TOKENS).toBeGreaterThanOrEqual(Math.ceil(4000 / 1.6));
   });
 });

@@ -27,9 +27,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - While a local model writes its compaction note, the reply now stops after about 3000 tokens
   instead of running on to the window's whole remaining budget. A model that kept planning after
-  the note held up the fold for all of it, though that text was already discarded. The cap sits
-  above the 4000-character note the recap keeps, so no note is cut by it; a hosted or unprefilled
-  note keeps its full budget (#1393).
+  the note held up the fold for all of it, though that text was already discarded. The cap clears
+  the longest note measured in saved sessions (4000 characters), so no note a fold has kept is cut
+  by it; a hosted or unprefilled note keeps its full budget (#1393).
 - A saved session now records which model produced each turn, so one that switched models with
   `/model` shows the whole sequence (`# models: qwen3.8-27b (turns 1-2) → kimi-k3 (turn 4)`,
   `modelRuns` on the JSONL header) instead of only the model it ended on, which the header's `model`
@@ -58,6 +58,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A compaction note is no longer cut at 4,000 characters when the recap has room for more. A note that
+  is still too long now loses its middle instead of its end, so the list of what is still open
+  survives (#1394).
 - An answer no longer ends up inside the Thinking block when the model writes a literal `</think>` in
   its thinking and the API takes it for the real one. The terminal, the web page and `/save` now show
   the answer as the reply (#1392).

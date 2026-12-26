@@ -246,12 +246,10 @@ function partialStopTail(text: string): number {
   return 0;
 }
 
-// Hard cap on a note — a runaway guard only. The directive asks for ~1500 chars and the fold sizes
-// the note under NOTE_SHARE of the recap budget (`fitNote`), which is the real bound. This used to
-// be 2400 and bit first: a 2400+ char note was cut here while the recap still had room, and the
-// cut landed in its "still open" list — the half the parent reads next. 4000 clears the recap
-// budget at every window that folds (≈ 4.2k chars at 24k) so `fitNote` decides, not this.
-export const COMPACTION_NOTE_MAX_CHARS = 4000;
+// A runaway guard only: the directive asks for ~1500 chars, and the real bound is `fitNote`'s share
+// of the recap budget (compaction.ts), which grows with the window. At 4000 this bit first on every
+// window above ~16k and cut notes the recap had room for.
+export const COMPACTION_NOTE_MAX_CHARS = 12_000;
 
 // Ceiling on the note round's OWN generation, on the prefilled attempt only. `max_tokens`
 // is a hard server stop, not an instruction — the model cannot see it, so this only ends a
@@ -259,12 +257,12 @@ export const COMPACTION_NOTE_MAX_CHARS = 4000;
 // first and the model then writes its next-step thinking after it, which `prefilledReply` cuts
 // away once the reply arrives. Without a ceiling that tail decodes to the model's own stop or the
 // whole remaining window budget, and the round sits "Writing compaction note" through all of it.
-// 3000 arrives from the clamp above: `clampCompactionNote` keeps at most 4000 chars, and at the
-// pessimistic 1.6 chars/token (docs/findings.md) that is ≈2500 tokens, so a cap at 3000 cannot cut
-// a note the fold would have kept. Measured over 393 saved notes: the longest kept note is 4000
-// chars = 2500 tokens at that density, and none would have reached the cap. Prefilled only — an
-// unprefilled reply reasons before it writes, and those tokens count against `max_tokens` too, so
-// a cap there would starve the note itself.
+// every measured note and more: over 393 saved notes the longest kept is 4000 chars = 2500 tokens
+// at that density, none of which reach the cap. (`clampCompactionNote` is a 12000-char runaway
+// guard and `fitNote` bounds the note at NOTE_SHARE of a recap budget that grows with the window,
+// so a very long note at a wide window can exceed 3000 tokens — the measured form does not.)
+// Prefilled only — an unprefilled reply reasons before it writes, and those tokens count against
+// `max_tokens` too, so a cap there would starve the note itself.
 export const NOTE_MAX_TOKENS = 3000;
 
 export function noteRoundMaxTokens(
@@ -289,9 +287,38 @@ export function buildCompactionReportDirective(n: number): string {
 }
 
 export function clampCompactionNote(text: string): string {
-  const t = text.trim();
-  if (t.length <= COMPACTION_NOTE_MAX_CHARS) return t;
-  return t.slice(0, COMPACTION_NOTE_MAX_CHARS - 1).trimEnd() + '…';
+  return cutNoteMiddle(text.trim(), COMPACTION_NOTE_MAX_CHARS);
+}
+
+// The line that opens a note's list of what is left. A colon, bold or line end must follow, so
+// "Open the file and …" is not one.
+const OPEN_SECTION_RE =
+  /^[#>*\- \t]*(?:what(?:'s| is) )?(?:still )?(?:open|remaining|unresolved|todo|next steps?)\b[^\n:]{0,40}(?::|\*\*|$)/gim;
+
+// The most of a cut note its end may take; the rest is what it established.
+const NOTE_TAIL_SHARE = 0.5;
+
+// Fits a note into `room` chars by dropping its middle. A note leads with what it established and
+// ends with what is still open, and the model acts on the second next, so a cut from either end
+// alone loses a half it needs. The marker counts the loss, since the next note is written from this
+// one and a silent cut would read as the whole.
+export function cutNoteMiddle(text: string, room: number): string {
+  if (text.length <= room) return text;
+  const marker = (cut: number): string => `\n[… ${cut} chars of this note were cut here …]\n`;
+  const forText = room - marker(text.length).length;
+  // Too little room for two readable ends.
+  if (forText < 80) return text.slice(0, Math.max(0, room - 1)).trimEnd() + '…';
+  const tailMax = Math.floor(forText * NOTE_TAIL_SHARE);
+  const open = [...text.matchAll(OPEN_SECTION_RE)].find(m => text.length - m.index <= tailMax);
+  let tailAt = open?.index ?? text.length - tailMax;
+  if (!open) {
+    // Start on a whole line when one begins soon enough to keep most of the tail.
+    const line = text.indexOf('\n', tailAt) + 1;
+    if (line > 0 && line - tailAt < tailMax / 2) tailAt = line;
+  }
+  const tail = text.slice(tailAt);
+  const head = text.slice(0, forText - tail.length).trimEnd();
+  return head + marker(tailAt - head.length) + tail;
 }
 
 // The header the recap puts over the note. Says whose words these are: the model reasons very

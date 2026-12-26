@@ -383,9 +383,11 @@ window.
   that refused the call, yet it continued a started note every time. The reasoning block is skipped.
   The started reply is also capped at 3000 tokens (`NOTE_MAX_TOKENS`) — a hard stop the model cannot
   see, so it does not shorten the note, but it ends a run-on: a model that keeps planning after the
-  note (text reika cuts away anyway) no longer decodes to the window's whole remaining budget. The
-  cap clears the 4000-character note the recap can hold, at the pessimistic 1.6 chars/token, so no
-  note the fold keeps is cut by it; the plain ask keeps its full budget, since a reply that reasons
+  note (text reika cuts away anyway) no longer decodes to the window's whole remaining budget. 3000
+  tokens clears the longest note measured in saved sessions (4000 characters) at the pessimistic
+  1.6 chars/token, so no note a fold has kept is cut by it; a note longer than the cap at a wide
+  window is cut by it, as a `max_tokens` stop. The
+  plain ask keeps its full budget, since a reply that reasons
   before writing spends `max_tokens` on the reasoning. Hosted APIs never get it
 - **`REIKA_CONTINUE`** — The trimmed **tail** of the block is moved into the reply (`content`),
   followed by a nudge to resume. It has to move because a chat template renders earlier
