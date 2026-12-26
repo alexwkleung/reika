@@ -66,7 +66,7 @@ Cmd+←/→ depends on terminal configuration; Ctrl+A/E always works. The full k
 
 ## Images
 
-Ctrl-v pastes an image (macOS and Windows clipboard reader) and `@shot.png` / dropped paths / web
+Ctrl-v pastes an image (see [Platforms](platforms.md#what-differs-by-platform) for what reads the clipboard) and `@shot.png` / dropped paths / web
 uploads attach images through local text recognition, so they work with any model, text-only
 included. On macOS and Windows that uses `@napi-rs/system-ocr`; on Linux it uses the local
 `tesseract` CLI when installed (streaming image bytes over stdin/stdout with no temp files), and
