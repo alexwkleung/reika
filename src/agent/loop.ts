@@ -193,7 +193,7 @@ import {
   contextPressureBand,
   contextPressureNotice,
 } from './contextpressure.js';
-import { foldAfterShed, wouldFold, type CompactionNote } from './compaction.js';
+import { foldAfterShed, noteFate, wouldFold, type CompactionNote } from './compaction.js';
 import {
   ceilingPressure,
   planFill,
@@ -3245,7 +3245,7 @@ async function runTurnRounds(opts: {
           } as Message);
         }
         debugLog(
-          `[reika:debug] round=${i} compaction-report n=${n} chars=${text.length} src=${picked.src}` +
+          `[reika:debug] round=${i} compaction-report n=${n} chars=${text.length} raw=${picked.text.trim().length} src=${picked.src}` +
             `${retry ? ' retried=1' : ''} prefill=${!prefill ? 'off' : noteLatches.assistantPrefill ? 'rejected' : 'on'}` +
             ` ${describe(retry ?? rep)}\n`,
         );
@@ -3333,6 +3333,7 @@ async function runTurnRounds(opts: {
       debugLog(
         `[reika:debug] round=${i} compaction removed=${removed}` +
           (recap ? ` recap=${recap.content.length}c` : '') +
+          (recap && note ? ` note=${noteFate(recap.content, note)}` : '') +
           `\n`,
       );
       if (recap) {
