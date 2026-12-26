@@ -361,6 +361,16 @@ describe('outcomeRuns', () => {
       expect(toned(`${label}: a.ts`)).toEqual([{ text: label, tone: 'error' }]);
     }
   });
+  it('marks a call reika refused, but not a program that prints refused', () => {
+    for (const [label, rest] of [
+      ['Write refused', ': /etc/x is outside the project directory'],
+      ['Bash refused', ' (read-only mode): touch a.txt.'],
+      ['Call refused', ': docs:find is set to ask before every call'],
+    ]) {
+      expect(outcomeRuns(label + rest)).toEqual([{ text: label, tone: 'warn' }, { text: rest }]);
+    }
+    expect(toned('Ran: echo Write refused: x (17 bytes output)')).toEqual([]);
+  });
   it('marks a command moved to the background', () => {
     expect(toned('Moved to background: npm test (still running after 1m 00s, task 1)')).toEqual([
       { text: 'Moved to background', tone: 'info' },

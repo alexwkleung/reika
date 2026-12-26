@@ -284,18 +284,26 @@ const FAILED_LABEL =
 // Whitespace may be a wrap break, as in TRAILING_STAT.
 const TRAILING_STATUS = /\((exit\s+\d+|killed\s+by\s+\w+),\s+[\d,.]+\S*\s+bytes\s+output\)$/;
 
+// A call reika's own rules turned away (`Write refused:`, `Bash refused (read-only mode):`). Yellow,
+// not red: nothing broke, but the call did not happen.
+const REFUSED_LABEL = /^[A-Z][a-z]+ refused(?=:| \()/;
 // A `bash` call the harness moved to the background (agent/backgroundtasks.ts): its result comes
 // later as an `info` receipt, and nothing on its grey call row says so (callGlyphSlot).
 const MOVED_LABEL = /^Moved to background(?=:)/;
+const OUTCOME_LABELS = [
+  [FAILED_LABEL, 'error'],
+  [REFUSED_LABEL, 'warn'],
+  [MOVED_LABEL, 'info'],
+] as const;
 
 // The words of a result summary that say the call went wrong, or has not finished. A non-zero exit is a warning, not an
 // error: grep with no match and diff with differences exit 1 as ordinary answers (#200).
 export function outcomeRuns(text: string): OutcomeRun[] {
-  const failed = FAILED_LABEL.exec(text);
-  const label = failed ?? MOVED_LABEL.exec(text);
-  if (label) {
-    const rest = text.slice(label[0].length);
-    return [{ text: label[0], tone: failed ? 'error' : 'info' }, ...(rest ? [{ text: rest }] : [])];
+  for (const [re, tone] of OUTCOME_LABELS) {
+    const label = re.exec(text)?.[0];
+    if (!label) continue;
+    const rest = text.slice(label.length);
+    return [{ text: label, tone }, ...(rest ? [{ text: rest }] : [])];
   }
   const status = TRAILING_STATUS.exec(text);
   if (!status) return [{ text }];

@@ -17,9 +17,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
-- A failed tool call now stands out in the transcript, in the terminal and on the web page: `exit 1` is
-  yellow, and `killed by SIGTERM`, `Edit failed` or `Bash timeout` is red. A command
-  moved to the background is marked in cyan. The rest of the row and the output stay grey
+- A failed tool call now stands out in the transcript, in the terminal and on the web page: `exit 1` and
+  `Write refused` are yellow, and `killed by SIGTERM`, `Edit failed` or `Bash timeout` is red. A
+  command moved to the background is marked in cyan. The rest of the row and the output stay grey
   (#1373).
 - A `bash` call that prints `rg: command not found`, piped or not, now says ripgrep is not installed and
   points at the grep tool, which returns context lines, or at `grep -rn` when the turn does not
