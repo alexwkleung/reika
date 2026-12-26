@@ -74,7 +74,7 @@ export const TUI_HELP_KEYS: readonly string[] = [
   '  ctrl-b / ctrl-f    back / forward one character',
   '  alt-← / alt-→      back / forward one word (alt-b / alt-f too)',
   '  ctrl-w / alt-d     delete the word before / after the cursor',
-  '  ctrl-u / ctrl-k    delete to the start / end of the box',
+  '  ctrl-u / ctrl-k    delete to the start / end of the line',
   '  ctrl-d / fn-delete delete the character under the cursor',
 ];
 
