@@ -28,6 +28,24 @@ Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', {
   },
 });
 
+const observers = new Set<() => void>();
+Object.assign(globalThis, {
+  ResizeObserver: class {
+    constructor(private readonly notify: () => void) {
+      observers.add(notify);
+    }
+    observe() {}
+    disconnect() {
+      observers.delete(this.notify);
+    }
+  },
+});
+const resizeTo = (body: number, box: number) =>
+  act(async () => {
+    Object.assign(heights, { body, box });
+    for (const notify of observers) notify();
+  });
+
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { ReasoningBlock } = await import('./blocks.js');
@@ -64,6 +82,21 @@ describe('ReasoningBlock window cap', () => {
     const html = container.innerHTML;
     expect(html).not.toContain('<details');
     expect(html).not.toContain('reasoning-window--full');
+  });
+
+  it('follows a resize after the commit, and keeps the toggle while hidden', async () => {
+    heights.body = 200;
+    heights.box = 300;
+    const { container, render } = await mount();
+    await render(thought);
+    expect(container.innerHTML).not.toContain('<details');
+    await resizeTo(200, 100);
+    expect(container.innerHTML).toContain('<details');
+    // Opening the details hides the window, so everything in it measures 0.
+    await resizeTo(0, 0);
+    expect(container.innerHTML).toContain('<details');
+    await resizeTo(200, 300);
+    expect(container.innerHTML).not.toContain('<details');
   });
 
   it('live, never offers a toggle even when the window overflows', async () => {

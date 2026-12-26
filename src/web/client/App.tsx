@@ -101,12 +101,16 @@ function useFollowBottom(
     //
     // The height is published for CSS: the Thinking window caps to the transcript viewport less its
     // header (transcript.css), so a long thought fills the view but its title stays on screen. The
-    // main column's bottom padding sits under the last row, so it comes out of the room.
+    // main column's bottom padding sits under the last row, so it comes out of the room; the plan
+    // checklist sits under the live thought only, so its height is published on its own.
     const syncRoom = () => {
       const main = el.firstElementChild as HTMLElement | null;
       const cs = main && typeof getComputedStyle === 'function' ? getComputedStyle(main) : null;
       const pad = cs ? parseFloat(cs.paddingBottom) || 0 : 0;
       el.style.setProperty('--reika-transcript-h', `${Math.max(0, el.clientHeight - pad)}px`);
+      const plan = el.querySelector<HTMLElement>('.live > .plan');
+      const gap = plan ? parseFloat(getComputedStyle(plan).marginTop) || 0 : 0;
+      el.style.setProperty('--reika-live-plan-h', `${plan ? plan.offsetHeight + gap : 0}px`);
     };
     syncRoom();
     const onResize = () => {

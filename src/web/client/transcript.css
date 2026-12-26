@@ -187,13 +187,19 @@
   display: none;
 }
 /* Capped to the transcript viewport less the Thinking header (--reika-transcript-h, measured in
-   App.tsx), filled from the bottom; once full, the oldest row fades at the top. */
+   App.tsx), filled from the bottom; once full, the oldest row fades at the top. Never under 8 rows:
+   a tall dialog on a short window leaves the transcript almost no height. */
 .reasoning-window {
-  max-height: calc(var(--reika-transcript-h, 100dvh) - 1.6em);
+  max-height: max(8 * 1.6em, var(--reika-transcript-h) - 1.6em);
   overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+}
+/* The plan is drawn under the live thought. The commit drops this and adds rows at the top only, so
+   the text being followed stays put. */
+.live .reasoning-window {
+  max-height: max(8 * 1.6em, var(--reika-transcript-h) - var(--reika-live-plan-h) - 1.6em);
 }
 .reasoning-window > .reasoning-text {
   flex: none;
