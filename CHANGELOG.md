@@ -41,6 +41,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Switching windows quickly no longer types `[O[I` into the terminal's input box (#1385).
 - An approval or question that opens while you are typing no longer takes the keys you meant for the
   input box, in the terminal and on the web page. A `y` or a space in your next message could approve
   a command you had not read. Your keys now stay in the box until you pause for a second (#1376).
