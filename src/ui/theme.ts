@@ -28,6 +28,7 @@ const ansi16: Partial<Theme> = {
   warning: 'yellowBright',
   queued: 'yellow',
   subagent: 'yellow',
+  callFailed: 'red',
   autoApprove: 'redBright',
   modeAgent: 'magentaBright',
   modePlan: 'cyanBright',

@@ -437,3 +437,16 @@ describe('the other side of the conversation', () => {
     expect(text(transcript([]))).not.toContain('This conversation is in');
   });
 });
+
+describe('failed calls', () => {
+  it('tints the exit status and the failure label, not the whole row', () => {
+    const exit = row({
+      role: 'tool',
+      callId: 'c1',
+      summary: 'Ran: npm test (exit 1, 20 bytes output)',
+    });
+    expect(exit).toContain('<span class="tool-detail outcome-warn">exit 1</span>');
+    const edit = row({ role: 'tool', callId: 'c1', summary: 'Edit failed: old_string is empty' });
+    expect(edit).toContain('<span class="outcome-error">Edit failed</span>');
+  });
+});
