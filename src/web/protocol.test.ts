@@ -371,6 +371,9 @@ describe('dialog builders', () => {
     };
     expect(confirmDialog(spec)).toEqual({ kind: 'confirm', ...spec, initial: 0 });
     expect(Object.keys(confirmDialog(spec))).not.toContain('accept');
+    expect(
+      confirmDialog({ ...spec, accept: 'fetch', decline: { index: 2, label: 'keep closed' } }),
+    ).toMatchObject({ accept: 'fetch', decline: 2 });
     expect(confirmDialog({ ...spec, accept: 'apply' }, 1)).toEqual({
       kind: 'confirm',
       ...spec,

@@ -68,13 +68,13 @@ points it at another. Without any of those it opens a tab in your default browse
   decode speed, then how full the context is and the cache share, then the token counts and the
   branch's PR. While a background task runs, a `1 background task` chip sits there too.
 - **Approvals and questions** open as a card above the input. A number key moves to that option
-  and Enter answers, so a stray key never answers for you. One that opens while you are typing waits for a
-  one-second pause before it takes your keys. On an approval, `y` and `n` move to Yes
-  and No. The arrow keys and the pointer also step through the options. An approval can take a
-  reason to send with No. A question can take your own answer instead of an option, or a note to
-  send with the option you pick. Esc cancels a model or session picker, or a question asked before
-  sending. On an approval or a question from the model, Esc stops the turn and declines or drops it,
-  as the stop button does.
+  and Enter answers, so a stray key never answers for you. One that opens while you are typing waits
+  for a one-second pause before it takes your keys. On an approval, `y` and `n` move to Yes and No,
+  as they do on a yes/no question asked before sending. The arrow keys and the pointer also step
+  through the options. An approval can take a reason to send with No. A question can take your own
+  answer instead of an option, or a note to send with the option you pick. Esc cancels a model or
+  session picker, or a question asked before sending. On an approval or a question from the model, Esc stops the turn and declines or drops it,
+  as the stop button does. While an approval or a question waits, the tab's title says so.
 - **History** lists this project's saved sessions, newest first, with a filter and a switch for
   your `/save` transcripts. Opening one replaces the conversation in place, as `/resume` does, and
   New conversation is `/new`. Both wait until no prompt is running. On a wide window, history is a

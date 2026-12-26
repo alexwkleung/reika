@@ -46,6 +46,6 @@ describe('ResumeSelect', () => {
     const { lastFrame } = render(<ResumeSelect entries={wide} selectedIndex={0} heading="x" />);
     const rows = (lastFrame() ?? '').split('\n').filter(l => l.includes('修'));
     expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) expect(row).toContain('msgs');
+    for (const row of rows) expect(row).toMatch(/\d+ msgs?\b/);
   });
 });
