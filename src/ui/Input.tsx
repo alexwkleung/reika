@@ -78,7 +78,8 @@ export function Input({
   history: string[];
   // Ctrl+V: pull an image off the system clipboard. Bound to Ctrl rather than Cmd
   // because macOS terminals never forward ⌘, and Cmd+V is the terminal's own paste
-  // (which delivers text only — an image on the clipboard arrives as nothing at all).
+  // (which delivers text only — an image on the clipboard arrives as nothing at all). Alt+V does
+  // the same, because Windows Terminal's default settings keep Ctrl+V for its own paste (#1384).
   onPasteImage?: () => void;
   // Hands a large pasted block to App and returns the marker to put in the buffer instead
   // (see pastes.ts). Without it a paste lands verbatim, which is what breaks the frame.
@@ -370,6 +371,11 @@ export function Input({
     // Alt+D deletes the word ahead, readline's counterpart of ctrl-w.
     if (key.meta && input === 'd') {
       update(value.slice(0, cursor) + value.slice(wordForward(value, cursor)), cursor);
+      return;
+    }
+
+    if (key.meta && input === 'v') {
+      onPasteImage?.();
       return;
     }
 
