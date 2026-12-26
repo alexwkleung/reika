@@ -3126,8 +3126,8 @@ async function runTurnRounds(opts: {
             onRateLimitWait: opts.onRateLimitWait,
             signal: opts.signal,
             calibration,
-            // The prefilled attempt's own ceiling (#839): a hard stop on the post-note tail it
-            // cannot see, sized above everything the recap keeps. Plain asks keep the full budget.
+            // The prefilled attempt has its own ceiling, for the text a model writes after the note
+            // (#839). Plain asks keep the full budget.
             maxTokens: noteRoundMaxTokens(
               computeMaxTokens({
                 contextWindow: window,

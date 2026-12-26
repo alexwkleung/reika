@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clampCompactionNote,
   COMPACTION_CALL_REFUSED,
   compactionNoteContent,
   compactionNotePrefill,
+  NOTE_CUT_OFF_MARKER,
   NOTE_MAX_TOKENS,
   noteRoundMaxTokens,
   PREFILLED_NOTE_MIN_CHARS,
@@ -254,9 +256,36 @@ describe('noteRoundMaxTokens', () => {
     expect(noteRoundMaxTokens(undefined, false)).toBeUndefined();
   });
 
-  // The cap's safety argument: it clears the longest note measured (4000 chars) at the pessimistic
-  // 1.6 chars/token, so in practice it only ever ends a run-on's tail.
-  it('clears every measured note, so the recap keeps what it wrote', () => {
-    expect(NOTE_MAX_TOKENS).toBeGreaterThanOrEqual(Math.ceil(4000 / 1.6));
+  // 6065 chars is the longest prefilled note in the logs, measured before any clamp.
+  it('clears the longest logged note at the pessimistic 1.6 chars/token', () => {
+    expect(NOTE_MAX_TOKENS).toBeGreaterThanOrEqual(Math.ceil(6065 / 1.6));
+  });
+});
+
+describe('a note the token limit cut off', () => {
+  const prefill = compactionNotePrefill(1);
+  const noteOf = (content: string, finishReason: string) =>
+    pickCompactionNote(prefilledReply({ content: prefill + content, finishReason }, prefill)).text;
+
+  it('says so at its end', () => {
+    expect(noteOf('- the gate is bashTool.run\n- empty parts skipped but', 'length')).toBe(
+      `Established:\n- the gate is bashTool.run\n- empty parts skipped but\n\n${NOTE_CUT_OFF_MARKER}`,
+    );
+    expect(pickCompactionNote({ content: 'Found: a.ts and', finishReason: 'length' }).text).toBe(
+      `Found: a.ts and\n\n${NOTE_CUT_OFF_MARKER}`,
+    );
+  });
+
+  it('is not marked when it finished, or when only the text after it was cut', () => {
+    expect(noteOf('- the gate is bashTool.run', 'stop')).not.toContain(NOTE_CUT_OFF_MARKER);
+    for (const after of ['\n\nLet me read b.ts and', '\n</think>\nmore'])
+      expect(noteOf(`- the gate is bashTool.run${after}`, 'length')).toBe(
+        'Established:\n- the gate is bashTool.run',
+      );
+  });
+
+  it('keeps the marker when the note is also cut to fit', () => {
+    const text = noteOf('- finding\n'.repeat(2000), 'length');
+    expect(clampCompactionNote(text).endsWith(NOTE_CUT_OFF_MARKER)).toBe(true);
   });
 });

@@ -9,6 +9,7 @@ import {
   buildCompactionReportDirective,
   compactionNoteHeader,
   compactionNotePrefill,
+  NOTE_CUT_OFF_MARKER,
   NOTE_MAX_TOKENS,
 } from './compactionreport.js';
 
@@ -553,6 +554,24 @@ describe('the note round starts the reply on a local engine (#806)', () => {
     h.scripted.push({ content: 'Established: plain' }, { content: 'final' });
     await run();
     expect(h.captured[0].maxTokens).toBeGreaterThan(NOTE_MAX_TOKENS);
+  });
+
+  it('tells the model when the token limit cut the note itself', async () => {
+    h.scripted.push(
+      { content: `${prefill}- empty parts skipped but`, finishReason: 'length' },
+      { content: 'final' },
+    );
+    const history = bigHistory();
+    await runTurn({
+      userInput: 'keep going',
+      history,
+      bundle: makeBundle(),
+      config: makeConfig(),
+      tools: [noopTool],
+      payloads: new PayloadStore(),
+      onMessage: () => {},
+    });
+    expect(recapOf(history)).toContain(`- empty parts skipped but\n\n${NOTE_CUT_OFF_MARKER}`);
   });
 
   // #819: streamed raw, the thinking, the tag and the call drew and then vanished on commit.

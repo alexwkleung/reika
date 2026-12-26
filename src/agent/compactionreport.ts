@@ -44,7 +44,16 @@ type NoteReply = {
   content?: string;
   reasoning?: string;
   toolCalls?: ToolCall[];
+  finishReason?: string;
+  // The reply ran on past the note and that text was dropped, so the note itself is whole.
+  runOnDropped?: boolean;
 };
+
+// Closes a note the token limit stopped partway: 7 of the 8 such notes in saved logs ended
+// mid-sentence and the model was not told. Last in the text, where `cutNoteMiddle` keeps it.
+// States a fact and asks for nothing.
+export const NOTE_CUT_OFF_MARKER =
+  '[… this note hit the length limit and stops here; what was still open may be missing …]';
 
 // What a call made in the note round gets back (#806). Re-sending the same request with a longer
 // directive left the model never seeing its call refused, and LFM2.5, a pruned qwen3.6-35b-a3b
@@ -93,7 +102,13 @@ export function pickCompactionNote(
   for (const r of [first, retry]) {
     if (!r) continue;
     const text = compactionNoteContent(r);
-    if (text) return { text, reasoning: r.reasoning?.trim() || undefined, src: 'content' };
+    if (!text) continue;
+    const cutOff = r.finishReason === 'length' && !r.runOnDropped;
+    return {
+      text: cutOff ? `${text}\n\n${NOTE_CUT_OFF_MARKER}` : text,
+      reasoning: r.reasoning?.trim() || undefined,
+      src: 'content',
+    };
   }
   const a = first.reasoning?.trim() ?? '';
   const b = retry?.reasoning?.trim() ?? '';
@@ -158,7 +173,7 @@ export function noteEndBeforeNextAction(text: string): number {
 export function prefilledReply<T extends NoteReply>(
   reply: T,
   prefill: string,
-): T & { callsDropped?: number } {
+): T & { callsDropped?: number; runOnDropped?: boolean } {
   const raw = reply.content ?? '';
   const continued = raw.startsWith(prefill) ? raw.slice(prefill.length) : raw;
   const close = continued.indexOf('</think>');
@@ -166,14 +181,17 @@ export function prefilledReply<T extends NoteReply>(
   // A tag closed at once puts the note after it instead.
   const rest = before.trim() || close === -1 ? before : continued.slice(close + 8).trimStart();
   if (!rest.trim()) return { ...reply, content: '' };
-  const content = NOTE_PREFILL_BODY + rest.slice(0, noteEndBeforeNextAction(rest)).trimEnd();
+  const end = noteEndBeforeNextAction(rest);
+  const content = NOTE_PREFILL_BODY + rest.slice(0, end).trimEnd();
   const calls = reply.toolCalls?.length ?? 0;
+  const thinkingAfter = close !== -1 && before.trim() !== '';
+  const ranOn = thinkingAfter || end < rest.length || calls > 0 ? { runOnDropped: true } : {};
   // Decided on the whole reply, before the cut: two bullets and a run-on is a note the model wrote,
   // where a bare "Let me check X" is a lead-in, and the cut leaves the first paragraph either way.
   if (calls && rest.trim().length >= PREFILLED_NOTE_MIN_CHARS) {
-    return { ...reply, content, toolCalls: undefined, callsDropped: calls };
+    return { ...reply, content, toolCalls: undefined, callsDropped: calls, ...ranOn };
   }
-  return { ...reply, content };
+  return { ...reply, content, ...ranOn };
 }
 
 const NOTE_STREAM_STOPS = ['</think>', '<tool_call>'];
@@ -251,19 +269,13 @@ function partialStopTail(text: string): number {
 // window above ~16k and cut notes the recap had room for.
 export const COMPACTION_NOTE_MAX_CHARS = 12_000;
 
-// Ceiling on the note round's OWN generation, on the prefilled attempt only. `max_tokens`
-// is a hard server stop, not an instruction — the model cannot see it, so this only ends a
-// generation that has already run past anything the recap can keep: the prefill puts the note
-// first and the model then writes its next-step thinking after it, which `prefilledReply` cuts
-// away once the reply arrives. Without a ceiling that tail decodes to the model's own stop or the
-// whole remaining window budget, and the round sits "Writing compaction note" through all of it.
-// every measured note and more: over 393 saved notes the longest kept is 4000 chars = 2500 tokens
-// at that density, none of which reach the cap. (`clampCompactionNote` is a 12000-char runaway
-// guard and `fitNote` bounds the note at NOTE_SHARE of a recap budget that grows with the window,
-// so a very long note at a wide window can exceed 3000 tokens — the measured form does not.)
-// Prefilled only — an unprefilled reply reasons before it writes, and those tokens count against
-// `max_tokens` too, so a cap there would starve the note itself.
-export const NOTE_MAX_TOKENS = 3000;
+// Ceiling on the prefilled note's own generation. The model often writes its next-step thinking
+// after the note, which `prefilledReply` drops, and without a ceiling that decodes to the end of the
+// window. A hard stop the model cannot see, and it lands on the note's end if it lands on the note,
+// so it must clear a real one: the longest of 187 logged prefilled notes was 6065 chars before any
+// clamp, 3791 tokens at the pessimistic 1.6 chars/token. Prefilled only: an unprefilled reply
+// reasons first, and that spends the same budget.
+export const NOTE_MAX_TOKENS = 4000;
 
 export function noteRoundMaxTokens(
   computed: number | undefined,
