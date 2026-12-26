@@ -38,6 +38,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - `ctrl-u` and `ctrl-k` in the terminal's input box delete to the start and end of the current line
   instead of the whole message, so clearing one line keeps the others. Pressed again at the edge of a
   line they take the line break and carry on. `ctrl-c` still clears the box (#1379).
+- The web page no longer re-colours every code block in a reply on every frame while it streams: only
+  the block still being written is coloured, and a block whose text did not change is not parsed
+  again. Measured on a 60KB reply, 16ms a frame went to about 1ms (#1382).
 
 ### Fixed
 
