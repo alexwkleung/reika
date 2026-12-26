@@ -25,7 +25,7 @@ export const GLYPH = {
 // with more source lines than this overflows it whatever the width, so the toggle is known before
 // the window is measured (and in a static render); one that overflows by wrapping gets it once
 // measured.
-export const REASONING_WINDOW_ROWS = 8;
+export const REASONING_WINDOW_ROWS = 32;
 
 // Blank-line runs and edge whitespace would become empty rows inside the bar (ui/Scrollback.tsx
 // reasoningLines does the same).
