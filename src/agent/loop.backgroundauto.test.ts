@@ -64,7 +64,7 @@ function makeConfig(maxTurns = 10): Config {
   };
 }
 
-async function run(promptMode: PromptMode): Promise<Message[]> {
+async function run(promptMode: PromptMode, grindPrompt = false): Promise<Message[]> {
   const history: Message[] = [];
   await runTurn({
     userInput: 'run the tests and fix things',
@@ -75,6 +75,7 @@ async function run(promptMode: PromptMode): Promise<Message[]> {
     payloads: new PayloadStore(),
     onMessage: () => {},
     promptMode,
+    grindPrompt,
   });
   return history;
 }
@@ -110,6 +111,17 @@ describe('bash moved to the background (REIKA_BACKGROUND_AUTO)', () => {
     h.scripted = [slow, { content: 'plan', finishReason: 'stop' }];
     const history = await run('plan');
     expect(history.find(m => m.role === 'tool')?.summary).toMatch(/^Ran: /);
+  });
+
+  // Grind's step 5 runs the suite through this same `bash`, so the fixed-surface exclusion that
+  // keeps minimal's runs as measured does not hold here.
+  it('moves a slow command in grind, as in agent mode', async () => {
+    h.scripted = [slow, { content: 'waiting on it', finishReason: 'stop' }, { content: 'done' }];
+    const history = await run('agent', true);
+    const toolMsg = history.find(m => m.role === 'tool');
+    expect(toolMsg?.summary).toMatch(/^Moved to background: /);
+    const delivered = history.find(m => m.role === 'user' && m.harness);
+    expect(textOf(delivered!)).toContain('auto-done');
   });
 
   it('refuses a rerun of a moved command while it is still running', async () => {
