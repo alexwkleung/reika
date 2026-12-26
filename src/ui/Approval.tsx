@@ -247,37 +247,52 @@ function CommandPreview({
   // the user decides whether to run the thing, so it must show the command as written, secrets
   // and all. Tabs and cursor motions still go — inside a bordered box they wrap past the border
   // and the frame comes apart around the very text being approved.
-  const all = sanitizeTerminalText(command).split('\n');
+  // Memoized on the command, like the highlight below it and for the same reason: this dialog
+  // repaints on every keystroke in the decline field and on each of the hold-ease frames (32ms),
+  // so a fitting pass over a heredoc's worth of lines was ~0.8ms of every one of those.
+  // `fitCommandLines` wraps with `wrapAnsi` directly rather than through layout.ts's cache, so
+  // nothing downstream absorbs the repeat either.
+  const all = useMemo(() => sanitizeTerminalText(command).split('\n'), [command]);
   // Same width the rows are rendered at below, so the row counts fitted here are the row counts
   // the dialog actually draws.
   const textWidth = Math.max(1, width - MARKER_WIDTH);
-  const { lines, hidden } = fitCommandLines(all, maxRows, textWidth);
+  const { lines, hidden } = useMemo(
+    () => fitCommandLines(all, maxRows, textWidth),
+    [all, maxRows, textWidth],
+  );
   // Highlighted whole, so a heredoc or a `\` continuation keeps its scope on the rows after the
   // first (#642), and only then cut to the lines that fit. Fitting measured the plain lines, which
   // the paint does not change. Held for the mount, as DiffView holds its hunk: the dialog repaints
   // on every keystroke, and a command past the highlight cache's size would be tokenized each time.
   const level = chalk.level;
+  // `level` is read indirectly: the highlighter paints through chalk, so the same command is a
+  // different string on a 16-colour terminal than on a truecolor one.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const painted = useMemo(() => highlightShellLines(all), [command, level]);
+  const painted = useMemo(() => highlightShellLines(all), [all, level]);
   // Each logical line is pre-wrapped to the dialog width the way DiffView's WrappedRow does it
   // (#489): the `$`/`  ` marker and the text are adjacent siblings in a row Box, and when the row
   // is long enough to wrap, Ink drops the character at that sibling boundary — the space of `$ `,
   // which rendered every long approval as `$git checkout` with continuations back at column 0.
   // Wrapping ourselves keeps each row inside the width, so Ink never wraps one and the marker's
-  // space survives; short commands were the only ones that kept their space before this.
+  // space survives; short commands were the only ones that kept their space before this. Held
+  // with the paint: the rows are a pure function of it and the width, so the same keystroke that
+  // re-uses `painted` re-uses these.
+  const rows = useMemo(
+    () => painted.slice(0, lines.length).map(line => wrapStyledRows(line, textWidth)),
+    [painted, lines.length, textWidth],
+  );
   return (
     <>
-      {painted.slice(0, lines.length).flatMap((line, i) => {
-        const rows = wrapStyledRows(line, textWidth);
-        return rows.map((row, j) => (
+      {rows.map((wrapped, i) =>
+        wrapped.map((row, j) => (
           <Box key={`${i}:${j}`}>
             <Text color={theme.success}>
               {j === 0 && i === 0 ? MARKER : ' '.repeat(MARKER_WIDTH)}
             </Text>
             <Text>{j === 0 ? row : dropWrapWhitespace(row)}</Text>
           </Box>
-        ));
-      })}
+        )),
+      )}
       {hidden > 0 ? <Text color={theme.muted}>{`… ${hidden} more lines`}</Text> : null}
     </>
   );

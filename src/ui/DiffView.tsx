@@ -41,17 +41,26 @@ export function DiffView({
   hiddenNote?: (hiddenLines: number) => string;
 }) {
   const lang = detectLanguage(path);
-  const blocks = parseDiffBlocks(sanitizeDiffLines(diff));
-  const rows = assignLineNumbers(blocks, startLine, oldStartLine);
+  // Parsing, numbering and the row fit are held with the paint below, for the same reason: the
+  // approval dialog repaints on every keystroke in the decline field and on each of the hold-ease
+  // frames (32ms), and a 400-row hunk measured ~0.75ms of re-parsing and re-fitting per repaint.
+  // `fitRowsToHeight` wraps every row, which the wrap cache absorbs, but the parse and the
+  // numbering are pure allocation over the whole diff.
+  const { rows, fit, gutterWidth, contentWidth } = useMemo(() => {
+    const blocks = parseDiffBlocks(sanitizeDiffLines(diff));
+    const numbered = assignLineNumbers(blocks, startLine, oldStartLine);
+    // Width of the number column, sized to the largest line number in view.
+    const gutterWidth = startLine === undefined ? 0 : String(numbered.maxLineNo).length;
+    // Gutter eats columns the content background must not pad over: digits + one space.
+    const contentWidth =
+      startLine === undefined ? maxWidth : Math.max(0, maxWidth - gutterWidth - 1);
+    const fit =
+      maxRows === undefined
+        ? { lines: numbered.lines, hidden: 0 }
+        : fitRowsToHeight(numbered.lines, maxRows, contentWidth);
+    return { rows: numbered, fit, gutterWidth, contentWidth };
+  }, [diff, startLine, oldStartLine, maxWidth, maxRows]);
   const showGutter = startLine !== undefined;
-  // Width of the number column, sized to the largest line number in view.
-  const gutterWidth = showGutter ? String(rows.maxLineNo).length : 0;
-  // Gutter eats columns the content background must not pad over: digits + one space.
-  const contentWidth = showGutter ? Math.max(0, maxWidth - gutterWidth - 1) : maxWidth;
-  const fit =
-    maxRows === undefined
-      ? { lines: rows.lines, hidden: 0 }
-      : fitRowsToHeight(rows.lines, maxRows, contentWidth);
   // Highlighted per version of the file rather than per row (#642), over every row of the hunk
   // even when only the leading ones are drawn: a row's reading must not depend on how many rows
   // the frame had room for. Fitting measures the plain text, which the paint does not change.
@@ -60,9 +69,11 @@ export function DiffView({
   const level = chalk.level;
   const painted = useMemo(
     () => highlightDiffRows(rows.lines, lines => highlightLines(lines, lang)),
-    // `rows` is derived from these; `level` because the paint is.
+    // `rows` is held above, so its identity is the diff and the numbering. `level` is read
+    // indirectly: `highlightLines` paints through chalk, so the same hunk is a different string on
+    // a 16-colour terminal than on a truecolor one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [diff, startLine, oldStartLine, lang, level],
+    [rows, lang, level],
   );
 
   return (

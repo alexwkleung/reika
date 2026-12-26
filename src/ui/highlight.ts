@@ -2,6 +2,18 @@ import chalk, { type ForegroundColorName } from 'chalk';
 // The common set (36 languages, every one detectLanguage maps included), not the full ~190: the
 // full import registers every grammar at startup, ~75ms against ~19ms. A fence in a language
 // outside it renders plain, the same as one in a language highlight.js has never had.
+//
+// Eagerly, and that is the point rather than an oversight: the 370KB here is ~8-15ms of parse and
+// grammar registration, and deferring it does not remove that cost, only chooses when to pay it.
+// A dynamic `import()` on the first fence puts it inside whatever frame carries the first
+// highlight — a stream flush is 33ms, so it reads as a hitch mid-answer, where module init pays
+// it before `render()` and nothing is animating. It also breaks two things that are not obvious
+// from here: committed rows go through Ink's <Static>, which prints a row once and never renders
+// it again, so a fence drawn before the module lands stays plain for the session; and a live
+// block built in flight keeps its plain rows under `lastCall`'s memo (`paintKey`, Scrollback.tsx)
+// until its text changes. `highlightCode` is called during render and returns a string, so it
+// cannot await the load. The safe shape is a prefetch off the source text when a fence opens,
+// plus a highlighter generation in `paintKey`, for ~250KB off dist — not worth it here.
 import hljs from 'highlight.js/lib/common';
 import openscad from 'highlight.js/lib/languages/openscad';
 import { palette } from '../display/palette.js';

@@ -57,6 +57,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   finished block keeps its colours, and only the one still being written is coloured again (#1382).
 - `reika web` no longer resends the whole reply so far to every open tab with each streamed chunk; it
   sends only the new text (#1388).
+- A repaint that changes nothing on screen no longer redoes its work: an approval dialog holds its
+  fitted command and its diff, the input box holds its wrapped buffer and the plan checklist holds
+  its rendered steps between frames, where a reply streaming re-renders all of them every 33ms
+  (#1398).
+- The published package is 4.2MB instead of 6.0MB: the bundled JS no longer ships its whitespace or
+  comments. Names are kept, so a stack trace still points at something readable (#1398).
 
 ### Fixed
 

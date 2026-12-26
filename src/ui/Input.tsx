@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput, useStdin, useStdout } from 'ink';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
@@ -427,8 +427,16 @@ export function Input({
   useInput(handleKey, { isActive: !disabled });
 
   const showPlaceholder = !value && !!placeholder && !disabled;
-  const view = clampToViewport(value, cursor, (process.stdout.rows || 24) - reservedRows);
-  const wrapped = wrapBuffer(view.text, view.cursor, bufferWidth(stdout.columns, promptText));
+  // Both are pure functions of the buffer, the cursor and the box's size, and this component
+  // re-renders far more often than any of those change: App owns the stream state, so a streaming
+  // turn re-renders it every 33ms, the elapsed clock and the cursor blink add more, and the box
+  // underneath a dialog re-renders on the dialog's own frames. `wrapRows` measures every word with
+  // string-width per line (92µs for a 400-character buffer), which is worth not paying for a
+  // buffer nobody touched. Keyed on the width read, so a resize re-wraps.
+  const viewRows = (process.stdout.rows || 24) - reservedRows;
+  const view = useMemo(() => clampToViewport(value, cursor, viewRows), [value, cursor, viewRows]);
+  const columns = bufferWidth(stdout.columns, promptText);
+  const wrapped = useMemo(() => wrapBuffer(view.text, view.cursor, columns), [view, columns]);
 
   // marginX={-1} pulls the frame out to the terminal's edge columns, past the App's paddingX={1}:
   // a box-drawing line runs down the centre of its cell, so a border sharing a column with the
