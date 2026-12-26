@@ -28,6 +28,7 @@ import {
   runningSandboxed,
 } from './_sandbox.js';
 import { READ_ONLY_COMMAND_LIST } from './_readonly.js';
+import { noticeLead } from '../display/scrollbackrules.js';
 import { grindTools, minimalTools, planTools } from './index.js';
 import { resetSpillDir } from './_spill.js';
 
@@ -775,6 +776,14 @@ describe('bashTool — sandbox composition', { timeout: 20_000 }, () => {
       expect(git, line).not.toContain('add it to REIKA_SANDBOX_WRITE_PATHS');
       expect(git, line).toContain('REIKA_SANDBOX=0');
     }
+  });
+
+  // The line is a warn notice, so Scrollback tints the text before its first em dash. The old
+  // wording ("The sandbox refused a write to git metadata (see the command output):") was past
+  // NOTICE_LEAD_MAX, so the whole line stayed muted and it read as one more grey row.
+  it('leads the git notice with a label short enough to take the warn color', () => {
+    const lead = noticeLead(sandboxDenialNotice('rm: .git: Operation not permitted'));
+    expect(lead).toBe('Sandbox refused a git metadata write');
   });
 
   // Through a real refusal: the git line first must not use up the one naming the setting.

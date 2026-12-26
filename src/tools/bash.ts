@@ -397,13 +397,16 @@ export const sandboxNoticed = new Set<string>();
 const sandboxDenialNoticed = new Set<string>();
 
 /** The user's line for a refused write. Git metadata stays refused inside an allowed path (#706),
- *  so naming REIKA_SANDBOX_WRITE_PATHS there would send the user to a setting that cannot help. */
+ *  so naming REIKA_SANDBOX_WRITE_PATHS there would send the user to a setting that cannot help.
+ *  The git line leads with a label before the em dash, like `broadWorkdirNotice`: the warn notice
+ *  tints only the text before it, and "The sandbox refused a write to git metadata (see the command
+ *  output):" was past NOTICE_LEAD_MAX, so the line had no lead to tint at all. */
 export function sandboxDenialNotice(refusedLine: string): string {
   if (isGitMetadataRefusal(refusedLine)) {
     return (
-      'The sandbox refused a write to git metadata (see the command output): a repo’s config or ' +
-      'hooks, or creating a repo, stays refused even under REIKA_SANDBOX_WRITE_PATHS. Run that ' +
-      'command yourself, or REIKA_SANDBOX=0 turns the sandbox off.'
+      'Sandbox refused a git metadata write — a repo’s config or hooks, or creating a repo, stays ' +
+      'refused even under REIKA_SANDBOX_WRITE_PATHS. Run that command yourself, or REIKA_SANDBOX=0 ' +
+      'turns the sandbox off.'
     );
   }
   return (
