@@ -178,6 +178,7 @@ import {
   clampCompactionNote,
   compactionNoteContent,
   compactionReportEnabled,
+  noteRoundMaxTokens,
   pickCompactionNote,
 } from './compactionreport.js';
 import {
@@ -3125,12 +3126,17 @@ async function runTurnRounds(opts: {
             onRateLimitWait: opts.onRateLimitWait,
             signal: opts.signal,
             calibration,
-            maxTokens: computeMaxTokens({
-              contextWindow: window,
-              promptTokens: Math.round(rawEstimate() * calibration),
-              userMaxTokens: opts.config.maxTokens,
-              modelMaxOutput: opts.config.maxOutputTokens,
-            }),
+            // The prefilled attempt has its own ceiling, for the text a model writes after the note
+            // (#839). Plain asks keep the full budget.
+            maxTokens: noteRoundMaxTokens(
+              computeMaxTokens({
+                contextWindow: window,
+                promptTokens: Math.round(rawEstimate() * calibration),
+                userMaxTokens: opts.config.maxTokens,
+                modelMaxOutput: opts.config.maxOutputTokens,
+              }),
+              !!assistantPrefill,
+            ),
             prefixStable,
             // Do not freeze this round's fresh payloads at the note request's render. Pre-shed the
             // fit-to-window cap has the least room it will have all event, so the bytes stamped

@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clampCompactionNote,
   COMPACTION_CALL_REFUSED,
   compactionNoteContent,
   compactionNotePrefill,
+  NOTE_CUT_OFF_MARKER,
+  NOTE_MAX_TOKENS,
+  noteRoundMaxTokens,
   PREFILLED_NOTE_MIN_CHARS,
   prefilledNoteStream,
   prefilledReply,
@@ -233,5 +237,55 @@ describe('prefilledNoteStream (#819)', () => {
   it('matches what prefilledReply commits', () => {
     const reply = `${prefill}- x.ts: f()\n\nOpen:\n- y\n</think>\n\nstray`;
     expect(run(chars(reply))).toBe(prefilledReply({ content: reply }, prefill).content);
+  });
+});
+
+describe('noteRoundMaxTokens', () => {
+  it('bounds the prefilled attempt at NOTE_MAX_TOKENS', () => {
+    expect(noteRoundMaxTokens(undefined, true)).toBe(NOTE_MAX_TOKENS);
+    expect(noteRoundMaxTokens(9000, true)).toBe(NOTE_MAX_TOKENS);
+  });
+
+  it('keeps a smaller window room, prefilled or not', () => {
+    expect(noteRoundMaxTokens(1200, true)).toBe(1200);
+    expect(noteRoundMaxTokens(1200, false)).toBe(1200);
+  });
+
+  it('leaves the plain ask its whole budget — reasoning comes before the note', () => {
+    expect(noteRoundMaxTokens(9000, false)).toBe(9000);
+    expect(noteRoundMaxTokens(undefined, false)).toBeUndefined();
+  });
+
+  // 6065 chars is the longest prefilled note in the logs, measured before any clamp.
+  it('clears the longest logged note at the pessimistic 1.6 chars/token', () => {
+    expect(NOTE_MAX_TOKENS).toBeGreaterThanOrEqual(Math.ceil(6065 / 1.6));
+  });
+});
+
+describe('a note the token limit cut off', () => {
+  const prefill = compactionNotePrefill(1);
+  const noteOf = (content: string, finishReason: string) =>
+    pickCompactionNote(prefilledReply({ content: prefill + content, finishReason }, prefill)).text;
+
+  it('says so at its end', () => {
+    expect(noteOf('- the gate is bashTool.run\n- empty parts skipped but', 'length')).toBe(
+      `Established:\n- the gate is bashTool.run\n- empty parts skipped but\n\n${NOTE_CUT_OFF_MARKER}`,
+    );
+    expect(pickCompactionNote({ content: 'Found: a.ts and', finishReason: 'length' }).text).toBe(
+      `Found: a.ts and\n\n${NOTE_CUT_OFF_MARKER}`,
+    );
+  });
+
+  it('is not marked when it finished, or when only the text after it was cut', () => {
+    expect(noteOf('- the gate is bashTool.run', 'stop')).not.toContain(NOTE_CUT_OFF_MARKER);
+    for (const after of ['\n\nLet me read b.ts and', '\n</think>\nmore'])
+      expect(noteOf(`- the gate is bashTool.run${after}`, 'length')).toBe(
+        'Established:\n- the gate is bashTool.run',
+      );
+  });
+
+  it('keeps the marker when the note is also cut to fit', () => {
+    const text = noteOf('- finding\n'.repeat(2000), 'length');
+    expect(clampCompactionNote(text).endsWith(NOTE_CUT_OFF_MARKER)).toBe(true);
   });
 });

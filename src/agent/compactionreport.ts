@@ -44,7 +44,16 @@ type NoteReply = {
   content?: string;
   reasoning?: string;
   toolCalls?: ToolCall[];
+  finishReason?: string;
+  // The reply ran on past the note and that text was dropped, so the note itself is whole.
+  runOnDropped?: boolean;
 };
+
+// Closes a note the token limit stopped partway: 7 of the 8 such notes in saved logs ended
+// mid-sentence and the model was not told. Last in the text, where `cutNoteMiddle` keeps it.
+// States a fact and asks for nothing.
+export const NOTE_CUT_OFF_MARKER =
+  '[… this note hit the length limit and stops here; what was still open may be missing …]';
 
 // What a call made in the note round gets back (#806). Re-sending the same request with a longer
 // directive left the model never seeing its call refused, and LFM2.5, a pruned qwen3.6-35b-a3b
@@ -93,7 +102,13 @@ export function pickCompactionNote(
   for (const r of [first, retry]) {
     if (!r) continue;
     const text = compactionNoteContent(r);
-    if (text) return { text, reasoning: r.reasoning?.trim() || undefined, src: 'content' };
+    if (!text) continue;
+    const cutOff = r.finishReason === 'length' && !r.runOnDropped;
+    return {
+      text: cutOff ? `${text}\n\n${NOTE_CUT_OFF_MARKER}` : text,
+      reasoning: r.reasoning?.trim() || undefined,
+      src: 'content',
+    };
   }
   const a = first.reasoning?.trim() ?? '';
   const b = retry?.reasoning?.trim() ?? '';
@@ -158,7 +173,7 @@ export function noteEndBeforeNextAction(text: string): number {
 export function prefilledReply<T extends NoteReply>(
   reply: T,
   prefill: string,
-): T & { callsDropped?: number } {
+): T & { callsDropped?: number; runOnDropped?: boolean } {
   const raw = reply.content ?? '';
   const continued = raw.startsWith(prefill) ? raw.slice(prefill.length) : raw;
   const close = continued.indexOf('</think>');
@@ -166,14 +181,17 @@ export function prefilledReply<T extends NoteReply>(
   // A tag closed at once puts the note after it instead.
   const rest = before.trim() || close === -1 ? before : continued.slice(close + 8).trimStart();
   if (!rest.trim()) return { ...reply, content: '' };
-  const content = NOTE_PREFILL_BODY + rest.slice(0, noteEndBeforeNextAction(rest)).trimEnd();
+  const end = noteEndBeforeNextAction(rest);
+  const content = NOTE_PREFILL_BODY + rest.slice(0, end).trimEnd();
   const calls = reply.toolCalls?.length ?? 0;
+  const thinkingAfter = close !== -1 && before.trim() !== '';
+  const ranOn = thinkingAfter || end < rest.length || calls > 0 ? { runOnDropped: true } : {};
   // Decided on the whole reply, before the cut: two bullets and a run-on is a note the model wrote,
   // where a bare "Let me check X" is a lead-in, and the cut leaves the first paragraph either way.
   if (calls && rest.trim().length >= PREFILLED_NOTE_MIN_CHARS) {
-    return { ...reply, content, toolCalls: undefined, callsDropped: calls };
+    return { ...reply, content, toolCalls: undefined, callsDropped: calls, ...ranOn };
   }
-  return { ...reply, content };
+  return { ...reply, content, ...ranOn };
 }
 
 const NOTE_STREAM_STOPS = ['</think>', '<tool_call>'];
@@ -250,6 +268,22 @@ function partialStopTail(text: string): number {
 // of the recap budget (compaction.ts), which grows with the window. At 4000 this bit first on every
 // window above ~16k and cut notes the recap had room for.
 export const COMPACTION_NOTE_MAX_CHARS = 12_000;
+
+// Ceiling on the prefilled note's own generation. The model often writes its next-step thinking
+// after the note, which `prefilledReply` drops, and without a ceiling that decodes to the end of the
+// window. A hard stop the model cannot see, and it lands on the note's end if it lands on the note,
+// so it must clear a real one: the longest of 187 logged prefilled notes was 6065 chars before any
+// clamp, 3791 tokens at the pessimistic 1.6 chars/token. Prefilled only: an unprefilled reply
+// reasons first, and that spends the same budget.
+export const NOTE_MAX_TOKENS = 4000;
+
+export function noteRoundMaxTokens(
+  computed: number | undefined,
+  prefilled: boolean,
+): number | undefined {
+  if (!prefilled) return computed;
+  return computed === undefined ? NOTE_MAX_TOKENS : Math.min(computed, NOTE_MAX_TOKENS);
+}
 
 export function buildCompactionReportDirective(n: number): string {
   return (

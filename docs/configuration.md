@@ -381,7 +381,10 @@ window.
   the reply already written. A small model asked for a note after a long run of tool calls tends to
   make another call instead: LFM2.5 did on every measured fold, despite the instruction and a retry
   that refused the call, yet it continued a started note every time. The reasoning block is skipped.
-  Hosted APIs never get it
+  The started reply is also capped at 4000 tokens, which ends a model that keeps planning after
+  the note (text reika drops anyway). The longest note in the logs it was sized on was about 6,000
+  characters, well inside that. A note that does hit a token limit ends with a line saying so. The
+  plain ask has no such cap, since its reasoning counts against the same limit. Hosted APIs never get it
 - **`REIKA_CONTINUE`** — The trimmed **tail** of the block is moved into the reply (`content`),
   followed by a nudge to resume. It has to move because a chat template renders earlier
   `reasoning_content` as nothing, which is why the old retry lost work that was sitting in history.
