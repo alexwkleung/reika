@@ -314,7 +314,7 @@ In the terminal. The web page has its own, listed in [Web front end](web.md).
 | Esc             | Stop the running turn, from an empty box.                                                         |
 | Ctrl+C          | Stop the running turn; on a typed line, clear it (↑ brings it back); twice on an empty box, exit. |
 | Shift+Tab       | Cycle the mode (agent → plan → minimal → vibe → grind → chat → shell).                            |
-| Ctrl+V          | Paste an image: its text is read out and attached (macOS and Windows).                            |
+| Ctrl+V / Alt+V  | Paste an image: its text is read out and attached. Alt+V in Windows Terminal, which keeps Ctrl+V. |
 | Ctrl+A / Ctrl+E | Start / end of the line.                                                                          |
 | Ctrl+B / Ctrl+F | Back / forward one character.                                                                     |
 | Alt+← / Alt+→   | Back / forward one word (Alt+B / Alt+F too).                                                      |
@@ -360,6 +360,11 @@ and `mode` on the JSONL record), and the header has the mode at save time plus t
 in `# modes: agent (turns 1-3) → plan (turn 4) → agent (turn 5)`. A vibe turn is recorded as `vibe`,
 not as the plan and agent phases it runs internally. So a transcript shows how the work was done, not
 just what was said.
+
+Which model produced which turn is recorded the same way (`model` on each JSONL prompt, `modelRuns`
+on the header, `# models: qwen3.8-27b (turns 1-6) → kimi-k3 (turns 7-9)` in the `.txt`), so a
+session that switched models with `/model` says which turns each one answered — the header's single
+`model` is only the one at save time, and both header lines are marked `(at save)`.
 
 `/save` also works while a turn is running. It saves everything up to the last completed round and the
 turn carries on, so you can capture a run that looks off and hand the file to another agent without

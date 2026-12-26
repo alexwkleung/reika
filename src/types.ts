@@ -9,6 +9,10 @@ export type ToolCall = {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  // Set when the reply ended inside this call: how much of its arguments arrived.
+  cutOffAtChars?: number;
+  // Reika ended it, because the arguments were repeating themselves. Absent, the token limit did.
+  cutOffRepeating?: boolean;
 };
 
 export type PlanChecks = {
@@ -45,6 +49,12 @@ export type Message =
       // turns are stamped 'vibe' rather than their internal plan→agent phases. See
       // store/transcript.ts summarizeModes.
       mode?: Mode;
+      // The model this turn ran on, stamped with `mode` and at the same moment (the session's
+      // model at submit — a /model switch during a turn takes effect on the next). A saved
+      // transcript's `modelRuns` timeline is derived from these, so a session that switched models
+      // says which turns each one produced instead of the header's last-write `model` speaking for
+      // all of them. See store/transcript.ts summarizeModels.
+      model?: string;
       // Name of the skill this turn was opened with (typed `/name`, or auto-injected by skill
       // routing). Stamped at submit, where it is known — nothing downstream can infer it, since a
       // skill turn's content is just the skill body. Compaction reads it to tell a MANDATED opening
@@ -171,6 +181,9 @@ export type PromptProgress = {
   processed: number;
   elapsedMs: number;
 };
+
+// The tool call a reply is writing: how many characters of its arguments have arrived.
+export type ToolCallProgress = { name: string; chars: number };
 
 export type Usage = {
   promptTokens: number;

@@ -1,4 +1,4 @@
-import { HIDDEN_TOOL_ARGS, diffStatRuns } from '../../display/format.js';
+import { HIDDEN_TOOL_ARGS, diffStatRuns, outcomeRuns } from '../../display/format.js';
 import { formatArgs } from '../../display/scrollbackrules.js';
 
 // How the page draws a tool call and its result: the words in the page's font and the literal they
@@ -7,7 +7,13 @@ import { formatArgs } from '../../display/scrollbackrules.js';
 // summary string, the tool label); only which run is code is decided here, and a shape this does
 // not know falls back to plain text, never to a guess.
 
-export type Part = { text: string; code?: boolean; muted?: boolean; side?: 'added' | 'removed' };
+export type Part = {
+  text: string;
+  code?: boolean;
+  muted?: boolean;
+  side?: 'added' | 'removed';
+  tone?: 'info' | 'warn' | 'error';
+};
 
 // The argument each tool acts on, drawn as the call's literal; the rest print muted after it.
 const PRIMARY_ARG: Record<string, string> = {
@@ -79,8 +85,8 @@ export function summaryParts(summary: string): Part[] {
     if (m[3] && stat) {
       for (const run of diffStatRuns(m[3]))
         parts.push({ text: run.text, muted: true, side: run.side });
-    } else if (m[3]) parts.push({ text: m[3], muted: true });
+    } else if (m[3]) parts.push(...outcomeRuns(m[3]).map(r => ({ ...r, muted: true })));
     return parts;
   }
-  return [{ text: summary }];
+  return outcomeRuns(summary);
 }

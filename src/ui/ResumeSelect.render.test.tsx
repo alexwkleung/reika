@@ -40,4 +40,12 @@ describe('ResumeSelect', () => {
     const later = titleColumn(lastFrame() ?? '');
     expect(new Set([...first, ...later]).size).toBe(1);
   });
+
+  it('keeps a wide title on one row', () => {
+    const wide = entries.slice(0, 8).map(e => ({ ...e, title: '修复这个文件里的错误'.repeat(12) }));
+    const { lastFrame } = render(<ResumeSelect entries={wide} selectedIndex={0} heading="x" />);
+    const rows = (lastFrame() ?? '').split('\n').filter(l => l.includes('修'));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toMatch(/\d+ msgs?\b/);
+  });
 });

@@ -4,6 +4,7 @@ import {
   backgroundRunningLabel,
   backgroundWaitLabel,
   diffStatRuns,
+  outcomeRuns,
   changeLabel,
   formatElapsed,
   formatDurationMs,
@@ -15,6 +16,7 @@ import {
   TIMER_AFTER_S,
   toolLabel,
   callGlyphSlot,
+  callProgressLabel,
   toolTimer,
   toolVerb,
 } from './format.js';
@@ -277,6 +279,25 @@ describe('prefillLabel (#912)', () => {
   });
 });
 
+describe('callProgressLabel', () => {
+  it('braces the tool name and counts chars', () => {
+    expect(callProgressLabel({ name: 'bash', chars: 4200 })).toBe(
+      'Writing tool call (bash) · 4.2k chars',
+    );
+  });
+
+  it('says one char, not one chars', () => {
+    expect(callProgressLabel({ name: 'grep', chars: 1 })).toBe('Writing tool call (grep) · 1 char');
+    expect(callProgressLabel({ name: 'grep', chars: 0 })).toBe(
+      'Writing tool call (grep) · 0 chars',
+    );
+  });
+
+  it('says nothing with no call in flight', () => {
+    expect(callProgressLabel(null)).toBeUndefined();
+  });
+});
+
 describe('diffStatRuns', () => {
   it('tags the counts of an edit summary', () => {
     expect(diffStatRuns('Edited a.ts at line 3 (+2 -1)')).toEqual([
@@ -339,5 +360,80 @@ describe('outputUnderRow', () => {
     expect(['bash', 'read', 'fetch_url'].every(outputUnderRow)).toBe(true);
     expect(outputUnderRow('search')).toBe(false);
     expect(outputUnderRow('')).toBe(false);
+  });
+});
+
+describe('outcomeRuns', () => {
+  const toned = (text: string) => outcomeRuns(text).filter(r => r.tone);
+
+  it('marks a non-zero exit as a warning and a kill as an error', () => {
+    expect(outcomeRuns('Ran: npm test (exit 1, 20 bytes output)')).toEqual([
+      { text: 'Ran: npm test (' },
+      { text: 'exit 1', tone: 'warn' },
+      { text: ', 20 bytes output)' },
+    ]);
+    expect(toned('Ran: x (killed by SIGKILL, 0 bytes output)')).toEqual([
+      { text: 'killed by SIGKILL', tone: 'error' },
+    ]);
+  });
+  it('marks the label of a call that did not complete', () => {
+    for (const label of ['Edit failed', 'Bash timeout', 'Background task failed']) {
+      expect(toned(`${label}: a.ts`)).toEqual([{ text: label, tone: 'error' }]);
+    }
+  });
+  it('marks a call reika refused, but not a program that prints refused', () => {
+    for (const [label, rest] of [
+      ['Write refused', ': /etc/x is outside the project directory'],
+      ['Bash refused', ' (read-only mode): touch a.txt.'],
+      ['Call refused', ': docs:find is set to ask before every call'],
+    ]) {
+      expect(outcomeRuns(label + rest)).toEqual([{ text: label, tone: 'warn' }, { text: rest }]);
+    }
+    expect(toned('Ran: echo Write refused: x (17 bytes output)')).toEqual([]);
+  });
+  it('marks a command moved to the background', () => {
+    expect(toned('Moved to background: npm test (still running after 1m 00s, task 1)')).toEqual([
+      { text: 'Moved to background', tone: 'info' },
+    ]);
+  });
+  it('marks a background task launch, id and all', () => {
+    expect(outcomeRuns('Started background task 12: pnpm test (slow suite)')).toEqual([
+      { text: 'Started background task 12', tone: 'info' },
+      { text: ': pnpm test (slow suite)' },
+    ]);
+    // A launch refused or unavailable before the task exists is not a launch.
+    expect(toned('Background task failed: empty command')).toEqual([
+      { text: 'Background task failed', tone: 'error' },
+    ]);
+    expect(toned('Background task not started: npm test (not available here; use bash)')).toEqual(
+      [],
+    );
+  });
+  it('marks an MCP failure and a tool that threw', () => {
+    const mcp = { text: 'mcp docs:find failed', tone: 'error' };
+    expect(outcomeRuns('mcp docs:find failed')).toEqual([mcp]);
+    expect(outcomeRuns('mcp docs:find failed — no such page')).toEqual([
+      mcp,
+      { text: ' — no such page' },
+    ]);
+    expect(toned('Tool error: boom')).toEqual([{ text: 'Tool error', tone: 'error' }]);
+    expect(toned('mcp docs:find (20 chars)')).toEqual([]);
+  });
+  it('reads a status split by a wrap', () => {
+    expect(toned('Ran: x (exit\n  1, 20 bytes\n  output)')).toEqual([
+      { text: 'exit\n  1', tone: 'warn' },
+    ]);
+  });
+  it('leaves successes, declines and quoted text alone', () => {
+    for (const text of [
+      'Ran: npm test (20 bytes output)',
+      'Ran: echo "(exit 1, 5 bytes output)" (24 bytes output)',
+      'Ran: echo "Edit failed: x" (14 bytes output)',
+      'Bash declined by user: rm -rf build',
+      'Bash aborted: npm test (killed by user)',
+      'src/a.ts lines 1-40 of 120',
+    ]) {
+      expect(outcomeRuns(text)).toEqual([{ text }]);
+    }
   });
 });

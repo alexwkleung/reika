@@ -1,6 +1,6 @@
 import { Fragment, useRef } from 'react';
 import { Box, Text } from 'ink';
-import { supportsHyperlink } from 'supports-hyperlinks';
+import { supportsHyperlink } from './hyperlinks.js';
 import type { Usage } from '../types.js';
 import type { PrRef } from './pr.js';
 import { theme } from './theme.js';

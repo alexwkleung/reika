@@ -93,7 +93,7 @@ describe('shouldRetryTruncated', () => {
   });
 
   it('leaves a length-stop alone when it still produced a tool call', () => {
-    // The call closed before the cut, so it's usable — proceed normally.
+    // Dispatch refuses the cut call itself (agent/cutoffcall.ts).
     expect(
       shouldRetryTruncated({ finishReason: 'length', hasToolCalls: true, priorRetries: 0 }),
     ).toBe(false);

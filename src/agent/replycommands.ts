@@ -69,13 +69,13 @@ export const TUI_HELP_KEYS: readonly string[] = [
   '  esc                stop the running turn (from an empty box)',
   '  ctrl-c             stop the turn; clear the box (↑ brings it back); twice when empty to exit',
   '  shift+tab          cycle mode (agent → plan → minimal → vibe → grind → chat → shell)',
-  '  ctrl-v             paste an image; its text is read out and attached (macOS/Windows)',
+  '  ctrl-v / alt-v     paste an image (alt-v in Windows Terminal, which takes ctrl-v)',
   '  ctrl-a / ctrl-e    start / end of the line',
   '  ctrl-b / ctrl-f    back / forward one character',
   '  alt-← / alt-→      back / forward one word (alt-b / alt-f too)',
   '  ctrl-w / alt-d     delete the word before / after the cursor',
-  '  ctrl-u / ctrl-k    delete to the start / end of the box',
-  '  ctrl-d             delete the character under the cursor',
+  '  ctrl-u / ctrl-k    delete to the start / end of the line',
+  '  ctrl-d / fn-delete delete the character under the cursor',
 ];
 
 export function helpText(keys: readonly string[] = TUI_HELP_KEYS): string {

@@ -88,6 +88,9 @@ export const DROPPED_MESSAGE_KEYS = [
   'argsAged',
   'continuationTail',
   'background',
+  // Which model ran the turn: the saved transcript's `modelRuns` timeline reads it, no renderer
+  // draws it, and it rides every prompt on a wire that already states the session's model.
+  'model',
 ] as const satisfies readonly KeysOfUnion<Message>[];
 
 type DroppedKey = (typeof DROPPED_MESSAGE_KEYS)[number];
@@ -264,7 +267,10 @@ export type WireDialog =
       subtitle: string;
       details: string[];
       options: string[];
+      // Set when row 1 is a "yes", which is what binds `y` and `n`.
       accept?: string;
+      // The row `n` moves to, when that is not row 0.
+      decline?: number;
       initial: number;
     }
   | { kind: 'model'; targets: ModelTarget[] }
@@ -297,6 +303,7 @@ export function confirmDialog(spec: ConfirmSpec, initial = 0): WireDialog {
     details: [...spec.details],
     options: [...spec.options],
     ...(spec.accept !== undefined ? { accept: spec.accept } : {}),
+    ...(spec.decline !== undefined ? { decline: spec.decline.index } : {}),
     initial,
   };
 }

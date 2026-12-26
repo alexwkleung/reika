@@ -28,7 +28,7 @@ const CONFIG: Config = {
   baseURL: 'http://127.0.0.1:1/v1',
   apiKey: 'test',
   model: 'test-model',
-  models: ['test-model'],
+  models: ['test-model', ...Array.from({ length: 39 }, (_, i) => `model-${i}`)],
   maxTurns: 10,
   repoMapBudget: 1000,
   autoApprove: 'off',
@@ -194,7 +194,7 @@ const tick = (ms = 60): Promise<void> => new Promise(r => setTimeout(r, ms));
 // `ansi-escapes`' clearTerminal, spelled out: it is Ink's dependency, not ours.
 const CLEAR = '\x1b[3J';
 
-async function openDialog(cols: number, rows: number, want: string) {
+async function openDialog(cols: number, rows: number, want: string, line = 'run it') {
   const out = new Out();
   out.columns = cols;
   out.rows = rows;
@@ -212,8 +212,8 @@ async function openDialog(cols: number, rows: number, want: string) {
   });
   const last = (): string => out.writes.at(-1) ?? '';
   for (let i = 0; i < 400 && !plain(last()).includes('╭'); i++) await tick(25);
-  for (let i = 0; i < 200 && !plain(last()).includes('run it'); i++) {
-    stdin.write('run it');
+  for (let i = 0; i < 200 && !plain(last()).includes(line); i++) {
+    stdin.write(line);
     await tick(20);
   }
   // Every frame from the submit on is one the dialog may be in, opening frames included: a clear
@@ -222,7 +222,7 @@ async function openDialog(cols: number, rows: number, want: string) {
   stdin.write('\r');
   for (let i = 0; i < 200 && !plain(last()).includes(want); i++) await tick(20);
   const cleared = (): boolean => out.writes.slice(submitted).some(w => w.includes(CLEAR));
-  return { app, out, cleared };
+  return { app, out, stdin, cleared };
 }
 
 describe('a dialog on a narrow pane stays under the viewport (#842)', () => {
@@ -316,6 +316,26 @@ describe('a dialog on a narrow pane stays under the viewport (#842)', () => {
       }
     } finally {
       parallelRows = null;
+    }
+  }, 60_000);
+
+  it('holds for a /model list longer than the pane', async () => {
+    for (const [cols, rows] of [
+      [100, 40],
+      [100, 24],
+      [40, 24],
+    ]) {
+      const { app, out, stdin, cleared } = await openDialog(cols, rows, '• Model', '/model');
+      for (let i = 0; i < 20; i++) {
+        stdin.write('\x1b[B');
+        await tick(20);
+      }
+      await tick(100);
+      expect(cleared(), `${cols}x${rows}`).toBe(false);
+      const frame = plain(out.writes.at(-1) ?? '');
+      expect(frame).toMatch(/› default → model-\d+/);
+      expect(frame, `${cols}x${rows}`).toMatch(/↓ \d+ more/);
+      app.unmount();
     }
   }, 60_000);
 

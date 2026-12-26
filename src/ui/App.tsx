@@ -22,6 +22,8 @@ import { liveRegionRows, pendingToolGap, Scrollback } from './Scrollback.js';
 import { VERSION } from '../version.js';
 import { Input } from './Input.js';
 import { Working } from './Working.js';
+import { isFocusKeypress } from './focus.js';
+import { TYPING_PAUSE_MS, typingPauseLeft } from '../display/typinghold.js';
 import { WORKING_WORDS } from '../display/workingwords.js';
 import { usePendingRow } from './pendingrow.js';
 import { SubagentProgress, subagentProgressRows } from './SubagentProgress.js';
@@ -48,7 +50,12 @@ import { compactThreshold } from '../agent/compaction.js';
 import { withLiveUsage } from '../agent/liveusage.js';
 import { hasImageMarker, nextImageMarker, type ImageAttachment } from '../agent/attachments.js';
 import { submitStageLabel } from '../agent/submitinput.js';
-import { clipboardImageSupported, readClipboardImage } from './clipboard.js';
+import {
+  clipboardImageSupported,
+  linuxClipboardToolMissing,
+  missingClipboardToolNotice,
+  readClipboardImage,
+} from './clipboard.js';
 import { isWarmEdge } from './warmtrigger.js';
 import { Suggestions, suggestionRows } from './Suggestions.js';
 import { ModelSelect } from './ModelSelect.js';
@@ -57,6 +64,7 @@ import {
   backgroundWaitLabel,
   mcpStartupLine,
   outputUnderRow,
+  callProgressLabel,
   prefillLabel,
   rateLimitLabel,
 } from '../display/format.js';
@@ -68,7 +76,7 @@ import { nextMode } from '../agent/modes.js';
 import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../display/shellline.js';
 import { acceptSuggestion, type SuggestionState } from './suggest.js';
 import { buildSummary, hasActivity } from './summary.js';
-import { QueuedList } from './QueuedList.js';
+import { QueuedList, queuedRows } from './QueuedList.js';
 import { createController, type InputFrontEnd, type TurnFrontEnd } from '../controller.js';
 import { useLiveView } from './liveview.js';
 import { type SubmitAnswers } from '../agent/busyqueue.js';
@@ -172,6 +180,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     backgroundRunning,
     looping: reasoningSpin,
     promptProgress,
+    callProgress,
     rateLimitWait,
   } = liveView.view;
   const streamingTool = streamingToolBlock?.output ?? '';
@@ -356,6 +365,32 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   inputValueRef.current = inputValue;
   // What the box held when the ask_user answer field opened, so backing out discards only the answer.
   const preAnswerDraftRef = useRef('');
+  // An approval or question that opened mid-word: the keys stay the input box's until they pause
+  // (display/typinghold.ts).
+  const [dialogHeld, setDialogHeld] = useState(false);
+  const dialogHeldRef = useRef(false);
+  const lastTypedAtRef = useRef(0);
+  const dialogHeldTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const holdDialogKeys = (ms = TYPING_PAUSE_MS): void => {
+    if (dialogHeldTimerRef.current) clearTimeout(dialogHeldTimerRef.current);
+    dialogHeldRef.current = true;
+    setDialogHeld(true);
+    dialogHeldTimerRef.current = setTimeout(() => {
+      dialogHeldTimerRef.current = null;
+      dialogHeldRef.current = false;
+      setDialogHeld(false);
+    }, ms);
+  };
+  const holdIfTyping = (): void => {
+    const left = typingPauseLeft(lastTypedAtRef.current, Date.now());
+    if (left > 0) holdDialogKeys(left);
+  };
+  useEffect(
+    () => () => {
+      if (dialogHeldTimerRef.current) clearTimeout(dialogHeldTimerRef.current);
+    },
+    [],
+  );
   const suggestionStateRef = useRef<SuggestionState | null>(null);
   suggestionStateRef.current = suggestionState;
   const suggestionSelectedRef = useRef(0);
@@ -537,7 +572,10 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       }, 1500);
       return;
     }
-    if (controller.approval) {
+    const heldKeys =
+      dialogHeldRef.current && (controller.approval !== null || controller.question !== null);
+    if (heldKeys && !isFocusKeypress(input)) holdDialogKeys();
+    if (controller.approval && !heldKeys) {
       // Input owns the keyboard while the reason is typed; a key consumed here is a lost character.
       if (approvalTypingRef.current) return;
       if (key.upArrow) {
@@ -546,6 +584,11 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       }
       if (key.downArrow) {
         setApprovalSelected(i => Math.min(APPROVAL_OPTIONS.length - 1, i + 1));
+        return;
+      }
+      // Moves, never answers, as in the question: `3` would turn auto-approve on for the session.
+      if (/^[1-9]$/.test(input) && Number(input) <= APPROVAL_OPTIONS.length) {
+        setApprovalSelected(Number(input) - 1);
         return;
       }
       if (key.return) {
@@ -570,7 +613,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       return;
     }
     const q = controller.question;
-    if (q) {
+    if (q && !heldKeys) {
       // Typing the answer: Input owns the keyboard. Nothing here may consume the keystroke, or the
       // answer loses characters to the dialog that asked for it.
       if (questionTypingRef.current) return;
@@ -594,6 +637,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       if (key.tab && questionSelectedRef.current < last) {
         const forIndex = questionSelectedRef.current;
         preAnswerDraftRef.current = inputValueRef.current;
+        setInputValue('');
         queueMicrotask(() => setQuestionTyping({ forIndex }));
         return;
       }
@@ -604,6 +648,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
           // re-renders in between, so enabling Input synchronously hands it the very Enter that
           // opened it and submits an empty answer.
           preAnswerDraftRef.current = inputValueRef.current;
+          setInputValue('');
           queueMicrotask(() => setQuestionTyping({}));
           return;
         }
@@ -680,6 +725,10 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       // has anywhere to go.
       return;
     }
+    // Past every dialog and picker, so this key is the prompt's. Enter ends the line: a dialog it
+    // raises is answerable at once.
+    if (key.return) lastTypedAtRef.current = 0;
+    else if (!key.escape && !isFocusKeypress(input)) lastTypedAtRef.current = Date.now();
     // Shift+Tab cycles agent → plan → minimal → vibe → grind → chat → shell. Only while idle — mode picks the
     // in-flight turn's tools and prompt, the same reason /plan et al. refuse while busy; a
     // keystroke shouldn't spam that refusal into scrollback, so it just no-ops.
@@ -790,7 +839,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     setExitRequested(true);
   };
 
-  const onInputChange = (value: string): void => {
+  const onInputChange = (value: string, recalled = false): void => {
     // First keystroke of a new prompt (read against the pre-render ref) while idle:
     // speculatively warm the server's KV cache with the prefix the submit will send. The edge is
     // the buffer becoming a prompt, not merely becoming non-empty — a leading '/' or '@', or a
@@ -804,7 +853,12 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       return;
     }
     if (edge) controller.warm(value);
-    const next = controller.completions(value);
+    // A recalled line opens no list, as on the page: the list takes ↑/↓, so a line ending in
+    // `@file` stopped the walk through history there. Nor does one under a held dialog, whose
+    // height was not measured with it.
+    const dialogOpen = controller.approval !== null || controller.question !== null;
+    const next =
+      recalled || (dialogOpen && dialogHeldRef.current) ? null : controller.completions(value);
     setSuggestionState(next);
     setSuggestionSelected(0);
   };
@@ -814,7 +868,10 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const requestApproval = (req: ApprovalRequest): Promise<ApprovalAnswer> => {
     setApprovalSelected(0);
     setApprovalTyping(false);
-    return controller.requestApproval(req);
+    const answer = controller.requestApproval(req);
+    // An auto-approved call opens no dialog.
+    if (controller.approval) holdIfTyping();
+    return answer;
   };
 
   // Answers the open approval. The frame hold and the dialog's close land in one tick, so no
@@ -839,6 +896,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const requestQuestion = (req: QuestionRequest): Promise<QuestionAnswer | null> => {
     setQuestionSelected(0);
     setQuestionTyping(null);
+    holdIfTyping();
     return controller.openQuestion(req);
   };
 
@@ -918,7 +976,12 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       controller.append({ role: 'system', content, tone });
     };
     if (!clipboardImageSupported()) {
-      notice('Image paste reads the system clipboard — macOS and Windows only.', 'warn');
+      notice(
+        process.platform === 'linux'
+          ? 'Image paste needs a desktop session: neither WAYLAND_DISPLAY nor DISPLAY is set, as over SSH. Attach the image by path instead (@shot.png).'
+          : 'Image paste reads the system clipboard — macOS, Windows and Linux only.',
+        'warn',
+      );
       return;
     }
     // Shell mode submits the buffer to bash, which would try to run `[Image 1]` as a command —
@@ -959,8 +1022,20 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       notice('Image paste cancelled.', 'info');
       return;
     }
+    if (bytes === 'timed-out') {
+      notice('Reading the clipboard timed out. Copy the image again, then press ctrl-v.', 'warn');
+      return;
+    }
     if (!bytes) {
-      notice('No image on the clipboard.', 'warn');
+      // A missing reader tool is not "no image": say which tool to install (on WSL that is
+      // powershell.exe on the Windows PATH, not wl-clipboard/xclip).
+      const missingTool = linuxClipboardToolMissing();
+      notice(
+        missingTool !== null
+          ? missingClipboardToolNotice(missingTool)
+          : 'No image on the clipboard.',
+        'warn',
+      );
       return;
     }
     // The active profile's route (REIKA_<NAME>_VISION is per profile): native bytes, the vision
@@ -1098,7 +1173,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       if (typing.forIndex === undefined && !text) return;
       const expanded = text ? await expandAnswer(text) : undefined;
       if (expanded === 'busy' || controller.question !== q) return;
-      setInputValue('');
+      setInputValue(preAnswerDraftRef.current);
       setSuggestionState(null);
       setQuestionTyping(null);
       const typed = expanded ? { expanded } : {};
@@ -1140,6 +1215,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       : undefined;
 
   const prefilling = prefillLabel(promptProgress ?? undefined);
+  const writingCall = callProgressLabel(callProgress);
   const rateLimited = rateLimitWait > 0 ? rateLimitLabel(rateLimitWait) : undefined;
   const statusWidth = useContentWidth();
   const statusProps: StatusProps = {
@@ -1177,7 +1253,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const dialogReservedRows =
     statusExtraRows +
     (planSteps && (mode === 'agent' || mode === 'vibe') ? planProgressRows(planSteps) : 0) +
-    (queue.length > 0 ? queue.length + 1 : 0);
+    queuedRows(queue.length);
 
   const otherChromeRows = dialogReservedRows + suggestionRows(suggestionState);
   // Hidden under a dialog like the running row, so it never takes rows a dialog budgets for.
@@ -1336,11 +1412,13 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
               // recovery (#916): the scrollback already records the recovery, and the wait is longer.
               // A rate-limit wait is a wait with a clock, so it outranks the prefill estimate; the
               // two cannot overlap anyway (the wait is before the response, the prefill after it).
+              // A call being written outranks recovery and the spin hint: their reasoning has ended.
               label={
                 typechecking
                   ? 'Typechecking'
                   : (rateLimited ??
                     prefilling ??
+                    writingCall ??
                     (backgroundWait > 0
                       ? backgroundWaitLabel(backgroundWait)
                       : recovering
@@ -1364,9 +1442,9 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
                     ? theme.info
                     : prefilling
                       ? theme.prefill
-                      : recovering || noteLive || backgroundWait > 0
+                      : !writingCall && (recovering || noteLive || backgroundWait > 0)
                         ? theme.info
-                        : reasoningSpin
+                        : !writingCall && reasoningSpin
                           ? theme.warning
                           : subagentLive || subagentPanel
                             ? theme.subagent
@@ -1405,6 +1483,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             <ModelSelect
               targets={modelSelect}
               selectedIndex={modelSelected}
+              reservedRows={dialogReservedRows}
               currentModel={config?.profiles[activeProfile]?.model ?? config?.model ?? ''}
               baseURL={config?.baseURL ?? ''}
               subagent={
@@ -1419,6 +1498,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
               entries={resumeSelect.entries}
               selectedIndex={resumeSelected}
               heading={resumeSelect.heading}
+              reservedRows={dialogReservedRows}
             />
           ) : confirm ? (
             <Confirm spec={confirm} selectedIndex={confirmSelected} />
@@ -1427,11 +1507,11 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             // The question dialog is modal only while its list is up; once the user is typing an
             // answer the input has to be live, since it IS the answer field.
             disabled={
-              (pending !== null && !approvalTyping) ||
+              (pending !== null && !approvalTyping && !dialogHeld) ||
               modelSelect !== null ||
               resumeSelect !== null ||
               confirm !== null ||
-              (question !== null && questionTyping === null)
+              (question !== null && questionTyping === null && !dialogHeld)
             }
             attachedAbove={
               pending !== null ||

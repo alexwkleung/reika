@@ -39,7 +39,7 @@ const BUNDLE: ContextBundle = {
   instructions: '',
   cwd: '/tmp/app-question-test',
   hash: 'deadbeef',
-  fileIndex: [],
+  fileIndex: ['src/app.ts'],
   ignore: { ignores: () => false } as unknown as ContextBundle['ignore'],
   skills: [],
 };
@@ -82,6 +82,7 @@ const runTurn = vi.fn(async (opts: TurnOpts) => {
 vi.mock('../agent/loop.js', () => ({ runTurn: (...a: unknown[]) => runTurn(...(a as [never])) }));
 
 const { App } = await import('./App.js');
+const { TYPING_PAUSE_MS } = await import('../display/typinghold.js');
 
 function plain(frame: string | undefined): string {
   return (frame ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -189,12 +190,15 @@ describe('ask_user dialog: backing out of the answer field (#651)', () => {
     release();
     await until(app, 'Flag only inline bodies', 'the question dialog');
 
-    // The field opens on the draft, as it always has; only what is typed in it is discarded.
+    // The keys stay the draft's until the typing pauses (display/typinghold.ts).
+    await tick(TYPING_PAUSE_MS + 100);
     await press(app, '\t', 'Adding a note to: Flag only inline bodies', 'the note field');
-    await press(app, ' note', 'next note', 'the typed note');
+    // The draft is set aside, so it never becomes the start of the note.
+    expect(plain(app.lastFrame())).not.toContain('next');
+    await press(app, 'my note', 'my note', 'the typed note');
     await press(app, CTRL_C, 'Flag every interpreter invocation', 'the option list');
     expect(plain(app.lastFrame())).toContain('next');
-    expect(plain(app.lastFrame())).not.toContain('next note');
+    expect(plain(app.lastFrame())).not.toContain('my note');
     expect(answers).toEqual([]);
     app.unmount();
   });
@@ -209,6 +213,77 @@ describe('ask_user dialog: backing out of the answer field (#651)', () => {
     await press(app, '\r');
     for (let i = 0; i < 100 && answers.length === 0; i++) await tick(20);
     expect(answers).toEqual([{ text: 'both' }]);
+    app.unmount();
+  });
+
+  it('↑ walks past a sent line ending in @file, with no completion list in the way', async () => {
+    const app = await mountApp();
+    const answer = async (): Promise<void> => {
+      await until(app, 'Flag only inline bodies', 'the question dialog');
+      const before = answers.length;
+      // The dialog holds its keys while the user was just typing.
+      await tick(TYPING_PAUSE_MS + 100);
+      await press(app, '\r');
+      for (let i = 0; i < 100 && answers.length === before; i++) await tick(20);
+    };
+    await ask(app);
+    await answer();
+    await press(app, 'see ', '> see');
+    await press(app, '@src/a', 'tab/enter accept', 'the list while typing');
+    await press(app, '\x1b');
+    await tick(100);
+    await press(app, '\r');
+    await answer();
+    await press(app, '\x1b[A', '> see @src/a', 'the newest line');
+    expect(plain(app.lastFrame())).not.toContain('tab/enter accept');
+    await press(app, '\x1b[A', '> ask me', 'the line before it');
+    app.unmount();
+  });
+
+  it('an own answer or a note leaves out a mid-turn draft, which comes back after it', async () => {
+    for (const [open, typed, answer] of [
+      ['3', 'both', { text: 'both' }],
+      ['\t', 'why', { text: 'Flag only inline bodies', index: 0, notes: 'why' }],
+    ] as const) {
+      answers.length = 0;
+      let release!: () => void;
+      gate = new Promise(r => (release = r));
+      const app = await mountApp();
+      for (let i = 0; i < 200 && !plain(app.lastFrame()).includes('ask me'); i++) {
+        app.stdin.write('ask me');
+        await tick(20);
+      }
+      await press(app, '\r');
+      await press(app, 'next', 'next', 'the mid-turn draft');
+      release();
+      await until(app, 'Flag only inline bodies', 'the question dialog');
+      await tick(TYPING_PAUSE_MS + 100);
+      await press(app, open);
+      if (open === '3') await press(app, '\r', 'Type your answer below.', 'the answer field');
+      await press(app, typed, typed, 'the typed text');
+      await press(app, '\r');
+      for (let i = 0; i < 100 && answers.length === 0; i++) await tick(20);
+      expect(answers).toEqual([answer]);
+      await until(app, '> next', 'the draft back in the box');
+      app.unmount();
+    }
+  });
+
+  it('a question that opens mid-word leaves the keys with the draft', async () => {
+    let release!: () => void;
+    gate = new Promise(r => (release = r));
+    const app = await mountApp();
+    for (let i = 0; i < 200 && !plain(app.lastFrame()).includes('ask me'); i++) {
+      app.stdin.write('ask me');
+      await tick(20);
+    }
+    await press(app, '\r');
+    await press(app, 'see', 'see', 'the draft');
+    release();
+    await until(app, 'Flag only inline bodies', 'the question dialog');
+    await press(app, '2', 'see2', 'the digit in the draft');
+    expect(plain(app.lastFrame())).toContain('› 1. Flag only inline bodies');
+    expect(answers).toEqual([]);
     app.unmount();
   });
 });

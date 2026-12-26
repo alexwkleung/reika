@@ -3,7 +3,7 @@ import { useMemo, useRef } from 'react';
 import { Box, Static, Text } from 'ink';
 import chalk from 'chalk';
 import stringWidth from 'string-width';
-import { supportsHyperlink } from 'supports-hyperlinks';
+import { supportsHyperlink } from './hyperlinks.js';
 import type { Message, PlanChecks } from '../types.js';
 import { openFenceBefore, renderMarkdown, renderReasoningMarkdown } from './markdown.js';
 import { glyphs } from './glyphs.js';
@@ -14,6 +14,7 @@ import { DiffView, diffStatFg } from './DiffView.js';
 import {
   changeLabel,
   diffStatRuns,
+  outcomeRuns,
   displayProse,
   toolLabel,
   toolTimer,
@@ -883,9 +884,21 @@ export function sourceRows(sources: string[], links: boolean, width: number): st
     .join('\n');
 }
 
-// Nested in the row's own Text, so the counts override its color and the rest inherits it.
+const OUTCOME_SLOT = { info: 'info', warn: 'warning', error: 'callFailed' } as const;
+
+// Nested in the row's own Text, so the counts or a failed status override its color and the rest inherits it.
 function StatText({ text, stat }: { text: string; stat: boolean }) {
-  if (!stat) return <>{text}</>;
+  if (!stat) {
+    return outcomeRuns(text).map((r, i) =>
+      r.tone ? (
+        <Text key={i} color={theme[OUTCOME_SLOT[r.tone]]}>
+          {r.text}
+        </Text>
+      ) : (
+        r.text
+      ),
+    );
+  }
   return diffStatRuns(text).map((r, i) =>
     r.side ? (
       <Text key={i} color={diffStatFg(r.side)}>

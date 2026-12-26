@@ -118,7 +118,7 @@ LINK=$(grep -o 'http://127[^ ]*#code=[^ ]*' $S/web.out)   # poll until it appear
 node $V/drive-web.mjs "$LINK" $S/shots ["prompt"]          # exits 1 with the page's text
 ```
 
-It signs in, sends the prompt, clicks Yes on an approval if one opens, waits for `DRIVE_OK`
+It signs in, sends the prompt, clicks Approve on an approval if one opens, waits for `DRIVE_OK`
 and screenshots `1-signed-in`, `2-approval` (only under `off`), `3-reply-desktop` and
 `4-reply-phone` (390px, with a `WARN` line on horizontal scroll). Read the screenshots; the
 script only proves the flow ran. Extend it with `evaluate`/`waitFor` for the flow under test.

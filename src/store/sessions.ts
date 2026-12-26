@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { sessionStem } from '../debug.js';
 import type { Message } from '../types.js';
-import { deriveTitle, serializeJsonl, type TranscriptMeta } from './transcript.js';
+import { deriveTitle, serializeJsonl, summarizeModels, type TranscriptMeta } from './transcript.js';
 
 // Session persistence and /resume (#1). An auto-save is the same canonical .jsonl /save writes
 // (meta line, one message per line), written unredacted — it is a local resume source, and a
@@ -49,14 +49,17 @@ export function serializeSession(sides: SessionSides, meta: TranscriptMeta): str
   // The header's title is derived from the agent side; a session spent in chat takes the chat's.
   // `modes` covers the agent side only, so the chat side is counted here (#875): without it a
   // chat-only file read as an empty timeline, and a listing could not tell it held a chat.
+  // `modelRuns` has the same limit, so the chat side's go beside it, numbered from its own turn 1.
   const nl = body.indexOf('\n');
   const header = JSON.parse(body.slice(0, nl)) as { title?: string };
   const chatTitle = header.title === undefined ? deriveTitle(sides.chat) : undefined;
   const chatTurns = countRealTurns(sides.chat);
+  const chatModelRuns = summarizeModels(sides.chat);
   const head = JSON.stringify({
     ...header,
     ...(chatTitle !== undefined ? { title: chatTitle } : {}),
     ...(chatTurns > 0 ? { chatTurns } : {}),
+    ...(chatModelRuns.length > 0 ? { chatModelRuns } : {}),
   });
   const chat = sides.chat.map(m => JSON.stringify(m)).join('\n');
   return `${head}${body.slice(nl)}${JSON.stringify(CHAT_SEGMENT)}\n${chat}\n`;

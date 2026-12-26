@@ -2877,3 +2877,35 @@ describe('Scrollback sources block', () => {
     }
   });
 });
+
+describe('Scrollback failed call', () => {
+  const frame = (summary: string) => {
+    const level = chalk.level;
+    chalk.level = 3;
+    try {
+      const messages: Message[] = [{ role: 'tool', callId: 't1', summary }];
+      return (
+        render(
+          <Scrollback messages={messages} streaming="" streamingReasoning="" streamingTool="" />,
+        ).lastFrame() ?? ''
+      );
+    } finally {
+      chalk.level = level;
+    }
+  };
+
+  it('tints only the words that say it failed', () => {
+    const exit = frame('Ran: npm test (exit 1, 20 bytes output)');
+    expect(exit).toContain(themeChalk(theme.warning)('exit 1'));
+    expect(stripAnsi(exit)).toContain('↳ Ran: npm test (exit 1, 20 bytes output)');
+    expect(frame('Moved to background: npm test (still running after 1m, task 1)')).toContain(
+      themeChalk(theme.info)('Moved to background').replace(/\u001b\[39m$/, ''),
+    );
+    expect(frame('Started background task 1: npm test')).toContain(
+      themeChalk(theme.info)('Started background task 1').replace(/\u001b\[39m$/, ''),
+    );
+    expect(frame('Edit failed: old_string is empty')).toContain(
+      themeChalk(theme.callFailed)('Edit failed').replace(/\u001b\[39m$/, ''),
+    );
+  });
+});

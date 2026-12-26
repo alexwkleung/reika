@@ -14,8 +14,12 @@ type Stdin = ReturnType<typeof render>['stdin'];
 const listening = (stdin: Stdin): Promise<void> =>
   until(() => expect(stdin.listenerCount('readable')).toBeGreaterThan(0));
 
-function Harness() {
+// The buffer as it stands: a multi-line one is more than the one row boxText reads.
+let buffer = '';
+
+function Harness({ onPasteImage }: { onPasteImage?: () => void }) {
   const [value, setValue] = useState('');
+  buffer = value;
   return (
     <Input
       value={value}
@@ -25,6 +29,7 @@ function Harness() {
       mode="agent"
       suggesting={false}
       history={[]}
+      onPasteImage={onPasteImage}
     />
   );
 }
@@ -50,8 +55,28 @@ const CTRL_A = '\x01';
 const CTRL_B = '\x02';
 const CTRL_D = '\x04';
 const CTRL_F = '\x06';
+const CTRL_K = '\x0b';
+const CTRL_U = '\x15';
 const CTRL_W = '\x17';
 const ALT_D = '\x1bd';
+const CTRL_V = '\x16';
+const ALT_V = '\x1bv';
+
+describe('Input image paste keys', () => {
+  it.each([
+    ['ctrl-v', CTRL_V],
+    ['alt-v', ALT_V],
+  ])('%s asks for the clipboard image and types nothing', async (_name, sequence) => {
+    const onPasteImage = vi.fn();
+    const app = render(<Harness onPasteImage={onPasteImage} />);
+    await listening(app.stdin);
+    app.stdin.write('a');
+    app.stdin.write(sequence);
+    app.stdin.write('b');
+    await until(() => expect(boxText(app.lastFrame())).toBe('ab'));
+    expect(onPasteImage).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('Input editing keys', () => {
   it('ctrl-d deletes the character under the cursor', async () => {
@@ -89,5 +114,58 @@ describe('Input editing keys', () => {
     const app = await typed('abc def');
     app.stdin.write(CTRL_W);
     await until(() => expect(boxText(app.lastFrame())).toBe('abc'));
+  });
+
+  it('deletes and steps over an emoji whole', async () => {
+    const app = await typed('ab👍🏽c');
+    app.stdin.write(CTRL_B);
+    app.stdin.write('\x7f');
+    await until(() => expect(boxText(app.lastFrame())).toBe('abc'));
+
+    const steps = await typed('a👍b');
+    for (const key of [CTRL_B, CTRL_B, 'X']) steps.stdin.write(key);
+    await until(() => expect(boxText(steps.lastFrame())).toBe('aX👍b'));
+    steps.stdin.write(CTRL_D);
+    await until(() => expect(boxText(steps.lastFrame())).toBe('aXb'));
+  });
+
+  it('forward Delete removes what is after the cursor, and Backspace what is before', async () => {
+    const app = await typed('abc def');
+    app.stdin.write(CTRL_A);
+    app.stdin.write('\x1b[3~');
+    await until(() => expect(boxText(app.lastFrame())).toBe('bc def'));
+    app.stdin.write(CTRL_F);
+    app.stdin.write('\x7f');
+    await until(() => expect(boxText(app.lastFrame())).toBe('c def'));
+    // With ctrl, the word ahead.
+    app.stdin.write('\x1b[3;5~');
+    await until(() => expect(boxText(app.lastFrame()).trim()).toBe('def'));
+  });
+
+  it('ctrl-u and ctrl-k stop at the current line, then take the line break', async () => {
+    const press = async (app: { stdin: Stdin }, key: string, want: string) => {
+      app.stdin.write(key);
+      await until(() => expect(buffer).toBe(want));
+    };
+    const twoLines = async () => {
+      const app = await typed('one');
+      await press(app, '\\', 'one\\');
+      await press(app, '\r', 'one\n');
+      await press(app, 'two', 'one\ntwo');
+      return app;
+    };
+    const up = await twoLines();
+    await press(up, CTRL_U, 'one\n');
+    await press(up, CTRL_U, 'one');
+    await press(up, CTRL_U, '');
+    up.unmount();
+
+    const down = await twoLines();
+    down.stdin.write('\x1b[A');
+    down.stdin.write(CTRL_A);
+    await press(down, CTRL_K, '\ntwo');
+    await press(down, CTRL_K, 'two');
+    await press(down, CTRL_K, '');
+    down.unmount();
   });
 });
