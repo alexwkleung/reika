@@ -28,6 +28,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- The web page's Thinking block grows to the height of the conversation view before it starts fading out
+  its oldest lines. Before, it stopped at 8 rows, which was often too few to follow a thought as it
+  streamed (#1405).
 - The default `REIKA_SUBAGENT_MAX_TURNS` rose from 30 to 40. Thirty rounds still cut off a subagent
   exploring a large codebase before it could write a useful report, and the parent had to re-spawn.
 - Grind mode now gets the background shell task and the context-pressure notice that the other
