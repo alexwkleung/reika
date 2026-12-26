@@ -6,7 +6,7 @@ import { glyphs } from './glyphs.js';
 import { theme } from './theme.js';
 import { isLargePaste } from '../display/pastes.js';
 import { unwrapBoxPaste } from './boxpaste.js';
-import { isFocusKeypress, useTerminalFocus } from './focus.js';
+import { isFocusKeypress, stripFocusReports, useTerminalFocus } from './focus.js';
 import { nextBoundary, previousBoundary, snapToBoundary } from './graphemes.js';
 import type { Mode } from '../types.js';
 
@@ -88,7 +88,7 @@ export function Input({
   const [cursor, setCursor] = useState(value.length);
   const [blinkOn, setBlinkOn] = useState(true);
   const lastValueRef = useRef(value);
-  const windowFocused = useTerminalFocus();
+  const { focused: windowFocused, opensWithReportRef } = useTerminalFocus();
   const { stdout } = useStdout();
 
   // Blink the drawn cursor (~530ms, the classic terminal rate). We draw our own
@@ -247,10 +247,11 @@ export function Input({
     (input, key) => handleKeyRef.current(input, key),
     [],
   );
-  handleKeyRef.current = (input, key) => {
+  handleKeyRef.current = (rawInput, key) => {
     // A focus report, not a keystroke (focus.ts): it would otherwise be inserted as text —
     // or, mid-paste, glued into the paste.
-    if (isFocusKeypress(input) && !key.ctrl && !key.meta) return;
+    if (isFocusKeypress(rawInput) && !key.ctrl && !key.meta) return;
+    const input = stripFocusReports(rawInput, opensWithReportRef.current);
 
     // Mid-paste. Chunk boundaries land anywhere, so whatever arrives inside the window is
     // paste content — including a fragment Ink parsed as Return (a chunk that begins at a
