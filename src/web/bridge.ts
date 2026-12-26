@@ -892,9 +892,12 @@ export function createWebBridge(
   const unsubscribeLive = controller.subscribeLive(change => {
     if (change.type === 'delta') {
       const scrubber = streamed[change.channel];
-      const raw = liveChannelText(controller.live, change.channel);
+      // The offset the controller stamped says the chunk continues what the scrubber holds, in
+      // O(1). Comparing the joined text against the scrubber's copy instead built and flattened two
+      // whole copies of the reply per delta — hundreds a second, ~90MB of short-lived strings over
+      // a 90KB reply, on the thread the turn itself is streaming on.
       const sameBlock = change.channel !== 'tool' || controller.live.tool?.name === streamedTool;
-      if (sameBlock && raw === scrubber.raw + change.text) {
+      if (sameBlock && change.at === scrubber.raw.length) {
         const out = scrubber.push(change.text);
         if (out) {
           emit({

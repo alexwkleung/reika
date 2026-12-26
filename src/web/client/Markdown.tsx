@@ -207,12 +207,24 @@ function blocks(tokens: Token[], key: string, tight = false): ReactNode[] {
   return tokens.map((t, i) => block(t as MarkedToken, `${key}.${i}`, tight));
 }
 
-function lex(text: string): Token[] | null {
+// One entry, as the TUI's live blocks keep (`lastCall`, ui/Scrollback.tsx): the message re-renders
+// on every animation frame of a turn, and most of those frames moved something else — the tool
+// output under it, the pending row, the elapsed chip — so this block's text is unchanged. The
+// comparison is a string `===`, which V8 settles on length for a stream that grew and on a memcmp
+// of a few kilobytes otherwise, against the ~1ms lex and the second full-text pass
+// `completeLiveMarkdown` makes. The memo is what keeps both off the untouched frames.
+let lastLex: { text: string; live: boolean; tokens: Token[] | null } | null = null;
+
+function lex(text: string, live: boolean): Token[] | null {
+  if (lastLex && lastLex.text === text && lastLex.live === live) return lastLex.tokens;
+  let tokens: Token[] | null;
   try {
-    return Lexer.lex(text);
+    tokens = Lexer.lex(live ? completeLiveMarkdown(text) : text);
   } catch {
-    return null;
+    tokens = null;
   }
+  lastLex = { text, live, tokens };
+  return tokens;
 }
 
 // `live` is text still streaming: its open markup is finished first, as the TUI does.
@@ -223,7 +235,7 @@ export const Markdown = memo(function Markdown({
   text: string;
   live?: boolean;
 }) {
-  const tokens = lex(live ? completeLiveMarkdown(text) : text);
+  const tokens = lex(text, live);
   return <div className="md">{tokens ? blocks(tokens, 'm') : <p>{text}</p>}</div>;
 });
 

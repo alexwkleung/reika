@@ -94,12 +94,48 @@ function knownLanguage(language: string | undefined): string | undefined {
   return lang && hljs.getLanguage(lang) ? lang : undefined;
 }
 
+// A block's colouring is a pure function of its text and its language, and the same block is asked
+// for again on every frame of a stream: the live message re-renders each animation frame while its
+// fence list stays put, and the fence being written is the only one whose bytes moved. Measured on
+// a 60KB reply, highlight.js across its fences is ~16ms a frame against ~1ms for the lex that finds
+// them — the whole of a 60fps budget. The TUI keeps the same cache for the same reason
+// (ui/highlight.ts, whose bounds these copy): bounded by the bytes it holds, evicted oldest-first,
+// so a long session cannot pin its scrollback's code here.
+const HIGHLIGHT_CACHE_MAX_CHARS = 256_000;
+const HIGHLIGHT_CACHE_MAX_ENTRIES = 64;
+const highlightCache = new Map<string, HljsNode[]>();
+let highlightCacheChars = 0;
+
+function cacheHighlight(key: string, value: HljsNode[]): HljsNode[] {
+  highlightCache.set(key, value);
+  highlightCacheChars += key.length;
+  for (const oldest of highlightCache.keys()) {
+    if (
+      highlightCacheChars <= HIGHLIGHT_CACHE_MAX_CHARS &&
+      highlightCache.size <= HIGHLIGHT_CACHE_MAX_ENTRIES
+    )
+      break;
+    highlightCache.delete(oldest);
+    highlightCacheChars -= oldest.length;
+  }
+  return value;
+}
+
 // Plain text for a language highlight.js does not know, as the TUI does.
+//
+// The tree is read-only downstream (`toReact` maps it, `sliceNodes` builds a new one), so handing
+// back the same tree across renders is not observable.
 export function highlightNodes(code: string, language: string | undefined): HljsNode[] {
   const lang = knownLanguage(language);
   if (!lang) return [code];
+  const key = `${lang}\u0000${code}`;
+  const hit = highlightCache.get(key);
+  if (hit !== undefined) return hit;
   try {
-    return parseHljsHtml(hljs.highlight(code, { language: lang, ignoreIllegals: true }).value);
+    return cacheHighlight(
+      key,
+      parseHljsHtml(hljs.highlight(code, { language: lang, ignoreIllegals: true }).value),
+    );
   } catch {
     return [code];
   }
