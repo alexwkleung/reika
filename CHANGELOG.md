@@ -57,6 +57,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   (`Sandbox refused a git metadata write — …`), so it stands out from the grey rows around it. Its
   opening words were too long to be tinted, so the whole line stayed grey (#1383).
 - Switching windows quickly no longer types `[O[I` into the terminal's input box (#1385).
+- Editing or writing a file in a folder that is not a git repository no longer stalls reika for a
+  moment each time. Reika asked `git` about the folder on every write, and a folder with no
+  repository waits for that answer to fail; the terminal's spinner and the web page's live text
+  stopped with it (#1381).
 - An approval or question that opens while you are typing no longer takes the keys you meant for the
   input box, in the terminal and on the web page. A `y` or a space in your next message could approve
   a command you had not read. Your keys now stay in the box until you pause for a second (#1376).
