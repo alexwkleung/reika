@@ -24,11 +24,12 @@ export function clipboardImageSupported(
 }
 
 // Encoded PNG bytes from the clipboard, or null when it holds no image (text, files, empty).
-// Never throws for the ordinary "no image there" case — that's a normal ctrl-v outcome.
-export async function readClipboardImage(): Promise<Buffer | null> {
+// Never throws for the ordinary "no image there" case — that's a normal ctrl-v outcome. 'timed-out'
+// stays apart from null: the clipboard may well hold an image, so "no image" would be wrong.
+export async function readClipboardImage(): Promise<Buffer | null | 'timed-out'> {
   if (process.platform === 'darwin') return readDarwin();
   if (process.platform === 'win32') return readWin32();
-  if (process.platform === 'linux') return readLinux();
+  if (process.platform === 'linux') return readLinuxClipboardImage();
   return null;
 }
 
@@ -94,7 +95,7 @@ const WSL_POWERSHELL_ARGS = [
     '[Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))',
 ];
 
-export function isWsl(env: NodeJS.ProcessEnv): boolean {
+function isWsl(env: NodeJS.ProcessEnv): boolean {
   return Boolean(env.WSL_DISTRO_NAME || env.WSL_INTEROP);
 }
 
@@ -153,8 +154,12 @@ export function parseLinuxClipboardOutput(stdout: Buffer, encoding?: 'base64'): 
   return sniffKnownImageMime(bytes) === 'image/png' ? bytes : null;
 }
 
-async function readLinux(): Promise<Buffer | null> {
-  const reader = linuxClipboardImageReader(process.env);
+// `env` and `timeoutMs` are parameters for the tests, which run it against a stand-in xclip.
+export async function readLinuxClipboardImage(
+  env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = 10_000,
+): Promise<Buffer | null | 'timed-out'> {
+  const reader = linuxClipboardImageReader(env);
   if (!reader) return null;
   try {
     // Raw bytes: a PNG read as utf8 would be corrupted, so stdout is kept as a buffer.
@@ -163,11 +168,15 @@ async function readLinux(): Promise<Buffer | null> {
     const { stdout } = await run(reader.cmd, reader.args, {
       maxBuffer: MAX_BUFFER,
       encoding: 'buffer',
-      timeout: 10_000,
+      timeout: timeoutMs,
+      env,
     });
     return parseLinuxClipboardOutput(stdout, reader.encoding);
-  } catch {
-    // Missing tool, a text-only clipboard, or no display: all read as "no image".
+  } catch (err) {
+    // `killed` with no error code is the timeout; output over maxBuffer is killed too, with a code.
+    const { killed, code } = err as { killed?: boolean; code?: unknown };
+    if (killed && typeof code !== 'string') return 'timed-out';
+    // Missing tool, a text-only clipboard, or a display that is gone: all read as "no image".
     return null;
   }
 }

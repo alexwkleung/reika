@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   clipboardImageSupported,
   clipboardWriters,
@@ -8,6 +11,7 @@ import {
   osc52Sequence,
   parseAppleScriptData,
   parseLinuxClipboardOutput,
+  readLinuxClipboardImage,
 } from './clipboard.js';
 
 describe('parseAppleScriptData', () => {
@@ -71,6 +75,34 @@ describe('parseLinuxClipboardOutput', () => {
     expect(parseLinuxClipboardOutput(Buffer.from('just text'))).toBeNull();
     expect(parseLinuxClipboardOutput(Buffer.alloc(0))).toBeNull();
     expect(parseLinuxClipboardOutput(Buffer.alloc(0), 'base64')).toBeNull();
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('readLinuxClipboardImage', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'reika-xclip-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const readWithXclip = (script: string, timeoutMs?: number) => {
+    writeFileSync(join(dir, 'xclip'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    return readLinuxClipboardImage({ DISPLAY: ':0', PATH: `${dir}:/usr/bin:/bin` }, timeoutMs);
+  };
+
+  it('returns the bytes unchanged, including ones that are not valid utf8', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00]);
+    writeFileSync(join(dir, 'shot.png'), png);
+    expect(await readWithXclip(`cat "${dir}/shot.png"`)).toEqual(png);
+  });
+
+  it('reads a failing tool as no image', async () => {
+    expect(await readWithXclip('exit 1')).toBeNull();
+  });
+
+  it('tells a tool that never answers from an empty clipboard', async () => {
+    expect(await readWithXclip('exec sleep 30', 200)).toBe('timed-out');
   });
 });
 

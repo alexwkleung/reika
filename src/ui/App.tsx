@@ -52,7 +52,6 @@ import { hasImageMarker, nextImageMarker, type ImageAttachment } from '../agent/
 import { submitStageLabel } from '../agent/submitinput.js';
 import {
   clipboardImageSupported,
-  isWsl,
   linuxClipboardToolMissing,
   missingClipboardToolNotice,
   readClipboardImage,
@@ -978,9 +977,9 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     };
     if (!clipboardImageSupported()) {
       notice(
-        process.platform === 'linux' && !isWsl(process.env)
-          ? 'Image paste needs wl-clipboard (Wayland) or xclip (X11).'
-          : 'Image paste reads the system clipboard — macOS and Windows only.',
+        process.platform === 'linux'
+          ? 'Image paste needs a desktop session: neither WAYLAND_DISPLAY nor DISPLAY is set, as over SSH. Attach the image by path instead (@shot.png).'
+          : 'Image paste reads the system clipboard — macOS, Windows and Linux only.',
         'warn',
       );
       return;
@@ -1023,6 +1022,10 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       notice('Image paste cancelled.', 'info');
       return;
     }
+    if (bytes === 'timed-out') {
+      notice('Reading the clipboard timed out. Copy the image again, then press ctrl-v.', 'warn');
+      return;
+    }
     if (!bytes) {
       // A missing reader tool is not "no image": say which tool to install (on WSL that is
       // powershell.exe on the Windows PATH, not wl-clipboard/xclip).
@@ -1030,9 +1033,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       notice(
         missingTool !== null
           ? missingClipboardToolNotice(missingTool)
-          : process.platform === 'linux' && !isWsl(process.env)
-            ? 'No image on the clipboard (Linux reads it with wl-clipboard on Wayland or xclip on X11).'
-            : 'No image on the clipboard.',
+          : 'No image on the clipboard.',
         'warn',
       );
       return;

@@ -314,7 +314,7 @@ In the terminal. The web page has its own, listed in [Web front end](web.md).
 | Esc             | Stop the running turn, from an empty box.                                                         |
 | Ctrl+C          | Stop the running turn; on a typed line, clear it (↑ brings it back); twice on an empty box, exit. |
 | Shift+Tab       | Cycle the mode (agent → plan → minimal → vibe → grind → chat → shell).                            |
-| Ctrl+V          | Paste an image: its text is read out and attached (macOS and Windows).                            |
+| Ctrl+V          | Paste an image: its text is read out and attached.                                                |
 | Ctrl+A / Ctrl+E | Start / end of the line.                                                                          |
 | Ctrl+B / Ctrl+F | Back / forward one character.                                                                     |
 | Alt+← / Alt+→   | Back / forward one word (Alt+B / Alt+F too).                                                      |
