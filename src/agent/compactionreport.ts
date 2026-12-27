@@ -170,6 +170,11 @@ export function noteEndBeforeNextAction(text: string): number {
   return text.length;
 }
 
+// A call written as text in a dialect the client does not parse (ling-3.0-tiny's
+// `<tool_call>read\n<arg_key>…`) reaches the note as prose, and the recap then carried it to the
+// model. A quoted tag is the note talking about one, not a call.
+const LEAKED_CALL = /(?<![`'"])<tool_call>/;
+
 export function prefilledReply<T extends NoteReply>(
   reply: T,
   prefill: string,
@@ -179,13 +184,22 @@ export function prefilledReply<T extends NoteReply>(
   const close = continued.indexOf('</think>');
   const before = close === -1 ? continued : continued.slice(0, close).trimEnd();
   // A tag closed at once puts the note after it instead.
-  const rest = before.trim() || close === -1 ? before : continued.slice(close + 8).trimStart();
+  const written = before.trim() || close === -1 ? before : continued.slice(close + 8).trimStart();
+  const leakedAt = written.search(LEAKED_CALL);
+  const rest = leakedAt === -1 ? written : written.slice(0, leakedAt).trimEnd();
   if (!rest.trim()) return { ...reply, content: '' };
+  // Too short to be the note: the call's lead-in, as below for a call the client did parse.
+  if (leakedAt !== -1 && rest.trim().length < PREFILLED_NOTE_MIN_CHARS) {
+    return { ...reply, content: '' };
+  }
   const end = noteEndBeforeNextAction(rest);
   const content = NOTE_PREFILL_BODY + rest.slice(0, end).trimEnd();
   const calls = reply.toolCalls?.length ?? 0;
   const thinkingAfter = close !== -1 && before.trim() !== '';
-  const ranOn = thinkingAfter || end < rest.length || calls > 0 ? { runOnDropped: true } : {};
+  const ranOn =
+    thinkingAfter || leakedAt !== -1 || end < rest.length || calls > 0
+      ? { runOnDropped: true }
+      : {};
   // Decided on the whole reply, before the cut: two bullets and a run-on is a note the model wrote,
   // where a bare "Let me check X" is a lead-in, and the cut leaves the first paragraph either way.
   if (calls && rest.trim().length >= PREFILLED_NOTE_MIN_CHARS) {
@@ -215,22 +229,22 @@ export function prefilledNoteStream(
     let rest = raw.startsWith(prefill) ? raw.slice(prefill.length) : raw;
     let visible = rest;
     for (;;) {
-      const hits = NOTE_STREAM_STOPS.map(t => [rest.indexOf(t), t.length] as const).filter(
-        ([i]) => i !== -1,
-      );
-      if (!hits.length) {
+      const thinkAt = rest.indexOf('</think>');
+      const callAt = rest.search(LEAKED_CALL);
+      if (thinkAt === -1 && callAt === -1) {
         // Trailing whitespace is held too: the committed note is trimmed, and it may precede a tag.
         visible = rest.slice(0, rest.length - partialStopTail(rest)).trimEnd();
         break;
       }
-      const [at, len] = hits.reduce((a, b) => (b[0] < a[0] ? b : a));
-      if (rest.slice(0, at).trim()) {
+      const callFirst = callAt !== -1 && (thinkAt === -1 || callAt < thinkAt);
+      const at = callFirst ? callAt : thinkAt;
+      if (callFirst || rest.slice(0, at).trim()) {
         visible = rest.slice(0, at).trimEnd();
         stopped = true;
         break;
       }
       // A tag closed at once: the note comes after it.
-      rest = rest.slice(at + len).trimStart();
+      rest = rest.slice(at + '</think>'.length).trimStart();
     }
     // The same edge the commit cuts at (#839). A paragraph whose opening words have not all arrived
     // yet is held back until they settle it, so a lead-in never draws and then vanishes.

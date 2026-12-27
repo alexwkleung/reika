@@ -108,6 +108,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `git worktree add` does. Before, a move ran sandboxed and stopped half-way: the folder had moved, but
   git still pointed at the old place (#1424).
 - `git worktree add` with a path inside the project no longer reports `Bash failed` after it worked (#1424).
+- A compaction note no longer ends in a tool call written out as text, which some small models
+  (ling-3.0-tiny) add after their findings. It took up room in what the model reads after a compaction
+  (#1413).
 - An edit to a file outside the project, such as one in another git worktree, no longer ends with
   `Typecheck passed`. The check only ever read the project's own files, so it had not looked at the edit (#1417).
 - The line that says how to move to a git worktree the model just made now opens in color
