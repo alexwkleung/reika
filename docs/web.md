@@ -34,7 +34,8 @@ points it at another. Without any of those it opens a tab in your default browse
   20 seconds.
 
 `--port <n>` picks the port. By default it takes a free one. The
-[launch flags](usage.md#launch-flags) work here too: `reika web --mode plan`.
+[launch flags](usage.md#launch-flags) work here too: `reika web --mode plan`,
+and `reika web -c` opens on the project's latest session.
 
 ## The page
 

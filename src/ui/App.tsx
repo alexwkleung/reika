@@ -70,6 +70,7 @@ import {
   streamStallLabel,
 } from '../display/format.js';
 import { useContentWidth } from './layout.js';
+import { resumeCommand, type LaunchResume } from '../store/launchresume.js';
 import { ResumeSelect } from './ResumeSelect.js';
 import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
 import { type ModelTarget } from './models.js';
@@ -145,11 +146,16 @@ function nextResumeSliceSize(size: number, tookMs: number): number {
 const ESC_STOP_DELAY_MS = 80;
 
 // `onLeave` gets the work that must finish before the process may exit. `launchProfile` is
-// `--profile`.
+// `--profile`, and `launchResume` what `--continue` or `--resume` came to.
 export function App({
   onLeave,
   launchProfile,
-}: { onLeave?: (work: Promise<unknown>) => void; launchProfile?: string } = {}) {
+  launchResume,
+}: {
+  onLeave?: (work: Promise<unknown>) => void;
+  launchProfile?: string;
+  launchResume?: LaunchResume;
+} = {}) {
   const { exit } = useApp();
   // What the pre-session frame says while bootstrap runs, or undefined for the usual launch where
   // there is nothing worth saying yet (#265). Only ever read in the `loading` frame: once the
@@ -413,7 +419,7 @@ export function App({
   useEffect(() => {
     // The config as loaded, which names the subagent model the splash shows.
     let loaded: Config | null = null;
-    void controller.boot({
+    const booted = controller.boot({
       cwd: process.cwd(),
       loadConfig,
       lastState: loadLastState(),
@@ -441,6 +447,26 @@ export function App({
           },
         ]);
       },
+    });
+    void booted.then(async s => {
+      if (!s || !launchResume) return;
+      if (launchResume.kind === 'entry') return resumeSession(launchResume.entry);
+      // Every session here, chats included: at the shell nobody is thinking of the saved mode.
+      const list =
+        launchResume.kind === 'pick'
+          ? await controller.resumeList('all')
+          : { reply: launchResume.text };
+      if ('reply' in list) {
+        controller.append({
+          role: 'system',
+          content: list.reply,
+          tone: 'info',
+          skipAutosave: true,
+        });
+        return;
+      }
+      setResumeSelected(0);
+      setResumeSelect(list);
     });
     // Boot runs once: the controller is created once and read live.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -833,6 +859,10 @@ export function App({
         controller.startedAt,
         controller.getSnapshot().approvals,
         controller.getSnapshot().shrink,
+        resumeCommand(controller.sessionPath, {
+          launch: process.cwd(),
+          current: bundle?.cwd ?? process.cwd(),
+        }),
       );
       controller.append({ role: 'system', content: summary, skipAutosave: true });
     }
