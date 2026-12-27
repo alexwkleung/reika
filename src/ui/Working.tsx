@@ -97,13 +97,18 @@ export function Working({
 
   return (
     <Box marginTop={1}>
-      <Text color={accent}>{FRAMES[frame]}</Text>
-      <Text color={theme.muted}> </Text>
-      {/* A ramp of tints needs more than 16 colors: downsampled, every stop lands on one. */}
-      {chalk.level === 1 ? <Text color={accent}>{chars.join('')}</Text> : null}
-      {chalk.level === 1
-        ? null
-        : chars.map((ch, i) => {
+      <Box flexShrink={0}>
+        <Text color={accent}>{FRAMES[frame]}</Text>
+        <Text color={theme.muted}> </Text>
+      </Box>
+      {/* One Text, so a label wider than the pane is cut at its end: as siblings, Ink shrank single
+          characters out of the middle and pushed the timer onto a second row. */}
+      <Text wrap="truncate-end">
+        {/* A ramp of tints needs more than 16 colors: downsampled, every stop lands on one. */}
+        {chalk.level === 1 ? (
+          <Text color={accent}>{chars.join('')}</Text>
+        ) : (
+          chars.map((ch, i) => {
             const d = i - pos; // signed distance from the shimmer tip.
             const within = Math.abs(d) <= SHIMMER_HALF;
             const color = within ? ramp[d + SHIMMER_HALF] : base;
@@ -112,13 +117,19 @@ export function Working({
                 {ch}
               </Text>
             );
-          })}
+          })
+        )}
+      </Text>
       {/* Outside the shimmer: a number the glow sweeps over reads as flickering. */}
       {elapsed !== undefined ? (
-        <Text color={theme.muted}>{` · ${formatElapsed(elapsed)}`}</Text>
+        <Box flexShrink={0}>
+          <Text color={theme.muted}>{` · ${formatElapsed(elapsed)}`}</Text>
+        </Box>
       ) : null}
       {waited >= TIMER_AFTER_S ? (
-        <Text color={theme.muted}>{` · ${formatElapsed(waited)} (ctrl-c to cancel)`}</Text>
+        <Box flexShrink={0}>
+          <Text color={theme.muted}>{` · ${formatElapsed(waited)} (ctrl-c to cancel)`}</Text>
+        </Box>
       ) : null}
     </Box>
   );

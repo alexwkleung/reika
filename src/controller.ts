@@ -344,6 +344,10 @@ export type LiveTurn = {
   rateLimitWait: EventArg<'onRateLimitWait'>;
   // Milliseconds a hosted reply has been quiet part-way (#1355); 0 while it is arriving.
   streamStall: EventArg<'onStreamStall'>;
+  // Whether that silence happened with no route out (#1410); false when not stalled.
+  streamStallOffline: boolean;
+  // Milliseconds since any bytes arrived, keep-alives included (#1410); 0 when not stalled.
+  streamStallNoData: number;
   // The reasoning block may be looping (the live hint, not a verdict).
   looping: EventArg<'onReasoningStatus'>;
 };
@@ -383,6 +387,8 @@ export function emptyLive(): LiveTurn {
     callProgress: null,
     rateLimitWait: 0,
     streamStall: 0,
+    streamStallOffline: false,
+    streamStallNoData: 0,
     looping: false,
   };
 }
@@ -1213,9 +1219,9 @@ export function createController(opts: {
           setLive({ rateLimitWait });
           front.events?.onRateLimitWait?.(rateLimitWait);
         },
-        onStreamStall: streamStall => {
-          setLive({ streamStall });
-          front.events?.onStreamStall?.(streamStall);
+        onStreamStall: (streamStall, offline, noDataMs) => {
+          setLive({ streamStall, streamStallOffline: offline, streamStallNoData: noDataMs });
+          front.events?.onStreamStall?.(streamStall, offline, noDataMs);
         },
         onLiveUsage: usage => {
           setLive({ usage: usage ?? null }, 'usage');
@@ -2110,7 +2116,7 @@ export function createController(opts: {
               tone: 'warn',
               skipAutosave: true,
               content:
-                'Another Reika has this session open, so this one continues in a copy — the history is all here, and new turns are saved to a new file of their own.',
+                'Another Reika has this session open, so this one continues in a copy — the history is all here apart from a turn it is running right now, and new turns are saved to a new file of their own.',
             },
           ]
         : [];

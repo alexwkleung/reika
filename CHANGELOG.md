@@ -33,6 +33,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - When a hosted API goes quiet for a second or more part-way through a reply, the busy line says so and
   counts (`Waiting 3s for the API`), in the terminal and on the web page. Before, it looked like Reika
   had frozen (#1397).
+- After 15 seconds with nothing at all arriving, the busy line says the connection may be lost
+  (`Connection may be lost — no data for 45s`), or that the machine is offline when it has no network
+  interface up. A router's keep-alives count as data, so a slow model behind one still reads as a wait.
+  It stays a label: Reika never stops or retries on silence alone (#1410).
 - Pasting an image with ctrl-v now works on Linux, reading the clipboard with `wl-paste` on Wayland or
   `xclip` on X11, and in WSL through PowerShell. Wayland and WSL are not yet confirmed on a real desktop
   (#1384). When the tool is missing, the notice names the package to install (#1304).
@@ -143,6 +147,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   session on a strict OpenAI-compatible API. The calls that had not started were left without a result,
   which such an API rejects with a 400 on every later prompt. Each one now says it was not run
   (#1455).
+- A session saved part-way through a tool call no longer breaks every prompt once resumed. The
+  call it stopped at had no result, which a strict OpenAI-compatible API rejects with a 400 every
+  time that history is sent. A call with no result is now answered with a placeholder saying the
+  session was saved before the call finished, so its outcome is unknown — it may not have
+  started, or it may have run and changed files. A round with several calls is checked call by call (#1452).
 - Opening a session another Reika already has open, with `-c`, `--resume`, `/resume` or the web
   History pane, no longer loses turns. Each save rewrote the whole session file, so the last one to
   save overwrote the other terminal's turns without a word. Now the second Reika continues in a copy:

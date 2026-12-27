@@ -467,6 +467,8 @@ export async function* streamChatCompletion(opts: {
   // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when
   // it is over. Progress, so it drives the busy label and nothing else.
   onRateLimitWait?: (msLeft: number) => void;
+  // Any bytes read off the socket, keep-alive comments included, which yield no chunk (#1410).
+  onBytes?: () => void;
 }): AsyncGenerator<ChatCompletionChunk> {
   // The wire endpoint is `<baseURL>/chat/completions`; baseURL already includes the `/v1`.
   const url = `${opts.baseURL.replace(/\/+$/, '')}/chat/completions`;
@@ -488,6 +490,7 @@ export async function* streamChatCompletion(opts: {
       }
       const { done, value } = read;
       if (done) break;
+      opts.onBytes?.();
       for (const ev of decoder.push(value)) {
         if (ev.kind === 'done') return;
         yield ev.chunk;

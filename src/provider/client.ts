@@ -11,6 +11,7 @@ import type {
 } from '../types.js';
 import type { NativeImage } from '../agent/attachments.js';
 import { markCutOffCall } from '../agent/cutoffcall.js';
+import { isOffline } from '../tools/_net.js';
 import { debugLog } from '../debug.js';
 import type { AgedStats, CapStats } from './toolcall.js';
 import { trackCallProgress } from './callprogress.js';
@@ -92,8 +93,9 @@ export async function callModel(opts: {
   // is over. Progress, so it drives the busy label and nothing else is remembered.
   onRateLimitWait?: (msLeft: number) => void;
   // A hosted reply gone quiet after its first token (`streamstall.ts`): milliseconds of silence so
-  // far, then 0. Display only.
-  onStreamStall?: (quietMs: number) => void;
+  // far, then 0; whether the machine has any route out; and how long since any bytes arrived, which
+  // keep-alives reset (#1410). Display only.
+  onStreamStall?: (quietMs: number, offline: boolean, noDataMs: number) => void;
   signal?: AbortSignal;
   // Learned char→token calibration, used to size the fit-to-window payload cap.
   calibration?: number;
@@ -185,9 +187,13 @@ export async function callModel(opts: {
 
   const callProgress = trackCallProgress(p => opts.onToolCallProgress?.(p));
   // Not for a local engine: a slow one can take over a second a token, and the label would flicker.
+  // The route is read off the local interface table with no request (#1410): a machine with no
+  // interface up can be named offline rather than guessed at.
   const stall =
     opts.onStreamStall && !isLocalEngine(opts.config.baseURL)
-      ? trackStreamStall(opts.onStreamStall)
+      ? trackStreamStall((quietMs, noDataMs) =>
+          opts.onStreamStall?.(quietMs, quietMs > 0 && isOffline(), noDataMs),
+        )
       : undefined;
   let callRepeating = false;
   let promptProgressLive = false;
@@ -245,6 +251,7 @@ export async function callModel(opts: {
       body: req,
       signal: opts.signal,
       onRateLimitWait: opts.onRateLimitWait,
+      onBytes: stall?.bytes,
     });
 
     for await (const chunk of stream) {
