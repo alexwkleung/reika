@@ -81,6 +81,7 @@ Plain markdown with optional YAML frontmatter:
 ```md
 ---
 description: Review the current branch end-to-end
+argument-hint: [what to focus on]
 triggers: review the branch, code review, look over my changes
 ---
 
@@ -95,7 +96,9 @@ Review the changes on this branch:
 Without frontmatter, the first non-empty line becomes the autocomplete description and the whole file is
 the prompt body.
 
-Reika reads `description`, `triggers` and `requires`. Frontmatter written for other harnesses
+Reika reads `description`, `argument-hint`, `triggers` and `requires`. `argument-hint` is what to type after
+the command, shown in the suggestions and, dimmed, in the input box once you type a space. Write `<x>` for
+something the skill needs and `[x]` for something optional. Frontmatter written for other harnesses
 (such as `allowed-tools` or `model`) is ignored. A skill never pre-approves a tool: the commands it leads to
 go through the approval prompt and the sandbox like any other.
 

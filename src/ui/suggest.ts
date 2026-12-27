@@ -3,6 +3,8 @@ import { COMMANDS } from './commands.js';
 export type Suggestion = {
   value: string;
   display: string;
+  // The command does nothing without an argument, so accepting it leaves room to type one.
+  needsArgument?: boolean;
 };
 
 export type SuggestionState = {
@@ -13,13 +15,21 @@ export type SuggestionState = {
 
 const MAX_FILE_SUGGESTIONS = 8;
 
-export type SkillEntry = { name: string; description: string };
+export type SkillEntry = { name: string; description: string; argumentHint?: string };
 
 // A switchable /model argument: the profile key the command accepts plus the
 // model it resolves to (shown when the key alone doesn't say — named profiles,
 // 'default'). Structurally a subset of models.ts's ModelTarget so App can pass
 // those straight through.
 export type ModelSuggestTarget = { name: string; model: string; group?: string };
+
+function commandSuggestion(name: string, description: string, args?: string): Suggestion {
+  return {
+    value: `/${name}`,
+    display: `/${name}${args ? ` ${args}` : ''}  —  ${description}`,
+    ...(args?.startsWith('<') ? { needsArgument: true } : {}),
+  };
+}
 
 export function computeSuggestions(
   value: string,
@@ -29,17 +39,13 @@ export function computeSuggestions(
 ): SuggestionState | null {
   if (value.startsWith('/') && !value.includes(' ') && !value.includes('\n')) {
     const partial = value.slice(1).toLowerCase();
-    const builtIns = COMMANDS.filter(c => c.name.startsWith(partial)).map(c => ({
-      value: `/${c.name}`,
-      display: `/${c.name}  —  ${c.desc}`,
-    }));
+    const builtIns = COMMANDS.filter(c => c.name.startsWith(partial)).map(c =>
+      commandSuggestion(c.name, c.desc, c.args),
+    );
     const builtInNames = new Set(COMMANDS.map(c => c.name));
     const skillItems = skills
       .filter(s => !builtInNames.has(s.name) && s.name.startsWith(partial))
-      .map(s => ({
-        value: `/${s.name}`,
-        display: `/${s.name}  —  ${s.description}`,
-      }));
+      .map(s => commandSuggestion(s.name, s.description, s.argumentHint));
     const items: Suggestion[] = [...builtIns, ...skillItems];
     if (items.length === 0) return null;
     return { kind: 'command', items, partial: value };
@@ -94,7 +100,17 @@ export function computeSuggestions(
 }
 
 export function acceptSuggestion(value: string, selected: Suggestion, partial: string): string {
-  return value.slice(0, value.length - partial.length) + selected.value;
+  const accepted = value.slice(0, value.length - partial.length) + selected.value;
+  return selected.needsArgument ? `${accepted} ` : accepted;
+}
+
+// The hint drawn after `/command ` until an argument is typed. Null for a command that declares none.
+export function argumentHint(value: string, skills: SkillEntry[] = []): string | null {
+  const name = /^\/(\S+) $/.exec(value)?.[1].toLowerCase();
+  if (!name) return null;
+  const builtIn = COMMANDS.find(c => c.name === name);
+  if (builtIn) return builtIn.args ?? null;
+  return skills.find(s => s.name === name)?.argumentHint ?? null;
 }
 
 function matchFiles(files: string[], partial: string): string[] {

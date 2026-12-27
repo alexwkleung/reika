@@ -190,7 +190,7 @@ it would report a server that has since exited as a healthy one while every call
 
 ## Adding a slash command
 
-1. Add to `COMMANDS` in `src/ui/commands.ts` with `name` + `desc`
+1. Add to `COMMANDS` in `src/ui/commands.ts` with `name` + `desc`, plus `args` if it takes any: `<x>` required, `[x]` when the bare command is useful (drawn as the input's hint; a command that ignores its arguments declares none)
 2. Handle it: a command that only prints goes in `resolveReplyCommand` (`src/agent/replycommands.ts`), a mode's own command in `resolveModeCommand` (`src/agent/modes.ts`), an on/off switch in `resolveToggleCommand` (`src/agent/togglecommands.ts`, flipped by the controller's `setToggle`), one that starts a model turn in `resolveTurnCommand` (`src/agent/turncommands.ts`), anything else in the controller's `runCommand` (`src/controller.ts`)
 3. Add its row to `helpText` in `src/agent/replycommands.ts` so users see it (a test fails if a command in `COMMANDS` is missing)
 4. Add it to the slash-command table in `docs/usage.md`

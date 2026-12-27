@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSuggestion, computeSuggestions } from './suggest.js';
+import { COMMANDS } from './commands.js';
+import { acceptSuggestion, argumentHint, computeSuggestions } from './suggest.js';
 
 const FILE_INDEX = [
   'src/agent/loop.ts',
@@ -164,5 +165,41 @@ describe('acceptSuggestion', () => {
   it('handles command completion', () => {
     const next = acceptSuggestion('/cl', { value: '/clear', display: '/clear' }, '/cl');
     expect(next).toBe('/clear');
+  });
+});
+
+describe('argument hints', () => {
+  const skills = [
+    { name: 'issue', description: 'read an issue', argumentHint: '<number>' },
+    { name: 'plain', description: 'takes nothing' },
+    { name: 'model', description: 'shadowed', argumentHint: '<shadowed>' },
+  ];
+
+  it('shows only between the space and the first argument character', () => {
+    expect(argumentHint('/model', skills)).toBeNull();
+    expect(argumentHint('/model ', skills)).toBe('[name]');
+    expect(argumentHint('/model q', skills)).toBeNull();
+    expect(argumentHint('/model  ', skills)).toBeNull();
+    expect(argumentHint('fix /model ', skills)).toBeNull();
+  });
+
+  it('reads a skill, and nothing for a command that declares none', () => {
+    expect(argumentHint('/issue ', skills)).toBe('<number>');
+    expect(argumentHint('/plain ', skills)).toBeNull();
+    expect(argumentHint('/stats ', skills)).toBeNull();
+    expect(argumentHint('/nope ', skills)).toBeNull();
+  });
+
+  it('lists the hint, and leaves a space only after a command that needs an argument', () => {
+    const accept = (typed: string) => {
+      const state = computeSuggestions(typed, FILE_INDEX, skills)!;
+      return [state.items[0].display, acceptSuggestion(typed, state.items[0], state.partial)];
+    };
+    expect(accept('/iss')).toEqual(['/issue <number>  —  read an issue', '/issue ']);
+    expect(accept('/mod')[1]).toBe('/model');
+  });
+
+  it('writes every built-in hint as <required> or [optional]', () => {
+    for (const { args } of COMMANDS) if (args) expect(args).toMatch(/^(<[^<>]+>|\[[^[\]]+\])$/);
   });
 });
