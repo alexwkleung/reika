@@ -3,7 +3,7 @@ import { sweepDebugLogs } from './debug.js';
 import { exitAfterDrain } from './drainexit.js';
 import { sweepStaleSpills } from './tools/_spill.js';
 import { USAGE, parseCommandLine } from './headless/headlessargs.js';
-import { applyLaunchFlags } from './launchflags.js';
+import { applyLaunchFlags, type LaunchFlags } from './launchflags.js';
 import { loadWithProductionReact } from './ui/reactbuild.js';
 import { VERSION } from './version.js';
 import { WEB_USAGE, parseWebArgs } from './web/webargs.js';
@@ -20,6 +20,17 @@ process.title = 'reika';
 void sweepStaleSpills();
 // Debug-log retention (#761), the same shape: per-session logs past their age or size budget.
 void sweepDebugLogs();
+
+// Settled before a front end starts, so an unknown id is a plain error in the shell. Imported after
+// the launch flags are applied: the session store reaches config.ts.
+async function launchResume({ resume }: LaunchFlags) {
+  if (!resume) return undefined;
+  const { resolveLaunchResume } = await import('./store/launchresume.js');
+  return resolveLaunchResume(resume, process.cwd()).catch((e: Error) => {
+    process.stderr.write(`reika: ${e.message}\n`);
+    process.exit(2);
+  });
+}
 
 // `reika debug` (#1343) reads another session's log: no config, no model, no front end.
 if (process.argv[2] === 'debug') {
@@ -72,6 +83,7 @@ if (web) {
     process.exit(0);
   }
   applyLaunchFlags(web, process.env);
+  const resume = await launchResume(web);
   const { runWeb, terminalLink } = await import('./web/command.js');
   const { loadConfig } = await import('./config.js');
   const { loadLastState, saveLastState } = await import('./laststate.js');
@@ -82,6 +94,7 @@ if (web) {
     loadConfig,
     loadLastState,
     saveLastState,
+    resume,
   }).catch((e: Error) => {
     process.stderr.write(`reika: ${e.message}\n`);
     return 1;
@@ -154,6 +167,7 @@ if (headless) {
   });
   await exitAfterDrain(code);
 } else {
+  const resume = await launchResume(launch);
   const { startTui } = await loadWithProductionReact(() => import('./ui/tui.js'));
-  startTui({ profile: launch.profile });
+  startTui({ profile: launch.profile, resume });
 }

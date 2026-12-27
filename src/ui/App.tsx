@@ -70,6 +70,7 @@ import {
   streamStallLabel,
 } from '../display/format.js';
 import { useContentWidth } from './layout.js';
+import { resumeCommand, type LaunchResume } from '../store/launchresume.js';
 import { ResumeSelect } from './ResumeSelect.js';
 import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
 import { type ModelTarget } from './models.js';
@@ -144,12 +145,18 @@ function nextResumeSliceSize(size: number, tookMs: number): number {
 // Long enough for the rest of a split arrow sequence to arrive, short enough to read as instant.
 const ESC_STOP_DELAY_MS = 80;
 
-// `onLeave` gets the work that must finish before the process may exit. `launchProfile` is
-// `--profile`.
+// `onLeave` gets the work that must finish before the process may exit, and the command that reopens
+// the session, null when none was saved. `launchProfile` is
+// `--profile`, and `launchResume` what `--continue` or `--resume` came to.
 export function App({
   onLeave,
   launchProfile,
-}: { onLeave?: (work: Promise<unknown>) => void; launchProfile?: string } = {}) {
+  launchResume,
+}: {
+  onLeave?: (work: Promise<unknown>, resume: string | null) => void;
+  launchProfile?: string;
+  launchResume?: LaunchResume;
+} = {}) {
   const { exit } = useApp();
   // What the pre-session frame says while bootstrap runs, or undefined for the usual launch where
   // there is nothing worth saying yet (#265). Only ever read in the `loading` frame: once the
@@ -413,7 +420,7 @@ export function App({
   useEffect(() => {
     // The config as loaded, which names the subagent model the splash shows.
     let loaded: Config | null = null;
-    void controller.boot({
+    const booted = controller.boot({
       cwd: process.cwd(),
       loadConfig,
       lastState: loadLastState(),
@@ -442,6 +449,26 @@ export function App({
         ]);
       },
     });
+    void booted.then(async s => {
+      if (!s || !launchResume) return;
+      if (launchResume.kind === 'entry') return resumeSession(launchResume.entry);
+      // Every session here, chats included: at the shell nobody is thinking of the saved mode.
+      const list =
+        launchResume.kind === 'pick'
+          ? await controller.resumeList('all')
+          : { reply: launchResume.text };
+      if ('reply' in list) {
+        controller.append({
+          role: 'system',
+          content: list.reply,
+          tone: 'info',
+          skipAutosave: true,
+        });
+        return;
+      }
+      setResumeSelected(0);
+      setResumeSelect(list);
+    });
     // Boot runs once: the controller is created once and read live.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -452,7 +479,15 @@ export function App({
       // MCP servers are child processes: reika leaving is what should end them (#265). The module's
       // own exit hook is the backstop for a crash; this is the orderly path.
       const closed = sessionRef.current?.mcp.close();
-      onLeave?.(Promise.allSettled([controller.saveNow(), closed]));
+      if (!onLeave) return;
+      // Before the path is read: a session's first save is what gives it a file.
+      const saved = controller.saveNow();
+      const launch = process.cwd();
+      const current = controller.session?.bundle.cwd ?? launch;
+      onLeave(
+        Promise.allSettled([saved, closed]),
+        resumeCommand(controller.sessionPath, { launch, current }),
+      );
     },
     // Runs at unmount only; the controller and `onLeave` never change.
     // eslint-disable-next-line react-hooks/exhaustive-deps

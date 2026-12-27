@@ -1,14 +1,21 @@
 import type { DefaultMode } from './types.js';
 
-// Launch flags every front end takes. All but --profile are spellings of an env var. Must not
+// Launch flags the front ends share. All but --profile and the resume pair spell an env var. Must not
 // import config.ts, whose first import records which keys were set at launch.
+
+// Which saved session to open on; `pick` is a bare --resume.
+export type ResumeRequest = { kind: 'latest' } | { kind: 'pick' } | { kind: 'id'; id: string };
 
 export type LaunchFlags = {
   yolo?: boolean;
   noSandbox?: boolean;
   mode?: DefaultMode;
   profile?: string;
+  resume?: ResumeRequest;
 };
+
+export const RESUME_USAGE = `  -c, --continue        reopen this project's latest session
+  -r, --resume [id]     reopen that session (the id is printed on exit)`;
 
 export const LAUNCH_FLAGS_USAGE = `  --mode <mode>         agent | plan | vibe | minimal | grind | chat (default: the last session's;
                         with -p, REIKA_DEFAULT_MODE, else agent)
@@ -48,9 +55,26 @@ export function readLaunchFlag(argv: string[], i: number, flags: LaunchFlags): n
       if (!value || value.startsWith('-')) throw new Error('--profile needs a profile name');
       flags.profile = value;
       return 2;
+    case '-c':
+    case '--continue':
+      setResume(flags, { kind: 'latest' });
+      return 1;
+    case '-r':
+    case '--resume':
+      if (value === undefined || value.startsWith('-')) {
+        setResume(flags, { kind: 'pick' });
+        return 1;
+      }
+      setResume(flags, { kind: 'id', id: value });
+      return 2;
     default:
       return 0;
   }
+}
+
+function setResume(flags: LaunchFlags, request: ResumeRequest): void {
+  if (flags.resume) throw new Error('use one of --continue and --resume, once');
+  flags.resume = request;
 }
 
 // Call before config.ts is first imported, so the keys count as set at launch: that is what beats

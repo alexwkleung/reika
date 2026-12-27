@@ -90,7 +90,7 @@ Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that or
 
 ## Modes
 
-`Shift+Tab` cycles through the modes, or switch with a slash command. The next session opens in the mode and model you ended the last one in.
+`Shift+Tab` cycles through the modes, or switch with a slash command. The next session opens in the mode and model you ended the last one in, and `reika -c` reopens the last session itself.
 
 | Mode      | What it does                                                                 |
 | --------- | ---------------------------------------------------------------------------- |

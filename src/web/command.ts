@@ -10,6 +10,8 @@ import { PACKAGE_ROOT } from '../version.js';
 import { clientAssets } from './assets.js';
 import { createWebBridge } from './bridge.js';
 import { startWebServer } from './server.js';
+import { resumeCommand, type LaunchResume } from '../store/launchresume.js';
+import { loadSession } from '../store/sessions.js';
 import type { WebArgs } from './webargs.js';
 import { openWindow, type OpenedWindow } from './window.js';
 
@@ -36,6 +38,8 @@ export type WebIo = {
   // Injected so a test never reads or writes the developer's ~/.config/reika/state.json.
   loadLastState: () => LastState;
   saveLastState: (state: LastState) => void;
+  // What `--continue` or `--resume <id>` came to.
+  resume?: LaunchResume;
   defaultMode?: () => Mode;
   createSession?: typeof createSession;
   // The built page's directory; dist/web/ from source and from the bundle alike, since
@@ -104,6 +108,27 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
     return 1;
   }
 
+  if (io.resume?.kind === 'entry') {
+    try {
+      const { entry } = io.resume;
+      const sides = await loadSession(entry.path);
+      // The launch notices were printed for this launch, so they stay, under the resumed rows.
+      const notices = controller.messages;
+      controller.replace([...controller.loadConversation(sides, entry), ...notices]);
+    } catch (e) {
+      io.stderr(`reika: could not resume: ${(e as Error).message}\n`);
+      await session.mcp.close();
+      return 1;
+    }
+  } else if (io.resume?.kind === 'notice') {
+    controller.append({
+      role: 'system',
+      content: io.resume.text,
+      tone: 'info',
+      skipAutosave: true,
+    });
+  }
+
   let resolveDone!: (code: number) => void;
   const done = new Promise<number>(resolve => (resolveDone = resolve));
   let shutdownPromise: Promise<void> | null = null;
@@ -166,6 +191,12 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
         await controller.saveNow().catch(() => {});
         await session!.mcp.close();
         await closingWindow;
+        const command = resumeCommand(
+          controller.sessionPath,
+          { launch: io.cwd, current: session!.bundle.cwd },
+          'reika web',
+        );
+        if (command) io.stdout(`Resume this session: ${command}\n`);
       } finally {
         resolveDone(code);
       }
