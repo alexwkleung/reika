@@ -185,18 +185,66 @@ function isChatOnly(messages: Message[]): boolean {
 // message a fold removed — so a long session re-compacts on its first turn, which costs one fold
 // against a cache that is cold on resume anyway.
 export function modelHistoryFromScrollback(messages: Message[]): Message[] {
-  return messages.filter(m => {
-    switch (m.role) {
-      case 'user':
-        return !m.meta;
-      case 'assistant':
-        return !m.nested && !m.compactionNote && !m.discarded;
-      case 'tool':
-        return !m.nested;
-      default:
-        return false;
+  return answerUnfinishedCalls(
+    messages.filter(m => {
+      switch (m.role) {
+        case 'user':
+          return !m.meta;
+        case 'assistant':
+          return !m.nested && !m.compactionNote && !m.discarded;
+        case 'tool':
+          return !m.nested;
+        default:
+          return false;
+      }
+    }),
+  );
+}
+
+// What a call the save caught mid-flight is answered with (#1452). Not a silent drop and not a
+// "did nothing": a bash call may have run and changed files before the process died, so its outcome
+// is unknown, and the model has to be told so.
+export const UNFINISHED_CALL_RESULT =
+  'No result: the session was saved before this call finished. It may have run and changed files; its outcome is unknown.';
+
+// A strict OpenAI-compatible API rejects a request whose assistant message names a call no `tool`
+// message answers — a 400, and one that would repeat on every later prompt of the session, since
+// the unanswered call stays in the history (#1452). Auto-save rewrites the file at most every 3s
+// mid-turn and the assistant message is committed before its tools run, so the file can sit in
+// that state for as long as a slow command takes; a kill, or a second Reika continuing the file in
+// a copy (#1451), then resumes it. Every call left without a result gets UNFINISHED_CALL_RESULT,
+// placed with its own round's results. Matching is per call and per round: a round can be partly
+// answered, and provider-issued ids repeat across rounds (`call_0` for every single-call round on
+// llama.cpp), so a later round's result must not answer an earlier round's call.
+function answerUnfinishedCalls(history: Message[]): Message[] {
+  const placeholders = new Map<number, Message[]>();
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i];
+    if (m.role !== 'assistant' || !m.toolCalls?.length) continue;
+    // Results follow their round contiguously, up to the next assistant message.
+    const answered = new Set<string>();
+    let at = i;
+    for (let j = i + 1; j < history.length && history[j].role !== 'assistant'; j++) {
+      const n = history[j];
+      if (n.role !== 'tool') continue;
+      answered.add(n.callId);
+      at = j;
     }
-  });
+    for (const call of m.toolCalls) {
+      if (answered.has(call.id)) continue;
+      const list = placeholders.get(at) ?? [];
+      list.push({ role: 'tool', callId: call.id, summary: UNFINISHED_CALL_RESULT });
+      placeholders.set(at, list);
+    }
+  }
+  if (placeholders.size === 0) return history;
+  const out: Message[] = [];
+  for (let i = 0; i < history.length; i++) {
+    out.push(history[i]);
+    const extra = placeholders.get(i);
+    if (extra) out.push(...extra);
+  }
+  return out;
 }
 
 // The header for a /save. In chat mode the saved scrollback is the chat side, so it carries the

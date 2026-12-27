@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message, Mode } from '../types.js';
+import { messagesToChatParams } from '../provider/toolcall.js';
 import { serializeJsonl, TRANSCRIPT_VERSION, type TranscriptMeta } from './transcript.js';
 import {
   countRealTurns,
@@ -14,6 +15,7 @@ import {
   projectHistoryDir,
   saveHeader,
   typedLines,
+  UNFINISHED_CALL_RESULT,
   VIBE_IMPLEMENT_DISPLAY,
   writeSession,
 } from './sessions.js';
@@ -265,7 +267,110 @@ describe('modelHistoryFromScrollback', () => {
     ];
     expect(modelHistoryFromScrollback(scroll)).toEqual([user, reply, tool, nudge]);
   });
+
+  // #1452: a session saved mid-tool-call sends a call no result answers, which a strict
+  // OpenAI-compatible API rejects with a 400 — on every later prompt of the session too.
+  it('answers a call the session was saved before, saying its outcome is unknown', () => {
+    const history = modelHistoryFromScrollback([
+      { role: 'user', content: 'run the suite' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'bash', args: {} }] },
+      { role: 'user', content: 'and now?' },
+    ]);
+    expect(history).toEqual([
+      { role: 'user', content: 'run the suite' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'bash', args: {} }] },
+      { role: 'tool', callId: 'c1', summary: UNFINISHED_CALL_RESULT },
+      { role: 'user', content: 'and now?' },
+    ]);
+    expect(everyCallAnswered(history)).toBe(true);
+    // The model reads the summary, not an empty result, and is told the command may have run.
+    expect(UNFINISHED_CALL_RESULT).toMatch(/^No result: .*saved before this call finished/);
+    expect(UNFINISHED_CALL_RESULT).toContain('unknown');
+  });
+
+  it('answers the missing call of a round that was partly answered', () => {
+    const scroll: Message[] = [
+      { role: 'user', content: 'look at both' },
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [
+          { id: 'c1', name: 'read', args: { path: 'a.ts' } },
+          { id: 'c2', name: 'bash', args: { command: 'npm test' } },
+        ],
+      },
+      { role: 'tool', callId: 'c1', summary: 'Read a.ts', payload: 'x' },
+    ];
+    const history = modelHistoryFromScrollback(scroll);
+    expect(history.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'tool']);
+    expect(history.at(-1)).toEqual({
+      role: 'tool',
+      callId: 'c2',
+      summary: UNFINISHED_CALL_RESULT,
+    });
+    expect(everyCallAnswered(history)).toBe(true);
+  });
+
+  // llama.cpp/qq2 issue `call_0` for every single-call round, so a later round's result must not
+  // answer an earlier round's call.
+  it('matches results to their own round, not across rounds', () => {
+    const history = modelHistoryFromScrollback([
+      { role: 'user', content: 'one' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'call_0', name: 'bash', args: {} }] },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'call_0', name: 'read', args: {} }] },
+      { role: 'tool', callId: 'call_0', summary: 'Read b.ts', payload: 'y' },
+    ]);
+    expect(history.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool']);
+    expect(history[2]).toEqual({
+      role: 'tool',
+      callId: 'call_0',
+      summary: UNFINISHED_CALL_RESULT,
+    });
+    expect(history[4]).toMatchObject({ role: 'tool', callId: 'call_0', summary: 'Read b.ts' });
+  });
+
+  it('leaves a history whose calls are all answered untouched', () => {
+    const scroll: Message[] = [
+      { role: 'user', content: 'task' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'read', args: {} }] },
+      { role: 'tool', callId: 'c1', summary: 'Read a.ts', payload: 'x' },
+      { role: 'assistant', content: 'done' },
+    ];
+    expect(modelHistoryFromScrollback(scroll)).toEqual(scroll);
+  });
+
+  // The request the session would send after a resume: every call id in an assistant message has
+  // a `tool` message, which is what the strict APIs check before anything else.
+  it('serializes every call answered after a resume mid-call', () => {
+    const history = modelHistoryFromScrollback([
+      { role: 'user', content: 'run the suite' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'bash', args: {} }] },
+    ]);
+    const sent = messagesToChatParams('system', history);
+    expect(sent.map(m => [m.role, 'tool_call_id' in m ? m.tool_call_id : undefined])).toEqual([
+      ['system', undefined],
+      ['user', undefined],
+      ['assistant', undefined],
+      ['tool', 'c1'],
+    ]);
+    expect(JSON.stringify(sent.at(-1))).toContain(UNFINISHED_CALL_RESULT);
+  });
 });
+
+// Every call id an assistant message names has a `tool` message in its own round.
+function everyCallAnswered(history: Message[]): boolean {
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i];
+    if (m.role !== 'assistant' || !m.toolCalls?.length) continue;
+    const answered = new Set<string>();
+    for (let j = i + 1; j < history.length && history[j].role !== 'assistant'; j++) {
+      const n = history[j];
+      if (n.role === 'tool') answered.add(n.callId);
+    }
+    if (m.toolCalls.some(c => !answered.has(c.id))) return false;
+  }
+  return true;
+}
 
 describe('saveHeader', () => {
   const chat: Message[] = [
