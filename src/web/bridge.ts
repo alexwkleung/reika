@@ -15,6 +15,7 @@ import { scrubDisplay, scrubOutput } from '../ui/scrub.js';
 import {
   createStreamScrubber,
   liveChannelText,
+  scrubCatalog,
   scrubCompletion,
   scrubDialog,
   scrubError,
@@ -212,7 +213,8 @@ export function createWebBridge(
   });
   let messages = controller.messages;
   let state: WireState = scrubbedState();
-  let catalog: WireCatalog = wireCatalog(controller);
+  const scrubbedCatalog = (): WireCatalog => scrubCatalog(wireCatalog(controller), cwd());
+  let catalog = scrubbedCatalog();
   let history = controller.getSnapshot().history;
   // Pastes from every tab, session-long as the TUI keeps its own: a recalled line's markers must
   // still expand, and a queued line's at replay.
@@ -528,7 +530,7 @@ export function createWebBridge(
           state = nextState;
           commit(seq => stateEvent(seq, nextState));
         }
-        const nextCatalog = wireCatalog(controller);
+        const nextCatalog = scrubbedCatalog();
         if (!sameCatalog(catalog, nextCatalog)) {
           catalog = nextCatalog;
           commit(seq => catalogEvent(seq, nextCatalog));

@@ -115,7 +115,12 @@
   flex-shrink: 0;
   color: var(--reika-text);
 }
+/* Cut at the row: a skill's argument hint can be any length, and the list must not scroll sideways. */
 .composer-completion-label--command {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
 }
 .composer-completion-detail {
@@ -189,6 +194,12 @@
   color: color-mix(in oklab, var(--reika-accent) 80%, white);
   background: var(--chip);
   box-shadow: 0 0 0 3px var(--chip);
+}
+/* In one piece: one too long for the row moves below it, where the backdrop's edge hides it. */
+.composer-hint {
+  display: inline-block;
+  white-space: nowrap;
+  color: var(--reika-placeholder);
 }
 .composer-token--shell {
   --chip: color-mix(in oklab, var(--reika-success) 15%, var(--reika-code-bg));

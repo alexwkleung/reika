@@ -7,6 +7,7 @@ import { displayCwd, scrubDisplay, scrubOutput } from '../ui/scrub.js';
 import type { SuggestionState } from '../ui/suggest.js';
 import {
   wireMessage,
+  type WireCatalog,
   type WireDialog,
   type WireLive,
   type WireMessage,
@@ -174,6 +175,15 @@ export function scrubSessionList(list: WireSessionList, cwd: string): WireSessio
       e.title === undefined ? e : { ...e, title: scrubDisplay(e.title, cwd) },
     ),
   };
+}
+
+// A skill's hint is its author's text.
+export function scrubCatalog(catalog: WireCatalog, cwd: string): WireCatalog {
+  const hints = Object.entries(catalog.hints).map(([name, hint]) => [
+    name,
+    scrubDisplay(hint, cwd),
+  ]);
+  return { ...catalog, hints: Object.fromEntries(hints) };
 }
 
 // The inserted value stays raw: it goes back into the box and is sent again.

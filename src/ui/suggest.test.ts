@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COMMANDS } from './commands.js';
-import { acceptSuggestion, argumentHint, computeSuggestions } from './suggest.js';
+import { argumentHint } from '../display/commandhint.js';
+import { acceptSuggestion, commandHints, computeSuggestions } from './suggest.js';
 
 const FILE_INDEX = [
   'src/agent/loop.ts',
@@ -173,21 +174,23 @@ describe('argument hints', () => {
     { name: 'issue', description: 'read an issue', argumentHint: '<number>' },
     { name: 'plain', description: 'takes nothing' },
     { name: 'model', description: 'shadowed', argumentHint: '<shadowed>' },
+    { name: 'stats', description: 'shadowed', argumentHint: '<shadowed>' },
   ];
 
   it('shows only between the space and the first argument character', () => {
-    expect(argumentHint('/model', skills)).toBeNull();
-    expect(argumentHint('/model ', skills)).toBe('[name]');
-    expect(argumentHint('/model q', skills)).toBeNull();
-    expect(argumentHint('/model  ', skills)).toBeNull();
-    expect(argumentHint('fix /model ', skills)).toBeNull();
+    expect(argumentHint('/model', commandHints(skills))).toBeNull();
+    expect(argumentHint('/model ', commandHints(skills))).toBe('[name]');
+    expect(argumentHint('/model q', commandHints(skills))).toBeNull();
+    expect(argumentHint('/model  ', commandHints(skills))).toBeNull();
+    expect(argumentHint('fix /model ', commandHints(skills))).toBeNull();
   });
 
   it('reads a skill, and nothing for a command that declares none', () => {
-    expect(argumentHint('/issue ', skills)).toBe('<number>');
-    expect(argumentHint('/plain ', skills)).toBeNull();
-    expect(argumentHint('/stats ', skills)).toBeNull();
-    expect(argumentHint('/nope ', skills)).toBeNull();
+    expect(argumentHint('/issue ', commandHints(skills))).toBe('<number>');
+    expect(argumentHint('/plain ', commandHints(skills))).toBeNull();
+    expect(argumentHint('/stats ', commandHints(skills))).toBeNull();
+    expect(argumentHint('/constructor ', commandHints(skills))).toBeNull();
+    expect(argumentHint('/nope ', commandHints(skills))).toBeNull();
   });
 
   it('lists the hint, and leaves a space only after a command that needs an argument', () => {

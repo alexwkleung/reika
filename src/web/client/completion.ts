@@ -1,3 +1,4 @@
+import type { Suggestion } from '../../ui/suggest.js';
 import { MAX_COMPLETE_CHARS, type WireCompletion } from '../protocol.js';
 
 // When the box asks the server for a completion list, and how a picked item lands. The list itself
@@ -19,8 +20,9 @@ export function completionRequestText(text: string): string {
 }
 
 // suggest.ts's acceptSuggestion, here so the page does not bundle the command table.
-export function acceptCompletion(text: string, value: string, partial: string): string {
-  return text.slice(0, text.length - partial.length) + value;
+export function acceptCompletion(text: string, item: Suggestion, partial: string): string {
+  const accepted = text.slice(0, text.length - partial.length) + item.value;
+  return item.needsArgument ? `${accepted} ` : accepted;
 }
 
 // `/name  —  what it does`: the name and its description as two parts, for two styles.

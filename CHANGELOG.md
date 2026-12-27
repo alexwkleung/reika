@@ -7,9 +7,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
-- Slash commands show what they take: `/issue <number>` in the suggestions, and dimmed in the terminal's
-  input box after the space, until you type. A skill sets its own with `argument-hint:` in its
-  frontmatter (#1438).
+- Slash commands show what they take: `/issue <number>` in the suggestions, and dimmed in the input box
+  after the space until you type, in the terminal and on the web page. A skill sets its own with
+  `argument-hint:` in its frontmatter (#1438, #1440).
 - `alt-v` pastes an image in the terminal, as `ctrl-v` does. Windows Terminal keeps `ctrl-v` for its own
   paste by default (#1386).
 - With `REIKA_VISION_MODEL` set on macOS, `read` and `@report.pdf` also describe the charts, diagrams
