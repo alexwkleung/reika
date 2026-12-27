@@ -15,21 +15,36 @@ export const COMMANDS: CommandSpec[] = [
   { name: 'clear', desc: 'alias of /new' },
   { name: 'cd', args: '<path>', desc: 'change cwd (re-indexes repo map)' },
   { name: 'shell', desc: 'enter shell mode (raw bash, no model)' },
-  { name: 'chat', desc: 'enter chat mode (no filesystem/shell tools; isolated context)' },
+  {
+    name: 'chat',
+    args: '[prompt]',
+    desc: 'enter chat mode (no filesystem/shell tools; isolated context)',
+  },
   {
     name: 'plan',
+    args: '[prompt]',
     desc: 'enter plan mode (read-only exploration; ends with a written plan — send another message to refine it)',
   },
-  { name: 'vibe', desc: 'enter vibe mode (every prompt plans first, then implements the plan)' },
+  {
+    name: 'vibe',
+    args: '[prompt]',
+    desc: 'enter vibe mode (every prompt plans first, then implements the plan)',
+  },
   {
     name: 'minimal',
+    args: '[prompt]',
     desc: 'enter minimal mode (shell only; no repo map, project summary, or AGENTS.md loaded)',
   },
   {
     name: 'grind',
+    args: '[prompt]',
     desc: 'enter grind mode (works through a verify-everything procedure; bash, read, edit)',
   },
-  { name: 'agent', desc: 'return to agent mode' },
+  {
+    name: 'agent',
+    args: '[prompt]',
+    desc: 'return to agent mode',
+  },
   {
     name: 'implement',
     args: '[guidance]',

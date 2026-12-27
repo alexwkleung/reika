@@ -274,6 +274,9 @@ export type SubmitPromptInput = {
   onBuilt?(): void;
   // The user cancelled it while it was being expanded: nothing was sent.
   onCancelled?(text: string): void;
+  // The scrollback row for a prompt that came out of a command line: the line as typed, so a plan
+  // started by `/plan <text>` reads as the one line it was (#1437).
+  display?: string;
 };
 
 // What a front end hands `boot`. The loaders are passed in so a test never reads the developer's
@@ -381,6 +384,15 @@ export type CommandFrontEnd = {
   turn: TurnFrontEnd;
   // The paste store, which a skill command's arguments may point into.
   pastes: PastedText[];
+  // A mode command's text (`/plan <text>`, #1437) is submitted as a prompt, so it expands like a
+  // typed one: the box's attachments, the stage narration, and the hook that takes them. `submit`
+  // hands its own front end straight through, so these are the same objects the prompt path uses.
+  images?: ImageAttachment[];
+  onStage?: SubmitPromptInput['onStage'];
+  onImagesTaken?(): void;
+  // A prompt that was taken, then cancelled while an image or a link was still being read (`abort`).
+  // Its attachments were not taken; `line` is for putting back in the box.
+  onCancelled?(line: string): void;
   // /implement's answer to "which mode", asked before the command was sent (#561).
   implementMode?: ImplementMode;
   // Opens a dialog the front end's way, with its cursor on `initial`. The controller's own
@@ -392,6 +404,8 @@ export type CommandFrontEnd = {
   pickSession(list: { entries: SessionEntry[]; heading: string }): void;
   // `/help`'s key rows for this front end's keys; the TUI's when absent.
   helpKeys?: readonly string[];
+  // Just before /implement's mode question opens, for whatever the typed command left open.
+  beforeImplementQuestion?(): void;
 };
 
 // What a front end hands `submit` for a typed line: the command hooks, the shell's, and the input
@@ -403,14 +417,9 @@ export type InputFrontEnd = Omit<CommandFrontEnd, 'implementMode'> & {
   onStage: SubmitPromptInput['onStage'];
   // The box's attachments went with the line: built into its prompt, or queued with it.
   onImagesTaken?(): void;
-  // A prompt that was taken, then cancelled while an image or a link was still being read (`abort`).
-  // Its attachments were not taken; `line` is for putting back in the box.
-  onCancelled?(line: string): void;
   // The line was taken and the box should clear. `line` goes into input history, and is absent for
   // a queued or an empty line, which is not recalled.
   onTaken(line?: string): void;
-  // Just before /implement's mode question opens, for whatever the typed command left open.
-  beforeImplementQuestion?(): void;
 };
 
 export type Controller = {
@@ -1316,20 +1325,30 @@ export function createController(opts: {
       append(echo, { role: 'system', content: reply });
       return;
     }
-    // /agent, /plan and the other mode commands (agent/modes.ts).
+    // /agent, /plan and the other mode commands (agent/modes.ts). Text after the name is submitted
+    // as the mode's first prompt, so `/plan <text>` is one line rather than two (#1437).
     const modeCommand = resolveModeCommand(name, {
       mode: snapshot.mode,
       busy: snapshot.status === 'busy',
+      prompt: args,
     });
     if (modeCommand) {
       if (modeCommand.kind === 'refuse') {
         append(echo, { role: 'system', content: modeCommand.content });
-      } else {
+        return;
+      }
+      if (modeCommand.kind === 'switch') {
         controller.transition(modeCommand.to, [
-          echo,
+          // With a prompt to send, the typed line is the turn's own bubble; a bare switch has no
+          // turn, so the echo is the only row it leaves.
+          ...(modeCommand.prompt ? [] : [echo]),
           { role: 'system', content: modeCommand.banner },
+          ...(modeCommand.notice
+            ? [{ role: 'system' as const, content: modeCommand.notice, tone: 'warn' as const }]
+            : []),
         ]);
       }
+      if (modeCommand.prompt) await submitModePrompt(modeCommand.prompt, raw, front);
       return;
     }
     // /implement, /compact and /search end in a model turn. Search availability is read off the
@@ -1442,7 +1461,7 @@ export function createController(opts: {
 
   // The decide* questions resolve to their answer, 'abort' for a dismissed dialog, or undefined
   // when nothing needed asking.
-  const ask = (front: InputFrontEnd, spec: ConfirmSpec): Promise<number | 'abort'> =>
+  const ask = (front: CommandFrontEnd, spec: ConfirmSpec): Promise<number | 'abort'> =>
     front.ask ? front.ask(spec) : openConfirm(spec);
 
   // The skill the user's own words route to (#425). A strong match is asked about rather than
@@ -1450,7 +1469,7 @@ export function createController(opts: {
   // that merely opens with the skill's noun) stop costing a turn.
   const decideSkillRoute = async (
     prompt: string,
-    front: InputFrontEnd,
+    front: CommandFrontEnd,
   ): Promise<string | null | 'abort' | undefined> => {
     const cfg = config();
     if (!session || !cfg) return undefined;
@@ -1474,7 +1493,7 @@ export function createController(opts: {
   // Only the row that says not to open them refuses the turn's own fetch_url calls on those links.
   const decidePastedUrls = async (
     prompt: string,
-    front: InputFrontEnd,
+    front: CommandFrontEnd,
   ): Promise<PastedUrlAnswer | 'abort' | undefined> => {
     const cfg = config();
     if (!cfg) return undefined;
@@ -1488,7 +1507,7 @@ export function createController(opts: {
   // was always agent; elsewhere /implement stays in (or maps from) the current mode as before.
   const decideImplementMode = async (
     prompt: string,
-    front: InputFrontEnd,
+    front: CommandFrontEnd,
   ): Promise<ImplementMode | 'abort' | undefined> => {
     if (snapshot.mode !== 'plan' || !isImplementCommand(prompt)) return undefined;
     front.beforeImplementQuestion?.();
@@ -1496,11 +1515,12 @@ export function createController(opts: {
     return choice === 'abort' ? 'abort' : IMPLEMENT_MODES[choice];
   };
 
-  // Every question a line can raise before it is sent, in one order whether it runs now or is
-  // queued. Before the expansions, so no fetch precedes the question.
-  const askSubmitAnswers = async (
+  // The questions a prompt raises before it is sent, in order. `/implement`'s mode question is not
+  // one of them: that is the command's own, and `/implement` as the text of a mode command
+  // (`/plan /implement`) is just text.
+  const askPromptQuestions = async (
     prompt: string,
-    front: InputFrontEnd,
+    front: CommandFrontEnd,
     carried: SubmitAnswers = {},
   ): Promise<SubmitAnswers | 'abort'> => {
     // A shell command, not a prompt: a link or a skill's words in it are its arguments.
@@ -1511,13 +1531,62 @@ export function createController(opts: {
     const fetchUrls =
       carried.fetchUrls !== undefined ? carried.fetchUrls : await decidePastedUrls(prompt, front);
     if (fetchUrls === 'abort') return 'abort';
-    const implementMode = carried.implementMode ?? (await decideImplementMode(prompt, front));
-    if (implementMode === 'abort') return 'abort';
     return {
       ...(skill !== undefined ? { skill } : {}),
       ...(fetchUrls !== undefined ? { fetchUrls } : {}),
-      ...(implementMode !== undefined ? { implementMode } : {}),
     };
+  };
+
+  // Every question a line can raise before it is sent, in one order whether it runs now or is
+  // queued. Before the expansions, so no fetch precedes the question.
+  const askSubmitAnswers = async (
+    prompt: string,
+    front: CommandFrontEnd,
+    carried: SubmitAnswers = {},
+  ): Promise<SubmitAnswers | 'abort'> => {
+    const answers = await askPromptQuestions(prompt, front, carried);
+    if (answers === 'abort') return 'abort';
+    const implementMode = carried.implementMode ?? (await decideImplementMode(prompt, front));
+    if (implementMode === 'abort') return 'abort';
+    return { ...answers, ...(implementMode !== undefined ? { implementMode } : {}) };
+  };
+
+  // The prompt half of a mode command (`/plan <text>`, #1437): the text is submitted as a prompt in
+  // the mode just switched to, so it goes through the same questions and the same expansions as a
+  // typed one — `@` mentions, pasted text, images, pasted links. The typed line is the turn's own
+  // bubble, the way `/implement`'s and a skill's are, so nothing is printed twice.
+  const submitModePrompt = async (
+    prompt: string,
+    raw: string,
+    front: CommandFrontEnd,
+  ): Promise<void> => {
+    const echo: Message = { role: 'user', content: raw, meta: true };
+    const answers = await askPromptQuestions(prompt, front);
+    if (answers === 'abort') {
+      // The dialog was dismissed, so nothing is sent: the line stays in the scrollback as the
+      // record of what was typed, since the box has already cleared.
+      append(echo, {
+        role: 'system',
+        content: 'Cancelled. The prompt was not sent.',
+        tone: 'info',
+      });
+      return;
+    }
+    await controller.submitPrompt(
+      prompt,
+      {
+        answers,
+        display: raw,
+        images: front.images ?? [],
+        pastes: front.pastes,
+        onStage: front.onStage ?? (() => {}),
+        ...(front.onImagesTaken ? { onBuilt: front.onImagesTaken } : {}),
+        // A cancelled expansion puts the line back in the box as it was typed: sending it again in
+        // the mode it switched to is the same command.
+        ...(front.onCancelled ? { onCancelled: () => front.onCancelled!(raw) } : {}),
+      },
+      front.turn,
+    );
   };
 
   // Consecutive repeats are one entry, as in a shell. Bounded by count and by size, since one line
@@ -2111,7 +2180,7 @@ export function createController(opts: {
         {
           // Vibe runs the plan→implement chain (#45) inside the session.
           ...(snapshot.mode === 'vibe' ? { mode: 'vibe' as const } : {}),
-          display: built.display !== modelText ? built.display : undefined,
+          display: input.display ?? (built.display !== modelText ? built.display : undefined),
           nativeImages: built.nativeImages,
           skill: built.skill,
           declinedUrls: built.declinedUrls,

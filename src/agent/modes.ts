@@ -94,21 +94,51 @@ export const MODE_BANNERS: Record<Mode, string> = {
     'Grind mode — slow, and checks its own work: pin down the task, explore, change, prove it by running checks, review the diff, report what was verified. Tools: bash, read, edit. /agent to return.',
 };
 
+// Whether text typed after a mode command is submitted as that mode's first prompt (#1437):
+// `/plan add a dark mode` switches and sends. Shell is the one mode that does not — its input is a
+// shell command, and `!<command>` already runs one from any mode — so its text is reported as not
+// run rather than dropped.
+export function modeTakesPrompt(mode: Mode): boolean {
+  return mode !== 'shell';
+}
+
 export type ModeCommand =
   | { kind: 'refuse'; content: string }
-  | { kind: 'switch'; to: Mode; banner: string };
+  // `prompt` is the text after the mode name, submitted as the mode's first prompt (#1437);
+  // `notice` is a `warn` line that follows the banner (`/shell <text>`: the text was not run).
+  | { kind: 'switch'; to: Mode; banner: string; prompt?: string; notice?: string }
+  // Already in that mode, so `/plan <text>` is only the prompt: no banner and no switch.
+  | { kind: 'submit'; prompt: string };
+
+const BUSY_SWITCH = 'Cannot switch modes while busy. Wait or ctrl-c to abort.';
+const BUSY_PROMPT = 'Cannot submit while busy. Wait or ctrl-c to abort.';
 
 // `/agent`, `/plan` and the rest: null when `name` is not a mode. A mode picks the running turn's
-// tools and prompt, so a switch waits for the turn to end.
+// tools and prompt, so a switch waits for the turn to end. Text after the name is submitted as the
+// first prompt in the mode, so one line does what `/plan` then the prompt took two for.
 export function resolveModeCommand(
   name: string,
-  ctx: { mode: Mode; busy: boolean },
+  ctx: { mode: Mode; busy: boolean; prompt?: string },
 ): ModeCommand | null {
   const to = MODE_CYCLE.find(m => m === name);
   if (!to) return null;
-  if (to === ctx.mode) return { kind: 'refuse', content: `Already in ${to} mode.` };
-  if (ctx.busy) {
-    return { kind: 'refuse', content: 'Cannot switch modes while busy. Wait or ctrl-c to abort.' };
+  const text = ctx.prompt?.trim() ?? '';
+  const submit = text !== '' && modeTakesPrompt(to);
+  if (to === ctx.mode) {
+    // Nothing to switch to, so the text is only a prompt — "Already in plan mode." would drop it.
+    if (!submit) return { kind: 'refuse', content: `Already in ${to} mode.` };
+    return ctx.busy ? { kind: 'refuse', content: BUSY_PROMPT } : { kind: 'submit', prompt: text };
   }
-  return { kind: 'switch', to, banner: MODE_BANNERS[to] };
+  if (ctx.busy) return { kind: 'refuse', content: BUSY_SWITCH };
+  const banner = MODE_BANNERS[to];
+  if (submit) return { kind: 'switch', to, banner, prompt: text };
+  if (text !== '') {
+    return {
+      kind: 'switch',
+      to,
+      banner,
+      notice: `/shell takes no prompt — the text after it was not run. Type it at the shell prompt, or use !<command> in any other mode.`,
+    };
+  }
+  return { kind: 'switch', to, banner };
 }

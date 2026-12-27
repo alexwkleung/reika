@@ -104,4 +104,50 @@ describe('resolveModeCommand', () => {
       content: 'Cannot switch modes while busy. Wait or ctrl-c to abort.',
     });
   });
+
+  describe('text after the mode name (#1437)', () => {
+    it('switches and carries the text as the prompt there, trimmed', () => {
+      expect(
+        resolveModeCommand('plan', { mode: 'agent', busy: false, prompt: '  add a dark mode ' }),
+      ).toEqual({
+        kind: 'switch',
+        to: 'plan',
+        banner: MODE_BANNERS.plan,
+        prompt: 'add a dark mode',
+      });
+    });
+
+    it('is only the prompt when the session is already in that mode', () => {
+      expect(
+        resolveModeCommand('plan', { mode: 'plan', busy: false, prompt: 'add a dark mode' }),
+      ).toEqual({ kind: 'submit', prompt: 'add a dark mode' });
+    });
+
+    it('takes no prompt in shell mode, and says the text was not run', () => {
+      const cmd = resolveModeCommand('shell', { mode: 'agent', busy: false, prompt: 'ls -la' });
+      expect(cmd).toMatchObject({ kind: 'switch', to: 'shell', banner: MODE_BANNERS.shell });
+      expect(cmd).not.toHaveProperty('prompt');
+      expect(cmd).toMatchObject({ notice: expect.stringContaining('not run') });
+    });
+
+    it('leaves whitespace-only text as a bare switch', () => {
+      expect(resolveModeCommand('plan', { mode: 'agent', busy: false, prompt: '   ' })).toEqual({
+        kind: 'switch',
+        to: 'plan',
+        banner: MODE_BANNERS.plan,
+      });
+    });
+
+    it('is refused while a turn runs, in the mode it would switch or submit in', () => {
+      expect(
+        resolveModeCommand('plan', { mode: 'agent', busy: true, prompt: 'add a dark mode' }),
+      ).toEqual({
+        kind: 'refuse',
+        content: 'Cannot switch modes while busy. Wait or ctrl-c to abort.',
+      });
+      expect(
+        resolveModeCommand('plan', { mode: 'plan', busy: true, prompt: 'add a dark mode' }),
+      ).toEqual({ kind: 'refuse', content: 'Cannot submit while busy. Wait or ctrl-c to abort.' });
+    });
+  });
 });
