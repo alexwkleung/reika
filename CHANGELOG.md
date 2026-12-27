@@ -141,7 +141,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - Pressing ctrl-c while the model had several tool calls waiting no longer breaks the rest of the
   session on a strict OpenAI-compatible API. The calls that had not started were left without a result,
-  which such an API rejects with a 400 on every later prompt. Each one now says it was not run.
+  which such an API rejects with a 400 on every later prompt. Each one now says it was not run
+  (#1455).
 - Opening a session another Reika already has open, with `-c`, `--resume`, `/resume` or the web
   History pane, no longer loses turns. Each save rewrote the whole session file, so the last one to
   save overwrote the other terminal's turns without a word. Now the second Reika continues in a copy:
