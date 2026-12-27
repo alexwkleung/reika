@@ -2,7 +2,7 @@
 
 > 本页是[英文页面](../architecture.md)的简体中文译文。英文为准，译文可能滞后。
 
-<!-- translated-from: 8ae9e0d -->
+<!-- translated-from: d21b04a -->
 
 [← README](../../README.md)
 
@@ -10,7 +10,7 @@
 
 **只初始化一次。** 仓库映射、文件索引、项目摘要、`AGENTS.md` 和当前工作目录（cwd）在启动时构建一次，并在整个会话中保持稳定，使推理引擎的提示词前缀缓存能在多轮交互间保留。只有 `/cd` 会重新执行初始化。
 
-**仓库映射。** 每个源文件占一行，列出其导出的定义，并按相关性排序，让仓库中其他文件依赖的文件优先纳入 `REIKA_REPO_MAP_BUDGET`。它按语言使用正则表达式，而不是解析器，覆盖 TypeScript/JavaScript（导出）、Python、Go、Rust、Java/C#、Kotlin、Swift、C/C++/Objective-C、Ruby、PHP、Lua 和 shell。
+**仓库映射。** 每个源文件占一行，列出其导出的定义，并按相关性排序，让仓库中其他文件依赖的文件优先纳入 `REIKA_REPO_MAP_BUDGET`。它按语言使用正则表达式，而不是解析器，覆盖 TypeScript/JavaScript（导出）、Python、Go、Rust、Java/C#、Kotlin、Swift、C/C++/Objective-C、Ruby、PHP、Lua、shell、Dart、Scala、Elixir、Zig、OpenSCAD、SQL 和 Terraform。Vue、Svelte 和 Astro 组件按其 `<script>` 块（Astro 还包括其 frontmatter）读取，并以文件名命名。
 
 **工具结果随时间缩减。** 每个工具结果包含 `summary` 和 `payload`。上下文窗口已知时，payload 会一直保留在请求中，直到接近上限，然后最早的结果在一次事件中被集中缩减，因此两次事件之间的请求只追加内容，推理引擎的前缀缓存得以保留。窗口未知时，只有最新且连续的一组结果会发送 payload。预算和保留内容见[上下文管理](context.md)。
 

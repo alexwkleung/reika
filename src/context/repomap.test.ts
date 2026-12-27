@@ -93,6 +93,28 @@ describe('buildRepoMap', () => {
     expect(map.split('\n')[0]).toBe('engine.go: Render');
   });
 
+  it('a .ts module used only by .svelte files ranks above one nothing mentions', async () => {
+    await write({
+      'lib/shared.ts': 'export function formatDate(d: Date) { return String(d); }\n',
+      'lib/lonely.ts': 'export function neverCalled() {}\n',
+      'ui/Card.svelte': [
+        '<script lang="ts">',
+        'import { formatDate } from "../lib/shared";',
+        '</script>',
+        '<p>{formatDate(new Date())}</p>',
+      ].join('\n'),
+      'ui/Table.svelte': [
+        '<script lang="ts">',
+        'import { formatDate } from "../lib/shared";',
+        '</script>',
+        '<td>{formatDate(row.date)}</td>',
+      ].join('\n'),
+    });
+    const map = await buildRepoMap(dir, ignore());
+    expect(map.split('\n')[0]).toBe('lib/shared.ts: formatDate');
+    expect(map).toContain('ui/Card.svelte: Card');
+  });
+
   it('caps symbols per file and reports the remainder', async () => {
     const names = Array.from({ length: 30 }, (_, i) => `sym${i}`);
     await write({

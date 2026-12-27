@@ -32,6 +32,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - Dockerfile and PowerShell code blocks are highlighted, and diffs are now highlighted for C, C++, C#,
   Java, Kotlin, Swift, PHP, Lua, SQL, R, Perl, GraphQL, XML, SVG, Less, INI, zsh, PowerShell,
   Dockerfiles and Makefiles, in the terminal and on the web page (#1432).
+- The repo map reads Vue, Svelte, Astro, Dart, Scala, Elixir, Zig, OpenSCAD, SQL and Terraform. A Vue,
+  Svelte or Astro component is named by its file (`UserCard.vue` gives `UserCard`) and read through its
+  `<script>` blocks, Astro's frontmatter included, as TypeScript/JavaScript; a mention anywhere in the
+  markup counts when ranking, so a `.ts` module forty components share is no longer ranked as if
+  nothing used it (#1430, #1431).
 
 ### Changed
 

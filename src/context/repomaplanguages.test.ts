@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractSymbols } from './repomaplanguages.js';
+import { extractSymbols, LANGUAGE_BY_EXT, LANGUAGES } from './repomaplanguages.js';
 
 describe('extractSymbols', () => {
   it('ts/js: exported declarations only, plus CommonJS exports', () => {
@@ -187,6 +187,104 @@ describe('extractSymbols', () => {
       'const other = 2;',
     ].join('\n');
     expect(extractSymbols(src, '.ts')).toEqual(['a', 'z', 'Base', 'NS']);
+  });
+
+  it('vue: the file names the component, and the patterns see only the <script> block', () => {
+    const src = [
+      '<template>',
+      '  <UserBadge :size="2" />',
+      '  <button @click="onClick">{{ label }}</button>',
+      '</template>',
+      '<script setup lang="ts">',
+      "import { helper } from './helper';",
+      'export const props = defineProps<{ label: string }>();',
+      'function hidden() {}',
+      'const local = helper();',
+      '</script>',
+      '<style scoped>.button { color: red; }</style>',
+    ].join('\n');
+    expect(extractSymbols(src, '.vue', 'UserCard.vue')).toEqual(['UserCard', 'props']);
+  });
+
+  it('svelte: both script blocks, props included, and markup is not code', () => {
+    const src = [
+      '<script context="module" lang="ts">',
+      'export const prerender = true;',
+      '</script>',
+      '',
+      '<script lang="ts">',
+      'export let count = 0;',
+      'export function increment() { count += 1; }',
+      'const local = 1;',
+      '</script>',
+      '',
+      '<pre>export function quoted() {}</pre>',
+      '<button on:click={increment}>{count}</button>',
+    ].join('\n');
+    expect(extractSymbols(src, '.svelte', 'Counter.svelte')).toEqual([
+      'Counter',
+      'increment',
+      'prerender',
+      'count',
+    ]);
+  });
+
+  it('vue/svelte: an indented script body is read, and what is nested in it is not', () => {
+    const src = [
+      '<script lang="ts" context="module">',
+      '\texport const prerender = true;',
+      '</script>',
+      '<script lang="ts">',
+      '',
+      "  import { helper } from './helper';",
+      '  export let count = 0;',
+      '  export function increment() {',
+      '    export_const();',
+      '  }',
+      '  export { helper };',
+      '  namespace Inner {',
+      '    export const nested = 1;',
+      '  }',
+      '</script>',
+    ].join('\n');
+    const names = ['Counter', 'increment', 'prerender', 'count'];
+    expect(extractSymbols(src, '.svelte', 'Counter.svelte')).toEqual(names);
+    expect(extractSymbols(src.replaceAll('\n', '\r\n'), '.vue', 'Counter.vue')).toEqual(names);
+  });
+
+  it('vue/svelte: a file name that is not an identifier names nothing', () => {
+    const route = ['<script lang="ts">', 'export let data;', '</script>', '<h1>{data}</h1>'];
+    expect(extractSymbols(route.join('\n'), '.svelte', '+page.svelte')).toEqual(['data']);
+    expect(extractSymbols('<script setup>const x = 1;</script>', '.vue', 'index.vue')).toEqual([
+      'index',
+    ]);
+  });
+
+  it('astro: the frontmatter and <script> blocks are code, and the file names the component', () => {
+    const src = [
+      '---',
+      "import Layout from '../layouts/Layout.astro';",
+      'export interface Props {',
+      '  title: string;',
+      '}',
+      'export const prerender = true;',
+      'const { title } = Astro.props;',
+      '---',
+      '',
+      '<Layout title={title}>',
+      '  <slot />',
+      '</Layout>',
+      '',
+      '<script>',
+      '  export function hydrate() {}',
+      '</script>',
+    ].join('\n');
+    expect(extractSymbols(src, '.astro', 'BlogPost.astro')).toEqual([
+      'BlogPost',
+      'hydrate',
+      'prerender',
+      'Props',
+    ]);
   });
 
   it('python: top-level def/class, underscore-private dropped, methods not captured', () => {
@@ -531,7 +629,300 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.sh')).toEqual(['log', 'check-deps']);
   });
 
+  it('dart: types, typedefs, top-level functions and declarations', () => {
+    const src = [
+      "import 'dart:async';",
+      '',
+      'const maxRetries = 3;',
+      'final cache = <String, int>{};',
+      'final List<String> items = [];',
+      'late final String name = "";',
+      '',
+      'abstract class Store {',
+      '  void save() {}',
+      '  int _count() => 0;',
+      '}',
+      'enum Level { low, high }',
+      'typedef IntList = List<int>;',
+      '',
+      'Future<void> loadConfig(String path) async {',
+      '  final local = helper();',
+      '  helper();',
+      '  return local;',
+      '}',
+      'void helper() {}',
+    ].join('\n');
+    expect(extractSymbols(src, '.dart')).toEqual([
+      'Store',
+      'Level',
+      'IntList',
+      'loadConfig',
+      'helper',
+      'maxRetries',
+      'cache',
+      'items',
+      'name',
+    ]);
+  });
+
+  it('dart: generic functions, getters and typedefs; a keyword is never the name', () => {
+    const src = [
+      'T pick<T extends num>(List<T> items) => items.first;',
+      'int get total => 1;',
+      'ui.Image load(String path) {}',
+      'typedef Decoder<T> = T Function(String);',
+      'typedef void Callback(int code);',
+      'extension on String {}',
+      'extension Trim on String {}',
+      'extension type const Id(int value) {}',
+      'final void Function(int) onDone = handle;',
+    ].join('\n');
+    expect(extractSymbols(src, '.dart')).toEqual([
+      'Trim',
+      'Id',
+      'Decoder',
+      'Callback',
+      'pick',
+      'load',
+      'total',
+    ]);
+  });
+
+  it('scala: classes, traits, objects, defs and type aliases, private members dropped', () => {
+    const src = [
+      'package example',
+      '',
+      'case class Point(x: Int, y: Int)',
+      'sealed trait Shape',
+      'object Shape {',
+      '  def fromJson(s: String): Shape = { parse(s) }',
+      '  private def secret(): Unit = {}',
+      '}',
+      'class Circle(r: Double) extends Shape {',
+      '  def this() = this(1.0)',
+      '  override def area: Double = math.Pi * r * r',
+      '  val local = r',
+      '}',
+      'protected class Box',
+      'def helper(s: String) = {',
+      '  val local = parse(s)',
+      '  local',
+      '}',
+      'enum Color { case Red }',
+      'type Alias = String',
+      'private type Hidden = Int',
+    ].join('\n');
+    expect(extractSymbols(src, '.scala')).toEqual([
+      'Point',
+      'Shape',
+      'Circle',
+      'Box',
+      'Color',
+      'fromJson',
+      'area',
+      'helper',
+      'Alias',
+    ]);
+  });
+
+  it('elixir: modules, def and defmacro; defp and defstruct stay out', () => {
+    const src = [
+      'defmodule MyApp.User do',
+      '  defstruct [:name, :email]',
+      '',
+      '  def new(name), do: %__MODULE__{name: name}',
+      '',
+      '  defp validate(x) do',
+      '    check(x)',
+      '    x',
+      '  end',
+      '',
+      '  defmacro helper(x) do',
+      '    quote do: unquote(x)',
+      '  end',
+      'end',
+      'defprotocol MyApp.Priced do',
+      'end',
+      'defmodule MyApp.Billing.Invoice do',
+      '  def unquote(name)(), do: 1',
+      '  def total, do: 0',
+      'end',
+    ].join('\n');
+    expect(extractSymbols(src, '.ex')).toEqual([
+      'User',
+      'Priced',
+      'Invoice',
+      'new',
+      'helper',
+      'total',
+    ]);
+  });
+
+  it('zig: pub declarations, including a struct’s pub methods', () => {
+    const src = [
+      'const std = @import("std");',
+      'const Local = struct {};',
+      '',
+      'pub fn init() void {}',
+      'pub const Point = struct {',
+      '    x: i32,',
+      '    pub fn zero() Point { return .{ .x = 0 }; }',
+      '};',
+      'pub var count: usize = 0;',
+      'pub extern "c" fn write(fd: c_int) isize;',
+      '',
+      'fn hidden() void {',
+      '    const local = init();',
+      '    _ = local;',
+      '}',
+      'test "init works" {}',
+    ].join('\n');
+    expect(extractSymbols(src, '.zig')).toEqual(['init', 'Point', 'zero', 'count', 'write']);
+  });
+
+  it('openscad: module and function, not a variable assignment or a call', () => {
+    const src = [
+      'module box(size = 10) {',
+      '  cube(size);',
+      '}',
+      'function area(r) = 3.14 * r * r;',
+      'size = 10;',
+      'cube(size);',
+      'module helper() {',
+      '  box();',
+      '}',
+    ].join('\n');
+    expect(extractSymbols(src, '.scad')).toEqual(['box', 'helper', 'area']);
+  });
+
+  it('sql: create table/view/function/type, not an index, trigger, sequence or column', () => {
+    const src = [
+      '-- 0001_init.sql',
+      'CREATE TABLE IF NOT EXISTS user_accounts (',
+      '  id bigint PRIMARY KEY,',
+      '  email text NOT NULL',
+      ');',
+      'create or replace function public.touch_updated_at() returns trigger as $$',
+      'begin',
+      '  new.updated_at = now();',
+      '  return new;',
+      'end;',
+      '$$ language plpgsql;',
+      'CREATE MATERIALIZED VIEW active_users AS SELECT * FROM user_accounts;',
+      "CREATE TYPE mood AS ENUM ('ok', 'sad');",
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_user_accounts_email ON user_accounts (email);',
+      'create trigger set_updated_at before update on user_accounts for each row execute function touch_updated_at();',
+      "INSERT INTO user_accounts (email) VALUES ('a@b.c');",
+      "select count(*) from active_users where mood = 'ok';",
+      'CREATE TEMP TABLE scratch (x int);',
+      'CREATE SCHEMA billing;',
+      'CREATE SEQUENCE billing.invoice_no;',
+      'ALTER TABLE user_accounts ADD COLUMN created_at timestamptz;',
+    ].join('\n');
+    expect(extractSymbols(src, '.sql')).toEqual([
+      'user_accounts',
+      'touch_updated_at',
+      'active_users',
+      'mood',
+      'scratch',
+      'billing',
+    ]);
+  });
+
+  it('sql: a quoted name in any dialect is read whole, and `IF` is never the name', () => {
+    const src = [
+      'CREATE TABLE `users` (id int);',
+      'CREATE TABLE IF NOT EXISTS `shop`.`orders` (id int);',
+      'CREATE TABLE [dbo].[Invoices] (id int);',
+      'CREATE TABLE IF NOT EXISTS "public"."Post" (id int);',
+      'CREATE TABLE "audit-log" (id int);',
+      'CREATE TABLE warehouse.public.events (id int);',
+      'CREATE OR ALTER PROCEDURE dbo.close_month AS SELECT 1;',
+      'CREATE VIRTUAL TABLE search_index USING fts5(body);',
+      'CREATE TABLE IF NOT EXISTS ${name} (id int);',
+    ].join('\n');
+    expect(extractSymbols(src, '.sql')).toEqual([
+      'users',
+      'orders',
+      'Invoices',
+      'Post',
+      'audit-log',
+      'events',
+      'close_month',
+      'search_index',
+    ]);
+  });
+
+  it('terraform: resource/data labels, variables, outputs and modules', () => {
+    const src = [
+      'terraform {',
+      '  required_version = ">= 1.0"',
+      '}',
+      '',
+      'variable "region" {',
+      '  type = string',
+      '}',
+      '',
+      'resource "aws_s3_bucket" "logs" {',
+      '  bucket = "app-${var.region}-logs"',
+      '}',
+      '',
+      'data "aws_ami" "ubuntu" {',
+      '  most_recent = true',
+      '}',
+      '',
+      'module "vpc" {',
+      '  source = "./modules/vpc"',
+      '  region = var.region',
+      '}',
+      '',
+      'output "bucket_arn" {',
+      '  value = aws_s3_bucket.logs.arn',
+      '}',
+      '',
+      'module "edge-cache" {',
+      '}',
+      '',
+      'resource "aws_s3_bucket" "app-assets" {',
+      '}',
+      '',
+      'locals {',
+      '  tags = { Env = "prod" }',
+      '}',
+      '',
+      'resource "aws_instance" "web" {',
+      '  tags = local.tags',
+      '}',
+    ].join('\n');
+    expect(extractSymbols(src, '.tf')).toEqual([
+      'logs',
+      'ubuntu',
+      'app-assets',
+      'web',
+      'region',
+      'vpc',
+      'bucket_arn',
+      'edge-cache',
+    ]);
+  });
+
   it('unknown extension yields nothing', () => {
     expect(extractSymbols('export function x() {}', '.md')).toEqual([]);
+  });
+
+  // A second row claiming an extension silently takes the first row's files: the lookup is a map
+  // built row by row, so the last one wins. `.h` is C and Objective-C because one row holds both.
+  it('every extension belongs to exactly one row, in lowercase, and is looked up', () => {
+    const owners = new Map<string, number>();
+    for (const lang of LANGUAGES) {
+      for (const ext of lang.exts) {
+        expect(ext).toBe(ext.toLowerCase());
+        expect(ext.startsWith('.')).toBe(true);
+        expect(LANGUAGE_BY_EXT.get(ext)).toBe(lang);
+        owners.set(ext, (owners.get(ext) ?? 0) + 1);
+      }
+    }
+    expect([...owners].filter(([, count]) => count > 1)).toEqual([]);
+    expect(LANGUAGE_BY_EXT.size).toBe(owners.size);
   });
 });

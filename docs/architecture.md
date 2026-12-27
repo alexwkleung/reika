@@ -11,7 +11,9 @@ turn after turn. `/cd` is the only thing that re-runs bootstrap.
 **Repo map.** One line per source file, naming the definitions it exports, ranked so the files the rest of
 the repo depends on most are the first to fit inside `REIKA_REPO_MAP_BUDGET`. It is regex-per-language
 rather than a parser, and covers TypeScript/JavaScript (exports), Python, Go, Rust, Java/C#, Kotlin,
-Swift, C/C++/Objective-C, Ruby, PHP, Lua and shell.
+Swift, C/C++/Objective-C, Ruby, PHP, Lua, shell, Dart, Scala, Elixir, Zig, OpenSCAD, SQL and
+Terraform. A Vue, Svelte or Astro component is read through its `<script>` blocks, Astro's frontmatter
+included, and named by its file.
 
 **Payload aging.** A tool result carries a `summary` and a `payload`. With a known context window,
 payloads stay in the request until it nears the limit. Then the oldest are shed together in one
