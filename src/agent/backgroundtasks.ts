@@ -1,6 +1,8 @@
 import type { ToolResult } from '../types.js';
 import { formatDurationMs } from '../display/format.js';
 import { spillResult } from '../tools/_spill.js';
+import { maskShellData } from '../tools/_readonly.js';
+import { PIPEFAIL, pipesOutput } from './plantrack.js';
 
 // #1174 (REIKA_BACKGROUND_TASK, default on; `0` is the baseline arm): shell commands the model started with
 // `background_task`, for the turn that started them. Per-turn on purpose: a result lands in the
@@ -296,6 +298,36 @@ async function cappedOutput(payload: string): Promise<string> {
   return `${marker}\n${kept}`;
 }
 
+// Whether a run's `exit 0` is the last command of a pipeline's status rather than the run's own
+// verdict (#1447): `npx vitest run | tail -20` reports `tail`'s 0 when the tests failed. The shell
+// gives the pipeline's real status only under `pipefail`, so without it there is nothing to claim
+// and the receipt leaves the status out — as a `bash` row does for a zero. A non-zero status is
+// still the pipeline's own, so it is shown as ever.
+function pipedSuccess(command: string): boolean {
+  const masked = maskShellData(command);
+  return PIPEFAIL.test(masked) === false && pipesOutput(masked, lastPipelineStart(masked));
+}
+
+// Where a command's last pipeline begins: after the last `;`, newline, `&&`, `||` or lone `&` the
+// shell acts on. `npm test | tail; true` ends in `true` and `cat a | wc -l && npm test` in
+// `npm test`, so neither hides a status behind a pipe. `2>&1` and `&>f` are redirects, not `&`.
+function lastPipelineStart(masked: string): number {
+  let start = 0;
+  for (let i = 0; i < masked.length; i++) {
+    const c = masked[i];
+    const prev = masked[i - 1];
+    const next = masked[i + 1];
+    if (c === ';' || c === '\n') start = i + 1;
+    else if ((c === '|' || c === '&') && next === c) {
+      start = i + 2;
+      i++;
+    } else if (c === '&' && prev !== '>' && prev !== '<' && prev !== '|' && next !== '>') {
+      start = i + 1;
+    }
+  }
+  return start;
+}
+
 // The user's one-line receipt for a finished task. Its output is the model's; the user sees how it
 // ended.
 export function backgroundReceipt(t: FinishedTask): string {
@@ -304,7 +336,9 @@ export function backgroundReceipt(t: FinishedTask): string {
     exit === undefined
       ? ''
       : exit === 0
-        ? 'exit 0, '
+        ? pipedSuccess(t.command)
+          ? ''
+          : 'exit 0, '
         : exit === null
           ? 'killed, '
           : `exit ${exit}, `;
