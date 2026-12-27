@@ -1310,7 +1310,9 @@ export function isGitMetadataRefusal(line: string): boolean {
 const GIT_REPO_REFUSAL_NOTE =
   ' The path is git metadata, which a sandboxed command cannot write even in temp, so a test or ' +
   'script that creates a git repo fails here whatever your change does. If every failure ' +
-  'is that, say so and ask the user to run it outside reika; do not stash or revert work to check.';
+  'is that, say so and ask the user to run it outside reika; do not stash or revert work to check. ' +
+  'A git command refused here may have done part of its work first, so look at what it left before ' +
+  'you run it again or hand it to the user.';
 
 /**
  * What the model is told when a sandboxed command exits non-zero.

@@ -70,6 +70,14 @@ describe.skipIf(runningSandboxed())('changesSince', () => {
     expect(await changesSince(snap)).toBeNull();
   });
 
+  it('leaves out a worktree made inside the repo, and still diffs the files beside it', async () => {
+    const snap = (await snapshotTree(dir, 'echo'))!;
+    sh('git', ['worktree', 'add', '-q', '-b', 'x', '.worktrees/x']);
+    expect(await changesSince(snap)).toBeNull();
+    await write('new.txt', 'hi\n');
+    expect((await changesSince(snap))!.files.map(f => f.path)).toEqual(['new.txt']);
+  });
+
   it('diffs a clean tracked file against HEAD, one hunk per edited region', async () => {
     const snap = (await snapshotTree(dir, 'echo'))!;
     await write(

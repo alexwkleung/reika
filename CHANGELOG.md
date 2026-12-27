@@ -104,6 +104,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `git worktree move` and `git worktree repair` now ask first and run outside the sandbox once approved, as
+  `git worktree add` does. Before, a move ran sandboxed and stopped half-way: the folder had moved, but
+  git still pointed at the old place (#1424).
+- `git worktree add` with a path inside the project no longer reports `Bash failed` after it worked (#1424).
 - A compaction note no longer ends in a tool call written out as text, which some small models
   (ling-3.0-tiny) add after their findings. It took up room in what the model reads after a compaction
   (#1413).
