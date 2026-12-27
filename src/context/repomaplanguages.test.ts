@@ -737,6 +737,86 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.scad')).toEqual(['box', 'helper', 'area']);
   });
 
+  it('sql: create table/view/function/type, not an index, trigger or column', () => {
+    const src = [
+      '-- 0001_init.sql',
+      'CREATE TABLE IF NOT EXISTS user_accounts (',
+      '  id bigint PRIMARY KEY,',
+      '  email text NOT NULL',
+      ');',
+      'create or replace function public.touch_updated_at() returns trigger as $$',
+      'begin',
+      '  new.updated_at = now();',
+      '  return new;',
+      'end;',
+      '$$ language plpgsql;',
+      'CREATE MATERIALIZED VIEW active_users AS SELECT * FROM user_accounts;',
+      "CREATE TYPE mood AS ENUM ('ok', 'sad');",
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_user_accounts_email ON user_accounts (email);',
+      'create trigger set_updated_at before update on user_accounts for each row execute function touch_updated_at();',
+      "INSERT INTO user_accounts (email) VALUES ('a@b.c');",
+      "select count(*) from active_users where mood = 'ok';",
+      'CREATE TEMP TABLE scratch (x int);',
+      'CREATE SCHEMA billing;',
+      'CREATE SEQUENCE billing.invoice_no;',
+      'ALTER TABLE user_accounts ADD COLUMN created_at timestamptz;',
+    ].join('\n');
+    expect(extractSymbols(src, '.sql')).toEqual([
+      'user_accounts',
+      'touch_updated_at',
+      'active_users',
+      'mood',
+      'scratch',
+      'billing',
+      'invoice_no',
+    ]);
+  });
+
+  it('terraform: resource/data labels, variables, outputs and modules', () => {
+    const src = [
+      'terraform {',
+      '  required_version = ">= 1.0"',
+      '}',
+      '',
+      'variable "region" {',
+      '  type = string',
+      '}',
+      '',
+      'resource "aws_s3_bucket" "logs" {',
+      '  bucket = "app-${var.region}-logs"',
+      '}',
+      '',
+      'data "aws_ami" "ubuntu" {',
+      '  most_recent = true',
+      '}',
+      '',
+      'module "vpc" {',
+      '  source = "./modules/vpc"',
+      '  region = var.region',
+      '}',
+      '',
+      'output "bucket_arn" {',
+      '  value = aws_s3_bucket.logs.arn',
+      '}',
+      '',
+      'locals {',
+      '  tags = { Env = "prod" }',
+      '}',
+      '',
+      'resource "aws_instance" "web" {',
+      '  tags = local.tags',
+      '}',
+    ].join('\n');
+    expect(extractSymbols(src, '.tf')).toEqual([
+      'logs',
+      'ubuntu',
+      'web',
+      'region',
+      'vpc',
+      'bucket_arn',
+    ]);
+  });
+
   it('unknown extension yields nothing', () => {
     expect(extractSymbols('export function x() {}', '.md')).toEqual([]);
   });

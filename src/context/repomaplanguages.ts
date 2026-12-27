@@ -322,6 +322,25 @@ export const LANGUAGES: Language[] = [
     exts: ['.sh', '.bash', '.zsh'],
     patterns: [/^(?:function\s+)?([\w-]+)\s*\(\)\s*\{?/gm, /^function\s+([\w-]+)/gm],
   },
+  {
+    // Table, view, function, procedure, type and schema names — snake_case identifiers the app's
+    // queries mention. An index or trigger name is generated, not referenced, so it stays out.
+    // Upper/lower case is SQL's, hence `i`; `public.foo` names `foo`.
+    exts: ['.sql'],
+    patterns: [
+      /^[ \t]*create\s+(?:or\s+replace\s+)?(?:(?:temporary|temp|global|local|unique|materialized|external|unlogged|recursive)\s+)*(?:table|view|function|procedure|type|domain|sequence|schema|enum)\s+(?:if\s+not\s+exists\s+)?(?:[\w"`$]+\.)?"?([A-Za-z_]\w*)"?/gim,
+    ],
+  },
+  {
+    // Terraform names a block with a label in quotes; `resource "type" "name"` gives the name, the
+    // type being a provider's, and `var.region` / `module.vpc` / `aws_s3_bucket.logs` in the other
+    // files are what mentions it. `locals` is a block of assignments, not a definition.
+    exts: ['.tf'],
+    patterns: [
+      /^[ \t]*(?:resource|data)\s+"[^"]+"\s+"?(\w+)"?/gm,
+      /^[ \t]*(?:variable|output|module)\s+"?(\w+)"?/gm,
+    ],
+  },
 ];
 
 export const C_KEYWORDS = new Set([
