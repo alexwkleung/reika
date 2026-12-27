@@ -205,4 +205,17 @@ describe('argument hints', () => {
   it('writes every built-in hint as <required> or [optional]', () => {
     for (const { args } of COMMANDS) if (args) expect(args).toMatch(/^(<[^<>]+>|\[[^[\]]+\])$/);
   });
+
+  // A JSON hint has no bracket to say that the command needs one (#1439): the entry carries it.
+  it('leaves a space after a JSON hint whose fields are required, not after an optional one', () => {
+    const mcp = [
+      { name: 'gh:search', description: 'search', argumentHint: '{"q": …}', needsArgument: true },
+      { name: 'gh:list', description: 'list', argumentHint: '{"q": …}' },
+    ];
+    const state = computeSuggestions('/gh:', FILE_INDEX, mcp)!;
+    expect(state.items[0].display).toBe('/gh:search {"q": …}  —  search');
+    expect(acceptSuggestion('/gh:', state.items[0], state.partial)).toBe('/gh:search ');
+    expect(acceptSuggestion('/gh:', state.items[1], state.partial)).toBe('/gh:list');
+    expect(argumentHint('/gh:search ', commandHints(mcp))).toBe('{"q": …}');
+  });
 });

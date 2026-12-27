@@ -184,6 +184,27 @@ describe('MCP in the TUI', () => {
     app.unmount();
   });
 
+  // #1439: the input box says what an MCP command takes, read from the tool's own schema, because a
+  // server's tools differ in which form they want. `echo` declares one required string, so the bare
+  // string is what it takes; `ping` declares no fields at all, so there is nothing to type.
+  it('hints what an MCP command takes after its name', async () => {
+    const app = await mountApp();
+    await waitFor(app, 'MCP: mini (2 tools)');
+
+    app.stdin.write('/mini:echo ');
+    for (let i = 0; i < 100 && !inputLine(app).includes('<text>'); i++) await tick(25);
+    expect(inputLine(app)).toContain('/mini:echo <text>');
+
+    // Ctrl-C clears a non-empty box, so the two hints are not in it at once.
+    app.stdin.write('\x03');
+    for (let i = 0; i < 100 && inputLine(app).includes('mini:echo'); i++) await tick(25);
+    app.stdin.write('/mini:ping ');
+    for (let i = 0; i < 100 && !inputLine(app).includes('/mini:ping'); i++) await tick(25);
+    expect(inputLine(app)).toContain('/mini:ping ');
+    expect(inputLine(app)).not.toContain('<');
+    app.unmount();
+  });
+
   // The process exits explicitly once this work settles, so a server still running then would be
   // killed instead of getting its chance to flush (#594).
   it('hands over its leaving work at unmount, settled only once the server is gone', async () => {

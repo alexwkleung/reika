@@ -13,7 +13,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `--stream` and `--save` without `-p` are now an error. The variables work as before (#1442).
 - Slash commands show what they take: `/issue <number>` in the suggestions, and dimmed in the input box
   after the space until you type, in the terminal and on the web page. A skill sets its own with
-  `argument-hint:` in its frontmatter (#1438, #1440).
+  `argument-hint:` in its frontmatter (#1438, #1440). An MCP command's is read from the tool's schema:
+  `<query>` or `[query]` for a tool that takes one string field, `{"owner": …, "repo": …}` for one that
+  takes JSON — the required fields only, or `<json>`, when the whole schema is too wide for the row
+  (#1439).
 - `alt-v` pastes an image in the terminal, as `ctrl-v` does. Windows Terminal keeps `ctrl-v` for its own
   paste by default (#1386).
 - With `REIKA_VISION_MODEL` set on macOS, `read` and `@report.pdf` also describe the charts, diagrams

@@ -16,7 +16,16 @@ export type SuggestionState = {
 
 const MAX_FILE_SUGGESTIONS = 8;
 
-export type SkillEntry = { name: string; description: string; argumentHint?: string };
+// A slash command that is neither a built-in nor a mode: a skill, or an MCP tool (#265). Both are
+// completed and hinted the same way.
+export type SkillEntry = {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  // The hint says what to type, not whether the command needs it: `<number>` does, `[pr]` does not.
+  // A JSON hint whose fields are required has no bracket to say so, so the entry carries it.
+  needsArgument?: boolean;
+};
 
 // A switchable /model argument: the profile key the command accepts plus the
 // model it resolves to (shown when the key alone doesn't say — named profiles,
@@ -24,11 +33,16 @@ export type SkillEntry = { name: string; description: string; argumentHint?: str
 // those straight through.
 export type ModelSuggestTarget = { name: string; model: string; group?: string };
 
-function commandSuggestion(name: string, description: string, args?: string): Suggestion {
+function commandSuggestion(
+  name: string,
+  description: string,
+  args?: string,
+  needsArgument = false,
+): Suggestion {
   return {
     value: `/${name}`,
     display: `/${name}${args ? ` ${args}` : ''}  —  ${description}`,
-    ...(args?.startsWith('<') ? { needsArgument: true } : {}),
+    ...(needsArgument || args?.startsWith('<') ? { needsArgument: true } : {}),
   };
 }
 
@@ -46,7 +60,7 @@ export function computeSuggestions(
     const builtInNames = new Set(COMMANDS.map(c => c.name));
     const skillItems = skills
       .filter(s => !builtInNames.has(s.name) && s.name.startsWith(partial))
-      .map(s => commandSuggestion(s.name, s.description, s.argumentHint));
+      .map(s => commandSuggestion(s.name, s.description, s.argumentHint, s.needsArgument));
     const items: Suggestion[] = [...builtIns, ...skillItems];
     if (items.length === 0) return null;
     return { kind: 'command', items, partial: value };
@@ -105,13 +119,14 @@ export function acceptSuggestion(value: string, selected: Suggestion, partial: s
   return selected.needsArgument ? `${accepted} ` : accepted;
 }
 
-// Every command's hint, for both input boxes. A built-in shadows a skill of its name, hint or not.
-export function commandHints(skills: SkillEntry[]): CommandHints {
+// Every command's hint, for both input boxes. A built-in shadows a skill of its name, hint or not;
+// an MCP command carries a colon, which no built-in or skill name does, so none can collide.
+export function commandHints(commands: SkillEntry[]): CommandHints {
   const builtIns = new Set(COMMANDS.map(c => c.name));
   const hints: CommandHints = {};
   for (const c of COMMANDS) if (c.args) hints[c.name] = c.args;
-  for (const s of skills)
-    if (s.argumentHint && !builtIns.has(s.name)) hints[s.name] = s.argumentHint;
+  for (const c of commands)
+    if (c.argumentHint && !builtIns.has(c.name)) hints[c.name] = c.argumentHint;
   return hints;
 }
 

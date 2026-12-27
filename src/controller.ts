@@ -77,7 +77,7 @@ import { budgetWarning, formatBudget } from './context/bundlesize.js';
 import { addFileToIndex } from './context/files.js';
 import { debugLog, processSessionStem } from './debug.js';
 import { launchProfiles, persistableMode, type LastState } from './laststate.js';
-import { invokeMcpTool, parseMcpArgs, type McpCommand } from './mcp/tools.js';
+import { invokeMcpTool, mcpArgumentHint, parseMcpArgs, type McpCommand } from './mcp/tools.js';
 import { createSession as createRealSession, type Session, type SessionEvents } from './session.js';
 import {
   countRealTurns,
@@ -106,7 +106,12 @@ import { COMMANDS, isSaveCommand } from './ui/commands.js';
 import { expandPastes, type PastedText } from './display/pastes.js';
 import { buildModelTargets, type ModelTarget } from './ui/models.js';
 import type { CommandHints } from './display/commandhint.js';
-import { commandHints, computeSuggestions, type SuggestionState } from './ui/suggest.js';
+import {
+  commandHints,
+  computeSuggestions,
+  type SkillEntry,
+  type SuggestionState,
+} from './ui/suggest.js';
 import {
   CONFIRM_ACCEPT,
   implementModeConfirmSpec,
@@ -1708,6 +1713,22 @@ export function createController(opts: {
     );
   };
 
+  // Every slash command that is not a built-in, as the suggestion list and the hint lookup read
+  // them: a skill, or an MCP tool (#265) — to the user both are a slash command that is not a mode.
+  // The MCP tool's hint comes from its schema (#1439), so what the list offers and what the input
+  // box draws are the same string.
+  const slashCommands = (): SkillEntry[] => [
+    ...(session?.bundle.skills ?? []),
+    ...(session?.mcp.commands ?? []).map(c => {
+      const hint = mcpArgumentHint(c);
+      return {
+        name: c.name,
+        description: `MCP ${c.server}${c.description ? ` · ${c.description}` : ''}`,
+        ...(hint ? { argumentHint: hint.text, needsArgument: hint.needsArgument } : {}),
+      };
+    }),
+  ];
+
   const controller: Controller = {
     getSnapshot: () => snapshot,
     subscribe: listener => {
@@ -1923,7 +1944,7 @@ export function createController(opts: {
         calibration: session.calibration ?? 1,
       });
     },
-    commandHints: () => commandHints(session?.bundle.skills ?? []),
+    commandHints: () => commandHints(slashCommands()),
     completions: text => {
       if (!session) return null;
       return computeSuggestions(
@@ -1931,13 +1952,7 @@ export function createController(opts: {
         session.bundle.fileIndex,
         // MCP commands complete like skills (#265): to the user both are a slash command that is
         // not a mode. Built-ins win a name clash; an MCP name carries a colon, so none clashes.
-        [
-          ...session.bundle.skills,
-          ...session.mcp.commands.map(c => ({
-            name: c.name,
-            description: `MCP ${c.server}${c.description ? ` · ${c.description}` : ''}`,
-          })),
-        ],
+        slashCommands(),
         controller.modelTargets(),
       );
     },

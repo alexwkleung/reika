@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import stripAnsi from 'strip-ansi';
 import type { Tool, ToolContext, ToolParameters, ToolResult } from '../types.js';
 import { declineSummary } from '../approval.js';
 import { kFormat } from '../display/format.js';
@@ -303,8 +304,7 @@ export function parseMcpArgs(command: McpCommand, text: string): McpArgParse {
     }
   }
   const fields = Object.keys(command.parameters.properties);
-  const only = fields.length === 1 ? fields[0] : undefined;
-  const single = only && takesString(command.parameters.properties[only]) ? only : undefined;
+  const single = singleStringField(command);
   if (trimmed === '') {
     if (single) return { args: { [single]: '' } };
     if (fields.length === 0) return { args: {} };
@@ -314,6 +314,14 @@ export function parseMcpArgs(command: McpCommand, text: string): McpArgParse {
   return { error: jsonHint(command, fields) };
 }
 
+// The one field a bare string stands for, or undefined when the tool takes JSON (#265). The parser
+// and the hint (#1439) both read it here, so a hint can never promise a form the parser refuses.
+function singleStringField(command: McpCommand): string | undefined {
+  const fields = Object.keys(command.parameters.properties);
+  const only = fields.length === 1 ? fields[0] : undefined;
+  return only && takesString(command.parameters.properties[only]) ? only : undefined;
+}
+
 // No declared type is treated as a string: an untyped schema is the server saying it does not care,
 // and refusing the shortcut there would cost a JSON wrapper for no gain.
 function takesString(spec: unknown): boolean {
@@ -321,8 +329,67 @@ function takesString(spec: unknown): boolean {
   return spec.type === undefined || spec.type === 'string';
 }
 
+export type McpArgumentHint = {
+  // Drawn after `/server:tool ` in the input box and in the suggestion list.
+  text: string;
+  // The command does nothing without an argument, so accepting its name leaves room to type one.
+  needsArgument: boolean;
+};
+
+// Past this a hint does not fit beside a command on a terminal row (the input box drops it whole),
+// and in the suggestion list it pushes the description off the line (#1439).
+const MAX_ARGUMENT_HINT = 40;
+
+// What an MCP slash command takes, read from the schema `parseMcpArgs` reads (#1439): a tool with
+// a single string field takes the bare string, anything else takes JSON, and a tool with no fields
+// takes nothing. The one-string case is asked of `singleStringField`, so the hint and the parser
+// cannot disagree about which form a command wants.
+export function mcpArgumentHint(command: McpCommand): McpArgumentHint | undefined {
+  const fields = Object.keys(command.parameters.properties);
+  const single = singleStringField(command);
+  if (single !== undefined) {
+    const required = isRequired(command.parameters, single);
+    const name = drawnFieldName(single);
+    const text = required ? `<${name}>` : `[${name}]`;
+    // Named after the field where the row can hold it: a name longer than the cap says nothing a
+    // generic one does not, and the bare string is still the form.
+    return {
+      text: text.length <= MAX_ARGUMENT_HINT ? text : required ? '<text>' : '[text]',
+      needsArgument: required,
+    };
+  }
+  if (fields.length === 0) return undefined;
+  const required = fields.filter(f => isRequired(command.parameters, f));
+  const needsArgument = required.length > 0;
+  // A schema the row cannot hold gives up its optional fields first, then its names: the required
+  // ones are what the user has to type, the rest the server will say.
+  for (const subset of [fields, required]) {
+    if (subset.length === 0) continue;
+    const shape = jsonShape(subset);
+    if (shape.length <= MAX_ARGUMENT_HINT) return { text: shape, needsArgument };
+  }
+  return { text: '<json>', needsArgument };
+}
+
+function isRequired(parameters: ToolParameters, field: string): boolean {
+  return parameters.required?.includes(field) ?? false;
+}
+
+// The JSON form the error message names, `{"owner": …, "repo": …}`: the fields a user has to spell,
+// which is the same shape the hint draws.
+function jsonShape(fields: string[]): string {
+  return `{${fields.map(f => `"${drawnFieldName(f)}": …`).join(', ')}}`;
+}
+
+// A field name is the server's text, and it is drawn on a row of a terminal: an escape sequence
+// would move the cursor off it and a control character would break the row in two. Stripped where
+// the name is drawn, in the hint and in the error alike, so the two agree.
+function drawnFieldName(name: string): string {
+  return stripAnsi(name).replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+}
+
 function jsonHint(command: McpCommand, fields: string[]): string {
-  return `${command.name} takes JSON arguments: {${fields.map(f => `"${f}": …`).join(', ')}}`;
+  return `${command.name} takes JSON arguments: ${jsonShape(fields)}`;
 }
 
 // The command a prompt line names, if it names one: `/filesystem:read_file {"path":"a.ts"}`.
