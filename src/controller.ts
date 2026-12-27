@@ -13,6 +13,7 @@ import type { ShrinkCounts } from './agent/loop.js';
 import {
   isGrindPrompt,
   isMinimalPrompt,
+  modePromptOf,
   modeSide,
   resolveModeCommand,
   turnMode,
@@ -101,7 +102,7 @@ import {
 import { execStream } from './tools/bash.js';
 import { isOffline } from './tools/_net.js';
 import { clearIdentity, enableAnon, isAnon } from './ui/identity.js';
-import { isSaveCommand } from './ui/commands.js';
+import { COMMANDS, isSaveCommand } from './ui/commands.js';
 import { expandPastes, type PastedText } from './display/pastes.js';
 import { buildModelTargets, type ModelTarget } from './ui/models.js';
 import type { CommandHints } from './display/commandhint.js';
@@ -395,6 +396,8 @@ export type CommandFrontEnd = {
   onCancelled?(line: string): void;
   // /implement's answer to "which mode", asked before the command was sent (#561).
   implementMode?: ImplementMode;
+  // The answers to what a mode command's text raised, asked before the command was sent (#1437).
+  promptAnswers?: SubmitAnswers;
   // Opens a dialog the front end's way, with its cursor on `initial`. The controller's own
   // `openConfirm` when absent.
   ask?(spec: ConfirmSpec, initial?: number): Promise<number | 'abort'>;
@@ -404,13 +407,11 @@ export type CommandFrontEnd = {
   pickSession(list: { entries: SessionEntry[]; heading: string }): void;
   // `/help`'s key rows for this front end's keys; the TUI's when absent.
   helpKeys?: readonly string[];
-  // Just before /implement's mode question opens, for whatever the typed command left open.
-  beforeImplementQuestion?(): void;
 };
 
 // What a front end hands `submit` for a typed line: the command hooks, the shell's, and the input
 // box's. `images` and `pastes` are read when the line needs them, which is after its questions.
-export type InputFrontEnd = Omit<CommandFrontEnd, 'implementMode'> & {
+export type InputFrontEnd = Omit<CommandFrontEnd, 'implementMode' | 'promptAnswers'> & {
   shell: ShellFrontEnd;
   // The image attachments in the box.
   images: ImageAttachment[];
@@ -420,6 +421,8 @@ export type InputFrontEnd = Omit<CommandFrontEnd, 'implementMode'> & {
   // The line was taken and the box should clear. `line` goes into input history, and is absent for
   // a queued or an empty line, which is not recalled.
   onTaken(line?: string): void;
+  // Just before /implement's mode question opens, for whatever the typed command left open.
+  beforeImplementQuestion?(): void;
 };
 
 export type Controller = {
@@ -1461,7 +1464,7 @@ export function createController(opts: {
 
   // The decide* questions resolve to their answer, 'abort' for a dismissed dialog, or undefined
   // when nothing needed asking.
-  const ask = (front: CommandFrontEnd, spec: ConfirmSpec): Promise<number | 'abort'> =>
+  const ask = (front: InputFrontEnd, spec: ConfirmSpec): Promise<number | 'abort'> =>
     front.ask ? front.ask(spec) : openConfirm(spec);
 
   // The skill the user's own words route to (#425). A strong match is asked about rather than
@@ -1469,7 +1472,8 @@ export function createController(opts: {
   // that merely opens with the skill's noun) stop costing a turn.
   const decideSkillRoute = async (
     prompt: string,
-    front: CommandFrontEnd,
+    mode: Mode,
+    front: InputFrontEnd,
   ): Promise<string | null | 'abort' | undefined> => {
     const cfg = config();
     if (!session || !cfg) return undefined;
@@ -1478,7 +1482,7 @@ export function createController(opts: {
     const match = skillToConfirm(prompt, {
       skills: session.bundle.skills,
       skillAuto: cfg.skillAuto,
-      mode: snapshot.mode,
+      mode,
       contextWindow: cfg.profiles[session.profile]?.contextWindow ?? cfg.contextWindow,
     });
     if (!match) return undefined;
@@ -1493,11 +1497,12 @@ export function createController(opts: {
   // Only the row that says not to open them refuses the turn's own fetch_url calls on those links.
   const decidePastedUrls = async (
     prompt: string,
-    front: CommandFrontEnd,
+    mode: Mode,
+    front: InputFrontEnd,
   ): Promise<PastedUrlAnswer | 'abort' | undefined> => {
     const cfg = config();
     if (!cfg) return undefined;
-    const urls = urlsToConfirm(prompt, { pasteFetch: cfg.pasteFetch, mode: snapshot.mode });
+    const urls = urlsToConfirm(prompt, { pasteFetch: cfg.pasteFetch, mode });
     if (!urls) return undefined;
     const choice = await ask(front, pastedUrlConfirmSpec(urls));
     return choice === 'abort' ? 'abort' : pastedUrlAnswer(choice);
@@ -1507,7 +1512,7 @@ export function createController(opts: {
   // was always agent; elsewhere /implement stays in (or maps from) the current mode as before.
   const decideImplementMode = async (
     prompt: string,
-    front: CommandFrontEnd,
+    front: InputFrontEnd,
   ): Promise<ImplementMode | 'abort' | undefined> => {
     if (snapshot.mode !== 'plan' || !isImplementCommand(prompt)) return undefined;
     front.beforeImplementQuestion?.();
@@ -1515,82 +1520,68 @@ export function createController(opts: {
     return choice === 'abort' ? 'abort' : IMPLEMENT_MODES[choice];
   };
 
-  // The questions a prompt raises before it is sent, in order. `/implement`'s mode question is not
-  // one of them: that is the command's own, and `/implement` as the text of a mode command
-  // (`/plan /implement`) is just text.
-  const askPromptQuestions = async (
-    prompt: string,
-    front: CommandFrontEnd,
-    carried: SubmitAnswers = {},
-  ): Promise<SubmitAnswers | 'abort'> => {
-    const skill =
-      carried.skill !== undefined ? carried.skill : await decideSkillRoute(prompt, front);
-    if (skill === 'abort') return 'abort';
-    const fetchUrls =
-      carried.fetchUrls !== undefined ? carried.fetchUrls : await decidePastedUrls(prompt, front);
-    if (fetchUrls === 'abort') return 'abort';
-    return {
-      ...(skill !== undefined ? { skill } : {}),
-      ...(fetchUrls !== undefined ? { fetchUrls } : {}),
-    };
-  };
-
   // Every question a line can raise before it is sent, in one order whether it runs now or is
   // queued. Before the expansions, so no fetch precedes the question.
   const askSubmitAnswers = async (
-    prompt: string,
-    front: CommandFrontEnd,
+    line: string,
+    front: InputFrontEnd,
     carried: SubmitAnswers = {},
   ): Promise<SubmitAnswers | 'abort'> => {
-    // A shell command, not a prompt: a link or a skill's words in it are its arguments. A mode
-    // command's text is never run as a shell shortcut (`/plan !ls` is a prompt), so only a typed
-    // line skips the questions this way.
-    const answers = isShellShortcut(prompt, snapshot.mode)
-      ? {}
-      : await askPromptQuestions(prompt, front, carried);
-    if (answers === 'abort') return 'abort';
-    const implementMode = carried.implementMode ?? (await decideImplementMode(prompt, front));
+    // A shell command, not a prompt: a link or a skill's words in it are its arguments.
+    if (isShellShortcut(line, snapshot.mode)) return {};
+    // `/plan <text>` (#1437) is asked about its text, in the mode it will run in, before it switches.
+    const { prompt, mode } = modePromptOf(line) ?? { prompt: line, mode: snapshot.mode };
+    const skill =
+      carried.skill !== undefined ? carried.skill : await decideSkillRoute(prompt, mode, front);
+    if (skill === 'abort') return 'abort';
+    const fetchUrls =
+      carried.fetchUrls !== undefined
+        ? carried.fetchUrls
+        : await decidePastedUrls(prompt, mode, front);
+    if (fetchUrls === 'abort') return 'abort';
+    const implementMode = carried.implementMode ?? (await decideImplementMode(line, front));
     if (implementMode === 'abort') return 'abort';
-    return { ...answers, ...(implementMode !== undefined ? { implementMode } : {}) };
+    return {
+      ...(skill !== undefined ? { skill } : {}),
+      ...(fetchUrls !== undefined ? { fetchUrls } : {}),
+      ...(implementMode !== undefined ? { implementMode } : {}),
+    };
   };
 
-  // The prompt half of a mode command (`/plan <text>`, #1437): the text is submitted as a prompt in
-  // the mode just switched to, so it goes through the same questions and the same expansions as a
-  // typed one — `@` mentions, pasted text, images, pasted links. The typed line is the turn's own
-  // bubble, the way `/implement`'s and a skill's are, so nothing is printed twice.
+  // The prompt half of a mode command (`/plan <text>`, #1437), sent once the switch is made. A
+  // skill command as the text runs the skill there (`/plan /issue 14`); anything else expands like
+  // a typed prompt. The typed line is the turn's bubble, so nothing is printed twice.
   const submitModePrompt = async (
     prompt: string,
     raw: string,
     front: CommandFrontEnd,
   ): Promise<void> => {
-    const echo: Message = { role: 'user', content: raw, meta: true };
-    const answers = await askPromptQuestions(prompt, front);
-    if (answers === 'abort') {
-      // The dialog was dismissed, so nothing is sent. A front end with a box gets the line back in
-      // it, its attachments with it, as a cancelled typed prompt does; otherwise the line stays in
-      // the scrollback as the record of what was typed, since the box has already cleared.
-      if (front.onCancelled) front.onCancelled(raw);
-      else {
-        append(echo, {
-          role: 'system',
-          content: 'Cancelled. The prompt was not sent.',
-          tone: 'info',
-        });
+    if (prompt.startsWith('/')) {
+      const { name, args } = parseCommand(prompt);
+      const skillCommand = COMMANDS.some(c => c.name === name)
+        ? null
+        : resolveSkillCommand(name, args, {
+            skills: session?.bundle.skills ?? [],
+            mode: snapshot.mode,
+            pastes: front.pastes,
+          });
+      if (skillCommand) {
+        const echo: Message = { role: 'user', content: raw, meta: true };
+        await runTurnCommand(skillCommand, raw, echo, front.turn);
+        return;
       }
-      return;
     }
     await controller.submitPrompt(
       prompt,
       {
-        answers,
+        answers: front.promptAnswers ?? {},
         display: raw,
         images: front.images ?? [],
         pastes: front.pastes,
         onStage: front.onStage ?? (() => {}),
-        ...(front.onImagesTaken ? { onBuilt: front.onImagesTaken } : {}),
-        // A cancelled expansion puts the line back in the box as it was typed: sending it again in
-        // the mode it switched to is the same command.
-        ...(front.onCancelled ? { onCancelled: () => front.onCancelled!(raw) } : {}),
+        onBuilt: front.onImagesTaken,
+        // The whole command goes back in the box, not only its text.
+        onCancelled: () => front.onCancelled?.(raw),
       },
       front.turn,
     );
@@ -1673,7 +1664,11 @@ export function createController(opts: {
     if (trimmed) recordHistory(trimmed);
     if (!trimmed) return;
     if (trimmed.startsWith('/')) {
-      await runCommand(trimmed, { ...front, implementMode });
+      await runCommand(trimmed, {
+        ...front,
+        implementMode,
+        promptAnswers: { skill: route, fetchUrls },
+      });
       return;
     }
     if (snapshot.mode === 'shell') {

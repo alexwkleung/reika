@@ -46,7 +46,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A mode command takes a prompt: `/plan add a dark mode` switches to plan mode and sends the text as
   the first prompt there, in one line instead of two. The text goes through the same expansions as a
   typed prompt (`@` files, pasted text, images, pasted links), and `/plan <text>` while already in
-  plan mode just sends it. `/agent`, `/minimal`, `/vibe`, `/grind` and `/chat` do the same; `/shell`
+  plan mode just sends it. A skill command works as the text (`/plan /issue 14`). `/agent`, `/minimal`, `/vibe`, `/grind` and `/chat` do the same; `/shell`
   takes no prompt and says the text was not run instead of dropping it (#1437, #1441).
 - An `AGENTS.md` over 12KB is sent whole on a large context window. The instructions limit now
   scales with the window at 5% (four chars per token), between 12KB and 40KB, shared by the global

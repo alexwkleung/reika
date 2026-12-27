@@ -2870,27 +2870,6 @@ describe('controller.runCommand', () => {
       });
     });
 
-    it('asks the skill question about the text, in the mode it switched to', async () => {
-      const { controller, session } = controllerIn('agent', { skillAuto: 'ask' });
-      session!.bundle.skills = [
-        { ...issueSkill, name: 'verify', body: 'VERIFY BODY', triggers: ['verify the change'] },
-      ];
-      const ask = vi.fn(async (): Promise<number | 'abort'> => CONFIRM_ACCEPT);
-      await controller.runCommand('/plan verify the change', commandFront({ ask }));
-      expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Skill' }));
-      expect(session!.submit.mock.calls[0][0]).toBe('VERIFY BODY\n\nverify the change');
-      expect(session!.submit.mock.calls[0][1]).toMatchObject({ mode: 'plan' });
-    });
-
-    it('asks the pasted-link question about the text, not about the command line', async () => {
-      const { controller, session } = controllerIn('agent');
-      const ask = vi.fn(async (): Promise<number | 'abort'> => PASTED_LINK_KEEP_CLOSED);
-      const link = 'the build failed\nError: see https://example.com/docs for details\nexit 1';
-      await controller.runCommand(`/plan fix ${link}`, commandFront({ ask }));
-      expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: expect.any(String) }));
-      expect(session!.submit.mock.calls[0][0]).toContain('https://example.com/docs');
-    });
-
     it('expands the text like a typed prompt: pastes, images and @ mentions', async () => {
       const cwd = await realpath(await mkdtemp(join(tmpdir(), 'reika-mode-prompt-')));
       try {
@@ -2919,42 +2898,27 @@ describe('controller.runCommand', () => {
       }
     });
 
-    it('puts the line and its images back in the box when a question it raised is dismissed', async () => {
+    it('runs a skill command given as the text, in that mode', async () => {
       const { controller, session } = controllerIn('agent');
-      const ask = vi.fn(async (): Promise<number | 'abort'> => 'abort');
-      const onCancelled = vi.fn();
-      const onImagesTaken = vi.fn();
-      await controller.runCommand(
-        '/plan fix https://example.com/x',
-        commandFront({ ask, onCancelled, onImagesTaken }),
-      );
-      expect(session!.submit).not.toHaveBeenCalled();
-      expect(onCancelled).toHaveBeenCalledWith('/plan fix https://example.com/x');
-      expect(onImagesTaken).not.toHaveBeenCalled();
-      expect(controller.messages).toEqual([note(MODE_BANNERS.plan)]);
+      session!.bundle.skills = [issueSkill];
+      await controller.runCommand('/plan /issue 14', commandFront());
+      const [text, opts] = session!.submit.mock.calls[0];
+      expect(text).toBe('Run gh issue view.\n\n14');
+      expect(opts).toMatchObject({ mode: 'plan', display: '/plan /issue 14' });
+      expect(controller.messages[0]).toEqual(note(MODE_BANNERS.plan));
+      expect(controller.messages.at(-1)).toMatchObject({
+        content: expect.stringContaining('Skill /issue applied'),
+      });
     });
 
-    it('keeps the line in the scrollback on a dismissal when the front end has no box', async () => {
-      const { controller, session } = controllerIn('agent');
-      const ask = vi.fn(async (): Promise<number | 'abort'> => 'abort');
-      await controller.runCommand('/plan fix https://example.com/x', commandFront({ ask }));
-      expect(session!.submit).not.toHaveBeenCalled();
-      expect(controller.messages).toEqual([
-        note(MODE_BANNERS.plan),
-        echo('/plan fix https://example.com/x'),
-        { role: 'system', content: 'Cancelled. The prompt was not sent.', tone: 'info' },
-      ]);
-    });
-
-    it('asks about a link in text that opens with !, since a mode prompt is never a shell shortcut', async () => {
-      const { controller, session } = controllerIn('agent');
-      const ask = vi.fn(async (): Promise<number | 'abort'> => PASTED_LINK_KEEP_CLOSED);
-      await controller.runCommand(
-        '/plan !build failed\nError: see https://example.com/docs for details',
-        commandFront({ ask }),
-      );
-      expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: expect.any(String) }));
-      expect(session!.submit.mock.calls[0][0]).toContain('https://example.com/docs');
+    it('sends any other text opening with a slash as typed, a built-in name included', async () => {
+      const shadowed = { ...issueSkill, name: 'implement' };
+      for (const text of ['/usr/bin is missing git', '/implement']) {
+        const { controller, session } = controllerIn('agent');
+        session!.bundle.skills = [shadowed];
+        await controller.runCommand(`/plan ${text}`, commandFront());
+        expect(session!.submit.mock.calls.map(c => c[0])).toEqual([text]);
+      }
     });
   });
 
@@ -3251,6 +3215,58 @@ describe('controller.submit', () => {
     expect(front.onTaken).toHaveBeenCalledWith(undefined);
     expect(session!.submit).not.toHaveBeenCalled();
     expect(controller.messages).toEqual([]);
+  });
+
+  describe('the questions a mode command with text raises (#1437)', () => {
+    it('asks about the text in the mode it will run in, before the box clears', async () => {
+      const { controller, session } = idle('shell', { skillAuto: 'ask' });
+      session!.bundle.skills = [verify];
+      const { front, calls } = inputFront();
+      const ask = asking(CONFIRM_ACCEPT, calls);
+      await controller.submit('/plan verify the change', { ...front, ask });
+      expect(calls.indexOf('ask')).toBeLessThan(calls.indexOf('taken:/plan verify the change'));
+      expect(session!.submit.mock.calls[0][0]).toBe('VERIFY BODY\n\nverify the change');
+      expect(session!.submit.mock.calls[0][1]).toMatchObject({ mode: 'plan' });
+    });
+
+    it('asks nothing about a skill for a mode that runs none', async () => {
+      const { controller, session } = idle('agent', { skillAuto: 'ask' });
+      session!.bundle.skills = [verify];
+      const ask = asking(CONFIRM_ACCEPT);
+      await controller.submit('/chat verify the change', { ...inputFront().front, ask });
+      expect(ask).not.toHaveBeenCalled();
+      expect(session!.submit.mock.calls[0][0]).toBe('verify the change');
+    });
+
+    it('asks about a pasted link and carries the no into the turn, after a ! too', async () => {
+      for (const text of [incidental, `!${incidental}`]) {
+        const { controller, session } = idle();
+        const ask = asking(PASTED_LINK_KEEP_CLOSED);
+        await controller.submit(`/plan ${text}`, { ...inputFront().front, ask });
+        expect(ask).toHaveBeenCalledTimes(1);
+        expect(session!.submit.mock.calls[0][1]).toMatchObject({
+          declinedUrls: ['https://example.com/docs'],
+        });
+      }
+    });
+
+    it('leaves the line in the box and the mode alone when a question is dismissed', async () => {
+      const { controller, session } = idle();
+      const { front } = inputFront();
+      await controller.submit(`/plan ${incidental}`, { ...front, ask: asking('abort') });
+      expect(front.onTaken).not.toHaveBeenCalled();
+      expect(front.onImagesTaken).not.toHaveBeenCalled();
+      expect(controller.mode).toBe('agent');
+      expect(controller.messages).toEqual([]);
+      expect(session!.submit).not.toHaveBeenCalled();
+    });
+  });
+
+  it('takes a mode command whose text starts on the next line (#1437)', async () => {
+    const { controller, session } = idle();
+    await controller.submit('/plan\nadd a dark mode\nand a toggle', inputFront().front);
+    expect(controller.mode).toBe('plan');
+    expect(session!.submit.mock.calls[0][0]).toBe('add a dark mode\nand a toggle');
   });
 
   it('dispatches a command and records it', async () => {
@@ -3581,6 +3597,23 @@ describe('controller.submit', () => {
       await controller.submit('/save', front);
       expect(controller.getSnapshot().queue).toEqual([{ content: '/save', answers: {} }]);
       expect(front.onTaken).toHaveBeenCalledWith();
+    });
+
+    it("asks a mode command's question now, so its replay does not (#1437)", async () => {
+      const { controller, session } = busy();
+      const now = asking(CONFIRM_ACCEPT);
+      await controller.submit('/plan verify the change', { ...inputFront().front, ask: now });
+      expect(now).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot().queue).toEqual([
+        { content: '/plan verify the change', answers: { skill: 'verify' } },
+      ]);
+      controller.setStatus('idle');
+      const next = controller.takeQueued({ resuming: false })!;
+      const later = asking('abort');
+      await controller.submit(next.content, { ...inputFront().front, ask: later }, next.answers);
+      expect(later).not.toHaveBeenCalled();
+      expect(session!.submit.mock.calls[0][0]).toBe('VERIFY BODY\n\nverify the change');
+      expect(session!.submit.mock.calls[0][1]).toMatchObject({ mode: 'plan' });
     });
 
     it('queues a mode command with its text whole, and switches when it replays (#1437)', async () => {

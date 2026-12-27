@@ -1,4 +1,5 @@
 import type { Mode } from '../types.js';
+import { parseCommand } from './turncommands.js';
 
 // What a mode is to the harness: its place in the cycle, the history side it lives on, the tool
 // list and prompt its turns get, and what switching to it by command comes to. A front end holds
@@ -100,6 +101,16 @@ export const MODE_BANNERS: Record<Mode, string> = {
 // run rather than dropped.
 export function modeTakesPrompt(mode: Mode): boolean {
   return mode !== 'shell';
+}
+
+// The prompt a typed mode command carries and the mode it will run in, or null for any other line.
+// Read before the command runs, so its questions are asked while the user is there (#1437).
+export function modePromptOf(line: string): { mode: Mode; prompt: string } | null {
+  if (!line.startsWith('/')) return null;
+  const { name, args } = parseCommand(line);
+  const mode = MODE_CYCLE.find(m => m === name);
+  const prompt = args.trim();
+  return mode && prompt && modeTakesPrompt(mode) ? { mode, prompt } : null;
 }
 
 export type ModeCommand =

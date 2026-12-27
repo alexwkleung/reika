@@ -38,7 +38,8 @@ The session stays in that mode afterwards.
 Text after a mode command is that mode's first prompt, so `/plan add a dark mode` switches and starts
 the plan in one line, and the same goes for `/agent`, `/minimal`, `/vibe`, `/grind` and `/chat`. The
 text expands like a typed prompt (`@` files, pasted text, images, pasted links), and `/plan <text>`
-while already in plan mode just sends it. `/shell` is the exception: it takes no prompt, and says so
+while already in plan mode just sends it. A skill works there too: `/plan /issue 14` runs the skill in
+plan mode. `/shell` is the exception: it takes no prompt, and says so
 rather than dropping the text (use `!<command>` to run one line from any other mode).
 
 A turn that writes a plan ends with `Plan ready — /implement to execute it, or switch to /agent,
