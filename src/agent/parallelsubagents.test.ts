@@ -324,11 +324,14 @@ describe('runTurn with several subagents in a round', () => {
 
   it('an abort ends every one of them', async () => {
     const abort = new AbortController();
-    const { turn } = await run([sub('a'), sub('b')], API, abort.signal);
+    const { turn, history } = await run([sub('a'), sub('b')], API, abort.signal);
     await vi.waitFor(() => expect(inFlight).toHaveLength(2));
     abort.abort();
     await turn.catch(() => {});
     expect(inFlight).toEqual(['a', 'b']);
+    // They ran, so neither may be answered as a call that never started.
+    expect(results(history)).toHaveLength(2);
+    expect(results(history).join()).not.toContain('not run');
   });
 });
 

@@ -4657,8 +4657,21 @@ async function runTurnRounds(opts: {
     }
     // Reasons the user typed while declining this round's calls, sent after its results (below).
     const roundDeclineFeedback: string[] = [];
+    let skippedByAbort = false;
     for (const call of toolCalls) {
-      if (opts.signal?.aborted) return;
+      // Every call needs a result, or a strict API rejects each later request of the session. A
+      // parallel subagent has already run, so it reports its own below.
+      if (opts.signal?.aborted && !parallelRuns?.has(call)) {
+        const skippedMsg: Message = {
+          role: 'tool',
+          callId: call.id,
+          summary: `${call.name} not run — the user stopped the turn before it started`,
+        };
+        opts.history.push(skippedMsg);
+        opts.onMessage(skippedMsg);
+        skippedByAbort = true;
+        continue;
+      }
       // Ahead of every other gate: half a call must not prompt, count as an edit or ground a file.
       if (isCutOff(call)) {
         const cutOffMsg: Message = {
@@ -5233,6 +5246,7 @@ async function runTurnRounds(opts: {
         opts.onMessage({ role: 'system', tone: 'info', emphasis: 'lead', content: planCheckoff });
       }
     }
+    if (skippedByAbort) return;
     // The user's own words, as a user message rather than inside the declined call's result: in a
     // tool result even a framed quote read to lfm2.5-24b as the environment refusing ("maybe the
     // environment doesn't support it"), 0/3 on a reason asking for an answer instead of a command.
