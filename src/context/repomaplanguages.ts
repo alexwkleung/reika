@@ -13,10 +13,12 @@ export type Language = {
   // Language-level "is this part of the file's surface" rule (Python's _private, Go's
   // lowercase). TS/JS get the same effect from matching only `export` lines.
   keep?: (name: string) => boolean;
-  // A single-file component (`.vue`, `.svelte`): markup around one or more `<script>` blocks. The
-  // patterns run on the blocks only — the markup is not code — and the file's own name is the
-  // component other files mention, since nothing inside the file names it.
+  // A single-file component (`.vue`, `.svelte`, `.astro`): the file's own name is the component
+  // other files mention, since nothing inside the file names it.
   component?: boolean;
+  // The part of a file that is code, for a kind that is mostly not code (markup around a
+  // `<script>` block). The patterns run on what this returns; without it they see the whole file.
+  code?: (text: string) => string;
 };
 
 const JS_COMMENT = /\/\*[\s\S]*?\*\/|\/\/.*/g;
@@ -109,7 +111,28 @@ const goGroupNames: NameListPattern['names'] = match =>
     return m ? m[1].split(',').map(name => name.trim()) : [];
   });
 
-// Shared by TS/JS and by the two component formats whose `<script>` blocks are written in them.
+// `<script setup lang="ts">` in Vue, `<script context="module">` in Svelte: the tag's attributes
+// vary, its body is TS/JS. Joined with a newline so two blocks cannot run into one line.
+function scriptBlocks(text: string): string {
+  return Array.from(text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g), m => m[1]).join('\n');
+}
+
+// Astro's frontmatter: a `---` fence at the very top of the file, holding TS/JS.
+function astroCode(text: string): string {
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+  return `${frontmatter}\n${scriptBlocks(text)}`;
+}
+
+// `UserCard.vue` gives `UserCard`. A name another file could mention has to be an identifier, so
+// `+page.svelte` and `[id].vue` give nothing — the path in the map line is all there is to say.
+// `index.vue` gives `index`, which at least keeps the file in the map.
+function componentName(fileName: string): string | null {
+  const stem = fileName.slice(Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\')) + 1);
+  const name = stem.replace(/\.[^.]+$/, '');
+  return /^[A-Za-z_]\w*$/.test(name) ? name : null;
+}
+
+// Shared by TS/JS and by the component formats whose code is written in them.
 const JS_TS_PATTERNS: Language['patterns'] = [
   /^export\s+default\s+(?:async\s+)?function\b\s*\*?\s*(\w+)/gm,
   /^export\s+default\s+class\s+(\w+)/gm,
@@ -154,6 +177,14 @@ export const LANGUAGES: Language[] = [
     exts: ['.vue', '.svelte'],
     patterns: JS_TS_PATTERNS,
     component: true,
+    code: scriptBlocks,
+  },
+  {
+    // Astro's TS is in a `---` frontmatter fence as well as in `<script>` blocks.
+    exts: ['.astro'],
+    patterns: JS_TS_PATTERNS,
+    component: true,
+    code: astroCode,
   },
   {
     exts: ['.dart'],
@@ -324,7 +355,7 @@ export function extractSymbols(text: string, ext: string, fileName = ''): string
     const own = componentName(fileName);
     if (own) seen.add(own);
   }
-  collect(lang, lang.component ? scriptBlocks(text) : text, seen);
+  collect(lang, lang.code ? lang.code(text) : text, seen);
   return Array.from(seen);
 }
 
@@ -341,19 +372,4 @@ function collect(lang: Language, text: string, seen: Set<string>): void {
       }
     }
   }
-}
-
-// `<script setup lang="ts">` in Vue, `<script context="module">` in Svelte: the tag's attributes
-// vary, its body is TS/JS. Joined with a newline so two blocks cannot run into one line.
-function scriptBlocks(text: string): string {
-  return Array.from(text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g), m => m[1]).join('\n');
-}
-
-// `UserCard.vue` gives `UserCard`. A name another file could mention has to be an identifier, so
-// `+page.svelte` and `[id].vue` give nothing — the path in the map line is all there is to say.
-// `index.vue` gives `index`, which at least keeps the file in the map.
-function componentName(fileName: string): string | null {
-  const stem = fileName.slice(Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\')) + 1);
-  const name = stem.replace(/\.[^.]+$/, '');
-  return /^[A-Za-z_]\w*$/.test(name) ? name : null;
 }

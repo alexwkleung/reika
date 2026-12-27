@@ -237,6 +237,33 @@ describe('extractSymbols', () => {
     ]);
   });
 
+  it('astro: the frontmatter and <script> blocks are code, and the file names the component', () => {
+    const src = [
+      '---',
+      "import Layout from '../layouts/Layout.astro';",
+      'export interface Props {',
+      '  title: string;',
+      '}',
+      'export const prerender = true;',
+      'const { title } = Astro.props;',
+      '---',
+      '',
+      '<Layout title={title}>',
+      '  <slot />',
+      '</Layout>',
+      '',
+      '<script>',
+      'export function hydrate() {}',
+      '</script>',
+    ].join('\n');
+    expect(extractSymbols(src, '.astro', 'BlogPost.astro')).toEqual([
+      'BlogPost',
+      'hydrate',
+      'prerender',
+      'Props',
+    ]);
+  });
+
   it('python: top-level def/class, underscore-private dropped, methods not captured', () => {
     const src = [
       'import os',
