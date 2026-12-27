@@ -141,7 +141,13 @@ describe('changesFromHistory (#1137)', () => {
       tool({ changes: { files: [file('src/a.ts'), file('src/b.ts')], more: 2 } }),
       tool({ diff: diff('src/a.ts') }),
     ]);
-    expect(got).toEqual({ files: [{ path: 'src/b.ts' }, { path: 'src/a.ts' }], more: 2 });
+    expect(got).toEqual({
+      files: [
+        { path: 'src/b.ts', added: 2, removed: 0 },
+        { path: 'src/a.ts', added: 2, removed: 0 },
+      ],
+      more: 2,
+    });
   });
   it('is null when nothing changed', () => {
     expect(changesFromHistory([tool({ payload: 'read' })])).toBeNull();
@@ -149,7 +155,13 @@ describe('changesFromHistory (#1137)', () => {
 });
 
 describe('changed-file summary and note (#1137)', () => {
-  const c = { files: [{ path: 'a.ts', label: '(+3 -1)' }, { path: 'b.ts' }], more: 1 };
+  const c = {
+    files: [
+      { path: 'a.ts', added: 3, removed: 1, label: '(+3 -1)' },
+      { path: 'b.ts', added: 1, removed: 0 },
+    ],
+    more: 1,
+  };
   it('counts the files past the list in the total', () => {
     expect(changedFilesSummary(c)).toBe('; changed 3 files: a.ts, b.ts and 1 more');
     expect(buildChangedFilesNote(c)).toBe(

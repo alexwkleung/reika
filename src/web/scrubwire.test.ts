@@ -84,6 +84,7 @@ const tool: Role<'tool'> = {
     ],
     more: 0,
   },
+  subagentFiles: [{ path: LEAK, added: 1, removed: 0 }],
   results: [{ title: LEAK, url: LEAK }],
   exitCode: 0,
   rowNote: 'described page 2',
