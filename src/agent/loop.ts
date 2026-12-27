@@ -3723,7 +3723,7 @@ async function runTurnRounds(opts: {
         opts.onMessage({
           role: 'system',
           tone: 'warn',
-          content: 'The connection dropped part-way through the reply — asking again.',
+          content: 'Connection dropped mid-reply — asking again.',
         });
         roundReasoning = '';
         spinCheckedAt = 0;

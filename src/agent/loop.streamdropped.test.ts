@@ -5,6 +5,7 @@ import ignore from 'ignore';
 import { describe, expect, it } from 'vitest';
 import { PayloadStore } from '../store/payloads.js';
 import type { Config, ContextBundle, Message, Tool, Usage } from '../types.js';
+import { noticeLead } from '../display/scrollbackrules.js';
 import { runTurn } from './loop.js';
 
 // A real server and socket: the drop is undici's own error, not a scripted one.
@@ -104,7 +105,9 @@ async function turn(replies: Reply[], extra: Partial<Parameters<typeof runTurn>[
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
-  const notices = messages.filter(m => m.role === 'system' && m.content.includes('asking again'));
+  const notices = messages.flatMap(m =>
+    m.role === 'system' && m.content.includes('asking again') ? [m.content] : [],
+  );
   return { bodies, history, usage, resets, error, notices };
 }
 
@@ -117,6 +120,8 @@ describe('a connection lost mid-reply', () => {
     expect(t.history.at(-1)).toMatchObject({ role: 'assistant', content: 'the whole reply' });
     expect(JSON.stringify(t.history)).not.toContain('half a rep');
     expect(t.notices).toHaveLength(1);
+    // Short enough to be drawn in the warning color.
+    expect(noticeLead(t.notices[0])).toBe('Connection dropped mid-reply');
     expect(t.resets).toBe(1);
     // The lost half was billed.
     expect(t.usage).toHaveLength(1);
