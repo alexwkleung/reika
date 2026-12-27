@@ -109,6 +109,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `Write refused` are yellow, and `killed by SIGTERM`, `Edit failed` or `Bash timeout` is red. A
   command moved to the background is marked in cyan. The rest of the row and the output stay grey.
   A finished background task's line colors `exit 1` and `killed` the same way (#1373, #1446).
+- A finished background task's receipt no longer prints `exit 0` when the command ended in a pipeline
+  (`npm test | tail -20`): that status is `tail`'s, so it claimed a success nobody checked. A non-zero
+  status and `killed` are still shown, as is `exit 0` from a run that set `pipefail` or whose last
+  pipeline has no pipe (`npm test | tail; true`) (#1447).
 - A `background_task` launch is marked in cyan too (`Started background task 1: …`), so the row
   stands out in the scrollback, where the call's glyph is easy to miss. The command stays grey
   (#1374).

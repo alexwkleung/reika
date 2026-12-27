@@ -198,6 +198,50 @@ describe('backgroundReceipt', () => {
     expect(toned({})).toEqual([]);
   });
 
+  // A pipeline's status is its last command's, so `exit 0` there is `tail`'s, not the run's
+  // (#1447). The receipt leaves it off rather than claim a success nobody checked.
+  it('leaves exit 0 off for a piped run that did not set pipefail', () => {
+    const receipt = (command: string, exitCode: number | null | undefined) =>
+      backgroundReceipt({
+        ...base,
+        command,
+        result: { summary: '', ...(exitCode === undefined ? {} : { exitCode }) },
+      });
+    const finish = (command: string, status: string) =>
+      `Background task 1 finished: ${command} (${status}5s)`;
+
+    expect(receipt('npx vitest run src/web 2>&1 | tail -20', 0)).toBe(
+      finish('npx vitest run src/web 2>&1 | tail -20', ''),
+    );
+    expect(receipt('set -o pipefail; npx vitest run src/web | tail -20', 0)).toBe(
+      finish('set -o pipefail; npx vitest run src/web | tail -20', 'exit 0, '),
+    );
+    expect(receipt('set -euo pipefail && npm test | tail -20', 0)).toBe(
+      finish('set -euo pipefail && npm test | tail -20', 'exit 0, '),
+    );
+    // A `|` inside quotes is data, and `||` is not a pipe at all.
+    expect(receipt('echo "a | b"', 0)).toBe(finish('echo "a | b"', 'exit 0, '));
+    expect(receipt('npm test || true', 0)).toBe(finish('npm test || true', 'exit 0, '));
+    // The last pipeline is the plain one, so its status is the whole run's.
+    expect(receipt('npm test | tail; true', 0)).toBe(finish('npm test | tail; true', 'exit 0, '));
+    expect(receipt('cat a | wc -l && npm test', 0)).toBe(
+      finish('cat a | wc -l && npm test', 'exit 0, '),
+    );
+    // A subshell's pipe comes after its `)`; one inside it that is not last hides nothing.
+    expect(receipt('(cd web && npm test) | tail -20', 0)).toBe(
+      finish('(cd web && npm test) | tail -20', ''),
+    );
+    expect(receipt('(npm test | tail; true)', 0)).toBe(
+      finish('(npm test | tail; true)', 'exit 0, '),
+    );
+    // A piped run that failed still reports it, and keeps its color.
+    expect(receipt('npm test | tail -20', 1)).toBe(finish('npm test | tail -20', 'exit 1, '));
+    expect(receipt('npm test | tail -20', null)).toBe(finish('npm test | tail -20', 'killed, '));
+    expect(noticeRuns(receipt('npm test | tail -20', 1)).filter(r => r.tone)).toEqual([
+      { text: 'exit 1', tone: 'warn' },
+    ]);
+  });
+
   it('names one changed file, and says nothing about files when none changed', () => {
     expect(
       backgroundReceipt({

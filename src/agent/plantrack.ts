@@ -403,7 +403,7 @@ function containsCommand(ran: string, masked: string, command: string): boolean 
 }
 
 // `set -o pipefail`, `set -euo pipefail`, `bash -o pipefail -c …`.
-const PIPEFAIL = /(?:^|\s)-[a-zA-Z]*o pipefail\b/;
+export const PIPEFAIL = /(?:^|\s)-[a-zA-Z]*o pipefail\b/;
 
 // Whether the command ending at `from` feeds a pipe before its pipeline ends. `2>&1` and `&>f` are
 // redirects, not the `&` that ends a command.
