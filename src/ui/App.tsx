@@ -75,7 +75,7 @@ import { loadSession, type SessionEntry, type SessionSides } from '../store/sess
 import { type ModelTarget } from './models.js';
 import { nextMode } from '../agent/modes.js';
 import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../display/shellline.js';
-import { acceptSuggestion, type SuggestionState } from './suggest.js';
+import { acceptSuggestion, argumentHint, type SuggestionState } from './suggest.js';
 import { buildSummary, hasActivity } from './summary.js';
 import { QueuedList, queuedRows } from './QueuedList.js';
 import { createController, type InputFrontEnd, type TurnFrontEnd } from '../controller.js';
@@ -752,8 +752,8 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
           // Busy is not a dead key here either (#226): onSubmit queues, or runs /save on the
           // spot, exactly as it does for a submit that came through Input. An approval dialog
           // never reaches this branch — the pending handler above owns the keyboard then.
-          if (key.return && next === inputValueRef.current) {
-            void onSubmit(next);
+          if (key.return && sel.value === sug.partial) {
+            void onSubmit(inputValueRef.current);
             return;
           }
           setInputValue(next);
@@ -1543,6 +1543,11 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             onSubmit={onSubmit}
             onPasteImage={onPasteImageSafely}
             onPasteText={onPasteText}
+            argumentHint={
+              approvalTyping || questionTyping !== null
+                ? null
+                : argumentHint(inputValue, bundle?.skills)
+            }
             placeholder={
               // A reason that should stop the model has to say so: "tell me the script" read as
               // run-then-tell and drew retries, "don't run anything" did not (decline-terse/-ask).

@@ -21,6 +21,8 @@ export type Skill = {
   // What the skill needs to do anything (`requires:` frontmatter): `gh` on PATH, a `github` remote.
   // A skill whose requirement is missing is not loaded — see skillRequirementsMet.
   requires?: string[];
+  // What to type after the name (`argument-hint:` frontmatter, Claude Code's key), shown as written.
+  argumentHint?: string;
 };
 
 const GLOBAL_DEFAULT = join(homedir(), '.config', 'reika', 'skills');
@@ -249,6 +251,7 @@ async function readSkill(
   try {
     const text = await readFile(path, 'utf8');
     const { meta, body } = parseFrontmatter(text);
+    const argumentHint = meta['argument-hint']?.trim();
     const description = meta.description?.trim() || firstNonEmptyLine(body) || '(no description)';
     return {
       name,
@@ -259,6 +262,7 @@ async function readSkill(
       path,
       triggers: parseTriggers(meta.triggers),
       requires: parseRequires(meta.requires),
+      ...(argumentHint ? { argumentHint } : {}),
     };
   } catch {
     return null;
