@@ -31,7 +31,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - An `AGENTS.md` over 12KB is sent whole on a large context window. The instructions limit now
   scales with the window at 5% (four chars per token), between 12KB and 40KB, shared by the global
   and project files with at least 12KB each, and refits when the window arrives or a `/model`
-  switch moves it. A window-less or small-window session keeps the 12KB limit (#1418).
+  switch moves it. A window-less or small-window session keeps the 12KB limit (#1423).
 - The web page's Thinking block grows to the height of the conversation view before it starts fading out
   its oldest lines. Before, it stopped at 8 rows, which was often too few to follow a thought as it
   streamed (#1405).
