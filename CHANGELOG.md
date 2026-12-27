@@ -25,6 +25,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   (#1384). When the tool is missing, the notice names the package to install (#1304).
 - The web page's busy line shows how long the turn has run (`Blooming… · 42s`), as the terminal's does,
   and keeps the right time after a reload (#1390).
+- The busy line's rotating verbs grew by thirty-two more: the caretaking half of the garden
+  (_Watering_, _Deadheading_, _Harvesting_), the perfumery bench's finishing steps (_Tincturing_,
+  _Sublimating_, _Decanting_), and a few plain ones (_Pondering_, _Tinkering_, _Untangling_) so a
+  long turn does not sound continuously in bloom.
 
 ### Changed
 
@@ -103,6 +107,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A compaction note no longer ends in a tool call written out as text, which some small models
   (ling-3.0-tiny) add after their findings. It took up room in what the model reads after a compaction
   (#1413).
+- An edit to a file outside the project, such as one in another git worktree, no longer ends with
+  `Typecheck passed`. The check only ever read the project's own files, so it had not looked at the edit (#1417).
+- The line that says how to move to a git worktree the model just made now opens in color
+  (`Worktree created: …`), so it stands out from the grey rows around it (#1416).
+- The Thinking block no longer appears with nothing in it but `" "` or a blank line, which some API
+  models send before a tool call (#1412).
 - A connection that drops part-way through a reply no longer ends the turn at once. Reika asks for that
   reply again, one time, and says so. If that fails too, the error says the connection dropped, where it
   used to read only `terminated`, and the text that had arrived stays on screen (#1408).

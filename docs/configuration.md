@@ -132,7 +132,8 @@ window.
 - **`REIKA_BASH_IDLE_MS`** — A hung command (a server, a watcher, a prompt waiting on input) goes
   silent, so this bound catches it without shortening the ceiling for real work. `0` disables
 - **`REIKA_TYPECHECK`** — TypeScript/JavaScript projects only, and it skips itself where there is
-  no `tsconfig.json` or no local `tsc`, so it costs nothing elsewhere. `0` is for a project that
+  no `tsconfig.json` or no local `tsc`, so it costs nothing elsewhere. Files outside the project, such
+  as another git worktree, are not checked: `/cd` there first. `0` is for a project that
   verifies types its own way, or finds a whole-program `tsc` run twice per turn too slow. See
   `REIKA_TSCONFIG` under [Diagnostics](#diagnostics) for picking the config
 - **`REIKA_REQUEST_TIMEOUT_MS`** — Unset, Reika waits as long as it takes. llama.cpp can send
@@ -536,7 +537,7 @@ window.
 | `REIKA_SYNC_OUTPUT`   | `1`     | Wraps every Ink frame in one synchronized write (DEC mode 2026) so the terminal paints it atomically.                                                                                                          |
 | `REIKA_INPUT_FLOOR`   | `1`     | Experimental. Keeps the input box on the terminal's bottom rows: the live frame fills the screen from startup and never gets shorter than the space it holds. `0` restores the frame that follows its content. |
 | `REIKA_BASIC_GLYPHS`  | auto    | Draws the UI with glyphs a basic console font carries (`●`, `└`, `│`, square borders, an ASCII spinner) in place of the ones it lacks (`⏺`, `↳`, `▎`, rounded borders, braille).                               |
-| `REIKA_WORKING_WORDS` | `1`     | Rotates garden and perfumery verbs on the busy line ("Blooming…", "Steeping…"); `0` shows "Working". The web page follows it too.                                                                              |
+| `REIKA_WORKING_WORDS` | `1`     | Rotates garden, perfumery and plain verbs on the busy line ("Blooming…", "Steeping…", "Pondering…"); `0` shows "Working". The web page follows it too.                                                         |
 | `REIKA_PR_BADGE`      | `1`     | Shows the current branch's pull request in the status bar, looked up with `gh pr view`. `0` turns it off, and Reika then makes no GitHub requests of its own. The web page follows it too.                     |
 
 - **`REIKA_SYNC_OUTPUT`** — Ink paints a frame by erasing and redrawing, in three separate writes

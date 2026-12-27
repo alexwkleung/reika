@@ -1,5 +1,6 @@
 import { parseHTML } from 'linkedom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { busyTimelineFaults } from '../../display/busytimeline.fixture.js';
 import { TICK_MS, ticksPerWord, WORKING_WORDS } from '../../display/workingwords.js';
 
 const { window, document } = parseHTML('<!doctype html><html><body></body></html>');
@@ -112,5 +113,24 @@ describe('BusyLine words', () => {
     seen.delete(first);
     expect(seen.size).toBeGreaterThan(0);
     await b.unmount();
+  });
+
+  it('keeps the spinner and the words moving through a long turn', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const show = (text: string | null, tone: string) =>
+      act(async () => root.render(<BusyLine text={text} tone={tone} words />));
+    await show(null, 'accent');
+    const faults = await busyTimelineFaults({
+      show,
+      tick: () =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(TICK_MS);
+        }),
+      label: () => container.querySelector('.busy-label')!.textContent!.replace(/…$/, ''),
+      spinner: () => container.querySelector('.busy-spinner')!.textContent!,
+    });
+    expect(faults).toEqual([]);
+    await act(async () => root.unmount());
   });
 });
