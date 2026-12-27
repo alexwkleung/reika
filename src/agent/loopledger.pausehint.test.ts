@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildAgentLoopLedger, buildWithdrawalDirective } from './loop.js';
+import { buildAgentLoopLedger, buildWithdrawalDirective } from './loopledger.js';
 
 const saved = process.env.REIKA_EDIT_POSITION;
 afterEach(() => {

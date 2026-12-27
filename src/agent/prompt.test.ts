@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
 import { homedir } from 'node:os';
 import { buildSystemPrompt, READ_IMAGES_RULE, READ_PDFS_RULE, reikaSelfLine } from './prompt.js';
-import { buildPlanWritePrompt, promptGates } from './loop.js';
+import { buildPlanWritePrompt } from './planprompts.js';
+import { promptGates } from './roundzero.js';
 import { defaultTools, planTools } from '../tools/index.js';
 import type { Config, ContextBundle } from '../types.js';
 

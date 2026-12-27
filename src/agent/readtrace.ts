@@ -6,7 +6,7 @@ import type { Message } from '../types.js';
 // still in context or had aged out — and tracks per-region repeat counts so a genuine *loop*
 // (the same region re-read 3+ times with identical bytes) is legible rather than bucketed with a
 // one-off refetch. The classification changes nothing the model sees; the repeat counts drive the
-// agent-mode loop ledger (see loop.ts: buildAgentLoopLedger).
+// agent-mode loop ledger (see loopledger.ts: buildAgentLoopLedger).
 //
 // The live/aged split mirrors the harness's payload-aging boundary (provider/toolcall.ts:
 // findFreshToolBlockStart). Only the most recent round's tool payloads stay in full; everything

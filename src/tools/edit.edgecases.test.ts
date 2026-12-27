@@ -205,7 +205,7 @@ describe('editTool edge cases', () => {
   });
 
   // Structured editFailure — same divergence the hint string describes, as data the agent loop lifts
-  // into a non-aging recovery directive (agent/loop.ts buildEditRecoveryLedger).
+  // into a non-aging recovery directive (agent/editrecovery.ts buildEditRecoveryLedger).
   describe('structured editFailure', () => {
     it('reports a diverged failure with the exact line, expected/actual, and a verbatim excerpt', async () => {
       await write('a.css', '.box {\n  font-size: 13px;\n  color: red;\n}\n');

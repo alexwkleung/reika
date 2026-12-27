@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OWN_ANSWER_DIRECTIVE } from '../tools/ask.js';
-import { buildQuestionLedger } from './loop.js';
+import { buildQuestionLedger } from './questionledger.js';
 
 describe('buildQuestionLedger', () => {
   // Inert until a question is actually answered — this is what keeps round 0 byte-identical to the

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readNativeAttachments, type ImageAttachment } from './attachments.js';
-import { nativeImageReminder } from './loop.js';
+import { nativeImageReminder } from './planprompts.js';
 
 const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 

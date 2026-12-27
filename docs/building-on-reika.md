@@ -10,7 +10,7 @@ assumed. Reika is Apache-2.0, so lifting code is fine as long as you keep the li
 
 The short version: **individual modules lift out easily, and the agent loop doesn't.** `src/` is
 over 60k lines across about 250 files, one concept per file, so most subsystems are a file or two with
-few local imports. The exception is [`src/agent/loop.ts`](../src/agent/loop.ts) (over 5,000 lines), where
+few local imports. The exception is [`src/agent/loop.ts`](../src/agent/loop.ts) (over 4,500 lines), where
 context management, loop breaking, the plan gates and the provider latches all meet. Fork the
 pieces, not the loop.
 

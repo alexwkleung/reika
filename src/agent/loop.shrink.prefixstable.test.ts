@@ -23,7 +23,8 @@ vi.mock('../provider/client.js', () => ({
   callModel: vi.fn(async () => h.scripted.shift() ?? { content: 'done', toolCalls: undefined }),
 }));
 
-const { runTurn, prefixStableActive } = await import('./loop.js');
+const { runTurn } = await import('./loop.js');
+const { prefixStableActive } = await import('./roundzero.js');
 
 function makeBundle(): ContextBundle {
   return {

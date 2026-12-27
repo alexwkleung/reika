@@ -1078,7 +1078,7 @@ function buildHandoffDigest(span: Message[], findingsBudget: number): string {
   // Exploration through plan mode's read-only `bash` (#109) carries `command`, not `path`, so
   // without this the digest's "Files examined" line silently under-reports the plan phase — the
   // agent turn would inherit a handoff claiming less was explored than actually was. See
-  // buildPlanLedger in loop.ts, which goes blind the same way for the same reason.
+  // buildPlanLedger in planprompts.ts, which goes blind the same way for the same reason.
   const commands = new Set<string>();
   // Web lookups (#290) carry `query`/`url` instead. Same reason: the digest's index silently
   // under-reports the plan phase, which is exactly what the agent turn reads it to find out.

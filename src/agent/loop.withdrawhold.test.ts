@@ -23,7 +23,8 @@ vi.mock('../provider/client.js', () => ({
   }),
 }));
 
-const { runTurn, WITHDRAW_HOLD_ROUNDS } = await import('./loop.js');
+const { runTurn } = await import('./loop.js');
+const { WITHDRAW_HOLD_ROUNDS } = await import('./loopledger.js');
 
 const cwd = mkdtempSync(join(tmpdir(), 'reika-withdrawhold-'));
 writeFileSync(join(cwd, 'app.ts'), 'export const a = 1;\n');

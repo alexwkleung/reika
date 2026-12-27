@@ -209,7 +209,7 @@ function buildGrindPrompt(opts: {
 // EXPERIMENT (plan mode): read-only exploration that must converge on a written plan. The
 // stopping condition is stated explicitly — weak models in a read-only mode have no natural
 // closure signal (no edit to mark "done"), so the prompt has to supply one. The loop appends
-// a deterministic exploration ledger + escalating convergence nudge to this; see loop.ts.
+// a deterministic exploration ledger + escalating convergence nudge to this; see planprompts.ts.
 function buildPlanPrompt(
   bundle: ContextBundle,
   gates: {
@@ -280,7 +280,7 @@ function buildPlanPrompt(
       // plan, and a bare permission-to-pause would hand a stalling model a new way not to write one.
       // The refinement turn's own instruction does not live here: it is a fact about the history
       // (a plan is already written), which this builder never sees — it rides the per-round plan
-      // ledger instead (loop.ts buildPlanLedger). Gated on the tool being present, same as rule 7:
+      // ledger instead (planprompts.ts buildPlanLedger). Gated on the tool being present, same as rule 7:
       // pointing a model at a tool it does not have is worse than saying nothing.
       ...(canAsk
         ? [

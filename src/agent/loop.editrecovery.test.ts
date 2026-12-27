@@ -32,7 +32,8 @@ vi.mock('../provider/client.js', () => ({
   callModel: vi.fn(async () => h.scripted.shift() ?? { content: 'done', toolCalls: undefined }),
 }));
 
-const { runTurn, buildEditRecoveryStopMessage } = await import('./loop.js');
+const { runTurn } = await import('./loop.js');
+const { buildEditRecoveryStopMessage } = await import('./editrecovery.js');
 
 function makeBundle(): ContextBundle {
   return {
