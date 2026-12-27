@@ -37,12 +37,12 @@ function commandSuggestion(
   name: string,
   description: string,
   args?: string,
-  needsArgument = false,
+  needsArgument = args?.startsWith('<') ?? false,
 ): Suggestion {
   return {
     value: `/${name}`,
     display: `/${name}${args ? ` ${args}` : ''}  —  ${description}`,
-    ...(needsArgument || args?.startsWith('<') ? { needsArgument: true } : {}),
+    ...(needsArgument ? { needsArgument: true } : {}),
   };
 }
 

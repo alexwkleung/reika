@@ -160,7 +160,10 @@ describe('parseMcpArgs', () => {
   it('sends nothing for a tool with no arguments, and an empty string for an ungiven one', () => {
     expect(parseMcpArgs(none, '')).toEqual({ args: {} });
     expect(parseMcpArgs(single, '')).toEqual({ args: { path: '' } });
-    const bad = parseMcpArgs(multi, '');
+    // Nothing required: the bare command is a whole call. One required field and it is not.
+    expect(parseMcpArgs(multi, '')).toEqual({ args: {} });
+    const needsQ = { ...multi, parameters: { ...multi.parameters, required: ['q'] } };
+    const bad = parseMcpArgs(needsQ, '');
     expect('error' in bad && bad.error).toContain('takes JSON arguments');
   });
 });
@@ -172,7 +175,11 @@ describe('mcpArgumentHint', () => {
   // What a user types from a hint, with a value wherever the hint asks for one: the aim is the form
   // the hint names, which the parser has to read back without an error.
   const filled = (text: string): string =>
-    text === '<json>' ? '{}' : text.startsWith('{') ? text.replaceAll('…', '1') : 'value';
+    /^[<[]json[>\]]$/.test(text)
+      ? '{}'
+      : text.startsWith('{')
+        ? text.replaceAll('…', '1')
+        : 'value';
 
   it('says nothing for a tool with no fields', () => {
     expect(mcpArgumentHint(command('now', { properties: {} }))).toBeUndefined();
@@ -249,7 +256,7 @@ describe('mcpArgumentHint', () => {
         repository_name: { type: 'string' },
       },
     });
-    expect(mcpArgumentHint(allOptional)).toEqual({ text: '<json>', needsArgument: false });
+    expect(mcpArgumentHint(allOptional)).toEqual({ text: '[json]', needsArgument: false });
   });
 
   // A field name is the server's text and the hint is drawn on a terminal row: an escape sequence
@@ -288,7 +295,20 @@ describe('mcpArgumentHint', () => {
       const hint = mcpArgumentHint(cmd);
       const parsed = parseMcpArgs(cmd, hint ? filled(hint.text) : '');
       expect('error' in parsed).toBe(false);
+      // A hint that says the argument is optional means the bare command runs.
+      if (!hint?.needsArgument) expect('error' in parseMcpArgs(cmd, '')).toBe(false);
     }
+  });
+
+  it('measures the row in columns, not characters', () => {
+    const wide = command('y', {
+      properties: { 查询关键词参数名称: { type: 'string' }, 仓库所有者的名称: { type: 'string' } },
+      required: ['查询关键词参数名称'],
+    });
+    expect(mcpArgumentHint(wide)).toEqual({
+      text: '{"查询关键词参数名称": …}',
+      needsArgument: true,
+    });
   });
 });
 

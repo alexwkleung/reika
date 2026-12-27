@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import stringWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
 import type { Tool, ToolContext, ToolParameters, ToolResult } from '../types.js';
 import { declineSummary } from '../approval.js';
@@ -307,7 +308,8 @@ export function parseMcpArgs(command: McpCommand, text: string): McpArgParse {
   const single = singleStringField(command);
   if (trimmed === '') {
     if (single) return { args: { [single]: '' } };
-    if (fields.length === 0) return { args: {} };
+    // Nothing is required, so the bare command is a whole call.
+    if (requiredFields(command).length === 0) return { args: {} };
     return { error: jsonHint(command, fields) };
   }
   if (single) return { args: { [single]: trimmed } };
@@ -348,31 +350,34 @@ export function mcpArgumentHint(command: McpCommand): McpArgumentHint | undefine
   const fields = Object.keys(command.parameters.properties);
   const single = singleStringField(command);
   if (single !== undefined) {
-    const required = isRequired(command.parameters, single);
+    const required = requiredFields(command).length > 0;
     const name = drawnFieldName(single);
     const text = required ? `<${name}>` : `[${name}]`;
     // Named after the field where the row can hold it: a name longer than the cap says nothing a
     // generic one does not, and the bare string is still the form.
     return {
-      text: text.length <= MAX_ARGUMENT_HINT ? text : required ? '<text>' : '[text]',
+      text: stringWidth(text) <= MAX_ARGUMENT_HINT ? text : required ? '<text>' : '[text]',
       needsArgument: required,
     };
   }
   if (fields.length === 0) return undefined;
-  const required = fields.filter(f => isRequired(command.parameters, f));
+  const required = requiredFields(command);
   const needsArgument = required.length > 0;
   // A schema the row cannot hold gives up its optional fields first, then its names: the required
   // ones are what the user has to type, the rest the server will say.
   for (const subset of [fields, required]) {
     if (subset.length === 0) continue;
     const shape = jsonShape(subset);
-    if (shape.length <= MAX_ARGUMENT_HINT) return { text: shape, needsArgument };
+    if (stringWidth(shape) <= MAX_ARGUMENT_HINT) return { text: shape, needsArgument };
   }
-  return { text: '<json>', needsArgument };
+  return { text: needsArgument ? '<json>' : '[json]', needsArgument };
 }
 
-function isRequired(parameters: ToolParameters, field: string): boolean {
-  return parameters.required?.includes(field) ?? false;
+// Read by the parser and the hint alike, so a hint that says the argument is optional is one the
+// parser takes without it.
+function requiredFields(command: McpCommand): string[] {
+  const { properties, required } = command.parameters;
+  return Object.keys(properties).filter(f => required?.includes(f));
 }
 
 // The JSON form the error message names, `{"owner": …, "repo": …}`: the fields a user has to spell,

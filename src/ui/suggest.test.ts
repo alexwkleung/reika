@@ -217,5 +217,11 @@ describe('argument hints', () => {
     expect(acceptSuggestion('/gh:', state.items[0], state.partial)).toBe('/gh:search ');
     expect(acceptSuggestion('/gh:', state.items[1], state.partial)).toBe('/gh:list');
     expect(argumentHint('/gh:search ', commandHints(mcp))).toBe('{"q": …}');
+    // The entry's own answer outranks the bracket.
+    const optional = [
+      { name: 'gh:x', description: 'x', argumentHint: '<json>', needsArgument: false },
+    ];
+    const own = computeSuggestions('/gh:', FILE_INDEX, optional)!;
+    expect(acceptSuggestion('/gh:', own.items[0], own.partial)).toBe('/gh:x');
   });
 });
