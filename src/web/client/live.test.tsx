@@ -23,6 +23,8 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   callProgress: null,
   rateLimitWait: 0,
   streamStall: 0,
+  streamStallOffline: false,
+  streamStallNoData: 0,
   looping: false,
   ...over,
 });
@@ -179,6 +181,20 @@ describe('busyLabel', () => {
     });
     expect(busyLabel(live({ streamStall: 3000, callProgress, looping: true }))).toEqual({
       text: 'Waiting 3s for the API',
+      tone: 'info',
+    });
+    expect(
+      busyLabel(
+        live({ streamStall: 45_000, streamStallNoData: 45_000, callProgress, looping: true }),
+      ),
+    ).toEqual({
+      text: 'Connection may be lost — no data for 45s',
+      tone: 'info',
+    });
+    expect(
+      busyLabel(live({ streamStall: 45_000, streamStallNoData: 45_000, streamStallOffline: true })),
+    ).toEqual({
+      text: 'Offline — no data for 45s',
       tone: 'info',
     });
     // The ordinary turn, thinking or running tools, rotates the working verbs.

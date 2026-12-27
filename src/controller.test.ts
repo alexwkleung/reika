@@ -1856,6 +1856,8 @@ describe('controller live turn state', () => {
       callProgress: null,
       rateLimitWait: 0,
       streamStall: 0,
+      streamStallOffline: false,
+      streamStallNoData: 0,
       looping: false,
     });
     expect(emptyLive()).not.toBe(emptyLive());
@@ -1880,7 +1882,7 @@ describe('controller live turn state', () => {
       ev.onBackgroundWait!(2);
       ev.onPromptProgress!({ processed: 10, total: 100 } as never);
       ev.onRateLimitWait!(5000);
-      ev.onStreamStall!(2000);
+      ev.onStreamStall!(2000, true, 1000);
       mid = controller.live;
     });
     expect(changes).toEqual([
@@ -1916,6 +1918,8 @@ describe('controller live turn state', () => {
       promptProgress: { processed: 10, total: 100 },
       rateLimitWait: 5000,
       streamStall: 2000,
+      streamStallOffline: true,
+      streamStallNoData: 1000,
     });
   });
 
