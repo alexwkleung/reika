@@ -33,7 +33,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   Svelte or Astro component is named by its file (`UserCard.vue` gives `UserCard`) and read through its
   `<script>` blocks, Astro's frontmatter included, as TypeScript/JavaScript; a mention anywhere in the
   markup counts when ranking, so a `.ts` module forty components share is no longer ranked as if
-  nothing used it (#1420).
+  nothing used it (#1430, #1431).
 
 ### Changed
 

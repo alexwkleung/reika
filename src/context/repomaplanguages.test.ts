@@ -229,6 +229,29 @@ describe('extractSymbols', () => {
     ]);
   });
 
+  it('vue/svelte: an indented script body is read, and what is nested in it is not', () => {
+    const src = [
+      '<script lang="ts" context="module">',
+      '\texport const prerender = true;',
+      '</script>',
+      '<script lang="ts">',
+      '',
+      "  import { helper } from './helper';",
+      '  export let count = 0;',
+      '  export function increment() {',
+      '    export_const();',
+      '  }',
+      '  export { helper };',
+      '  namespace Inner {',
+      '    export const nested = 1;',
+      '  }',
+      '</script>',
+    ].join('\n');
+    const names = ['Counter', 'increment', 'prerender', 'count'];
+    expect(extractSymbols(src, '.svelte', 'Counter.svelte')).toEqual(names);
+    expect(extractSymbols(src.replaceAll('\n', '\r\n'), '.vue', 'Counter.vue')).toEqual(names);
+  });
+
   it('vue/svelte: a file name that is not an identifier names nothing', () => {
     const route = ['<script lang="ts">', 'export let data;', '</script>', '<h1>{data}</h1>'];
     expect(extractSymbols(route.join('\n'), '.svelte', '+page.svelte')).toEqual(['data']);
@@ -642,6 +665,29 @@ describe('extractSymbols', () => {
     ]);
   });
 
+  it('dart: generic functions, getters and typedefs; a keyword is never the name', () => {
+    const src = [
+      'T pick<T extends num>(List<T> items) => items.first;',
+      'int get total => 1;',
+      'ui.Image load(String path) {}',
+      'typedef Decoder<T> = T Function(String);',
+      'typedef void Callback(int code);',
+      'extension on String {}',
+      'extension Trim on String {}',
+      'extension type const Id(int value) {}',
+      'final void Function(int) onDone = handle;',
+    ].join('\n');
+    expect(extractSymbols(src, '.dart')).toEqual([
+      'Trim',
+      'Id',
+      'Decoder',
+      'Callback',
+      'pick',
+      'load',
+      'total',
+    ]);
+  });
+
   it('scala: classes, traits, objects, defs and type aliases, private members dropped', () => {
     const src = [
       'package example',
@@ -653,6 +699,7 @@ describe('extractSymbols', () => {
       '  private def secret(): Unit = {}',
       '}',
       'class Circle(r: Double) extends Shape {',
+      '  def this() = this(1.0)',
       '  override def area: Double = math.Pi * r * r',
       '  val local = r',
       '}',
@@ -694,11 +741,21 @@ describe('extractSymbols', () => {
       '    quote do: unquote(x)',
       '  end',
       'end',
+      'defprotocol MyApp.Priced do',
+      'end',
       'defmodule MyApp.Billing.Invoice do',
+      '  def unquote(name)(), do: 1',
       '  def total, do: 0',
       'end',
     ].join('\n');
-    expect(extractSymbols(src, '.ex')).toEqual(['User', 'Invoice', 'new', 'helper', 'total']);
+    expect(extractSymbols(src, '.ex')).toEqual([
+      'User',
+      'Priced',
+      'Invoice',
+      'new',
+      'helper',
+      'total',
+    ]);
   });
 
   it('zig: pub declarations, including a struct’s pub methods', () => {
@@ -712,6 +769,7 @@ describe('extractSymbols', () => {
       '    pub fn zero() Point { return .{ .x = 0 }; }',
       '};',
       'pub var count: usize = 0;',
+      'pub extern "c" fn write(fd: c_int) isize;',
       '',
       'fn hidden() void {',
       '    const local = init();',
@@ -719,7 +777,7 @@ describe('extractSymbols', () => {
       '}',
       'test "init works" {}',
     ].join('\n');
-    expect(extractSymbols(src, '.zig')).toEqual(['init', 'Point', 'zero', 'count']);
+    expect(extractSymbols(src, '.zig')).toEqual(['init', 'Point', 'zero', 'count', 'write']);
   });
 
   it('openscad: module and function, not a variable assignment or a call', () => {
