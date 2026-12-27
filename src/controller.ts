@@ -2116,7 +2116,7 @@ export function createController(opts: {
               tone: 'warn',
               skipAutosave: true,
               content:
-                'Another Reika has this session open, so this one continues in a copy — the history is all here, and new turns are saved to a new file of their own.',
+                'Another Reika has this session open, so this one continues in a copy — the history is all here apart from a turn it is running right now, and new turns are saved to a new file of their own.',
             },
           ]
         : [];

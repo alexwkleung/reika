@@ -143,6 +143,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A session saved part-way through a tool call no longer breaks every prompt once resumed. The
+  call it stopped at had no result, which a strict OpenAI-compatible API rejects with a 400 every
+  time that history is sent. A call with no result is now answered with a placeholder saying the
+  session was saved before the call finished, so its outcome is unknown — it may not have
+  started, or it may have run and changed files. A round with several calls is checked call by call (#1452).
 - Opening a session another Reika already has open, with `-c`, `--resume`, `/resume` or the web
   History pane, no longer loses turns. Each save rewrote the whole session file, so the last one to
   save overwrote the other terminal's turns without a word. Now the second Reika continues in a copy:
