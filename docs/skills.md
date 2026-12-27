@@ -96,6 +96,13 @@ Reika reads `description`, `triggers` and `requires`. Frontmatter written for ot
 (such as `allowed-tools` or `model`) is ignored. A skill never pre-approves a tool: the commands it leads to
 go through the approval prompt and the sandbox like any other.
 
+In some harnesses the model picks a skill from its `description`. Reika's model is not given the list of
+skills, so a skill runs only when you type its command, or when your prompt matches its name or
+`triggers` and it is applied ([below](#plain-english-routing-triggers)). If a skill you brought over has
+only a `description`, add `triggers:` to have it suggested from plain English. To have the model follow
+one partway through a task, name its file in your project's `AGENTS.md` ("after changing UI code, follow
+`.agents/skills/verify/SKILL.md`"). Smaller models may still skip it.
+
 **Invocation:**
 
 - `/review` sends the file body as your input
