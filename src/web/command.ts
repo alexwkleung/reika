@@ -11,7 +11,6 @@ import { clientAssets } from './assets.js';
 import { createWebBridge } from './bridge.js';
 import { startWebServer } from './server.js';
 import { resumeCommand, type LaunchResume } from '../store/launchresume.js';
-import { loadSession } from '../store/sessions.js';
 import type { WebArgs } from './webargs.js';
 import { openWindow, type OpenedWindow } from './window.js';
 
@@ -111,10 +110,9 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
   if (io.resume?.kind === 'entry') {
     try {
       const { entry } = io.resume;
-      const sides = await loadSession(entry.path);
       // The launch notices were printed for this launch, so they stay, under the resumed rows.
       const notices = controller.messages;
-      controller.replace([...controller.loadConversation(sides, entry), ...notices]);
+      controller.replace([...(await controller.resumeSession(entry)), ...notices]);
     } catch (e) {
       io.stderr(`reika: could not resume: ${(e as Error).message}\n`);
       await session.mcp.close();

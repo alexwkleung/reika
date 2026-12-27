@@ -84,6 +84,7 @@ import {
   typedLines,
   forAutosave,
   listSessions,
+  loadSession,
   modelHistoryFromScrollback,
   newSessionPath,
   projectHistoryDir,
@@ -93,7 +94,7 @@ import {
   type SessionEntry,
   type SessionSides,
 } from './store/sessions.js';
-import { claimSession, releaseSession } from './store/sessionlock.js';
+import { claimSession, releaseSession, type SessionClaim } from './store/sessionlock.js';
 import {
   buildTranscriptMeta,
   saveTranscript as writeTranscript,
@@ -542,7 +543,14 @@ export type Controller = {
   // Puts a saved session in this one's place and hands back the rows to show: the side that is
   // now on screen, then a receipt. The caller shows them, in slices if it wants, starting with a
   // `replace`. A session with only one side opens on that side (#875).
-  loadConversation(sides: SessionSides, from: { title?: string; path: string }): Message[];
+  loadConversation(
+    sides: SessionSides,
+    from: { title?: string; path: string },
+    claim?: SessionClaim | null,
+  ): Message[];
+  // Reads a saved session and loads it, for every front end. Rejects when the file cannot be read,
+  // with the conversation on screen untouched.
+  resumeSession(from: { title?: string; path: string }): Promise<Message[]>;
   // Both sides' scrollbacks, whichever one is on screen.
   sides(): Record<Side, Message[]>;
   // The side not on screen, and how many prompts it holds: a resumed chat seen from agent mode is
@@ -671,6 +679,8 @@ export function createController(opts: {
   // whenever that file is one it claimed, and null when the continuation is a copy of somebody
   // else's session, or a new conversation, or a root save left where it is.
   let sessionLock: string | null = null;
+  // The file a resume has claimed and is still reading.
+  let resumingPath: string | null = null;
   // The process's first transcript shares the debug log's name (#761); a later one gets its own.
   let stemClaimed = false;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -800,10 +810,20 @@ export function createController(opts: {
   // Give back the marker on the file this process was writing, before the conversation moves on to
   // another one. Only a session that is actually written takes a marker: with auto-save off
   // nothing goes to disk, so there is nothing to guard and no file to leave behind.
+  // After the writes already queued: given back sooner, another Reika could read the file before
+  // the last of them landed and later save over it.
   const handBack = (): void => {
-    if (sessionLock) releaseSession(sessionLock);
+    const path = sessionLock;
     sessionLock = null;
+    if (!path) return;
+    void saveChain.then(() => {
+      if (path !== sessionLock && path !== resumingPath) releaseSession(path);
+    });
   };
+  const claimForResume = (path: string): SessionClaim | null =>
+    dirname(path) === projectDir() && session?.getSnapshot().config.autosave
+      ? claimSession(path)
+      : null;
   const saveNow = (): Promise<void> => {
     stopSaveTimer();
     const dir = projectDir();
@@ -2013,7 +2033,24 @@ export function createController(opts: {
       applyModeModel();
       setLive(emptyLive());
     },
-    loadConversation: (sides, from) => {
+    resumeSession: async from => {
+      // Claimed before the read (#1444): claimed after it, an owner that saved its last turn and
+      // exited in between would leave this process holding the file with that turn missing.
+      const claim = claimForResume(from.path);
+      resumingPath = from.path;
+      try {
+        const sides = await loadSession(from.path);
+        // Save whatever this session had before it is replaced.
+        await controller.saveNow();
+        return controller.loadConversation(sides, from, claim);
+      } catch (e) {
+        if (claim?.kind === 'held' && sessionLock !== from.path) releaseSession(from.path);
+        throw e;
+      } finally {
+        resumingPath = null;
+      }
+    },
+    loadConversation: (sides, from, claim = claimForResume(from.path)) => {
       conversation++;
       setLive(emptyLive());
       stashed = {};
@@ -2028,7 +2065,6 @@ export function createController(opts: {
       // new turn opens a file of its own, which is better than turning the user away from a
       // session that is all there. With auto-save off nothing is written, so nothing to guard.
       const own = dirname(from.path) === projectDir();
-      const claim = own && session?.getSnapshot().config.autosave ? claimSession(from.path) : null;
       const copy = claim?.kind === 'copy';
       sessionPath = own && !copy ? from.path : null;
       sessionLock = claim?.kind === 'held' ? from.path : null;

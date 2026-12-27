@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Controller, InputFrontEnd } from '../controller.js';
 import { sniffKnownImageMime } from '../ocr/vision.js';
 import type { ImageAttachment } from '../agent/attachments.js';
-import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
+import { type SessionEntry } from '../store/sessions.js';
 import type { ApprovalRequest, Message, QuestionRequest } from '../types.js';
 import type { ConfirmSpec } from '../ui/dialogspecs.js';
 import type { ModelTarget } from '../ui/models.js';
@@ -711,16 +711,14 @@ export function createWebBridge(
   });
 
   const resume = async (entry: SessionEntry): Promise<boolean> => {
-    let sides: SessionSides;
+    let rows: Message[];
     try {
-      sides = await loadSession(entry.path);
+      rows = await controller.resumeSession(entry);
     } catch (e) {
       controller.append({ role: 'error', content: `resume failed: ${(e as Error).message}` });
       return false;
     }
-    // Save whatever this session had before it is replaced.
-    await controller.saveNow();
-    controller.replace(controller.loadConversation(sides, entry));
+    controller.replace(rows);
     return true;
   };
 

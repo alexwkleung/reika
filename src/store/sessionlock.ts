@@ -4,10 +4,13 @@
 // away. So opening a session leaves a marker beside its file holding this process's pid, and a
 // second process that finds a live owner's marker loads the history but continues in a copy of
 // its own. A marker whose process is gone is ignored: a crash never locks a session, and the next
-// open takes it over. Same liveness rule as the spill directories (`sweepStaleSpills`, #224).
+// open takes it over. A live pid alone does not prove an owner, since closing the terminal window
+// leaves the marker behind and pids are reused: its process must also predate the marker.
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pidAlive } from '../debug.js';
+import { parseElapsedMs } from '../logview/sessions.js';
 
 // Beside the session file, and deliberately not a .jsonl: `listSessions` reads every .jsonl in the
 // directory, so `.jsonl.lock` is invisible to `/resume` and the web History pane by construction.
@@ -32,6 +35,10 @@ const UNREADABLE_FRESH_MS = 5000;
 // opening the same session at the same moment. Each attempt re-reads it.
 const MAX_CLAIM_ATTEMPTS = 4;
 
+// A process that started this long after the marker was written cannot have written it. Wide,
+// because a clock correction read as pid reuse would cost the owner's turns.
+const PID_REUSE_SLACK_MS = 60_000;
+
 // Markers this process holds, so one exit handler can hand them all back. A set of paths rather
 // than one: a process can release a session and open another, and tests run several controllers
 // at once.
@@ -41,7 +48,10 @@ let exitHook = false;
 // Take the marker on a session file, or find out who has it. Never throws: a session that cannot
 // write a marker (a read-only history directory, a filesystem without the flags) continues in
 // place as it did before this existed, which is the behaviour it would have had anyway.
-export function claimSession(sessionPath: string): SessionClaim {
+export function claimSession(
+  sessionPath: string,
+  startedAt: (pid: number) => number | null = processStartedAt,
+): SessionClaim {
   const marker = markerPath(sessionPath);
   try {
     mkdirSync(dirname(marker), { recursive: true });
@@ -58,23 +68,57 @@ export function claimSession(sessionPath: string): SessionClaim {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return { kind: 'held' };
     }
-    const owner = markerOwner(marker);
-    // Our own marker, from resuming a session this process already holds: ours to keep.
-    if (owner === process.pid) return { kind: 'held' };
-    if (owner === null) {
-      if (isFresh(marker)) return { kind: 'copy', pid: null };
+    const seen = readMarker(marker);
+    if (!seen) continue;
+    const { owner } = seen;
+    if (owner === process.pid) {
+      // Ours to keep, from resuming a session this process already holds. One we never took is a
+      // dead process's that had our pid, and falls through to be replaced.
+      if (held.has(marker)) return { kind: 'held' };
+    } else if (owner === null) {
+      if (isFresh(seen.mtimeMs)) return { kind: 'copy', pid: null };
     } else if (pidAlive(owner)) {
-      return { kind: 'copy', pid: owner };
+      const started = startedAt(owner);
+      if (started === null || started <= seen.mtimeMs + PID_REUSE_SLACK_MS) {
+        return { kind: 'copy', pid: owner };
+      }
     }
-    // Stale: the process that wrote it is gone, so it never locks a session. Clear it and retry
-    // the exclusive create — if another Reika got there first, the next round sees its pid.
-    try {
-      unlinkSync(marker);
-    } catch {
-      // Gone already, or not ours to remove. The next attempt finds out which.
-    }
+    const taken = replaceStale(marker, seen);
+    if (taken === 'held') return { kind: 'held' };
+    if (taken === 'contended') return { kind: 'copy', pid: null };
   }
   return { kind: 'copy', pid: markerOwner(marker) };
+}
+
+// Two Reikas can judge the same marker stale, and an unlink by path would let the second delete the
+// marker the first had just taken. So one at a time, under an exclusive file of its own, and only
+// while the marker is still the one that was judged.
+function replaceStale(marker: string, seen: Marker): 'held' | 'retry' | 'contended' {
+  const guard = `${marker}.takeover`;
+  try {
+    writeFileSync(guard, '', { flag: 'wx', mode: 0o600 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return 'held';
+    const other = readMarker(guard);
+    if (other && isFresh(other.mtimeMs)) return 'contended';
+    // Left by a crash inside the few calls below.
+    removeQuietly(guard);
+    return 'retry';
+  }
+  try {
+    const now = readMarker(marker);
+    if (now?.owner !== seen.owner || now.ino !== seen.ino || now.mtimeMs !== seen.mtimeMs) {
+      return 'retry';
+    }
+    unlinkSync(marker);
+    writeFileSync(marker, `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
+    holdMarker(marker);
+    return 'held';
+  } catch {
+    return 'retry';
+  } finally {
+    removeQuietly(guard);
+  }
 }
 
 // Hand back a session file's marker: `/new`, a resume into another session, or the end of the
@@ -99,29 +143,51 @@ function holdMarker(marker: string): void {
 }
 
 function unlinkIfOurs(marker: string): void {
+  if (markerOwner(marker) === process.pid) removeQuietly(marker);
+}
+
+function removeQuietly(path: string): void {
   try {
-    if (markerOwner(marker) !== process.pid) return;
-    unlinkSync(marker);
+    unlinkSync(path);
   } catch {
     // Already gone, or not ours to remove. Either way nothing is left to do about it.
   }
 }
 
-// The pid a marker names, or null when there is none to read: no file, an empty one, or something
-// that is not a pid.
-function markerOwner(marker: string): number | null {
+// `owner` is null when the file names no pid: empty, or something else entirely.
+type Marker = { owner: number | null; ino: number; mtimeMs: number };
+
+function readMarker(marker: string): Marker | null {
   try {
+    // Stat first: a marker swapped before the read then fails `replaceStale`'s identity check.
+    const { ino, mtimeMs } = statSync(marker);
     const pid = Number(readFileSync(marker, 'utf8').trim());
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
+    return { owner: Number.isInteger(pid) && pid > 0 ? pid : null, ino, mtimeMs };
   } catch {
     return null;
   }
 }
 
-function isFresh(marker: string): boolean {
+function markerOwner(marker: string): number | null {
+  return readMarker(marker)?.owner ?? null;
+}
+
+function isFresh(mtimeMs: number): boolean {
+  return Date.now() - mtimeMs < UNREADABLE_FRESH_MS;
+}
+
+// Null where `ps` cannot say (Windows, the sandbox): the live pid alone then decides, which errs
+// towards a copy. Only runs when a marker names a live process, so an ordinary open never pays it.
+function processStartedAt(pid: number): number | null {
   try {
-    return Date.now() - statSync(marker).mtimeMs < UNREADABLE_FRESH_MS;
+    const etime = execFileSync('ps', ['-o', 'etime=', '-p', String(pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    });
+    const elapsed = parseElapsedMs(etime);
+    return Number.isNaN(elapsed) ? null : Date.now() - elapsed;
   } catch {
-    return false;
+    return null;
   }
 }

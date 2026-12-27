@@ -72,7 +72,7 @@ import {
 import { useContentWidth } from './layout.js';
 import { resumeCommand, type LaunchResume } from '../store/launchresume.js';
 import { ResumeSelect } from './ResumeSelect.js';
-import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
+import { type SessionEntry } from '../store/sessions.js';
 import { type ModelTarget } from './models.js';
 import { nextMode } from '../agent/modes.js';
 import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../display/shellline.js';
@@ -832,17 +832,14 @@ export function App({
   const loadResumedSession = async (entry: SessionEntry): Promise<void> => {
     // Set before the first await, so the frame lands while the file is still being read.
     setResuming(`Resuming "${entry.title ?? 'untitled'}"`);
-    let sides: SessionSides;
+    let resumed: Message[];
     try {
-      sides = await loadSession(entry.path);
+      resumed = await controller.resumeSession(entry);
     } catch (e) {
       setResuming(null);
       controller.append({ role: 'error', content: `resume failed: ${(e as Error).message}` });
       return;
     }
-    // Save whatever this session had before it is replaced.
-    await controller.saveNow();
-    const resumed = controller.loadConversation(sides, entry);
     let size = RESUME_FIRST_SLICE;
     for (let at = 0; at < resumed.length;) {
       const slice = resumed.slice(at, at + size);

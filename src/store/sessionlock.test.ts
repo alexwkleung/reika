@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,6 +76,72 @@ describe('claimSession', () => {
     await utimes(marker, old, old);
     expect(claimSession(session())).toEqual({ kind: 'held' });
     expect(Number((await readFile(marker, 'utf8')).trim())).toBe(process.pid);
+  });
+
+  // Closing the terminal window leaves the marker behind, and the pid it names goes to some other
+  // process in time. That one started after the marker was written, so it never wrote it.
+  it('takes over a marker whose pid now belongs to a later process', async () => {
+    const marker = markerPath(session());
+    await writeFile(marker, `${OTHER_LIVE_PID}\n`);
+    const lastWeek = new Date(Date.now() - 7 * 86_400_000);
+    await utimes(marker, lastWeek, lastWeek);
+    expect(claimSession(session(), () => Date.now() - 86_400_000)).toEqual({ kind: 'held' });
+    expect(Number((await readFile(marker, 'utf8')).trim())).toBe(process.pid);
+  });
+
+  it('keeps a long-open session with its owner, and one whose start time is unknown', async () => {
+    const marker = markerPath(session());
+    await writeFile(marker, `${OTHER_LIVE_PID}\n`);
+    const lastWeek = new Date(Date.now() - 7 * 86_400_000);
+    await utimes(marker, lastWeek, lastWeek);
+    const copy = { kind: 'copy', pid: OTHER_LIVE_PID };
+    expect(claimSession(session(), () => lastWeek.getTime() - 5000)).toEqual(copy);
+    expect(claimSession(session(), () => null)).toEqual(copy);
+  });
+
+  // `ps` cannot run under the sandbox, where the pid alone decides.
+  it.skipIf(process.platform === 'win32' || !!process.env.REIKA_SANDBOXED)(
+    'reads the start time of the process itself',
+    async () => {
+      const marker = markerPath(session());
+      await writeFile(marker, `${OTHER_LIVE_PID}\n`);
+      const longAgo = new Date('2001-01-01');
+      await utimes(marker, longAgo, longAgo);
+      expect(claimSession(session())).toEqual({ kind: 'held' });
+    },
+  );
+
+  // Two Reikas judge one marker stale; the other finishes its takeover first. The probe runs
+  // between our read and our takeover, which is where the other one gets in.
+  it('leaves the marker of a Reika that took a stale one over first', async () => {
+    const marker = markerPath(session());
+    writeFileSync(marker, `${OTHER_LIVE_PID}\n`);
+    const lastWeek = new Date(Date.now() - 7 * 86_400_000);
+    await utimes(marker, lastWeek, lastWeek);
+    const winner = 1;
+    const claim = claimSession(session(), pid => {
+      if (pid === winner) return 0;
+      unlinkSync(marker);
+      writeFileSync(marker, `${winner}\n`);
+      return Date.now();
+    });
+    expect(claim).toEqual({ kind: 'copy', pid: winner });
+    expect(Number((await readFile(marker, 'utf8')).trim())).toBe(winner);
+    expect(await exists(`${marker}.takeover`)).toBe(false);
+  });
+
+  it('continues in a copy while another Reika is mid-takeover, and clears one a crash left', async () => {
+    const marker = markerPath(session());
+    const guard = `${marker}.takeover`;
+    await writeFile(marker, `${DEAD_PID}\n`);
+    await writeFile(guard, '');
+    expect(claimSession(session())).toEqual({ kind: 'copy', pid: null });
+    expect(Number((await readFile(marker, 'utf8')).trim())).toBe(DEAD_PID);
+
+    const old = new Date(Date.now() - 60_000);
+    await utimes(guard, old, old);
+    expect(claimSession(session())).toEqual({ kind: 'held' });
+    expect(await exists(guard)).toBe(false);
   });
 
   // Resuming a session this process already holds — nothing to do, and nothing to lose.

@@ -1,3 +1,4 @@
+import { existsSync, unlinkSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1251,6 +1252,7 @@ describe('controller auto-save', () => {
     expect(Number((await readFile(`${path}.lock`, 'utf8')).trim())).toBe(process.pid);
 
     controller.newConversation({ role: 'user', content: '/new', meta: true });
+    await controller.saveNow();
     expect(await readFile(`${path}.lock`, 'utf8').catch(() => null)).toBeNull();
 
     // A new conversation's own file gets one too, so the next Reika `-c` sees it is live.
@@ -1258,6 +1260,77 @@ describe('controller auto-save', () => {
     await settled(controller);
     const second = controller.sessionPath!;
     expect(Number((await readFile(`${second}.lock`, 'utf8')).trim())).toBe(process.pid);
+  });
+
+  it('keeps the marker past /new until the last save has landed', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    controller.append(user('first'));
+    await settled(controller);
+    const path = controller.sessionPath!;
+    const markerThere = () => existsSync(`${path}.lock`);
+
+    controller.append(reply);
+    const saved = controller.saveNow().then(markerThere);
+    controller.newConversation({ role: 'user', content: '/new', meta: true });
+    expect(markerThere()).toBe(true);
+    expect(await saved).toBe(true);
+    await settled(controller);
+    expect(markerThere()).toBe(false);
+    expect((await loadSession(path)).agent).toEqual([user('first'), reply]);
+  });
+
+  it('keeps the marker when the session given back by /new is resumed at once', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    controller.append(user('first'));
+    await settled(controller);
+    const path = controller.sessionPath!;
+
+    controller.newConversation({ role: 'user', content: '/new', meta: true });
+    controller.replace(await controller.resumeSession({ path }));
+    await settled(controller);
+    expect(controller.sessionPath).toBe(path);
+    expect(Number((await readFile(`${path}.lock`, 'utf8')).trim())).toBe(process.pid);
+  });
+
+  // Claimed after the read, an owner's last save and exit in between would go unseen, and the next
+  // save here would erase it.
+  it('claims a session before reading it', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'earlier.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
+
+    const resuming = controller.resumeSession({ path });
+    expect(existsSync(`${path}.lock`)).toBe(true);
+    await resuming;
+    expect(controller.sessionPath).toBe(path);
+  });
+
+  // The owner exits while the file is being read: what was read may already be out of date, so the
+  // answer from before the read stands.
+  it('stays a copy when the owner exits during the read', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'taken.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
+    await writeFile(`${path}.lock`, `${process.ppid}\n`);
+
+    const resuming = controller.resumeSession({ path });
+    unlinkSync(`${path}.lock`);
+    await resuming;
+    expect(controller.sessionPath).toBeNull();
+  });
+
+  it('gives the marker back when the session cannot be read', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'gone.jsonl');
+    await expect(controller.resumeSession({ path })).rejects.toThrow();
+    expect(existsSync(`${path}.lock`)).toBe(false);
   });
 
   // With auto-save off nothing is written, so there is nothing to guard — and no marker to leave
