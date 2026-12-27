@@ -3,6 +3,7 @@ import { isStreamTimeout, streamDispatcher, streamTimeoutMessage } from './dispa
 import type { ToolParameters } from '../types.js';
 import { API_USER_AGENT } from '../version.js';
 import { errorCode, rootMessage } from '../tools/_net.js';
+import { StreamDroppedError } from './streamdropped.js';
 import { formatDurationMs } from '../display/format.js';
 
 // llama-server's default since llama.cpp v0.7.0 (ggml-org/llama.cpp#30159); it was 8080 before.
@@ -482,7 +483,8 @@ export async function* streamChatCompletion(opts: {
       } catch (e) {
         if (isStreamTimeout(e))
           throw new Error(`chat/completions stream stalled: ${streamTimeoutMessage()}`);
-        throw e;
+        if (isAbort(e) || opts.signal?.aborted) throw e;
+        throw new StreamDroppedError(opts.baseURL, e);
       }
       const { done, value } = read;
       if (done) break;
