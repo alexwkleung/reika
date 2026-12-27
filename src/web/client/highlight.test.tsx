@@ -70,6 +70,11 @@ describe('highlightCode', () => {
     );
   });
 
+  it('highlights Dockerfile and PowerShell fences, which the common set leaves out', () => {
+    expect(markup('FROM node:24', 'dockerfile')).toContain('hljs-keyword');
+    expect(markup('Get-ChildItem $HOME', 'powershell')).toContain('hljs-built_in');
+  });
+
   it('renders an unknown or missing language as plain escaped text', () => {
     expect(markup('<b>x</b>', 'nosuchlang')).toBe('<code>&lt;b&gt;x&lt;/b&gt;</code>');
     expect(markup('a < b')).toBe('<code>a &lt; b</code>');

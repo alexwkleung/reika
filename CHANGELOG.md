@@ -29,6 +29,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   (_Watering_, _Deadheading_, _Harvesting_), the perfumery bench's finishing steps (_Tincturing_,
   _Sublimating_, _Decanting_), and a few plain ones (_Pondering_, _Tinkering_, _Untangling_) so a
   long turn does not sound continuously in bloom.
+- Dockerfile and PowerShell code blocks are highlighted, and diffs are now highlighted for C, C++, C#,
+  Java, Kotlin, Swift, PHP, Lua, SQL, R, Perl, GraphQL, XML, SVG, Less, INI, zsh, PowerShell,
+  Dockerfiles and Makefiles, in the terminal and on the web page (#1432).
 - The repo map reads Vue, Svelte, Astro, Dart, Scala, Elixir, Zig, OpenSCAD, SQL and Terraform. A Vue,
   Svelte or Astro component is named by its file (`UserCard.vue` gives `UserCard`) and read through its
   `<script>` blocks, Astro's frontmatter included, as TypeScript/JavaScript; a mention anywhere in the
