@@ -158,11 +158,13 @@ export const LANGUAGES: Language[] = [
   {
     exts: ['.dart'],
     patterns: [
-      /^[ \t]*(?:(?:abstract|base|interface|final|sealed|mixin)\s+)*(?:class|mixin|enum|extension(?:\s+type)?)\s+(\w+)/gm,
-      /^typedef\s+[\w<>?,\t ]*?(\w+)\s*(?:=|;|\()/gm,
+      /^[ \t]*(?:(?:abstract|base|interface|final|sealed|mixin)\s+)*(?:class|mixin|enum|extension(?:\s+type(?:\s+const)?)?)\s+(?!on\b)(\w+)/gm,
+      /^typedef\s+[\w<>?,.\t ]*?(\w+)\s*(?:<[^=\n]*>\s*)?(?:=|;|\()/gm,
       // Column 0 with a return type before the name, and a `(` after it: a top-level function. A
-      // call has no type in front of it and a `const`/`final`/`var` declaration has no `(`.
-      /^(?!(?:if|for|while|switch|return|throw|await|assert|else|case|default|do|try|catch|yield|new)\b)[A-Za-z_][\w<>?,\t ]*[ \t](\w+)[ \t]*\(/gm,
+      // call has no type in front of it and a `const`/`final`/`var` declaration has no `(`, unless
+      // its type is a `void Function(int)`.
+      /^(?!(?:if|for|while|switch|return|throw|await|assert|else|case|default|do|try|catch|yield|new)\b)[A-Za-z_][\w<>?,.\t ]*[ \t](?!Function\b)(\w+)[ \t]*(?:<[^()\n]*>[ \t]*)?\(/gm,
+      /^(?:external\s+)?[A-Za-z_][\w<>?,.\t ]*[ \t]get\s+(\w+)/gm,
       /^(?:const|final|var|late\s+final)\s+(?:[\w<>?,\t[\]]+[ \t]+)?(\w+)\s*=/gm,
     ],
     keep: name => !name.startsWith('_'),
@@ -171,8 +173,9 @@ export const LANGUAGES: Language[] = [
     exts: ['.scala', '.sc'],
     patterns: [
       // `private` is left out of the modifier lists, the way Python's `_` and Go's lowercase are.
+      // `def this` is a constructor.
       /^[ \t]*(?:(?:protected(?:\[[^\]]*\])?|override|final|sealed|abstract|case|implicit|lazy|inline|open|opaque|transparent)\s+)*(?:class|trait|object|enum)\s+(\w+)/gm,
-      /^[ \t]*(?:(?:protected(?:\[[^\]]*\])?|override|final|abstract|implicit|lazy|inline|transparent)\s+)*def\s+(\w+)/gm,
+      /^[ \t]*(?:(?:protected(?:\[[^\]]*\])?|override|final|abstract|implicit|lazy|inline|transparent)\s+)*def\s+(?!this\b)(\w+)/gm,
       /^[ \t]*(?:(?:protected(?:\[[^\]]*\])?|override|implicit|lazy)\s+)*type\s+(\w+)/gm,
     ],
     keep: name => !name.startsWith('_'),
@@ -181,9 +184,9 @@ export const LANGUAGES: Language[] = [
     exts: ['.ex', '.exs'],
     patterns: [
       // `defmodule MyApp.User` names User: that is what the files that alias or call it mention.
-      /^[ \t]*defmodule\s+(?:[A-Z]\w*\.)*([A-Z]\w*)/gm,
-      // `defp` is private to the module and stays out.
-      /^[ \t]*def(?:macro|delegate|guard)?\s+(\w+)/gm,
+      /^[ \t]*def(?:module|protocol)\s+(?:[A-Z]\w*\.)*([A-Z]\w*)/gm,
+      // `defp` is private to the module and stays out; `def unquote(name)` has no name to read.
+      /^[ \t]*def(?:macro|delegate|guard)?\s+(?!unquote\b)(\w+)/gm,
     ],
     keep: name => !name.startsWith('_'),
   },
@@ -191,7 +194,7 @@ export const LANGUAGES: Language[] = [
     exts: ['.zig'],
     patterns: [
       // `pub` is Zig's export marker; a bare `fn` or `const` is private to the file.
-      /^[ \t]*pub\s+(?:(?:inline|extern|export|noinline|threadlocal)\s+)*(?:fn|const|var)\s+(\w+)/gm,
+      /^[ \t]*pub\s+(?:(?:inline|extern(?:\s+"[^"\n]*")?|export|noinline|threadlocal)\s+)*(?:fn|const|var)\s+(\w+)/gm,
     ],
   },
   {
@@ -344,9 +347,17 @@ function collect(lang: Language, text: string, seen: Set<string>): void {
 }
 
 // `<script setup lang="ts">` in Vue, `<script context="module">` in Svelte: the tag's attributes
-// vary, its body is TS/JS. Joined with a newline so two blocks cannot run into one line.
+// vary, its body is TS/JS. Joined with a newline so two blocks cannot run into one line. The body is
+// dedented because the patterns want `export` at column 0 and Prettier indents a Svelte script.
 function scriptBlocks(text: string): string {
-  return Array.from(text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g), m => m[1]).join('\n');
+  return Array.from(text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g), m => dedent(m[1])).join(
+    '\n',
+  );
+}
+
+function dedent(code: string): string {
+  const indent = /^([ \t]*)\S/m.exec(code)?.[1];
+  return indent ? `\n${code}`.replaceAll(`\n${indent}`, '\n') : code;
 }
 
 // `UserCard.vue` gives `UserCard`. A name another file could mention has to be an identifier, so

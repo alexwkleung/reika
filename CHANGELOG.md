@@ -32,7 +32,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - The repo map reads Vue, Svelte, Dart, Scala, Elixir, Zig and OpenSCAD. A Vue or Svelte component is
   named by its file (`UserCard.vue` gives `UserCard`), its `<script>` blocks are read as
   TypeScript/JavaScript, and a mention anywhere in the markup counts when ranking — so a `.ts` module
-  forty components share is no longer ranked as if nothing used it (#1420).
+  forty components share is no longer ranked as if nothing used it (#1430).
 
 ### Changed
 
