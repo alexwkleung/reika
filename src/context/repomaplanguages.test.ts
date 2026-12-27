@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractSymbols } from './repomaplanguages.js';
+import { extractSymbols, LANGUAGE_BY_EXT, LANGUAGES } from './repomaplanguages.js';
 
 describe('extractSymbols', () => {
   it('ts/js: exported declarations only, plus CommonJS exports', () => {
@@ -712,5 +712,21 @@ describe('extractSymbols', () => {
 
   it('unknown extension yields nothing', () => {
     expect(extractSymbols('export function x() {}', '.md')).toEqual([]);
+  });
+
+  // A second row claiming an extension silently takes the first row's files: the lookup is a map
+  // built row by row, so the last one wins. `.h` is C and Objective-C because one row holds both.
+  it('every extension belongs to exactly one row, in lowercase, and is looked up', () => {
+    const owners = new Map<string, number>();
+    for (const lang of LANGUAGES) {
+      for (const ext of lang.exts) {
+        expect(ext).toBe(ext.toLowerCase());
+        expect(ext.startsWith('.')).toBe(true);
+        expect(LANGUAGE_BY_EXT.get(ext)).toBe(lang);
+        owners.set(ext, (owners.get(ext) ?? 0) + 1);
+      }
+    }
+    expect([...owners].filter(([, count]) => count > 1)).toEqual([]);
+    expect(LANGUAGE_BY_EXT.size).toBe(owners.size);
   });
 });
