@@ -72,6 +72,45 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.ts')).toEqual([]);
   });
 
+  it('ts/js: a default export wrapped in memo/forwardRef/observer/connect names the component', () => {
+    const src = [
+      "import { memo, forwardRef, observer, connect } from './wrappers';",
+      'const App = () => 1;',
+      'export default memo(App);',
+      'export default React.memo(Panel);',
+      'export default forwardRef(Input);',
+      'export default observer(Counter);',
+      'export default connect(mapState)(Screen);',
+      'export default connect(mapState, mapDispatch)(List);',
+      'export default memo(forwardRef(Nested));',
+      'export default memo(function Named() { return null; });',
+      'export default memo(() => null);',
+      'export default memo(function () { return null; });',
+      'export default defineConfig(options);',
+      'export default createStore(reducer);',
+      'export default memo(App2 as Component);',
+    ].join('\n');
+    expect(extractSymbols(src, '.ts')).toEqual([
+      'App',
+      'Panel',
+      'Input',
+      'Counter',
+      'Screen',
+      'List',
+      'Nested',
+      'Named',
+    ]);
+  });
+
+  it('ts/js: a wrapped default export of an import is a re-export too', () => {
+    const src = [
+      'import { memo } from "react";',
+      'import App from "./App";',
+      'export default memo(App);',
+    ].join('\n');
+    expect(extractSymbols(src, '.ts')).toEqual([]);
+  });
+
   it('js: a file with no semicolons keeps its own names after an import', () => {
     const src = [
       "import './app.css'",
