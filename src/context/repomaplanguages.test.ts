@@ -91,6 +91,7 @@ describe('extractSymbols', () => {
       'export default memo(App2 as Component);',
     ].join('\n');
     expect(extractSymbols(src, '.ts')).toEqual([
+      'Named',
       'App',
       'Panel',
       'Input',
@@ -98,8 +99,17 @@ describe('extractSymbols', () => {
       'Screen',
       'List',
       'Nested',
-      'Named',
     ]);
+  });
+
+  it.each([
+    ['connect arguments', 'connect(mapState, {\n  fetchUser,\n})(App)', ['App']],
+    ['type arguments', 'forwardRef<\n  HTMLDivElement,\n  Props\n>(App)', ['App']],
+    ['a generic function', 'memo(function App<T>(props: T) {})', ['App']],
+    ['null', 'memo(null)', []],
+    ['a boolean', 'observer(true)', []],
+  ])('ts/js: a wrapped default export with %s', (_label, wrapped, names) => {
+    expect(extractSymbols(`export default ${wrapped};`, '.ts')).toEqual(names);
   });
 
   it('ts/js: a wrapped default export of an import is a re-export too', () => {

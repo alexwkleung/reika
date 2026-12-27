@@ -62,12 +62,12 @@ const exportListNames: NameListPattern['names'] = (match, isImported) =>
 const singleNameUnlessImported: NameListPattern['names'] = (match, isImported) =>
   isImported(match[1]) ? [] : [match[1]];
 
-// The two wrapped-export branches put the same name in different groups: a named `function App()`
-// inside the wrapper call, or a binding in its argument list.
-const wrappedDefaultName: NameListPattern['names'] = (match, isImported) => {
-  const name = match[1] ?? match[2];
-  return name && !isImported(name) ? [name] : [];
-};
+// The calls a default export is commonly wrapped in, up to the wrapped component: `memo(`,
+// `React.forwardRef<Ref, Props>(`, `connect(mapState)(`, and any of them nested. A short list, since
+// in `export default defineConfig(options)` the argument is not what the file exports.
+const WRAPPED_DEFAULT_EXPORT =
+  /^export\s+default\s+(?:(?:React\s*\.\s*)?(?:memo|forwardRef|observer)\s*(?:<[^<>()]*>\s*)?\(\s*|connect\s*(?:<[^<>()]*>\s*)?\([^()]*\)\s*\(\s*)+/
+    .source;
 
 // What can hold a bracket or comma that is not structure (comments, strings, templates, regex
 // literals), then the structure itself.
@@ -163,14 +163,14 @@ const JS_TS_PATTERNS: Language['patterns'] = [
     re: /^export\s+default\s+(?!(?:function|class|async|null|undefined|true|false)\b)([A-Za-z_]\w*)\s*;?\s*$/gm,
     names: singleNameUnlessImported,
   },
-  // `export default memo(App)`, `React.forwardRef(App)`, `connect(mapState)(App)`: the wrapper is
-  // the file's own call, so its argument is the name the file exports. A short list of wrappers,
-  // since in `export default defineConfig(options)` the argument is not what the file exports.
-  // The wrappers repeat, so `memo(forwardRef(App))` reads the same as one of them. A named
-  // `function App() {}` names it too; an anonymous argument names nothing.
+  // `export default memo(function App() {})`, then `export default memo(App)`.
+  new RegExp(`${WRAPPED_DEFAULT_EXPORT}function\\b\\s*\\*?\\s*(\\w+)`, 'gm'),
   {
-    re: /^export\s+default\s+(?:(?:React\s*\.\s*)?(?:memo|forwardRef|observer)\s*(?:<[^<>\n]*>\s*)?\(\s*|connect\s*(?:<[^<>\n]*>\s*)?\([^()\n]*\)\s*\(\s*)+(?:function\b\s*\*?\s*(\w+)\s*\(|(?!function\b|async\b|class\b)(\w+)\s*[,)])/gm,
-    names: wrappedDefaultName,
+    re: new RegExp(
+      `${WRAPPED_DEFAULT_EXPORT}(?!(?:function|class|async|null|undefined|true|false)\\b)([A-Za-z_]\\w*)\\s*[,)]`,
+      'gm',
+    ),
+    names: singleNameUnlessImported,
   },
   /^export\s+(?:declare\s+)?(?:async\s+)?function\b\s*\*?\s*(\w+)/gm,
   /^export\s+(?:declare\s+)?(?:const|let|var)\s+(?!enum\b)(\w+)/gm,
