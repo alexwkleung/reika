@@ -140,6 +140,13 @@ function componentName(fileName: string): string | null {
   return /^[A-Za-z_]\w*$/.test(name) ? name : null;
 }
 
+// The last part of `public.users`, `"public"."User"`, `` `db`.`orders` `` or `[dbo].[Users]`, unquoted.
+const sqlObjectName: NameListPattern['names'] = match => {
+  const last = /(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([\w$]+))$/.exec(match[1]);
+  const name = last?.[1] ?? last?.[2] ?? last?.[3] ?? last?.[4];
+  return name ? [name] : [];
+};
+
 // Shared by TS/JS and by the component formats whose code is written in them.
 const JS_TS_PATTERNS: Language['patterns'] = [
   /^export\s+default\s+(?:async\s+)?function\b\s*\*?\s*(\w+)/gm,
@@ -335,21 +342,26 @@ export const LANGUAGES: Language[] = [
   },
   {
     // Table, view, function, procedure, type and schema names — snake_case identifiers the app's
-    // queries mention. An index or trigger name is generated, not referenced, so it stays out.
+    // queries mention. An index, trigger or sequence name is generated, not referenced, so it stays
+    // out: `pg_dump` writes a sequence for most tables, and they would fill the line.
     // Upper/lower case is SQL's, hence `i`; `public.foo` names `foo`.
     exts: ['.sql'],
     patterns: [
-      /^[ \t]*create\s+(?:or\s+replace\s+)?(?:(?:temporary|temp|global|local|unique|materialized|external|unlogged|recursive)\s+)*(?:table|view|function|procedure|type|domain|sequence|schema|enum)\s+(?:if\s+not\s+exists\s+)?(?:[\w"`$]+\.)?"?([A-Za-z_]\w*)"?/gim,
+      {
+        re: /^[ \t]*create\s+(?:or\s+(?:replace|alter)\s+)?(?:(?:temporary|temp|global|local|unique|materialized|foreign|virtual|external|unlogged|recursive)\s+)*(?:table|view|function|procedure|type|domain|schema|enum)\s+(?:if\s+not\s+exists\s+)?(?!if\s+not\b)((?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|[A-Za-z_][\w$]*)(?:\.(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|[A-Za-z_][\w$]*))*)/gim,
+        names: sqlObjectName,
+      },
     ],
   },
   {
     // Terraform names a block with a label in quotes; `resource "type" "name"` gives the name, the
     // type being a provider's, and `var.region` / `module.vpc` / `aws_s3_bucket.logs` in the other
-    // files are what mentions it. `locals` is a block of assignments, not a definition.
+    // files are what mentions it. A label may hold a `-`. `locals` is a block of assignments, not a
+    // definition.
     exts: ['.tf'],
     patterns: [
-      /^[ \t]*(?:resource|data)\s+"[^"]+"\s+"?(\w+)"?/gm,
-      /^[ \t]*(?:variable|output|module)\s+"?(\w+)"?/gm,
+      /^[ \t]*(?:resource|data)\s+"[^"]+"\s+"?([\w-]+)"?/gm,
+      /^[ \t]*(?:variable|output|module)\s+"?([\w-]+)"?/gm,
     ],
   },
 ];

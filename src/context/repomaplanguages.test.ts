@@ -276,7 +276,7 @@ describe('extractSymbols', () => {
       '</Layout>',
       '',
       '<script>',
-      'export function hydrate() {}',
+      '  export function hydrate() {}',
       '</script>',
     ].join('\n');
     expect(extractSymbols(src, '.astro', 'BlogPost.astro')).toEqual([
@@ -795,7 +795,7 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.scad')).toEqual(['box', 'helper', 'area']);
   });
 
-  it('sql: create table/view/function/type, not an index, trigger or column', () => {
+  it('sql: create table/view/function/type, not an index, trigger, sequence or column', () => {
     const src = [
       '-- 0001_init.sql',
       'CREATE TABLE IF NOT EXISTS user_accounts (',
@@ -826,7 +826,30 @@ describe('extractSymbols', () => {
       'mood',
       'scratch',
       'billing',
-      'invoice_no',
+    ]);
+  });
+
+  it('sql: a quoted name in any dialect is read whole, and `IF` is never the name', () => {
+    const src = [
+      'CREATE TABLE `users` (id int);',
+      'CREATE TABLE IF NOT EXISTS `shop`.`orders` (id int);',
+      'CREATE TABLE [dbo].[Invoices] (id int);',
+      'CREATE TABLE IF NOT EXISTS "public"."Post" (id int);',
+      'CREATE TABLE "audit-log" (id int);',
+      'CREATE TABLE warehouse.public.events (id int);',
+      'CREATE OR ALTER PROCEDURE dbo.close_month AS SELECT 1;',
+      'CREATE VIRTUAL TABLE search_index USING fts5(body);',
+      'CREATE TABLE IF NOT EXISTS ${name} (id int);',
+    ].join('\n');
+    expect(extractSymbols(src, '.sql')).toEqual([
+      'users',
+      'orders',
+      'Invoices',
+      'Post',
+      'audit-log',
+      'events',
+      'close_month',
+      'search_index',
     ]);
   });
 
@@ -857,6 +880,12 @@ describe('extractSymbols', () => {
       '  value = aws_s3_bucket.logs.arn',
       '}',
       '',
+      'module "edge-cache" {',
+      '}',
+      '',
+      'resource "aws_s3_bucket" "app-assets" {',
+      '}',
+      '',
       'locals {',
       '  tags = { Env = "prod" }',
       '}',
@@ -868,10 +897,12 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.tf')).toEqual([
       'logs',
       'ubuntu',
+      'app-assets',
       'web',
       'region',
       'vpc',
       'bucket_arn',
+      'edge-cache',
     ]);
   });
 
