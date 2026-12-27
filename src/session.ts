@@ -7,7 +7,12 @@ import {
   probeModelLimits,
   type ModelLimitsProbe,
 } from './provider/modellimits.js';
-import { bootstrap, refitRepoMap } from './context/bootstrap.js';
+import {
+  bootstrap,
+  instructionsBudgetFor,
+  refitInstructions,
+  refitRepoMap,
+} from './context/bootstrap.js';
 import {
   chatTools,
   chooseSearchBackend,
@@ -236,15 +241,17 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   ]);
   const startProfile = cfg.profiles[profile] ?? cfg.profiles.default;
   if (probed) cfg = withProbedLimits(cfg, profile, probed);
-  // The map is packed to the window's budget, which the probe above only now supplies. Re-fit on
-  // every change below too: a /model switch or a late probe can move the window, and a /cd brings
-  // a bundle packed to the default.
-  const fitRepoMap = (b: ContextBundle): ContextBundle =>
-    refitRepoMap(
-      b,
-      repoMapBudgetFor(resolveProfile(cfg, profile).contextWindow, cfg.repoMapBudget),
+  // The map and the instructions are both fitted to the window, which the probe above only now
+  // supplies. Re-fit on every change below too: a /model switch or a late probe can move the
+  // window, and a /cd brings a bundle loaded at the defaults.
+  const fitBundle = (b: ContextBundle): ContextBundle => {
+    const window = resolveProfile(cfg, profile).contextWindow;
+    return refitInstructions(
+      refitRepoMap(b, repoMapBudgetFor(window, cfg.repoMapBudget)),
+      instructionsBudgetFor(window),
     );
-  let bundle = fitRepoMap(booted);
+  };
+  let bundle = fitBundle(booted);
   setDisplayRoot(bundle.cwd);
   // Profiles whose probe reached no server (llama-server still loading): asked again at the next
   // submit on that profile, awaited so the window governs that turn rather than the one after.
@@ -298,7 +305,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   const listeners = new Set<() => void>();
   let snapshot: SessionSnapshot = { config: cfg, profile, bundle };
   const changed = (): void => {
-    bundle = fitRepoMap(bundle);
+    bundle = fitBundle(bundle);
     snapshot = { config: cfg, profile, bundle };
     for (const l of listeners) l();
   };

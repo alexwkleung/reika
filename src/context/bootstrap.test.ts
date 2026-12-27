@@ -2,7 +2,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { bootstrap, loadInstructions, outlineInstructions } from './bootstrap.js';
+import type { InstructionsFile } from '../types.js';
+import {
+  bootstrap,
+  fitInstructions,
+  instructionsBudgetFor,
+  loadInstructions,
+  outlineInstructions,
+} from './bootstrap.js';
 
 describe('outlineInstructions', () => {
   it('collapses the file to its headings plus a read pointer', () => {
@@ -109,6 +116,70 @@ describe('loadInstructions', () => {
     expect(out).not.toContain('x'.repeat(100));
     // The small project file is untouched by the global file's size.
     expect(out).toContain('Project instructions ---\nPROJECT-BODY');
+  });
+});
+
+// #1418: the instructions budget scales with the window the way the repo map's does — 5% of the
+// window at four chars per token, never under the old fixed 12KB and never over 40KB.
+describe('instructionsBudgetFor', () => {
+  it('keeps the 12KB floor for an unknown window and a small one', () => {
+    expect(instructionsBudgetFor(undefined)).toBe(12 * 1024);
+    expect(instructionsBudgetFor(8000)).toBe(12 * 1024);
+    expect(instructionsBudgetFor(32000)).toBe(12 * 1024);
+  });
+
+  it('scales with a window in between', () => {
+    expect(instructionsBudgetFor(128000)).toBe(25 * 1024);
+  });
+
+  it('caps at 40KB on a large window', () => {
+    expect(instructionsBudgetFor(200000)).toBe(40000);
+    expect(instructionsBudgetFor(204800)).toBe(40 * 1024);
+    expect(instructionsBudgetFor(262000)).toBe(40 * 1024);
+  });
+});
+
+describe('fitInstructions by window (#1418)', () => {
+  const file = (content: string, name = 'AGENTS.md', global = false): InstructionsFile => ({
+    name,
+    content,
+    global,
+  });
+  const repeat = (c: string, kb: number): string => c.repeat(kb * 1024);
+
+  it('outlines a file between 12KB and 40KB on a 32k window and sends it whole on a 200k one', () => {
+    const big = file(`# Rules\n${repeat('x', 20)}`);
+    const small = fitInstructions([big], instructionsBudgetFor(32000));
+    expect(small).toContain('AGENTS.md is too large to include in full');
+    expect(small).toContain('# Rules');
+    expect(small).not.toContain('x'.repeat(100));
+    expect(fitInstructions([big], instructionsBudgetFor(200000))).toBe(big.content);
+  });
+
+  it('gives each of two files its own 12KB at the floor', () => {
+    const g = repeat('g', 20);
+    const p = repeat('p', 20);
+    const out = fitInstructions(
+      [file(g, '~/.config/reika/AGENTS.md', true), file(p)],
+      instructionsBudgetFor(undefined),
+    );
+    expect(out).toContain('~/.config/reika/AGENTS.md is too large');
+    expect(out).toContain('AGENTS.md is too large');
+    // Each outline falls back to its own 12KB, not a split of one shared 12KB.
+    expect(out).toContain(g.slice(0, 12 * 1024));
+    expect(out).not.toContain(g.slice(0, 12 * 1024 + 1));
+    expect(out).toContain(p.slice(0, 12 * 1024));
+    expect(out).not.toContain(p.slice(0, 12 * 1024 + 1));
+  });
+
+  it('shares a larger window budget across two files so a small file costs the large one nothing', () => {
+    const small = file('prefs', '~/.config/reika/AGENTS.md', true);
+    const big = file(repeat('p', 30));
+    const out = fitInstructions([small, big], instructionsBudgetFor(200000));
+    // Both fit whole in a 40KB total: the 30KB file is not outlined by an even 20/20 split.
+    expect(out).toContain('prefs');
+    expect(out).toContain(big.content);
+    expect(out).not.toContain('too large to include in full');
   });
 });
 
