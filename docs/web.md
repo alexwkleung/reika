@@ -33,7 +33,8 @@ points it at another. Without any of those it opens a tab in your default browse
 - **If the window shows an error** or never signs in, the terminal prints a fresh link after about
   20 seconds.
 
-`--port <n>` picks the port. By default it takes a free one.
+`--port <n>` picks the port. By default it takes a free one. The
+[launch flags](usage.md#launch-flags) work here too: `reika web --mode plan`.
 
 ## The page
 

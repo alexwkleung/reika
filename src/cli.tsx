@@ -2,9 +2,11 @@
 import { sweepDebugLogs } from './debug.js';
 import { exitAfterDrain } from './drainexit.js';
 import { sweepStaleSpills } from './tools/_spill.js';
-import { USAGE, parseHeadlessArgs } from './headless/headlessargs.js';
+import { USAGE, parseCommandLine } from './headless/headlessargs.js';
+import { applyLaunchFlags } from './launchflags.js';
 import { loadWithProductionReact } from './ui/reactbuild.js';
 import { VERSION } from './version.js';
+import { WEB_USAGE, parseWebArgs } from './web/webargs.js';
 
 // Lowercase like the command: ps/top/Activity Monitor otherwise list every session as `node`, and
 // pgrep/pkill match case-sensitively.
@@ -58,7 +60,6 @@ if (process.argv[2] === 'debug') {
 let web = null;
 if (process.argv[2] === 'web') {
   try {
-    const { parseWebArgs } = await import('./web/command.js');
     web = parseWebArgs(process.argv.slice(2));
   } catch (e) {
     process.stderr.write(`reika: ${(e as Error).message}\n`);
@@ -66,11 +67,12 @@ if (process.argv[2] === 'web') {
   }
 }
 if (web) {
-  const { runWeb, terminalLink, WEB_USAGE } = await import('./web/command.js');
   if (web.help) {
     process.stdout.write(`${WEB_USAGE}\n`);
     process.exit(0);
   }
+  applyLaunchFlags(web, process.env);
+  const { runWeb, terminalLink } = await import('./web/command.js');
   const { loadConfig } = await import('./config.js');
   const { loadLastState, saveLastState } = await import('./laststate.js');
   const run = await runWeb(web, {
@@ -108,13 +110,15 @@ if (web) {
 
 // Both front-ends are imported lazily: the headless path (#52) never loads Ink, and the TUI
 // never loads the headless runner.
-let headless;
+let commandLine;
 try {
-  headless = parseHeadlessArgs(process.argv.slice(2));
+  commandLine = parseCommandLine(process.argv.slice(2));
 } catch (e) {
   process.stderr.write(`reika: ${(e as Error).message}\n`);
   process.exit(2);
 }
+
+const { headless, launch } = commandLine;
 
 // Answered before either front-end loads, so neither needs a model, a config or a terminal — the
 // shape a package manager's install check runs them in.
@@ -127,6 +131,7 @@ if (headless?.help) {
   await exitAfterDrain(0);
 }
 
+applyLaunchFlags(launch, process.env);
 if (headless) {
   const { runHeadless, terminalSafeWriter } = await import('./headless/headless.js');
   const code = await runHeadless(headless, {
@@ -150,5 +155,5 @@ if (headless) {
   await exitAfterDrain(code);
 } else {
   const { startTui } = await loadWithProductionReact(() => import('./ui/tui.js'));
-  startTui();
+  startTui({ profile: launch.profile });
 }

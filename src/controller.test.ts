@@ -2599,6 +2599,35 @@ describe('controller.boot', () => {
   const configOf = (policy: Policy): Config =>
     ({ autoApprove: 'off', models: ['local'], profiles, ...policy }) as Config;
 
+  it('holds --profile across mode switches, unsaved and not called resumed', async () => {
+    const { controller, create, made } = booting('agent');
+    await controller.boot({
+      cwd: '/repo/app',
+      loadConfig: () => configOf({ modeProfiles: { plan: 'go' } } as unknown as Policy),
+      lastState: { profile: 'go' },
+      defaultMode: 'agent',
+      profile: 'kimi',
+    });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ profile: 'kimi' }));
+    expect(controller.messages).toEqual([]);
+    controller.setMode('plan');
+    expect(made()?.profile).toBe('kimi');
+  });
+
+  it('warns on a --profile the config does not have', async () => {
+    const { controller } = booting('agent');
+    await controller.boot({
+      cwd: '/repo/app',
+      loadConfig: () => configOf({}),
+      lastState: {},
+      defaultMode: 'agent',
+      profile: 'typo',
+    });
+    expect(controller.messages).toEqual([
+      expect.objectContaining({ tone: 'warn', content: expect.stringContaining('"typo"') }),
+    ]);
+  });
+
   it('opens the session, prints the launch notices and ends idle', async () => {
     const { controller, create, calls, made } = booting('agent', {
       windowNotice: 'no window',

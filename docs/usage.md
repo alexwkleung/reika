@@ -40,7 +40,7 @@ A turn that writes a plan ends with `Plan ready — /implement to execute it, or
 next step. The line only appears when it's useful: a plan turn that ends in prose without steps
 doesn't get one, and neither does vibe's plan phase, which Reika implements on its own.
 
-`REIKA_DEFAULT_MODE=plan` (or the legacy `REIKA_PLAN_EXPERIMENT=1`) starts the session in plan mode.
+`reika --mode plan`, `REIKA_DEFAULT_MODE=plan` (or the legacy `REIKA_PLAN_EXPERIMENT=1`) start the session in plan mode.
 `/agent` returns.
 
 #### Refining a plan
@@ -232,6 +232,19 @@ cache or prefill time gets a line without them. A subagent's rounds are indented
 
 It only reads the log, so it can't slow down or change the session, and ctrl-c stops the watching, not
 the session. A log written to `REIKA_DEBUG_FILE` isn't listed.
+
+## Launch flags
+
+Shortcuts for settings you'd pick per launch. They work with `reika`, `reika -p` and `reika web`
+(after the word `web`), apply to that launch only, and beat the matching environment variable, which
+still works on its own.
+
+| Flag                 | Same as                                                                                                                                               |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--yolo`, `--bypass` | `REIKA_AUTO_APPROVE=bypass`: nothing asks. The sandbox stays on, so on macOS installs, `git push` and other commands that need the network still fail |
+| `--no-sandbox`       | `REIKA_SANDBOX=0`: shell commands run unsandboxed. `reika --yolo --no-sandbox` leaves nothing between the model and your machine                      |
+| `--mode <mode>`      | `REIKA_DEFAULT_MODE=<mode>`: `agent`, `plan`, `vibe`, `minimal`, `grind` or `chat`                                                                    |
+| `--profile <name>`   | No variable. Opens on that profile and stays on it across mode switches, like a `/model` pick, but the next launch doesn't remember it                |
 
 ## Headless mode
 

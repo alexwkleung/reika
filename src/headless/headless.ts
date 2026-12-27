@@ -1,7 +1,7 @@
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { loadConfig, resolveDefaultMode } from '../config.js';
-import { startProfiles } from '../laststate.js';
+import { launchProfiles } from '../laststate.js';
 import {
   buildTranscriptMeta,
   saveTranscript,
@@ -136,26 +136,6 @@ export async function buildHeadlessInput(
   };
 }
 
-// `--profile` is the user naming the profile outright, so it outranks a launch REIKA_MODEL and the
-// mode's own model alike (#710). Matched case-insensitively like /model; a name no profile defines
-// keeps the run going on the profile it would have used anyway, and says so — passed through raw,
-// it reached the session as a profile nothing defines and lost the default's probed window.
-export function headlessProfile(
-  config: Config,
-  mode: HeadlessMode,
-  named?: string,
-): { profile: string; notice?: string } {
-  const fallback = startProfiles(config, mode, {}).profile;
-  if (named === undefined) return { profile: fallback };
-  const key = named.toLowerCase();
-  if (config.profiles[key]) return { profile: key };
-  const known = Object.keys(config.profiles).join(', ');
-  return {
-    profile: fallback,
-    notice: `no profile named "${named}" (defined: ${known}); using "${fallback}"`,
-  };
-}
-
 // Names the route the turn was on, since with --profile it may not be the default one. Not worded
 // as a fetch failure: an abort, a 400 or a tool throw lands here too.
 export function formatTurnFailure(profile: string, baseURL: string, message: string): string {
@@ -239,7 +219,7 @@ async function runHeadlessTurn(
   // with its own model in REIKA_MODE_MODELS runs that one, `--mode` or not. Headless has no /model
   // and no saved state — its env is the whole answer — so an empty state is the whole of #365 here.
   const mode: HeadlessMode = args.mode ?? resolveDefaultMode();
-  const chosen = headlessProfile(loaded, mode, args.profile);
+  const chosen = launchProfiles(loaded, mode, {}, args.profile);
   if (chosen.notice) io.stderr(`reika: ${chosen.notice}\n`);
   const profile = chosen.profile;
   const stream = args.stream ? createStreamPrinter(io, args.json) : null;

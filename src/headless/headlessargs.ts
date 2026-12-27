@@ -1,15 +1,14 @@
+import { LAUNCH_FLAGS_USAGE, readLaunchFlag, type LaunchFlags } from '../launchflags.js';
 import type { DefaultMode } from '../types.js';
 
 // The command line (#52), kept apart from the runner so cli.tsx can decide which front-end to
 // start without loading the agent loop for a TUI session or Ink for a headless one.
 
-export type HeadlessMode = DefaultMode | 'chat';
+export type HeadlessMode = DefaultMode;
 
-export type HeadlessArgs = {
+export type HeadlessArgs = LaunchFlags & {
   // Absent when `-p` was given bare: the prompt is then read from stdin, so a run can be piped.
   prompt?: string;
-  mode?: HeadlessMode;
-  profile?: string;
   // Print every message the turn appended as a JSON array instead of the final reply text.
   json: boolean;
   // Print as the turn runs: reply text as it is generated, or with --json one message per line as
@@ -31,15 +30,16 @@ export const USAGE = `usage: reika                  start the interactive TUI in
        reika debug [<id>]      follow a running session's debug log from a second terminal
                                (reika debug -h for more)
 
+${LAUNCH_FLAGS_USAGE}
+
   -p, --prompt [text]   run one turn headless; reads stdin when no text is given
-  --profile <name>      with -p: use this profile (outranks REIKA_MODEL and REIKA_MODE_MODELS)
-  --mode <mode>         agent | plan | vibe | minimal | grind | chat (default: REIKA_DEFAULT_MODE, else agent)
-  --json                print the turn's messages as a JSON array instead of the reply text
-  --stream              print as the turn runs: the reply as it is generated, tool calls on
-                        stderr; with --json, one message per line (NDJSON) as each is committed
-  --save                save the transcript to ~/.config/reika/history like /save
+  --json                with -p: print the turn's messages as a JSON array instead of the reply text
+  --stream              with -p: print as the turn runs, the reply as it is generated, tool calls
+                        on stderr; with --json, one message per line (NDJSON) as each is committed
+  --save                with -p: save the transcript to ~/.config/reika/history like /save
   -i, --interactive     with -p: ask approvals, ask_user and confirms on the terminal
                         instead of declining them (needs a terminal; stdin may still be piped)
+
   -v, --version         print the version
   -h, --help            show this
 
@@ -52,12 +52,14 @@ declined, and 'off' declines every edit and command. ask_user is never offered. 
 those is asked instead, as a numbered menu on the terminal. Exit status: 0 on a reply, 1 on an
 error, 2 when Reika stopped the turn itself (a loop, the round limit), 130 when interrupted.`;
 
-const MODES: ReadonlySet<string> = new Set(['agent', 'plan', 'vibe', 'minimal', 'grind', 'chat']);
-
-// Returns null when the argv holds no headless request, so the caller starts the TUI. --help and
-// --version count as requests: both answer without starting either front-end. Throws on
+// `headless` is null when the argv asks for no headless run, so the caller starts the TUI. --help
+// and --version count as requests: both answer without starting either front-end. Throws on
 // a flag it doesn't know: silently ignoring one would run the wrong turn with no way to notice.
-export function parseHeadlessArgs(argv: string[]): HeadlessArgs | null {
+export function parseCommandLine(argv: string[]): {
+  launch: LaunchFlags;
+  headless: HeadlessArgs | null;
+} {
+  const launch: LaunchFlags = {};
   const args: HeadlessArgs = {
     json: false,
     stream: false,
@@ -69,6 +71,11 @@ export function parseHeadlessArgs(argv: string[]): HeadlessArgs | null {
   let headless = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    const taken = readLaunchFlag(argv, i, launch);
+    if (taken > 0) {
+      i += taken - 1;
+      continue;
+    }
     if (a === '-p' || a === '--prompt') {
       headless = true;
       const next = argv[i + 1];
@@ -76,17 +83,6 @@ export function parseHeadlessArgs(argv: string[]): HeadlessArgs | null {
         args.prompt = next;
         i++;
       }
-    } else if (a === '--mode') {
-      const value = argv[++i];
-      if (!value || !MODES.has(value)) {
-        throw new Error(`--mode needs one of ${[...MODES].join(', ')}`);
-      }
-      args.mode = value as HeadlessMode;
-    } else if (a === '--profile') {
-      // A flag-shaped value is a missing name: taking it would swallow the -p or --json after it.
-      const value = argv[++i];
-      if (!value || value.startsWith('-')) throw new Error('--profile needs a profile name');
-      args.profile = value;
     } else if (a === '--json') {
       args.json = true;
     } else if (a === '--stream') {
@@ -118,12 +114,10 @@ export function parseHeadlessArgs(argv: string[]): HeadlessArgs | null {
       throw new Error(`unexpected argument ${a}\n${USAGE}`);
     }
   }
-  // The TUI does not read it, so starting one would drop the flag without a word.
-  if (!headless && args.profile !== undefined) {
-    throw new Error(`--profile applies to a headless run; add -p\n${USAGE}`);
+  // The TUI reads none of these, so starting one would drop the flag without a word.
+  const headlessOnly = (['json', 'stream', 'save', 'interactive'] as const).find(k => args[k]);
+  if (!headless && headlessOnly) {
+    throw new Error(`--${headlessOnly} applies to a headless run; add -p\n${USAGE}`);
   }
-  if (!headless && args.interactive) {
-    throw new Error(`--interactive applies to a headless run; add -p\n${USAGE}`);
-  }
-  return headless ? args : null;
+  return { launch, headless: headless ? { ...args, ...launch } : null };
 }

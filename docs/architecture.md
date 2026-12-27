@@ -43,7 +43,7 @@ danger pattern (`rm -rf`, `rm -f`, a force push, `git reset --hard` / `checkout 
 package install or uninstall, `npx`, `curl`/`wget`, `pkill`/`killall`, and similar) and any write
 outside the project still prompt. It is yolo mode with a seatbelt, and everything it lets through is
 recoverable from git. `/approvals off` (or `REIKA_AUTO_APPROVE=off`) confirms every action. For no
-prompts at all, `REIKA_AUTO_APPROVE=bypass` (or `yolo`) runs dangerous commands without asking.
+prompts at all, `reika --yolo` (or `REIKA_AUTO_APPROVE=bypass`) runs dangerous commands without asking.
 
 ## Subagents
 

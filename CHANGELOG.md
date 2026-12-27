@@ -7,6 +7,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- Launch flags for what used to take an environment variable: `--yolo` (or `--bypass`) skips every
+  approval, `--no-sandbox` turns the sandbox off, and `--mode` and `--profile` now work for the terminal
+  and `reika web` as well as `-p`. `--mode` without `-p` used to be ignored without a word; `--json`,
+  `--stream` and `--save` without `-p` are now an error. The variables work as before.
 - Slash commands show what they take: `/issue <number>` in the suggestions, and dimmed in the input box
   after the space until you type, in the terminal and on the web page. A skill sets its own with
   `argument-hint:` in its frontmatter (#1438, #1440).
