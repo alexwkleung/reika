@@ -497,6 +497,15 @@ export type Tool = {
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
 };
 
+// One instructions file as read from disk, before the size budget is applied. `name` is how the
+// model sees it — a `~` path for the global file so the outline's read pointer resolves to the
+// right AGENTS.md rather than the project's.
+export type InstructionsFile = {
+  name: string;
+  content: string;
+  global: boolean;
+};
+
 export type ContextBundle = {
   projectSummary: string;
   repoMap: string;
@@ -505,6 +514,11 @@ export type ContextBundle = {
   repoMapRanked?: string[];
   repoMapBudget?: number;
   instructions: string;
+  // The raw files behind `instructions` and the budget they were fitted to — what the session
+  // refits from when the window arrives or moves, as it does for the map. Absent on a hand-built
+  // bundle.
+  instructionsFiles?: InstructionsFile[];
+  instructionsBudget?: number;
   cwd: string;
   hash: string;
   fileIndex: string[];

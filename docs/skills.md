@@ -14,7 +14,10 @@ where they disagree. A personal "terse replies, no emoji" comes along without di
 build and test rules. `AGENT.md` and then `CLAUDE.md` are accepted as fallback names in either location; only
 the first one found is loaded.
 
-Each file is capped at 12KB (≈3k tokens). An oversized file is replaced by its heading outline plus a
+The files share a size budget that scales with the context window: 5% of the window at four
+characters per token, never under 12KB (≈3k tokens) and never over 40KB (≈10k tokens), so an unknown
+window or a small one keeps the old 12KB limit and a 128k window gets about 25KB. Each file is
+guaranteed at least 12KB of that. An oversized file is replaced by its heading outline plus a
 pointer to read the relevant section, so it can't crowd out a small context window.
 
 ## Skills (reusable prompt templates)

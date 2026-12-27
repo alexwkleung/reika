@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   Config,
   ContextBundle,
+  InstructionsFile,
   Message,
   RawConfig,
   ResolvedConfig,
@@ -140,6 +141,7 @@ vi.mock('./agent/loop.js', async importActual => ({
   runTurn: (opts: TurnOpts) => runTurn(opts),
 }));
 
+const { fitInstructions, instructionsBudgetFor } = await import('./context/bootstrap.js');
 const { createSession, noWindowNotice } = await import('./session.js');
 const { resolveProfile, withProbedLimits } = await import('./config.js');
 
@@ -441,6 +443,79 @@ describe('createSession', () => {
       await s.setProfile('big');
       expect(s.bundle.repoMapBudget).toBe(12000);
       expect(mapLines(s.bundle)).toBe(60);
+      bootBundle = undefined;
+    });
+  });
+
+  // #1418: the instructions budget follows the window like the map's, so a file that is outlined
+  // at boot (no window yet) is sent whole once a probe or a /model switch reports a large one.
+  describe('instructions budget', () => {
+    // 20KB: over the 12KB floor, under the 40KB cap.
+    const BIG = `# Rules\n${'x'.repeat(20 * 1024)}\n`;
+    const FILES: InstructionsFile[] = [{ name: 'AGENTS.md', content: BIG, global: false }];
+    const booted = (): ContextBundle => ({
+      ...BUNDLE,
+      instructions: fitInstructions(FILES, instructionsBudgetFor()),
+      instructionsFiles: FILES,
+      instructionsBudget: instructionsBudgetFor(),
+    });
+    const windows = (small: number, big: number): Config => ({
+      ...CONFIG,
+      profiles: {
+        default: { ...CONFIG.profiles.default, contextWindow: small },
+        big: { model: 'm2', baseURL: 'http://127.0.0.1:2/v1', apiKey: 'k', contextWindow: big },
+      },
+    });
+
+    it('refits when the startup probe reports a large window', async () => {
+      bootBundle = booted();
+      const before = bootBundle;
+      probes.push({ reached: true, window: 200000, windowSource: 'endpoint' });
+      const s = await createSession({ cwd: '/repo', config: CONFIG });
+      expect(before.instructions).toContain('AGENTS.md is too large to include in full');
+      expect(s.bundle.instructionsBudget).toBe(40000);
+      expect(s.bundle.instructions).toBe(BIG);
+      expect(s.bundle.hash).not.toBe(before.hash);
+      bootBundle = undefined;
+    });
+
+    it('refits when a late probe at the next submit reports a large window', async () => {
+      bootBundle = booted();
+      probes.push({ reached: false }, { reached: true, window: 200000, windowSource: 'endpoint' });
+      const s = await createSession({ cwd: '/repo', config: CONFIG });
+      expect(s.bundle.instructions).toContain('AGENTS.md is too large to include in full');
+      await s.submit('hi', { mode: 'agent' });
+      expect(s.bundle.instructions).toBe(BIG);
+      bootBundle = undefined;
+    });
+
+    it('refits on a /model switch in each direction', async () => {
+      bootBundle = booted();
+      const s = await createSession({ cwd: '/repo', config: windows(32000, 200000) });
+      const small = s.bundle;
+      expect(small.instructions).toContain('AGENTS.md is too large to include in full');
+      await s.setProfile('big');
+      expect(s.bundle.instructions).toBe(BIG);
+      await s.setProfile('default');
+      expect(s.bundle.instructions).toBe(small.instructions);
+      bootBundle = undefined;
+    });
+
+    it('keeps the instructions string when a window move does not change the text', async () => {
+      const SHORT = '# Rules\nbe terse\n';
+      const shortFiles: InstructionsFile[] = [{ name: 'AGENTS.md', content: SHORT, global: false }];
+      bootBundle = {
+        ...BUNDLE,
+        instructions: SHORT,
+        instructionsFiles: shortFiles,
+        instructionsBudget: instructionsBudgetFor(),
+      };
+      const s = await createSession({ cwd: '/repo', config: windows(32000, 200000) });
+      const start = s.bundle;
+      await s.setProfile('big');
+      expect(s.bundle.instructionsBudget).toBe(40000);
+      expect(s.bundle.instructions).toBe(start.instructions);
+      expect(s.bundle.hash).toBe(start.hash);
       bootBundle = undefined;
     });
   });
