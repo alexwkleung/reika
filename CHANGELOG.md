@@ -104,6 +104,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- The repo map now names exports it used to miss: `export { a, b as c }`, `export default App`,
+  `export function*`, `export declare …`, `export namespace NS` and CommonJS `module.exports`, a class
+  inside a C++ `namespace`, Objective-C interfaces and methods, a grouped Go `const ( … )`, Swift's
+  `indirect` / `nonisolated` / `@available(…)`, Rust's `pub static mut` and C# `record struct`.
+  Re-exports stay out, so a barrel file keeps none of the credit for a name it only forwards (#1428).
 - `git worktree move` and `git worktree repair` now ask first and run outside the sandbox once approved, as
   `git worktree add` does. Before, a move ran sandboxed and stopped half-way: the folder had moved, but
   git still pointed at the old place (#1424).

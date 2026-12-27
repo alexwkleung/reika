@@ -27,6 +27,88 @@ describe('extractSymbols', () => {
     ]);
   });
 
+  it('ts/js: an export list names what it exports, not the local binding', () => {
+    const src = [
+      'const a = 1;',
+      'const b = 2;',
+      'export { a, b as c, d as default };',
+      'export {',
+      '  multi,',
+      '  other as renamed,',
+      '};',
+      'export { away } from "./away";',
+      'export * from "./star";',
+      'notExported();',
+    ].join('\n');
+    expect(extractSymbols(src, '.ts')).toEqual(['a', 'c', 'd', 'multi', 'renamed']);
+  });
+
+  it('ts: a name imported and exported again is a re-export, not a definition', () => {
+    const src = [
+      "import { type CiteSource, helper as localHelper } from './sources';",
+      'import defaultThing from "./thing";',
+      'export type { CiteSource };',
+      'export { localHelper as helper };',
+      'export { defaultThing };',
+      'export const own = 1;',
+    ].join('\n');
+    expect(extractSymbols(src, '.ts')).toEqual(['own']);
+  });
+
+  it('ts/js: `export default App` names the binding', () => {
+    const src = [
+      'const App = () => 1;',
+      'export default App;',
+      'const localOnly = () => 2;',
+      'export default useSomething();',
+      'export default () => 3;',
+      'export default { anonymous: 1 };',
+    ].join('\n');
+    expect(extractSymbols(src, '.ts')).toEqual(['App']);
+  });
+
+  it('ts/js: a default-exported import is a re-export, not a definition', () => {
+    const src = ['import App from "./App";', 'export default App;'].join('\n');
+    expect(extractSymbols(src, '.ts')).toEqual([]);
+  });
+
+  it('ts/js: generator declarations keep their name', () => {
+    const src = [
+      'export function* gen() {}',
+      'export async function* stream() {}',
+      'export default function* main() {}',
+      'function* hidden() {}',
+      'const g = gen();',
+    ].join('\n');
+    expect(extractSymbols(src, '.ts')).toEqual(['main', 'gen', 'stream']);
+  });
+
+  it('js: module.exports forms, spreads and calls ignored', () => {
+    const src = [
+      'module.exports = { a, b: inner, ...spread };',
+      'module.exports = Foo;',
+      'module.exports.foo = 1;',
+      'module.exports = require("./dep");',
+      'module.exports = makeThing();',
+      'const local = 1;',
+    ].join('\n');
+    expect(extractSymbols(src, '.js')).toEqual(['a', 'b', 'Foo', 'foo']);
+  });
+
+  it('ts: declared declarations and namespaces', () => {
+    const src = [
+      'export declare function a(): void;',
+      'export declare const z: number;',
+      'export declare abstract class Base {}',
+      'export namespace NS {',
+      '  const local = 2;',
+      '}',
+      'declare function ambient(): void;',
+      'const other = 2;',
+    ].join('\n');
+    expect(extractSymbols(src, '.ts')).toEqual(['a', 'z', 'Base', 'NS']);
+  });
+
   it('python: top-level def/class, underscore-private dropped, methods not captured', () => {
     const src = [
       'import os',
@@ -60,6 +142,25 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.go')).toEqual(['New', 'Get', 'Store', 'Option', 'MaxSize']);
   });
 
+  it('go: names in a grouped const/var block; lowercase and inside-func locals dropped', () => {
+    const src = [
+      'package p',
+      'const (',
+      '\tMaxSize = 10',
+      '\tsecret = 2',
+      ')',
+      'var (',
+      '\tDefaultName string = "x"',
+      '\tWidth, Height int',
+      ')',
+      'func f() {',
+      '\tx := 1',
+      '\tx = 2',
+      '}',
+    ].join('\n');
+    expect(extractSymbols(src, '.go')).toEqual(['MaxSize', 'DefaultName', 'Width', 'Height']);
+  });
+
   it('rust: top-level items and pub methods; mod and private methods stay out', () => {
     const src = [
       'use std::fmt;',
@@ -87,6 +188,16 @@ describe('extractSymbols', () => {
     ]);
   });
 
+  it('rust: static mut names the static, not `mut`', () => {
+    const src = [
+      'pub static mut G: i32 = 0;',
+      'static mut hidden: u8 = 1;',
+      'pub static MAX: usize = 2;',
+      'let mut local = 3;',
+    ].join('\n');
+    expect(extractSymbols(src, '.rs')).toEqual(['G', 'hidden', 'MAX']);
+  });
+
   it('java/c#: types plus public/protected members, calls and locals ignored', () => {
     const src = [
       'package app;',
@@ -112,6 +223,18 @@ describe('extractSymbols', () => {
       'lookup',
       'ToString',
     ]);
+  });
+
+  it('c#: record struct names the record, not `struct`', () => {
+    const src = [
+      'public record struct P(int X);',
+      'public record class Sub(int X) : Base;',
+      'public record Point(int x, int y);',
+      'class Plain {',
+      '  void local() {}',
+      '}',
+    ].join('\n');
+    expect(extractSymbols(src, '.cs')).toEqual(['P', 'Sub', 'Point', 'Plain']);
   });
 
   it('kotlin: classes, objects, fun with generics and receivers', () => {
@@ -148,6 +271,17 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.swift')).toEqual(['Point', 'Drawable', 'draw', 'make', 'Canvas']);
   });
 
+  it('swift: indirect, nonisolated and attributed declarations', () => {
+    const src = [
+      'indirect enum E { case a }',
+      'public nonisolated func n() {}',
+      '@available(iOS 13, *) func av() {}',
+      'let localOnly = 1',
+      'compute(n)',
+    ].join('\n');
+    expect(extractSymbols(src, '.swift')).toEqual(['E', 'n', 'av']);
+  });
+
   it('c/c++: column-0 definitions and prototypes; pointers, methods, structs, typedefs', () => {
     const src = [
       '#include <stdio.h>',
@@ -176,6 +310,43 @@ describe('extractSymbols', () => {
       'node',
       'Color',
       'node_t',
+    ]);
+  });
+
+  it('c++: a class indented inside a namespace; forward declarations and methods stay out', () => {
+    const src = [
+      'namespace n {',
+      '  class Thing {',
+      '  public:',
+      '    void method();',
+      '  };',
+      '  struct Forward;',
+      '}',
+      'void top_level() {}',
+    ].join('\n');
+    expect(extractSymbols(src, '.cpp')).toEqual(['top_level', 'Thing']);
+  });
+
+  it('objective-c: interfaces, protocols and methods', () => {
+    const src = [
+      '@interface Foo : NSObject',
+      '- (void)doThing:(int)x;',
+      '+ (instancetype)shared;',
+      '@end',
+      '@protocol P',
+      '- (void)required;',
+      '@end',
+      '@implementation Foo',
+      'static void helper(void) {}',
+      '  [Foo new];',
+    ].join('\n');
+    expect(extractSymbols(src, '.m')).toEqual([
+      'helper',
+      'Foo',
+      'P',
+      'doThing',
+      'shared',
+      'required',
     ]);
   });
 
