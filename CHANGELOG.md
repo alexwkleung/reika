@@ -29,6 +29,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   (_Watering_, _Deadheading_, _Harvesting_), the perfumery bench's finishing steps (_Tincturing_,
   _Sublimating_, _Decanting_), and a few plain ones (_Pondering_, _Tinkering_, _Untangling_) so a
   long turn does not sound continuously in bloom.
+- The repo map reads Vue, Svelte, Dart, Scala, Elixir, Zig and OpenSCAD. A Vue or Svelte component is
+  named by its file (`UserCard.vue` gives `UserCard`), its `<script>` blocks are read as
+  TypeScript/JavaScript, and a mention anywhere in the markup counts when ranking — so a `.ts` module
+  forty components share is no longer ranked as if nothing used it (#1420).
 
 ### Changed
 

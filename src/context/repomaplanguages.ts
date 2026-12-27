@@ -13,6 +13,10 @@ export type Language = {
   // Language-level "is this part of the file's surface" rule (Python's _private, Go's
   // lowercase). TS/JS get the same effect from matching only `export` lines.
   keep?: (name: string) => boolean;
+  // A single-file component (`.vue`, `.svelte`): markup around one or more `<script>` blocks. The
+  // patterns run on the blocks only — the markup is not code — and the file's own name is the
+  // component other files mention, since nothing inside the file names it.
+  component?: boolean;
 };
 
 const JS_COMMENT = /\/\*[\s\S]*?\*\/|\/\/.*/g;
@@ -105,6 +109,35 @@ const goGroupNames: NameListPattern['names'] = match =>
     return m ? m[1].split(',').map(name => name.trim()) : [];
   });
 
+// Shared by TS/JS and by the two component formats whose `<script>` blocks are written in them.
+const JS_TS_PATTERNS: Language['patterns'] = [
+  /^export\s+default\s+(?:async\s+)?function\b\s*\*?\s*(\w+)/gm,
+  /^export\s+default\s+class\s+(\w+)/gm,
+  // `export default App`, where App is defined above.
+  {
+    re: /^export\s+default\s+(?!(?:function|class|async|null|undefined|true|false)\b)([A-Za-z_]\w*)\s*;?\s*$/gm,
+    names: singleNameUnlessImported,
+  },
+  /^export\s+(?:declare\s+)?(?:async\s+)?function\b\s*\*?\s*(\w+)/gm,
+  /^export\s+(?:declare\s+)?(?:const|let|var)\s+(?!enum\b)(\w+)/gm,
+  /^export\s+(?:declare\s+)?(?:abstract\s+)?class\s+(\w+)/gm,
+  /^export\s+(?:declare\s+)?type\s+(\w+)/gm,
+  /^export\s+(?:declare\s+)?interface\s+(\w+)/gm,
+  /^export\s+(?:declare\s+)?(?:const\s+)?enum\s+(\w+)/gm,
+  /^export\s+(?:declare\s+)?namespace\s+(\w+)/gm,
+  // `export { x } from './x'` is a re-export and names nothing here.
+  { re: /^export\s+(?:type\s+)?\{([^{}]*)\}(?!\s*from\b)/gm, names: exportListNames },
+  {
+    re: /^(?:exports\s*=\s*)?module\.exports\s*=\s*(?:exports\s*=\s*)?\{/gm,
+    names: commonJsObjectKeys,
+  },
+  {
+    re: /^(?:exports\s*=\s*)?module\.exports\s*=\s*(?:exports\s*=\s*)?(?!(?:exports|null|undefined|true|false)\b)([A-Za-z_]\w*)\s*;?\s*$/gm,
+    names: singleNameUnlessImported,
+  },
+  /^(?:module\.)?exports\.(\w+)\s*=(?!\s*require\b)/gm,
+];
+
 // Line-anchored definition shapes only. Regex can't see nesting, so the rule per language is:
 // capture what a reader skimming the file would call its API — top-level definitions, plus
 // members only where the language marks them (`pub fn`, `public …(`, `fun`, `func`).
@@ -113,33 +146,59 @@ const goGroupNames: NameListPattern['names'] = match =>
 export const LANGUAGES: Language[] = [
   {
     exts: ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'],
+    patterns: JS_TS_PATTERNS,
+  },
+  {
+    // Props (`export let x`) count: they are the component's interface, and a file that passes one
+    // mentions the name. A template's kebab-case `<user-card>` does not, and is left out.
+    exts: ['.vue', '.svelte'],
+    patterns: JS_TS_PATTERNS,
+    component: true,
+  },
+  {
+    exts: ['.dart'],
     patterns: [
-      /^export\s+default\s+(?:async\s+)?function\b\s*\*?\s*(\w+)/gm,
-      /^export\s+default\s+class\s+(\w+)/gm,
-      // `export default App`, where App is defined above.
-      {
-        re: /^export\s+default\s+(?!(?:function|class|async|null|undefined|true|false)\b)([A-Za-z_]\w*)\s*;?\s*$/gm,
-        names: singleNameUnlessImported,
-      },
-      /^export\s+(?:declare\s+)?(?:async\s+)?function\b\s*\*?\s*(\w+)/gm,
-      /^export\s+(?:declare\s+)?(?:const|let|var)\s+(?!enum\b)(\w+)/gm,
-      /^export\s+(?:declare\s+)?(?:abstract\s+)?class\s+(\w+)/gm,
-      /^export\s+(?:declare\s+)?type\s+(\w+)/gm,
-      /^export\s+(?:declare\s+)?interface\s+(\w+)/gm,
-      /^export\s+(?:declare\s+)?(?:const\s+)?enum\s+(\w+)/gm,
-      /^export\s+(?:declare\s+)?namespace\s+(\w+)/gm,
-      // `export { x } from './x'` is a re-export and names nothing here.
-      { re: /^export\s+(?:type\s+)?\{([^{}]*)\}(?!\s*from\b)/gm, names: exportListNames },
-      {
-        re: /^(?:exports\s*=\s*)?module\.exports\s*=\s*(?:exports\s*=\s*)?\{/gm,
-        names: commonJsObjectKeys,
-      },
-      {
-        re: /^(?:exports\s*=\s*)?module\.exports\s*=\s*(?:exports\s*=\s*)?(?!(?:exports|null|undefined|true|false)\b)([A-Za-z_]\w*)\s*;?\s*$/gm,
-        names: singleNameUnlessImported,
-      },
-      /^(?:module\.)?exports\.(\w+)\s*=(?!\s*require\b)/gm,
+      /^[ \t]*(?:(?:abstract|base|interface|final|sealed|mixin)\s+)*(?:class|mixin|enum|extension(?:\s+type)?)\s+(\w+)/gm,
+      /^typedef\s+[\w<>?,\t ]*?(\w+)\s*(?:=|;|\()/gm,
+      // Column 0 with a return type before the name, and a `(` after it: a top-level function. A
+      // call has no type in front of it and a `const`/`final`/`var` declaration has no `(`.
+      /^(?!(?:if|for|while|switch|return|throw|await|assert|else|case|default|do|try|catch|yield|new)\b)[A-Za-z_][\w<>?,\t ]*[ \t](\w+)[ \t]*\(/gm,
+      /^(?:const|final|var|late\s+final)\s+(?:[\w<>?,\t[\]]+[ \t]+)?(\w+)\s*=/gm,
     ],
+    keep: name => !name.startsWith('_'),
+  },
+  {
+    exts: ['.scala', '.sc'],
+    patterns: [
+      // `private` is left out of the modifier lists, the way Python's `_` and Go's lowercase are.
+      /^[ \t]*(?:(?:protected(?:\[[^\]]*\])?|override|final|sealed|abstract|case|implicit|lazy|inline|open|opaque|transparent)\s+)*(?:class|trait|object|enum)\s+(\w+)/gm,
+      /^[ \t]*(?:(?:protected(?:\[[^\]]*\])?|override|final|abstract|implicit|lazy|inline|transparent)\s+)*def\s+(\w+)/gm,
+      /^[ \t]*(?:(?:protected(?:\[[^\]]*\])?|override|implicit|lazy)\s+)*type\s+(\w+)/gm,
+    ],
+    keep: name => !name.startsWith('_'),
+  },
+  {
+    exts: ['.ex', '.exs'],
+    patterns: [
+      // `defmodule MyApp.User` names User: that is what the files that alias or call it mention.
+      /^[ \t]*defmodule\s+(?:[A-Z]\w*\.)*([A-Z]\w*)/gm,
+      // `defp` is private to the module and stays out.
+      /^[ \t]*def(?:macro|delegate|guard)?\s+(\w+)/gm,
+    ],
+    keep: name => !name.startsWith('_'),
+  },
+  {
+    exts: ['.zig'],
+    patterns: [
+      // `pub` is Zig's export marker; a bare `fn` or `const` is private to the file.
+      /^[ \t]*pub\s+(?:(?:inline|extern|export|noinline|threadlocal)\s+)*(?:fn|const|var)\s+(\w+)/gm,
+    ],
+  },
+  {
+    exts: ['.scad'],
+    // OpenSCAD marks nothing public, so `module` and `function` are the surface; a top-level
+    // `size = 10;` is a variable assignment, not a definition.
+    patterns: [/^[ \t]*module\s+(\w+)\s*\(/gm, /^[ \t]*function\s+(\w+)\s*\(/gm],
   },
   {
     exts: ['.py', '.pyi'],
@@ -255,12 +314,23 @@ export const C_KEYWORDS = new Set([
 export const LANGUAGE_BY_EXT = new Map<string, Language>();
 for (const lang of LANGUAGES) for (const ext of lang.exts) LANGUAGE_BY_EXT.set(ext, lang);
 
-export function extractSymbols(text: string, ext: string): string[] {
+export function extractSymbols(text: string, ext: string, fileName = ''): string[] {
   const lang = LANGUAGE_BY_EXT.get(ext);
   if (!lang) return [];
+  const seen = new Set<string>();
+  // The component is looked for first: if a file has more names than the map shows, the one other
+  // files mention is the one to keep.
+  if (lang.component) {
+    const own = componentName(fileName);
+    if (own) seen.add(own);
+  }
+  collect(lang, lang.component ? scriptBlocks(text) : text, seen);
+  return Array.from(seen);
+}
+
+function collect(lang: Language, text: string, seen: Set<string>): void {
   let imported: Set<string> | undefined;
   const isImported = (name: string) => (imported ??= importedJsNames(text)).has(name);
-  const seen = new Set<string>();
   for (const pattern of lang.patterns) {
     const re = pattern instanceof RegExp ? pattern : pattern.re;
     re.lastIndex = 0;
@@ -271,5 +341,19 @@ export function extractSymbols(text: string, ext: string): string[] {
       }
     }
   }
-  return Array.from(seen);
+}
+
+// `<script setup lang="ts">` in Vue, `<script context="module">` in Svelte: the tag's attributes
+// vary, its body is TS/JS. Joined with a newline so two blocks cannot run into one line.
+function scriptBlocks(text: string): string {
+  return Array.from(text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g), m => m[1]).join('\n');
+}
+
+// `UserCard.vue` gives `UserCard`. A name another file could mention has to be an identifier, so
+// `+page.svelte` and `[id].vue` give nothing — the path in the map line is all there is to say.
+// `index.vue` gives `index`, which at least keeps the file in the map.
+function componentName(fileName: string): string | null {
+  const stem = fileName.slice(Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\')) + 1);
+  const name = stem.replace(/\.[^.]+$/, '');
+  return /^[A-Za-z_]\w*$/.test(name) ? name : null;
 }
