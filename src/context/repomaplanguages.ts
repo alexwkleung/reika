@@ -13,10 +13,12 @@ export type Language = {
   // Language-level "is this part of the file's surface" rule (Python's _private, Go's
   // lowercase). TS/JS get the same effect from matching only `export` lines.
   keep?: (name: string) => boolean;
-  // A single-file component (`.vue`, `.svelte`): markup around one or more `<script>` blocks. The
-  // patterns run on the blocks only — the markup is not code — and the file's own name is the
-  // component other files mention, since nothing inside the file names it.
+  // A single-file component (`.vue`, `.svelte`, `.astro`): the file's own name is the component
+  // other files mention, since nothing inside the file names it.
   component?: boolean;
+  // The part of a file that is code, for a kind that is mostly not code (markup around a
+  // `<script>` block). The patterns run on what this returns; without it they see the whole file.
+  code?: (text: string) => string;
 };
 
 const JS_COMMENT = /\/\*[\s\S]*?\*\/|\/\/.*/g;
@@ -109,7 +111,43 @@ const goGroupNames: NameListPattern['names'] = match =>
     return m ? m[1].split(',').map(name => name.trim()) : [];
   });
 
-// Shared by TS/JS and by the two component formats whose `<script>` blocks are written in them.
+// `<script setup lang="ts">` in Vue, `<script context="module">` in Svelte: the tag's attributes
+// vary, its body is TS/JS. Joined with a newline so two blocks cannot run into one line. The body is
+// dedented because the patterns want `export` at column 0 and Prettier indents a Svelte script.
+function scriptBlocks(text: string): string {
+  return Array.from(text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g), m => dedent(m[1])).join(
+    '\n',
+  );
+}
+
+function dedent(code: string): string {
+  const indent = /^([ \t]*)\S/m.exec(code)?.[1];
+  return indent ? `\n${code}`.replaceAll(`\n${indent}`, '\n') : code;
+}
+
+// Astro's frontmatter: a `---` fence at the very top of the file, holding TS/JS.
+function astroCode(text: string): string {
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+  return `${frontmatter}\n${scriptBlocks(text)}`;
+}
+
+// `UserCard.vue` gives `UserCard`. A name another file could mention has to be an identifier, so
+// `+page.svelte` and `[id].vue` give nothing — the path in the map line is all there is to say.
+// `index.vue` gives `index`, which at least keeps the file in the map.
+function componentName(fileName: string): string | null {
+  const stem = fileName.slice(Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\')) + 1);
+  const name = stem.replace(/\.[^.]+$/, '');
+  return /^[A-Za-z_]\w*$/.test(name) ? name : null;
+}
+
+// The last part of `public.users`, `"public"."User"`, `` `db`.`orders` `` or `[dbo].[Users]`, unquoted.
+const sqlObjectName: NameListPattern['names'] = match => {
+  const last = /(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([\w$]+))$/.exec(match[1]);
+  const name = last?.[1] ?? last?.[2] ?? last?.[3] ?? last?.[4];
+  return name ? [name] : [];
+};
+
+// Shared by TS/JS and by the component formats whose code is written in them.
 const JS_TS_PATTERNS: Language['patterns'] = [
   /^export\s+default\s+(?:async\s+)?function\b\s*\*?\s*(\w+)/gm,
   /^export\s+default\s+class\s+(\w+)/gm,
@@ -154,6 +192,14 @@ export const LANGUAGES: Language[] = [
     exts: ['.vue', '.svelte'],
     patterns: JS_TS_PATTERNS,
     component: true,
+    code: scriptBlocks,
+  },
+  {
+    // Astro's TS is in a `---` frontmatter fence as well as in `<script>` blocks.
+    exts: ['.astro'],
+    patterns: JS_TS_PATTERNS,
+    component: true,
+    code: astroCode,
   },
   {
     exts: ['.dart'],
@@ -294,6 +340,30 @@ export const LANGUAGES: Language[] = [
     exts: ['.sh', '.bash', '.zsh'],
     patterns: [/^(?:function\s+)?([\w-]+)\s*\(\)\s*\{?/gm, /^function\s+([\w-]+)/gm],
   },
+  {
+    // Table, view, function, procedure, type and schema names — snake_case identifiers the app's
+    // queries mention. An index, trigger or sequence name is generated, not referenced, so it stays
+    // out: `pg_dump` writes a sequence for most tables, and they would fill the line.
+    // Upper/lower case is SQL's, hence `i`; `public.foo` names `foo`.
+    exts: ['.sql'],
+    patterns: [
+      {
+        re: /^[ \t]*create\s+(?:or\s+(?:replace|alter)\s+)?(?:(?:temporary|temp|global|local|unique|materialized|foreign|virtual|external|unlogged|recursive)\s+)*(?:table|view|function|procedure|type|domain|schema|enum)\s+(?:if\s+not\s+exists\s+)?(?!if\s+not\b)((?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|[A-Za-z_][\w$]*)(?:\.(?:"[^"\n]+"|`[^`\n]+`|\[[^\]\n]+\]|[A-Za-z_][\w$]*))*)/gim,
+        names: sqlObjectName,
+      },
+    ],
+  },
+  {
+    // Terraform names a block with a label in quotes; `resource "type" "name"` gives the name, the
+    // type being a provider's, and `var.region` / `module.vpc` / `aws_s3_bucket.logs` in the other
+    // files are what mentions it. A label may hold a `-`. `locals` is a block of assignments, not a
+    // definition.
+    exts: ['.tf'],
+    patterns: [
+      /^[ \t]*(?:resource|data)\s+"[^"]+"\s+"?([\w-]+)"?/gm,
+      /^[ \t]*(?:variable|output|module)\s+"?([\w-]+)"?/gm,
+    ],
+  },
 ];
 
 export const C_KEYWORDS = new Set([
@@ -327,7 +397,7 @@ export function extractSymbols(text: string, ext: string, fileName = ''): string
     const own = componentName(fileName);
     if (own) seen.add(own);
   }
-  collect(lang, lang.component ? scriptBlocks(text) : text, seen);
+  collect(lang, lang.code ? lang.code(text) : text, seen);
   return Array.from(seen);
 }
 
@@ -344,27 +414,4 @@ function collect(lang: Language, text: string, seen: Set<string>): void {
       }
     }
   }
-}
-
-// `<script setup lang="ts">` in Vue, `<script context="module">` in Svelte: the tag's attributes
-// vary, its body is TS/JS. Joined with a newline so two blocks cannot run into one line. The body is
-// dedented because the patterns want `export` at column 0 and Prettier indents a Svelte script.
-function scriptBlocks(text: string): string {
-  return Array.from(text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g), m => dedent(m[1])).join(
-    '\n',
-  );
-}
-
-function dedent(code: string): string {
-  const indent = /^([ \t]*)\S/m.exec(code)?.[1];
-  return indent ? `\n${code}`.replaceAll(`\n${indent}`, '\n') : code;
-}
-
-// `UserCard.vue` gives `UserCard`. A name another file could mention has to be an identifier, so
-// `+page.svelte` and `[id].vue` give nothing — the path in the map line is all there is to say.
-// `index.vue` gives `index`, which at least keeps the file in the map.
-function componentName(fileName: string): string | null {
-  const stem = fileName.slice(Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\')) + 1);
-  const name = stem.replace(/\.[^.]+$/, '');
-  return /^[A-Za-z_]\w*$/.test(name) ? name : null;
 }

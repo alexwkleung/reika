@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractSymbols } from './repomaplanguages.js';
+import { extractSymbols, LANGUAGE_BY_EXT, LANGUAGES } from './repomaplanguages.js';
 
 describe('extractSymbols', () => {
   it('ts/js: exported declarations only, plus CommonJS exports', () => {
@@ -257,6 +257,33 @@ describe('extractSymbols', () => {
     expect(extractSymbols(route.join('\n'), '.svelte', '+page.svelte')).toEqual(['data']);
     expect(extractSymbols('<script setup>const x = 1;</script>', '.vue', 'index.vue')).toEqual([
       'index',
+    ]);
+  });
+
+  it('astro: the frontmatter and <script> blocks are code, and the file names the component', () => {
+    const src = [
+      '---',
+      "import Layout from '../layouts/Layout.astro';",
+      'export interface Props {',
+      '  title: string;',
+      '}',
+      'export const prerender = true;',
+      'const { title } = Astro.props;',
+      '---',
+      '',
+      '<Layout title={title}>',
+      '  <slot />',
+      '</Layout>',
+      '',
+      '<script>',
+      '  export function hydrate() {}',
+      '</script>',
+    ].join('\n');
+    expect(extractSymbols(src, '.astro', 'BlogPost.astro')).toEqual([
+      'BlogPost',
+      'hydrate',
+      'prerender',
+      'Props',
     ]);
   });
 
@@ -768,7 +795,134 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.scad')).toEqual(['box', 'helper', 'area']);
   });
 
+  it('sql: create table/view/function/type, not an index, trigger, sequence or column', () => {
+    const src = [
+      '-- 0001_init.sql',
+      'CREATE TABLE IF NOT EXISTS user_accounts (',
+      '  id bigint PRIMARY KEY,',
+      '  email text NOT NULL',
+      ');',
+      'create or replace function public.touch_updated_at() returns trigger as $$',
+      'begin',
+      '  new.updated_at = now();',
+      '  return new;',
+      'end;',
+      '$$ language plpgsql;',
+      'CREATE MATERIALIZED VIEW active_users AS SELECT * FROM user_accounts;',
+      "CREATE TYPE mood AS ENUM ('ok', 'sad');",
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_user_accounts_email ON user_accounts (email);',
+      'create trigger set_updated_at before update on user_accounts for each row execute function touch_updated_at();',
+      "INSERT INTO user_accounts (email) VALUES ('a@b.c');",
+      "select count(*) from active_users where mood = 'ok';",
+      'CREATE TEMP TABLE scratch (x int);',
+      'CREATE SCHEMA billing;',
+      'CREATE SEQUENCE billing.invoice_no;',
+      'ALTER TABLE user_accounts ADD COLUMN created_at timestamptz;',
+    ].join('\n');
+    expect(extractSymbols(src, '.sql')).toEqual([
+      'user_accounts',
+      'touch_updated_at',
+      'active_users',
+      'mood',
+      'scratch',
+      'billing',
+    ]);
+  });
+
+  it('sql: a quoted name in any dialect is read whole, and `IF` is never the name', () => {
+    const src = [
+      'CREATE TABLE `users` (id int);',
+      'CREATE TABLE IF NOT EXISTS `shop`.`orders` (id int);',
+      'CREATE TABLE [dbo].[Invoices] (id int);',
+      'CREATE TABLE IF NOT EXISTS "public"."Post" (id int);',
+      'CREATE TABLE "audit-log" (id int);',
+      'CREATE TABLE warehouse.public.events (id int);',
+      'CREATE OR ALTER PROCEDURE dbo.close_month AS SELECT 1;',
+      'CREATE VIRTUAL TABLE search_index USING fts5(body);',
+      'CREATE TABLE IF NOT EXISTS ${name} (id int);',
+    ].join('\n');
+    expect(extractSymbols(src, '.sql')).toEqual([
+      'users',
+      'orders',
+      'Invoices',
+      'Post',
+      'audit-log',
+      'events',
+      'close_month',
+      'search_index',
+    ]);
+  });
+
+  it('terraform: resource/data labels, variables, outputs and modules', () => {
+    const src = [
+      'terraform {',
+      '  required_version = ">= 1.0"',
+      '}',
+      '',
+      'variable "region" {',
+      '  type = string',
+      '}',
+      '',
+      'resource "aws_s3_bucket" "logs" {',
+      '  bucket = "app-${var.region}-logs"',
+      '}',
+      '',
+      'data "aws_ami" "ubuntu" {',
+      '  most_recent = true',
+      '}',
+      '',
+      'module "vpc" {',
+      '  source = "./modules/vpc"',
+      '  region = var.region',
+      '}',
+      '',
+      'output "bucket_arn" {',
+      '  value = aws_s3_bucket.logs.arn',
+      '}',
+      '',
+      'module "edge-cache" {',
+      '}',
+      '',
+      'resource "aws_s3_bucket" "app-assets" {',
+      '}',
+      '',
+      'locals {',
+      '  tags = { Env = "prod" }',
+      '}',
+      '',
+      'resource "aws_instance" "web" {',
+      '  tags = local.tags',
+      '}',
+    ].join('\n');
+    expect(extractSymbols(src, '.tf')).toEqual([
+      'logs',
+      'ubuntu',
+      'app-assets',
+      'web',
+      'region',
+      'vpc',
+      'bucket_arn',
+      'edge-cache',
+    ]);
+  });
+
   it('unknown extension yields nothing', () => {
     expect(extractSymbols('export function x() {}', '.md')).toEqual([]);
+  });
+
+  // A second row claiming an extension silently takes the first row's files: the lookup is a map
+  // built row by row, so the last one wins. `.h` is C and Objective-C because one row holds both.
+  it('every extension belongs to exactly one row, in lowercase, and is looked up', () => {
+    const owners = new Map<string, number>();
+    for (const lang of LANGUAGES) {
+      for (const ext of lang.exts) {
+        expect(ext).toBe(ext.toLowerCase());
+        expect(ext.startsWith('.')).toBe(true);
+        expect(LANGUAGE_BY_EXT.get(ext)).toBe(lang);
+        owners.set(ext, (owners.get(ext) ?? 0) + 1);
+      }
+    }
+    expect([...owners].filter(([, count]) => count > 1)).toEqual([]);
+    expect(LANGUAGE_BY_EXT.size).toBe(owners.size);
   });
 });
