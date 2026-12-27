@@ -93,8 +93,9 @@ export async function callModel(opts: {
   // is over. Progress, so it drives the busy label and nothing else is remembered.
   onRateLimitWait?: (msLeft: number) => void;
   // A hosted reply gone quiet after its first token (`streamstall.ts`): milliseconds of silence so
-  // far, then 0, and whether the machine has any route out (#1410). Display only.
-  onStreamStall?: (quietMs: number, offline: boolean) => void;
+  // far, then 0; whether the machine has any route out; and how long since any bytes arrived, which
+  // keep-alives reset (#1410). Display only.
+  onStreamStall?: (quietMs: number, offline: boolean, noDataMs: number) => void;
   signal?: AbortSignal;
   // Learned char→token calibration, used to size the fit-to-window payload cap.
   calibration?: number;
@@ -190,7 +191,9 @@ export async function callModel(opts: {
   // interface up can be named offline rather than guessed at.
   const stall =
     opts.onStreamStall && !isLocalEngine(opts.config.baseURL)
-      ? trackStreamStall(quietMs => opts.onStreamStall?.(quietMs, quietMs > 0 && isOffline()))
+      ? trackStreamStall((quietMs, noDataMs) =>
+          opts.onStreamStall?.(quietMs, quietMs > 0 && isOffline(), noDataMs),
+        )
       : undefined;
   let callRepeating = false;
   let promptProgressLive = false;
@@ -248,6 +251,7 @@ export async function callModel(opts: {
       body: req,
       signal: opts.signal,
       onRateLimitWait: opts.onRateLimitWait,
+      onBytes: stall?.bytes,
     });
 
     for await (const chunk of stream) {

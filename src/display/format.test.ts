@@ -361,20 +361,25 @@ describe('rateLimitLabel', () => {
 // API, and a long one says the connection may be gone (#1410).
 describe('streamStallLabel', () => {
   it('says nothing while output is arriving', () => {
-    expect(streamStallLabel(0)).toBeUndefined();
+    expect(streamStallLabel(0, 0)).toBeUndefined();
   });
 
   it('counts a short silence as a wait for the API', () => {
-    expect(streamStallLabel(3_000)).toBe('Waiting 3s for the API');
-    expect(streamStallLabel(14_000)).toBe('Waiting 14s for the API');
+    expect(streamStallLabel(3_000, 3_000)).toBe('Waiting 3s for the API');
+    expect(streamStallLabel(14_000, 14_000)).toBe('Waiting 14s for the API');
+  });
+
+  it('stays a wait while bytes still arrive, however long there is no output', () => {
+    expect(streamStallLabel(45_000, 2_000)).toBe('Waiting 45s for the API');
+    expect(streamStallLabel(45_000, 2_000, true)).toBe('Waiting 45s for the API');
   });
 
   it('names a lost connection past the long silence, and offline when there is no route', () => {
-    expect(streamStallLabel(15_000, false)).toBe(
-      'No data for 15s — connection may be lost (esc to stop)',
+    expect(streamStallLabel(15_000, 15_000, false)).toBe(
+      'No data for 15s — connection may be lost',
     );
-    expect(streamStallLabel(45_000)).toBe('No data for 45s — connection may be lost (esc to stop)');
-    expect(streamStallLabel(45_000, true)).toBe('No data for 45s — offline (esc to stop)');
+    expect(streamStallLabel(45_000, 45_000)).toBe('No data for 45s — connection may be lost');
+    expect(streamStallLabel(45_000, 45_000, true)).toBe('No data for 45s — offline');
   });
 });
 

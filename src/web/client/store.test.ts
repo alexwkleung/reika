@@ -72,6 +72,7 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   rateLimitWait: 0,
   streamStall: 0,
   streamStallOffline: false,
+  streamStallNoData: 0,
   looping: false,
   ...over,
 });

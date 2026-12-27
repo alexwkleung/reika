@@ -56,9 +56,10 @@ A hosted provider that answers with a rate limit is waited out, with a countdown
 
 A hosted provider can also stop sending part-way through a reply, then send the rest at once. After a
 second of that the busy line reads `Waiting 3s for the API`, counting up until more arrives. After
-15 seconds of silence it changes to `No data for 45s — connection may be lost (esc to stop)`, or
-`offline` in place of the guess when the machine has no network interface up. Reika cannot tell a
-slow API from a dead connection, so it only relabels the wait and never stops on silence alone.
+15 seconds with nothing arriving, not even a keep-alive, it changes to
+`No data for 45s — connection may be lost`, or `offline` in place of the guess when the machine has no
+network interface up. Reika cannot tell a slow API from a dead connection, so it only relabels the
+wait and never stops on silence alone.
 
 If the connection drops part-way through a reply, Reika asks for that reply again once and says so. If
 the second try fails too, the turn ends with the reason. Finished steps and file edits are kept, so

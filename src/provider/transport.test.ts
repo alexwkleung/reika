@@ -207,6 +207,7 @@ async function drain(
   opts: {
     signal?: AbortSignal;
     onRateLimitWait?: (msLeft: number) => void;
+    onBytes?: () => void;
   } = {},
 ): Promise<string> {
   let text = '';
@@ -215,6 +216,24 @@ async function drain(
   }
   return text;
 }
+
+describe('onBytes (#1410)', () => {
+  it('reports a keep-alive comment, which yields no chunk', async () => {
+    await withServer(
+      res => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+        setTimeout(() => res.write(': keep-alive\n\n'), 50);
+        setTimeout(() => res.end('data: [DONE]\n\n'), 100);
+      },
+      async baseURL => {
+        let reads = 0;
+        expect(await drain(baseURL, '', { onBytes: () => reads++ })).toBe('hi');
+        expect(reads).toBe(3);
+      },
+    );
+  });
+});
 
 describe('session header', () => {
   afterEach(() => vi.unstubAllGlobals());

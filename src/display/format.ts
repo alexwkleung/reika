@@ -378,14 +378,18 @@ export function rateLimitLabel(msLeft: number): string {
 // nothing else: no abort, no retry.
 export const STREAM_STALL_LOST_MS = 15_000;
 
-// The busy label while a hosted reply is quiet part-way (#1355, #1410), in both front ends. `offline`
-// is the machine's own route state (`tools/_net.ts` `isOffline`, read by the provider that reported
-// the silence): with no interface up it says so rather than guess at the connection.
-export function streamStallLabel(quietMs: number, offline = false): string | undefined {
+// The busy label while a hosted reply is quiet part-way (#1355, #1410), in both front ends. The
+// wording turns on `noDataMs`, not `quietMs`: a router sending keep-alives while the model works is
+// a wait, and calling it a lost connection would have the user cancel a good reply. `offline` is the
+// machine's own route state (`tools/_net.ts` `isOffline`).
+export function streamStallLabel(
+  quietMs: number,
+  noDataMs: number,
+  offline = false,
+): string | undefined {
   if (quietMs <= 0) return undefined;
-  const quiet = formatDurationMs(quietMs);
-  if (quietMs < STREAM_STALL_LOST_MS) return `Waiting ${quiet} for the API`;
-  return `No data for ${quiet} — ${offline ? 'offline' : 'connection may be lost'} (esc to stop)`;
+  if (noDataMs < STREAM_STALL_LOST_MS) return `Waiting ${formatDurationMs(quietMs)} for the API`;
+  return `No data for ${formatDurationMs(noDataMs)} — ${offline ? 'offline' : 'connection may be lost'}`;
 }
 
 // The busy label while a turn is held for its background tasks (#1174), in both front ends.

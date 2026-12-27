@@ -33,9 +33,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - When a hosted API goes quiet for a second or more part-way through a reply, the busy line says so and
   counts (`Waiting 3s for the API`), in the terminal and on the web page. Before, it looked like Reika
   had frozen (#1397).
-- After 15 seconds of that silence the busy line says the connection may be lost
-  (`No data for 45s — connection may be lost (esc to stop)`), or that the machine is offline when it
-  has no network interface up. It stays a label: Reika never stops or retries on silence alone (#1410).
+- After 15 seconds with nothing at all arriving, the busy line says the connection may be lost
+  (`No data for 45s — connection may be lost`), or that the machine is offline when it has no network
+  interface up. A router's keep-alives count as data, so a slow model behind one still reads as a wait.
+  It stays a label: Reika never stops or retries on silence alone (#1410).
 - Pasting an image with ctrl-v now works on Linux, reading the clipboard with `wl-paste` on Wayland or
   `xclip` on X11, and in WSL through PowerShell. Wayland and WSL are not yet confirmed on a real desktop
   (#1384). When the tool is missing, the notice names the package to install (#1304).

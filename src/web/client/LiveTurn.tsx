@@ -53,7 +53,11 @@ export function busyLabel(live: WireLive): { text: string | null; tone: string }
   if (live.rateLimitWait > 0) return { text: rateLimitLabel(live.rateLimitWait), tone: 'info' };
   if (prefill) return { text: prefill, tone: 'prefill' };
   // Ahead of the call being written, whose count has stopped moving.
-  const stalled = streamStallLabel(live.streamStall, live.streamStallOffline);
+  const stalled = streamStallLabel(
+    live.streamStall,
+    live.streamStallNoData,
+    live.streamStallOffline,
+  );
   if (stalled) return { text: stalled, tone: 'info' };
   // Ahead of the recovery and looping labels: the reasoning they were about has ended.
   const writing = callProgressLabel(live.callProgress);
