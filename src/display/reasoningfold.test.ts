@@ -127,6 +127,19 @@ describe('foldSpilledReasoning with the real closing tag in the tail', () => {
   });
 });
 
+describe('placeholder reasoning', () => {
+  it.each([' ', '" "', '"', '" ', '\n'])('draws nothing for %j, live or committed', reasoning => {
+    expect(foldedLiveFields(reasoning, '')).toEqual({ reasoning: '', content: '' });
+    const msg = { role: 'assistant' as const, reasoning, content: '' };
+    expect(foldedAssistantFields(msg)).toEqual({ content: '' });
+    expect(msg.reasoning).toBe(reasoning);
+  });
+
+  it.each(['Now tests.', '"foo" is the key', '.'])('keeps the short thought %j', reasoning => {
+    expect(foldedLiveFields(reasoning, '').reasoning).toBe(reasoning);
+  });
+});
+
 describe('foldedAssistantFields', () => {
   it('drops the folded content and keeps the reasoning, ignoring the other fields', () => {
     const out = foldedAssistantFields({

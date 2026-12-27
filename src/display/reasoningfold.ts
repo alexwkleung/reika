@@ -50,6 +50,10 @@ function findRealClosingTag(content: string): { start: number; end: number } | n
   return null;
 }
 
+// Some hosts send a placeholder thought before a tool call, a bare space or a literal `" "`, which
+// drew an empty Thinking block. A lone `"` counts too, or the placeholder paints as it streams in.
+const PLACEHOLDER_REASONING = /^[\s"]*$/;
+
 export function foldSpilledReasoning(
   reasoning: string | undefined,
   content: string | undefined,
@@ -68,7 +72,7 @@ export function foldSpilledReasoning(
     if (!tag) return { reasoning: r + c, content: '' };
     return { reasoning: r + c.slice(0, tag.start), content: c.slice(tag.end).trimStart() };
   }
-  return { reasoning: r, content: c };
+  return { reasoning: PLACEHOLDER_REASONING.test(r) ? '' : r, content: c };
 }
 
 // The same fold for a whole assistant message, applying to `reasoning`/`content` only. Split out so

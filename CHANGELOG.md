@@ -100,6 +100,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- The Thinking block no longer appears with nothing in it but `" "` or a blank line, which some API
+  models send before a tool call (#1412).
 - A connection that drops part-way through a reply no longer ends the turn at once. Reika asks for that
   reply again, one time, and says so. If that fails too, the error says the connection dropped, where it
   used to read only `terminated`, and the text that had arrived stays on screen (#1408).
