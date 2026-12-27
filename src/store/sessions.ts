@@ -201,11 +201,11 @@ export function modelHistoryFromScrollback(messages: Message[]): Message[] {
   );
 }
 
-// What a call the save caught mid-flight is answered with (#1452). Not a silent drop and not a
-// "did nothing": a bash call may have run and changed files before the process died, so its outcome
-// is unknown, and the model has to be told so.
+// What a call the save left without a result is answered with (#1452). Not a silent drop and not a
+// "did nothing": a bash call may have run and changed files before the process died. Nor "it ran":
+// a call queued behind a slow one in its round never started, and the file cannot say which it was.
 export const UNFINISHED_CALL_RESULT =
-  'No result: the session was saved before this call finished. It may have run and changed files; its outcome is unknown.';
+  'No result: the session was saved before this call finished. It may not have started, or it may have run and changed files; its outcome is unknown.';
 
 // A strict OpenAI-compatible API rejects a request whose assistant message names a call no `tool`
 // message answers — a 400, and one that would repeat on every later prompt of the session, since

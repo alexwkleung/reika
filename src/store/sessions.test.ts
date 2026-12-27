@@ -286,6 +286,8 @@ describe('modelHistoryFromScrollback', () => {
     // The model reads the summary, not an empty result, and is told the command may have run.
     expect(UNFINISHED_CALL_RESULT).toMatch(/^No result: .*saved before this call finished/);
     expect(UNFINISHED_CALL_RESULT).toContain('unknown');
+    // A call queued behind a slow one never ran, so the text must not claim it did.
+    expect(UNFINISHED_CALL_RESULT).toContain('may not have started');
   });
 
   it('answers the missing call of a round that was partly answered', () => {
