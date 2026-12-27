@@ -105,7 +105,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 ### Fixed
 
 - The line that says how to move to a git worktree the model just made now opens in color
-  (`Worktree created: …`), so it stands out from the grey rows around it.
+  (`Worktree created: …`), so it stands out from the grey rows around it (#1416).
 - The Thinking block no longer appears with nothing in it but `" "` or a blank line, which some API
   models send before a tool call (#1412).
 - A connection that drops part-way through a reply no longer ends the turn at once. Reika asks for that
