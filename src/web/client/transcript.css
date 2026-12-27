@@ -186,11 +186,14 @@
 .reasoning-details[open] ~ .reasoning-tail-toggle {
   display: none;
 }
-/* Capped to the transcript viewport less the Thinking header (--reika-transcript-h, measured in
-   App.tsx), filled from the bottom; once full, the oldest row fades at the top. Never under 8 rows:
-   a tall dialog on a short window leaves the transcript almost no height. */
+/* Capped to the transcript viewport less the Thinking header and a few rows of air above it
+   (--reika-transcript-h, measured in App.tsx), filled from the bottom; once full, the oldest row
+   fades at the top. The air is the terminal's: its live region reserves rows under the viewport
+   top, so a long thought never runs to the edge of the screen. Never under 8 rows: a tall dialog
+   on a short window leaves the transcript almost no height. */
 .reasoning-window {
-  max-height: max(8 * 1.6em, var(--reika-transcript-h) - 1.6em);
+  --reasoning-air: calc(3 * 1.6em);
+  max-height: max(8 * 1.6em, var(--reika-transcript-h) - 1.6em - var(--reasoning-air));
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -199,7 +202,10 @@
 /* The plan is drawn under the live thought. The commit drops this and adds rows at the top only, so
    the text being followed stays put. */
 .live .reasoning-window {
-  max-height: max(8 * 1.6em, var(--reika-transcript-h) - var(--reika-live-plan-h) - 1.6em);
+  max-height: max(
+    8 * 1.6em,
+    var(--reika-transcript-h) - var(--reika-live-plan-h) - 1.6em - var(--reasoning-air)
+  );
 }
 .reasoning-window > .reasoning-text {
   flex: none;

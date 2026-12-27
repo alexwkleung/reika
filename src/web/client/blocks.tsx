@@ -21,9 +21,10 @@ export const GLYPH = {
   shell: '$',
 } as const;
 
-// The window is capped in transcript.css to the transcript viewport less the "Thinking" header
-// (--reika-transcript-h). A committed thought longer than that shows the toggle once the window
-// measures it overflowing: source lines alone cannot say, since the cap is the viewport's height.
+// The window is capped in transcript.css to the transcript viewport less the "Thinking" header and a
+// few rows of air above it (--reika-transcript-h). A committed thought longer than that shows the
+// toggle once the window measures it overflowing: source lines alone cannot say, since the cap is
+// the viewport's height.
 
 // Blank-line runs and edge whitespace would become empty rows inside the bar (ui/Scrollback.tsx
 // reasoningLines does the same).
