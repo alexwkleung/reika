@@ -1,4 +1,9 @@
-import { LAUNCH_FLAGS_USAGE, readLaunchFlag, type LaunchFlags } from '../launchflags.js';
+import {
+  LAUNCH_FLAGS_USAGE,
+  RESUME_USAGE,
+  readLaunchFlag,
+  type LaunchFlags,
+} from '../launchflags.js';
 
 // Apart from command.ts, which loads config.ts: the flags have to be applied before that.
 
@@ -9,6 +14,7 @@ export const WEB_USAGE = `usage: reika web [--port <n>] [--window] ...   serve t
   --port <n>            listen on this port (default: a free one)
   --window              open it in an app window (Chrome, Edge, Brave or Chromium); closing the
                         window stops reika. Without one of those, a tab in the default browser
+${RESUME_USAGE}
 ${LAUNCH_FLAGS_USAGE}
   -h, --help            show this
 
@@ -41,6 +47,9 @@ export function parseWebArgs(argv: string[]): WebArgs | null {
     } else {
       throw new Error(`unexpected argument ${a}\n${WEB_USAGE}`);
     }
+  }
+  if (args.resume?.kind === 'pick') {
+    throw new Error('reika web --resume needs a session id; the page lists sessions under History');
   }
   return args;
 }

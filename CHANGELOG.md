@@ -7,6 +7,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- `reika -c` (`--continue`) reopens the project's latest session, `reika --resume` picks one from a list,
+  and `reika --resume <id>` reopens an exact one. Exiting prints that command as the last line. `reika web`
+  takes `-c` and `--resume <id>` too (#1443).
 - Launch flags for what used to take an environment variable: `--yolo` (or `--bypass`) skips every
   approval, `--no-sandbox` turns the sandbox off, and `--mode` and `--profile` now work for the terminal
   and `reika web` as well as `-p`. `--mode` without `-p` used to be ignored without a word; `--json`,

@@ -90,6 +90,20 @@ describe('parseCommandLine', () => {
     expect(parseCommandLine(['--bypass']).launch).toEqual({ yolo: true });
   });
 
+  it('reads --continue and --resume, with or without an id', () => {
+    const resumeOf = (...argv: string[]) => parseCommandLine(argv).launch.resume;
+    expect(resumeOf('-c')).toEqual({ kind: 'latest' });
+    expect(resumeOf('--continue')).toEqual({ kind: 'latest' });
+    expect(resumeOf('--resume')).toEqual({ kind: 'pick' });
+    expect(resumeOf('--resume', '--yolo')).toEqual({ kind: 'pick' });
+    expect(resumeOf('-r', '8d90ed', '--yolo')).toEqual({ kind: 'id', id: '8d90ed' });
+  });
+
+  it('refuses both resume flags at once, and either with -p', () => {
+    expect(() => parseCommandLine(['-c', '--resume'])).toThrow(/one of --continue and --resume/);
+    expect(() => parseCommandLine(['-p', 'x', '-c'])).toThrow(/do not work with -p/);
+  });
+
   it('refuses a headless-only flag without -p, since the TUI would drop it silently', () => {
     for (const flag of ['--json', '--stream', '--save']) {
       expect(() => parseCommandLine([flag])).toThrow(`${flag} applies to a headless run; add -p`);

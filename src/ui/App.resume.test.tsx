@@ -5,6 +5,7 @@ import type { Config, ContextBundle, Message } from '../types.js';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { LaunchResume } from '../store/launchresume.js';
 import type * as SessionsModule from '../store/sessions.js';
 import type * as ConfigModule from '../config.js';
 import type * as LastStateModule from '../laststate.js';
@@ -103,8 +104,11 @@ function plain(frame: string | undefined): string {
   return (frame ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 }
 
-async function mountApp() {
-  const app = render(<App />);
+async function mountApp(
+  launchResume?: LaunchResume,
+  onLeave?: (work: Promise<unknown>, resume: string | null) => void,
+) {
+  const app = render(<App launchResume={launchResume} onLeave={onLeave} />);
   for (let i = 0; i < 400 && !plain(app.lastFrame()).includes('╭'); i++) await tick(25);
   if (!plain(app.lastFrame()).includes('╭')) throw new Error('App never finished loading');
   return app;
@@ -180,6 +184,51 @@ describe('session auto-save and /resume', () => {
       const entries = await listSessions(projectDir);
       return entries.length === 2 && entries[0].title === 'fix the parser';
     }, 'the resumed session to be re-saved in place');
+    app.unmount();
+  });
+
+  it('opens on the session --continue found, and names it on exit', async () => {
+    const first = await mountApp();
+    await submit(first, 'fix the parser');
+    await waitFor(async () => (await listSessions(projectDir)).length === 1, 'the first save');
+    first.unmount();
+    const [entry] = await listSessions(projectDir);
+
+    const onLeave = vi.fn();
+    const app = await mountApp({ kind: 'entry', entry }, onLeave);
+    await waitFor(() => plain(app.lastFrame()).includes('Resumed "fix the parser"'), 'the resume');
+    await submit(app, 'carry on');
+    expect(historiesSeen.at(-1)!.map(m => ('content' in m ? m.content : m.role))).toEqual([
+      'fix the parser',
+      're: fix the parser',
+    ]);
+    const id = entry.path.match(/([0-9a-f]{6})\.jsonl$/)![1];
+    app.unmount();
+    await waitFor(() => onLeave.mock.calls.length === 1, 'the leave');
+    // The save it hands over, or it could land in the next test's directory.
+    await onLeave.mock.calls[0][0];
+    expect(onLeave).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining(`reika --resume ${id}`),
+    );
+  });
+
+  it('opens the picker for a bare --resume, and says so when there is nothing', async () => {
+    const untouched = vi.fn();
+    (await mountApp(undefined, untouched)).unmount();
+    await waitFor(() => untouched.mock.calls.length === 1, 'the leave');
+    expect(untouched).toHaveBeenCalledWith(expect.anything(), null);
+
+    const empty = await mountApp({ kind: 'pick' });
+    await waitFor(() => plain(empty.lastFrame()).includes('No saved sessions'), 'the notice');
+    await submit(empty, 'fix the parser');
+    await waitFor(async () => (await listSessions(projectDir)).length === 1, 'the first save');
+    empty.unmount();
+
+    const app = render(<App launchResume={{ kind: 'pick' }} />);
+    await waitFor(() => plain(app.lastFrame()).includes('• Resume'), 'the picker');
+    app.stdin.write('\r');
+    await waitFor(() => plain(app.lastFrame()).includes('Resumed "fix the parser"'), 'the resume');
     app.unmount();
   });
 

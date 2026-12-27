@@ -1,4 +1,9 @@
-import { LAUNCH_FLAGS_USAGE, readLaunchFlag, type LaunchFlags } from '../launchflags.js';
+import {
+  LAUNCH_FLAGS_USAGE,
+  RESUME_USAGE,
+  readLaunchFlag,
+  type LaunchFlags,
+} from '../launchflags.js';
 import type { DefaultMode } from '../types.js';
 
 // The command line (#52), kept apart from the runner so cli.tsx can decide which front-end to
@@ -30,6 +35,7 @@ export const USAGE = `usage: reika                  start the interactive TUI in
        reika debug [<id>]      follow a running session's debug log from a second terminal
                                (reika debug -h for more)
 
+${RESUME_USAGE}; with no id, pick from a list
 ${LAUNCH_FLAGS_USAGE}
 
   -p, --prompt [text]   run one turn headless; reads stdin when no text is given
@@ -113,6 +119,10 @@ export function parseCommandLine(argv: string[]): {
     } else {
       throw new Error(`unexpected argument ${a}\n${USAGE}`);
     }
+  }
+  // A headless run always starts fresh; dropping the flag would answer without the history.
+  if (headless && launch.resume) {
+    throw new Error(`--continue and --resume do not work with -p\n${USAGE}`);
   }
   // The TUI reads none of these, so starting one would drop the flag without a word.
   const headlessOnly = (['json', 'stream', 'save', 'interactive'] as const).find(k => args[k]);

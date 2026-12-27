@@ -235,7 +235,7 @@ the session. A log written to `REIKA_DEBUG_FILE` isn't listed.
 
 ## Launch flags
 
-Shortcuts for settings you'd pick per launch. They work with `reika`, `reika -p` and `reika web`
+Shortcuts for settings you'd pick per launch. These work with `reika`, `reika -p` and `reika web`
 (after the word `web`), apply to that launch only, and beat the matching environment variable, which
 still works on its own.
 
@@ -245,6 +245,26 @@ still works on its own.
 | `--no-sandbox`       | `REIKA_SANDBOX=0`: shell commands run unsandboxed. `reika --yolo --no-sandbox` leaves nothing between the model and your machine                      |
 | `--mode <mode>`      | `REIKA_DEFAULT_MODE=<mode>`: `agent`, `plan`, `vibe`, `minimal`, `grind` or `chat`                                                                    |
 | `--profile <name>`   | No variable. Opens on that profile and stays on it across mode switches, like a `/model` pick, but the next launch doesn't remember it                |
+
+### Reopening a session
+
+```sh
+reika -c                  # or --continue: this project's latest session
+reika --resume            # or -r: pick from this project's sessions
+reika --resume 8d90ed     # that exact session
+```
+
+When you exit, the last line printed is the command that reopens the session you were in
+(`Resume this session: reika --resume 8d90ed`), so two terminals in one project don't get mixed up. It
+isn't printed when nothing was saved (an empty session, or
+`REIKA_AUTOSAVE=0`). The id is the end of the session's file name; if two share one, Reika lists both and
+takes the full name.
+
+These behave like `/resume`: the history comes back, and the mode and model are the ones a launch would
+open on, so `--mode` and `--profile` combine with them. A session that holds only a chat opens in chat
+mode, and one with no chat opens in agent mode if you were in chat. `reika web` takes `-c` and
+`--resume <id>` (its History pane is the list), and `-p` takes neither. Don't open one session in two
+terminals at once: both save to the same file, and the last to save wins.
 
 ## Headless mode
 

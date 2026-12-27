@@ -2043,7 +2043,7 @@ export function createController(opts: {
       if (entries.length === 0) {
         entries = await listSessions(historyRoot, true);
         if (chatsOnly) entries = entries.filter(e => e.chat);
-        if (target === '' && entries.length > 0)
+        if (target !== 'root' && entries.length > 0)
           heading = chatsOnly
             ? 'no chats for this project — saved with /save'
             : 'none for this project — saved with /save';

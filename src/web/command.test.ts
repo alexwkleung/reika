@@ -37,6 +37,15 @@ describe('parseWebArgs', () => {
     ).toMatchObject({ port: 8080, yolo: true, mode: 'plan', profile: 'kimi' });
   });
 
+  it('takes --continue and --resume <id>, and points a bare --resume at the page', () => {
+    expect(parseWebArgs(['web', '-c'])?.resume).toEqual({ kind: 'latest' });
+    expect(parseWebArgs(['web', '--resume', '8d90ed'])?.resume).toEqual({
+      kind: 'id',
+      id: '8d90ed',
+    });
+    expect(() => parseWebArgs(['web', '--resume'])).toThrow(/needs a session id/);
+  });
+
   it('refuses a bad port with the usage', () => {
     for (const bad of [['--port'], ['--port', '0'], ['--port', '65536'], ['--port', '1.5']]) {
       expect(() => parseWebArgs(['web', ...bad])).toThrow(/--port needs[\s\S]*usage: reika web/);
@@ -582,5 +591,61 @@ describe('runWeb --window', () => {
 describe('--window timings', () => {
   it('waits out the page’s longest reconnect before reading the window as closed', () => {
     expect(WINDOW_TIMINGS.pageGoneMs).toBeGreaterThan(MAX_BACKOFF_MS);
+  });
+});
+
+describe('--continue and --resume', () => {
+  it('opens on the session, keeps the launch notices, and names it when it stops', async () => {
+    const root = await mkdtemp(join(tmp, 'history-'));
+    const path = join(root, '2026-12-01T00-00-00-000Z-8d90ed.jsonl');
+    await writeFile(
+      path,
+      ['{"version":1}', '{"role":"user","content":"fix the parser"}'].join('\n'),
+    );
+    const t = await start({
+      resume: {
+        kind: 'entry',
+        entry: { path, title: 'fix the parser', savedAt: '2026-12-01', messageCount: 1 },
+      },
+      loadConfig: () => ({ ...config, projectEnvNotice: 'kept notice' }) as Config,
+    });
+    expect(t.session().loadHistory).toHaveBeenCalledWith(
+      [{ role: 'user', content: 'fix the parser' }],
+      [],
+    );
+    const events = await new Promise<string>((resolve, reject) => {
+      const req = request(
+        {
+          host: '127.0.0.1',
+          port: t.run.port,
+          path: '/events',
+          headers: { Host: `127.0.0.1:${t.run.port}`, Authorization: `Bearer ${t.token}` },
+        },
+        res => {
+          let body = '';
+          res.on('data', c => {
+            body += String(c);
+            if (!body.includes('kept notice')) return;
+            req.destroy();
+            resolve(body);
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(events).toContain('Resumed \\"fix the parser\\"');
+  });
+
+  it('exits with an error when the file cannot be read', async () => {
+    const t = ioWith({
+      resume: {
+        kind: 'entry',
+        entry: { path: join(tmp, 'gone.jsonl'), savedAt: '2026-12-01', messageCount: 1 },
+      },
+    });
+    expect(await runWeb({ port: 0, window: false, help: false }, t.io)).toBe(1);
+    expect(t.err.join('')).toMatch(/could not resume/);
+    expect(t.session().mcp.close).toHaveBeenCalled();
   });
 });
