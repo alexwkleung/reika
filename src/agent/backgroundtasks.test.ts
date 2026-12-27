@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { noticeRuns } from '../display/format.js';
 import type { ToolResult } from '../types.js';
 import {
   BACKGROUND_OUTPUT_CHARS,
@@ -179,6 +180,22 @@ describe('backgroundReceipt', () => {
     expect(backgroundReceipt({ ...base, result: { summary: '' } })).toBe(
       'Background task 1 finished: npm test (5s)',
     );
+  });
+
+  // The front ends color the status by the receipt's shape, so rewording it here must fail there.
+  it('has its failed status colored as a bash row has, and exit 0 left plain', () => {
+    const toned = (result: Partial<ToolResult>, durationMs = 5000) =>
+      noticeRuns(
+        backgroundReceipt({ ...base, durationMs, result: { summary: '', ...result } }),
+      ).filter(r => r.tone);
+    const changes = { files: [file('src/foo (1).js')], more: 0 };
+    expect(toned({ exitCode: 1 })).toEqual([{ text: 'exit 1', tone: 'warn' }]);
+    expect(toned({ exitCode: 127, changes }, 3_723_000)).toEqual([
+      { text: 'exit 127', tone: 'warn' },
+    ]);
+    expect(toned({ exitCode: null })).toEqual([{ text: 'killed', tone: 'error' }]);
+    expect(toned({ exitCode: 0 })).toEqual([]);
+    expect(toned({})).toEqual([]);
   });
 
   it('names one changed file, and says nothing about files when none changed', () => {

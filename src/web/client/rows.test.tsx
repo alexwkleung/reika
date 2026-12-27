@@ -314,6 +314,17 @@ describe('notices, errors, shell and the rest', () => {
     expect(html).toContain('<span class="row-system-lead">Not sandboxed:</span>');
   });
 
+  it('colors a failed background task status', () => {
+    const html = row({
+      role: 'system',
+      content: 'Background task 1 finished: npm test (exit 1, 5s)',
+      tone: 'info',
+      emphasis: 'lead',
+    });
+    expect(html).toContain('<span class="row-system-lead">Background task 1 finished:</span>');
+    expect(html).toContain('<span class="outcome-warn">exit 1</span>');
+  });
+
   it('info and default notices take the caret; emphasis line tints the whole row', () => {
     expect(row({ role: 'system', content: 'Folded', tone: 'info' })).toContain('row-system--info');
     const def = row({ role: 'system', content: 'Agent mode.' });
