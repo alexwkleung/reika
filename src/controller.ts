@@ -1523,8 +1523,6 @@ export function createController(opts: {
     front: CommandFrontEnd,
     carried: SubmitAnswers = {},
   ): Promise<SubmitAnswers | 'abort'> => {
-    // A shell command, not a prompt: a link or a skill's words in it are its arguments.
-    if (isShellShortcut(prompt, snapshot.mode)) return {};
     const skill =
       carried.skill !== undefined ? carried.skill : await decideSkillRoute(prompt, front);
     if (skill === 'abort') return 'abort';
@@ -1544,7 +1542,12 @@ export function createController(opts: {
     front: CommandFrontEnd,
     carried: SubmitAnswers = {},
   ): Promise<SubmitAnswers | 'abort'> => {
-    const answers = await askPromptQuestions(prompt, front, carried);
+    // A shell command, not a prompt: a link or a skill's words in it are its arguments. A mode
+    // command's text is never run as a shell shortcut (`/plan !ls` is a prompt), so only a typed
+    // line skips the questions this way.
+    const answers = isShellShortcut(prompt, snapshot.mode)
+      ? {}
+      : await askPromptQuestions(prompt, front, carried);
     if (answers === 'abort') return 'abort';
     const implementMode = carried.implementMode ?? (await decideImplementMode(prompt, front));
     if (implementMode === 'abort') return 'abort';
@@ -1563,13 +1566,17 @@ export function createController(opts: {
     const echo: Message = { role: 'user', content: raw, meta: true };
     const answers = await askPromptQuestions(prompt, front);
     if (answers === 'abort') {
-      // The dialog was dismissed, so nothing is sent: the line stays in the scrollback as the
-      // record of what was typed, since the box has already cleared.
-      append(echo, {
-        role: 'system',
-        content: 'Cancelled. The prompt was not sent.',
-        tone: 'info',
-      });
+      // The dialog was dismissed, so nothing is sent. A front end with a box gets the line back in
+      // it, its attachments with it, as a cancelled typed prompt does; otherwise the line stays in
+      // the scrollback as the record of what was typed, since the box has already cleared.
+      if (front.onCancelled) front.onCancelled(raw);
+      else {
+        append(echo, {
+          role: 'system',
+          content: 'Cancelled. The prompt was not sent.',
+          tone: 'info',
+        });
+      }
       return;
     }
     await controller.submitPrompt(

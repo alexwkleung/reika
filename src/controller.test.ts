@@ -2919,7 +2919,22 @@ describe('controller.runCommand', () => {
       }
     });
 
-    it('keeps the line in the scrollback when a question it raised is dismissed', async () => {
+    it('puts the line and its images back in the box when a question it raised is dismissed', async () => {
+      const { controller, session } = controllerIn('agent');
+      const ask = vi.fn(async (): Promise<number | 'abort'> => 'abort');
+      const onCancelled = vi.fn();
+      const onImagesTaken = vi.fn();
+      await controller.runCommand(
+        '/plan fix https://example.com/x',
+        commandFront({ ask, onCancelled, onImagesTaken }),
+      );
+      expect(session!.submit).not.toHaveBeenCalled();
+      expect(onCancelled).toHaveBeenCalledWith('/plan fix https://example.com/x');
+      expect(onImagesTaken).not.toHaveBeenCalled();
+      expect(controller.messages).toEqual([note(MODE_BANNERS.plan)]);
+    });
+
+    it('keeps the line in the scrollback on a dismissal when the front end has no box', async () => {
       const { controller, session } = controllerIn('agent');
       const ask = vi.fn(async (): Promise<number | 'abort'> => 'abort');
       await controller.runCommand('/plan fix https://example.com/x', commandFront({ ask }));
@@ -2929,6 +2944,17 @@ describe('controller.runCommand', () => {
         echo('/plan fix https://example.com/x'),
         { role: 'system', content: 'Cancelled. The prompt was not sent.', tone: 'info' },
       ]);
+    });
+
+    it('asks about a link in text that opens with !, since a mode prompt is never a shell shortcut', async () => {
+      const { controller, session } = controllerIn('agent');
+      const ask = vi.fn(async (): Promise<number | 'abort'> => PASTED_LINK_KEEP_CLOSED);
+      await controller.runCommand(
+        '/plan !build failed\nError: see https://example.com/docs for details',
+        commandFront({ ask }),
+      );
+      expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: expect.any(String) }));
+      expect(session!.submit.mock.calls[0][0]).toContain('https://example.com/docs');
     });
   });
 

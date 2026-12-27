@@ -130,6 +130,17 @@ describe('resolveModeCommand', () => {
       expect(cmd).toMatchObject({ notice: expect.stringContaining('not run') });
     });
 
+    it('says the text was not run when /shell is given one in shell mode already', () => {
+      const cmd = resolveModeCommand('shell', {
+        mode: 'shell',
+        busy: false,
+        prompt: 'ls -la',
+      });
+      expect(cmd).toMatchObject({ kind: 'refuse' });
+      expect(cmd).toMatchObject({ content: expect.stringContaining('Already in shell mode.') });
+      expect(cmd).toMatchObject({ content: expect.stringContaining('was not run') });
+    });
+
     it('leaves whitespace-only text as a bare switch', () => {
       expect(resolveModeCommand('plan', { mode: 'agent', busy: false, prompt: '   ' })).toEqual({
         kind: 'switch',
