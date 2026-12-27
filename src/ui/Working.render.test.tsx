@@ -3,8 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'ink-testing-library';
 import chalk from 'chalk';
 import { Working } from './Working.js';
+import { theme } from './theme.js';
+import { busyTimelineFaults } from '../display/busytimeline.fixture.js';
 import { shimmerRamp } from '../display/shimmer.js';
-import { WORKING_WORDS, nextSweep, nextWordIndex, ticksPerWord } from '../display/workingwords.js';
+import {
+  nextSweep,
+  nextWordIndex,
+  SHIMMER_PAUSE,
+  SHIMMER_STEP,
+  TICK_MS,
+  ticksPerWord,
+  WORKING_WORDS,
+} from '../display/workingwords.js';
 
 const plain = (s: string | undefined) => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 
@@ -140,6 +150,45 @@ describe('shimmer sweep (#914)', () => {
     app.rerender(<Working label="Processing context 0%" accent={other} />);
     await vi.advanceTimersByTimeAsync(0);
     expect(tipColumn(app.lastFrame(), other)).toBeLessThan(4);
+    app.unmount();
+  });
+});
+
+describe('Working through a long turn', () => {
+  const level = chalk.level;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    chalk.level = 3;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    chalk.level = level;
+  });
+
+  it('keeps the spinner, the glow and the words moving as harness labels come and go', async () => {
+    const app = render(<Working words={WORKING_WORDS} />);
+    // The interval starts with the mount's effect, so let that run before the first tick.
+    await vi.advanceTimersByTimeAsync(0);
+    const line = () => plain(app.lastFrame()).trim();
+    const faults = await busyTimelineFaults({
+      show: async (text, tone) => {
+        app.rerender(
+          <Working label={text ?? undefined} words={WORKING_WORDS} accent={theme[tone]} />,
+        );
+        await vi.advanceTimersByTimeAsync(0);
+      },
+      tick: async () => {
+        await vi.advanceTimersByTimeAsync(TICK_MS);
+      },
+      label: () => line().slice(2).replace(/…$/, ''),
+      spinner: () => line()[0]!,
+      glow: {
+        // The label with its colors, past the spinner's own cell.
+        at: () => (app.lastFrame() ?? '').trim().replace(/[\u2800-\u28ff]/, ''),
+        longestStill: (SHIMMER_PAUSE + 1) * SHIMMER_STEP,
+      },
+    });
+    expect(faults).toEqual([]);
     app.unmount();
   });
 });
