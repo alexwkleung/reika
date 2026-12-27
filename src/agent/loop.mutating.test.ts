@@ -116,6 +116,16 @@ describe('mayAffectTypes', () => {
     expect(mayAffectTypes('write', { path: 'package.json' }, CWD)).toBe(true);
   });
 
+  it('is false for a file outside the project, which the project tsc never reads', () => {
+    expect(mayAffectTypes('edit', { path: '/repo-wt/src/a.ts' }, CWD)).toBe(false);
+    expect(mayAffectTypes('write', { path: '../repo-wt/src/a.ts' }, CWD)).toBe(false);
+    expect(mayAffectTypes('write', { path: '~/repo-wt/src/a.ts' }, CWD)).toBe(false);
+    expect(mayAffectTypes('bash', { command: 'cd /repo-wt && echo "x" > src/a.ts' }, CWD)).toBe(
+      false,
+    );
+    expect(mayAffectTypes('edit', { path: '/repo/src/a.ts' }, CWD)).toBe(true);
+  });
+
   it('still counts a call whose path it cannot read', () => {
     // Fail toward checking: a malformed call is not evidence the target is inert.
     expect(mayAffectTypes('edit', {}, CWD)).toBe(true);
@@ -146,6 +156,12 @@ describe('typecheckAnchor', () => {
   it('skips a docs target so the walk-up starts from the code', () => {
     expect(typecheckAnchor('bash', { command: 'touch README.md packages/web/src/a.ts' }, CWD)).toBe(
       join(CWD, 'packages/web/src/a.ts'),
+    );
+  });
+
+  it('skips a target outside the project', () => {
+    expect(typecheckAnchor('bash', { command: 'touch /repo-wt/a.ts src/a.ts' }, CWD)).toBe(
+      join(CWD, 'src/a.ts'),
     );
   });
 

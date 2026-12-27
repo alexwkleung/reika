@@ -132,7 +132,8 @@ window.
 - **`REIKA_BASH_IDLE_MS`** — A hung command (a server, a watcher, a prompt waiting on input) goes
   silent, so this bound catches it without shortening the ceiling for real work. `0` disables
 - **`REIKA_TYPECHECK`** — TypeScript/JavaScript projects only, and it skips itself where there is
-  no `tsconfig.json` or no local `tsc`, so it costs nothing elsewhere. `0` is for a project that
+  no `tsconfig.json` or no local `tsc`, so it costs nothing elsewhere. Files outside the project, such
+  as another git worktree, are not checked: `/cd` there first. `0` is for a project that
   verifies types its own way, or finds a whole-program `tsc` run twice per turn too slow. See
   `REIKA_TSCONFIG` under [Diagnostics](#diagnostics) for picking the config
 - **`REIKA_REQUEST_TIMEOUT_MS`** — Unset, Reika waits as long as it takes. llama.cpp can send

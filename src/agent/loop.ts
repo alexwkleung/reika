@@ -110,7 +110,7 @@ import {
 import { withDeclineFeedback } from '../approval.js';
 import { collectSourcedUrls, normalizeUrl } from '../tools/_exfil.js';
 import { groundUrlsForPlan } from '../tools/_urls.js';
-import { resolveUserPath } from '../tools/_paths.js';
+import { escapesProject, resolveUserPath } from '../tools/_paths.js';
 import { referencesSpill } from '../tools/_spill.js';
 import { isInspectionEscape } from '../tools/_readonly.js';
 import { sandboxExecAvailable } from '../tools/_sandbox.js';
@@ -284,14 +284,20 @@ function isTypeRelevantPath(path: string): boolean {
 // with no path counts, as willMutate counts it), and the parsed write targets for bash. The
 // baseline waits for the first call with one, so a turn that only edits docs/scripts/configs runs
 // no tsc at all, and an inert edit ahead of a .ts edit leaves the baseline correct, since it
-// changed no diagnostic.
+// changed no diagnostic. A file outside the project (another worktree) counts as inert too: the
+// check runs the project's own tsc and tsconfig, so it would report a pass on a file it never read.
 function typeRelevantTargets(name: string, args: Record<string, unknown>, cwd: string): string[] {
   if (MUTATING_TOOLS.has(name)) {
     const path = typeof args.path === 'string' ? args.path : '';
-    return path === '' || isTypeRelevantPath(path) ? [path] : [];
+    if (path === '') return [path];
+    return isTypeRelevantPath(path) && !escapesProject(cwd, resolveUserPath(cwd, path))
+      ? [path]
+      : [];
   }
   if (name !== 'bash') return [];
-  return writeTargets(String(args.command ?? ''), cwd).filter(t => isTypeRelevantPath(t));
+  return writeTargets(String(args.command ?? ''), cwd).filter(
+    t => isTypeRelevantPath(t) && !escapesProject(cwd, t),
+  );
 }
 
 export function mayAffectTypes(name: string, args: Record<string, unknown>, cwd: string): boolean {
