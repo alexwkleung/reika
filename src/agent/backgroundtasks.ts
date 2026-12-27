@@ -2,7 +2,7 @@ import type { ToolResult } from '../types.js';
 import { formatDurationMs } from '../display/format.js';
 import { spillResult } from '../tools/_spill.js';
 import { maskShellData } from '../tools/_readonly.js';
-import { PIPEFAIL, pipesOutput } from './plantrack.js';
+import { PIPEFAIL } from './plantrack.js';
 
 // #1174 (REIKA_BACKGROUND_TASK, default on; `0` is the baseline arm): shell commands the model started with
 // `background_task`, for the turn that started them. Per-turn on purpose: a result lands in the
@@ -305,7 +305,8 @@ async function cappedOutput(payload: string): Promise<string> {
 // still the pipeline's own, so it is shown as ever.
 function pipedSuccess(command: string): boolean {
   const masked = maskShellData(command);
-  return PIPEFAIL.test(masked) === false && pipesOutput(masked, lastPipelineStart(masked));
+  // Not `pipesOutput`, which stops at a `)`: `(cd web && npm test) | tail` is piped past its subshell.
+  return !PIPEFAIL.test(masked) && masked.slice(lastPipelineStart(masked)).includes('|');
 }
 
 // Where a command's last pipeline begins: after the last `;`, newline, `&&`, `||` or lone `&` the

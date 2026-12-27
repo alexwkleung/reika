@@ -407,7 +407,7 @@ export const PIPEFAIL = /(?:^|\s)-[a-zA-Z]*o pipefail\b/;
 
 // Whether the command ending at `from` feeds a pipe before its pipeline ends. `2>&1` and `&>f` are
 // redirects, not the `&` that ends a command.
-export function pipesOutput(text: string, from: number): boolean {
+function pipesOutput(text: string, from: number): boolean {
   for (let i = from; i < text.length; i++) {
     const c = text[i];
     if (c === ';' || c === '\n' || c === ')') return false;

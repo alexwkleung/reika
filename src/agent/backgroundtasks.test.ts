@@ -227,6 +227,13 @@ describe('backgroundReceipt', () => {
     expect(receipt('cat a | wc -l && npm test', 0)).toBe(
       finish('cat a | wc -l && npm test', 'exit 0, '),
     );
+    // A subshell's pipe comes after its `)`; one inside it that is not last hides nothing.
+    expect(receipt('(cd web && npm test) | tail -20', 0)).toBe(
+      finish('(cd web && npm test) | tail -20', ''),
+    );
+    expect(receipt('(npm test | tail; true)', 0)).toBe(
+      finish('(npm test | tail; true)', 'exit 0, '),
+    );
     // A piped run that failed still reports it, and keeps its color.
     expect(receipt('npm test | tail -20', 1)).toBe(finish('npm test | tail -20', 'exit 1, '));
     expect(receipt('npm test | tail -20', null)).toBe(finish('npm test | tail -20', 'killed, '));
