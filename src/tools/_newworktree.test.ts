@@ -4,6 +4,7 @@ import type * as NodeOs from 'node:os';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { noticeLead } from '../display/scrollbackrules.js';
 import type { ToolResult } from '../types.js';
 import { withNewWorktreeNote } from './_newworktree.js';
 import { runningSandboxed } from './_sandbox.js';
@@ -57,8 +58,10 @@ describe.skipIf(runningSandboxed() || realpathSync(tmpdir()) === '/tmp')(
       const wt = join(base, 'wt');
       expect(result.notice).toEqual({
         tone: 'info',
-        content: `Worktree created at ${wt}. To have the model work there, type \`/cd ${wt}\`, then send your next message.`,
+        emphasis: 'lead',
+        content: `Worktree created: ${wt}. To have the model work there, type \`/cd ${wt}\`, then send your next message.`,
       });
+      expect(noticeLead(result.notice?.content ?? '')).toBe('Worktree created:');
       expect(result.payload).toMatch(/^out\n\n\(reika: the new worktree /);
       expect(result.payload).toContain('Only the user can move the session');
     });
@@ -67,7 +70,7 @@ describe.skipIf(runningSandboxed() || realpathSync(tmpdir()) === '/tmp')(
       const notice = { tone: 'warn' as const, content: 'first' };
       const result = await add('../wt', { summary: 'Ran', notice });
       expect(result.notice?.tone).toBe('warn');
-      expect(result.notice?.content).toMatch(/^first\nWorktree created at /);
+      expect(result.notice?.content).toMatch(/^first\nWorktree created: /);
     });
 
     it('says nothing for one inside the project or in temp', async () => {
