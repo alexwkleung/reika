@@ -72,6 +72,31 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.ts')).toEqual([]);
   });
 
+  it('js: a file with no semicolons keeps its own names after an import', () => {
+    const src = [
+      "import './app.css'",
+      "import thing from './thing'",
+      "import * as ns from './ns'",
+      "import other, { helper } from './other'",
+      'const own = 1',
+      'const App = () => own',
+      'export { own, thing, ns, helper }',
+      'export default App',
+    ].join('\n');
+    expect(extractSymbols(src, '.js')).toEqual(['App', 'own']);
+  });
+
+  it('ts/js: comments inside an export list name nothing and hide nothing', () => {
+    const src = ['export {', '  // public, stable', '  a,', '  b, // the b', '  /* c */ c,', '};'];
+    expect(extractSymbols(src.join('\n'), '.ts')).toEqual(['a', 'b', 'c']);
+  });
+
+  it('ts/js: a literal or part of a longer word is not an export name', () => {
+    expect(extractSymbols('export default null;', '.ts')).toEqual([]);
+    expect(extractSymbols('module.exports = true;', '.js')).toEqual([]);
+    expect(extractSymbols('export default functionRegistry;', '.ts')).toEqual(['functionRegistry']);
+  });
+
   it('ts/js: generator declarations keep their name', () => {
     const src = [
       'export function* gen() {}',
@@ -93,6 +118,61 @@ describe('extractSymbols', () => {
       'const local = 1;',
     ].join('\n');
     expect(extractSymbols(src, '.js')).toEqual(['a', 'b', 'Foo', 'foo']);
+  });
+
+  it('js: a module.exports object gives its own keys, not parameters or nested values', () => {
+    const src = [
+      'module.exports = {',
+      '  // main, entry',
+      '  run,',
+      '  add(x, y) { return { x, y }; },',
+      '  async load(p, q) {},',
+      '  get size() { return 1; },',
+      '  made: make(r, s),',
+      '  list: [t, 2],',
+      '  rules: { semi: 2, quotes: 1 },',
+      "  text: 'a, b }',",
+      '  pattern: /[{,"]/,',
+      '  arrow: (u, v) => u,',
+      '  last,',
+      '};',
+      'const after = { no: 1, nope: 2 };',
+    ].join('\n');
+    expect(extractSymbols(src, '.js')).toEqual([
+      'run',
+      'add',
+      'load',
+      'size',
+      'made',
+      'list',
+      'rules',
+      'text',
+      'pattern',
+      'arrow',
+      'last',
+    ]);
+  });
+
+  it('js: module.exports assigned together with exports', () => {
+    expect(extractSymbols('exports = module.exports = debug;', '.js')).toEqual(['debug']);
+    expect(extractSymbols('module.exports = exports = { a, b };', '.js')).toEqual(['a', 'b']);
+  });
+
+  it('ts: an import shown in a doc comment does not hide the export', () => {
+    const src = ['/**', "import isCi from 'is-ci';", '*/', 'export default isCi;'].join('\n');
+    expect(extractSymbols(src, '.ts')).toEqual(['isCi']);
+  });
+
+  it('js: a required module exported again is a re-export', () => {
+    const src = [
+      "const a = require('./a');",
+      "const { b, c: d } = require('./b');",
+      'module.exports = { a, b, renamed: d, e: require("./e"), own, wrapped: a.make() };',
+      'module.exports.f = require("./f");',
+      'exports.g = require("./g");',
+      'module.exports = a;',
+    ].join('\n');
+    expect(extractSymbols(src, '.js')).toEqual(['own', 'wrapped']);
   });
 
   it('ts: declared declarations and namespaces', () => {
@@ -159,6 +239,30 @@ describe('extractSymbols', () => {
       '}',
     ].join('\n');
     expect(extractSymbols(src, '.go')).toEqual(['MaxSize', 'DefaultName', 'Width', 'Height']);
+  });
+
+  it('go: iota members keep their whole name; fields and arguments of a value stay out', () => {
+    const src = [
+      'const ( // colors',
+      '\tRed Color = iota',
+      '\tGreen',
+      '\tBlue // last',
+      ')',
+      'var (',
+      ')',
+      'var (',
+      '\tDefaults = Config{',
+      '\t\tName: "x",',
+      '\t}',
+      '\tMade = build(',
+      '\t\tArg,',
+      '\t)',
+      '\tAfter = 1',
+      ')',
+    ];
+    const names = ['Red', 'Green', 'Blue', 'Defaults', 'Made', 'After'];
+    expect(extractSymbols(src.join('\n'), '.go')).toEqual(names);
+    expect(extractSymbols(src.join('\r\n'), '.go')).toEqual(names);
   });
 
   it('rust: top-level items and pub methods; mod and private methods stay out', () => {
@@ -327,6 +431,27 @@ describe('extractSymbols', () => {
     expect(extractSymbols(src, '.cpp')).toEqual(['top_level', 'Thing']);
   });
 
+  it('c/c++: template parameters, qualified uses and carried-over casts are not definitions', () => {
+    const src = [
+      'template <',
+      '  typename A,',
+      '  class T',
+      '>',
+      'class Box',
+      '{',
+      '};',
+      'struct Outer {',
+      '  struct ns::Used field;',
+      '};',
+      'int sum(int a) {',
+      '  return a',
+      '      + (int) offset',
+      '      - (long)width;',
+      '}',
+    ].join('\n');
+    expect(extractSymbols(src, '.cpp')).toEqual(['sum', 'Box', 'Outer']);
+  });
+
   it('objective-c: interfaces, protocols and methods', () => {
     const src = [
       '@interface Foo : NSObject',
@@ -348,6 +473,11 @@ describe('extractSymbols', () => {
       'shared',
       'required',
     ]);
+  });
+
+  it('objective-c: a forward-declared protocol is not a definition', () => {
+    const src = ['@protocol Later;', '@protocol One, Two;', '@protocol Real <NSObject>'].join('\n');
+    expect(extractSymbols(src, '.h')).toEqual(['Real']);
   });
 
   it('ruby: def with self. and punctuation, class/module', () => {
