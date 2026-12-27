@@ -208,6 +208,7 @@ describe('committed events', () => {
       expect.objectContaining({
         type: 'catalog',
         catalog: {
+          hints: expect.objectContaining({ model: '[name]' }),
           models: expect.arrayContaining([
             expect.objectContaining({ name: 'other', active: true }),
           ]),

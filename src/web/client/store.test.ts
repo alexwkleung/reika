@@ -281,9 +281,12 @@ describe('foldEvent: committed events', () => {
         active: true,
       },
     ];
-    expect(fold(base, { type: 'catalog', seq: 1, catalog: { models } }).catalog).toEqual({
-      models,
-    });
+    expect(fold(base, { type: 'catalog', seq: 1, catalog: { models, hints: {} } }).catalog).toEqual(
+      {
+        models,
+        hints: {},
+      },
+    );
   });
 
   it('history replaces the list and historyAdd appends one line', () => {

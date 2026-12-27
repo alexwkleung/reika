@@ -56,6 +56,7 @@ const session = (over: Partial<WireState> = {}): WireState => ({
 });
 
 const catalog: WireCatalog = {
+  hints: { issue: '<number>', model: '[name]' },
   models: [
     {
       name: 'default',
@@ -520,6 +521,41 @@ describe('Composer', () => {
     await m.press('Escape');
     expect(m.container.querySelector('[role="listbox"]')).toBeNull();
     expect(m.sent).toEqual([]);
+    await m.unmount();
+  });
+
+  it('draws what a command takes after its space, and never sends it', async () => {
+    const m = await mount();
+    const hint = () => m.container.querySelector('.composer-hint')?.textContent ?? null;
+    await m.type('/issue');
+    expect(hint()).toBeNull();
+    await m.type('/issue ');
+    expect(hint()).toBe('<number>');
+    expect(m.box().value).toBe('/issue ');
+    expect(m.box().getAttribute('aria-description')).toBe('<number>');
+    await m.type('/issue 4');
+    expect(hint()).toBeNull();
+    expect(m.box().getAttribute('aria-description')).toBeNull();
+    await m.press('Enter');
+    expect(m.sent).toEqual([expect.objectContaining({ type: 'submit', text: '/issue 4' })]);
+    await m.unmount();
+  });
+
+  it('Enter on a full command sends it even when it wants an argument; a partial one is filled in', async () => {
+    const m = await mount({
+      completions: text => ({
+        kind: 'command',
+        partial: text,
+        items: [{ value: '/issue', display: '/issue <number>', needsArgument: true }],
+      }),
+    });
+    await m.type('/iss');
+    await m.press('Enter');
+    expect(m.box().value).toBe('/issue ');
+    expect(m.sent).toEqual([]);
+    await m.type('/issue');
+    await m.press('Enter');
+    expect(m.sent).toEqual([expect.objectContaining({ type: 'submit', text: '/issue' })]);
     await m.unmount();
   });
 

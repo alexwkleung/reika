@@ -75,7 +75,8 @@ import { loadSession, type SessionEntry, type SessionSides } from '../store/sess
 import { type ModelTarget } from './models.js';
 import { nextMode } from '../agent/modes.js';
 import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../display/shellline.js';
-import { acceptSuggestion, argumentHint, type SuggestionState } from './suggest.js';
+import { argumentHint } from '../display/commandhint.js';
+import { acceptSuggestion, type SuggestionState } from './suggest.js';
 import { buildSummary, hasActivity } from './summary.js';
 import { QueuedList, queuedRows } from './QueuedList.js';
 import { createController, type InputFrontEnd, type TurnFrontEnd } from '../controller.js';
@@ -1546,7 +1547,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             argumentHint={
               approvalTyping || questionTyping !== null
                 ? null
-                : argumentHint(inputValue, bundle?.skills)
+                : argumentHint(inputValue, controller.commandHints())
             }
             placeholder={
               // A reason that should stop the model has to say so: "tell me the script" read as

@@ -1,3 +1,4 @@
+import type { CommandHints } from '../display/commandhint.js';
 import { COMMANDS } from './commands.js';
 
 export type Suggestion = {
@@ -104,13 +105,14 @@ export function acceptSuggestion(value: string, selected: Suggestion, partial: s
   return selected.needsArgument ? `${accepted} ` : accepted;
 }
 
-// The hint drawn after `/command ` until an argument is typed. Null for a command that declares none.
-export function argumentHint(value: string, skills: SkillEntry[] = []): string | null {
-  const name = /^\/(\S+) $/.exec(value)?.[1].toLowerCase();
-  if (!name) return null;
-  const builtIn = COMMANDS.find(c => c.name === name);
-  if (builtIn) return builtIn.args ?? null;
-  return skills.find(s => s.name === name)?.argumentHint ?? null;
+// Every command's hint, for both input boxes. A built-in shadows a skill of its name, hint or not.
+export function commandHints(skills: SkillEntry[]): CommandHints {
+  const builtIns = new Set(COMMANDS.map(c => c.name));
+  const hints: CommandHints = {};
+  for (const c of COMMANDS) if (c.args) hints[c.name] = c.args;
+  for (const s of skills)
+    if (s.argumentHint && !builtIns.has(s.name)) hints[s.name] = s.argumentHint;
+  return hints;
 }
 
 function matchFiles(files: string[], partial: string): string[] {

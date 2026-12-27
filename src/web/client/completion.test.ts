@@ -31,8 +31,16 @@ describe('completionRequestText', () => {
 
 describe('acceptCompletion', () => {
   it('replaces the partial at the end of the text', () => {
-    expect(acceptCompletion('look at @ap', '@src/app.ts', '@ap')).toBe('look at @src/app.ts');
-    expect(acceptCompletion('/mo', '/model', '/mo')).toBe('/model');
+    expect(
+      acceptCompletion('look at @ap', { value: '@src/app.ts', display: 'src/app.ts' }, '@ap'),
+    ).toBe('look at @src/app.ts');
+    const model = { value: '/model', display: '/model [name]' };
+    expect(acceptCompletion('/mo', model, '/mo')).toBe('/model');
+  });
+
+  it('leaves a space after a command that needs an argument', () => {
+    const issue = { value: '/issue', display: '/issue <number>', needsArgument: true };
+    expect(acceptCompletion('/iss', issue, '/iss')).toBe('/issue ');
   });
 });
 

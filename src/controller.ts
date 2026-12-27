@@ -104,7 +104,8 @@ import { clearIdentity, enableAnon, isAnon } from './ui/identity.js';
 import { isSaveCommand } from './ui/commands.js';
 import { expandPastes, type PastedText } from './display/pastes.js';
 import { buildModelTargets, type ModelTarget } from './ui/models.js';
-import { computeSuggestions, type SuggestionState } from './ui/suggest.js';
+import type { CommandHints } from './display/commandhint.js';
+import { commandHints, computeSuggestions, type SuggestionState } from './ui/suggest.js';
 import {
   CONFIRM_ACCEPT,
   implementModeConfirmSpec,
@@ -489,6 +490,8 @@ export type Controller = {
   // The completion list for the input box's text: commands, skills, MCP commands, `/model`
   // arguments and `@` files. Null before boot and when nothing matches.
   completions(text: string): SuggestionState | null;
+  // What each slash command takes, drawn dimmed after `/command `.
+  commandHints(): CommandHints;
   // A front end saw the box become a prompt (`isWarmEdge`): with REIKA_WARM on, prefill the
   // engine's cache with the prefix the submit will send (#81, #998). Only while idle and outside
   // shell mode; a repeat on the same prefix (a second tab) dedupes in the warmer.
@@ -1835,6 +1838,7 @@ export function createController(opts: {
         calibration: session.calibration ?? 1,
       });
     },
+    commandHints: () => commandHints(session?.bundle.skills ?? []),
     completions: text => {
       if (!session) return null;
       return computeSuggestions(

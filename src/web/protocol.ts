@@ -15,6 +15,7 @@ import type {
 import type { ConfirmSpec } from '../ui/dialogspecs.js';
 import type { ModelTarget } from '../ui/models.js';
 import { isPasteMarker, type PastedText } from '../display/pastes.js';
+import type { CommandHints } from '../display/commandhint.js';
 import type { SuggestionState } from '../ui/suggest.js';
 import type { Approvals } from '../ui/summary.js';
 
@@ -27,7 +28,8 @@ import type { Approvals } from '../ui/summary.js';
 // 4: scrubbed on the server (#990): a delta's `drop`, the /resume dialog by id, no user `display`.
 // 5: `typing`, the box becoming a prompt, so the server can warm the engine's cache (#998).
 // 6: images: `POST /upload` answers a `WireUpload`, `submit.images` names them, `discard` (#979).
-export const PROTOCOL_VERSION = 6;
+// 7: the catalog's `hints`, what each slash command takes.
+export const PROTOCOL_VERSION = 7;
 
 // Spelled out rather than imported from the mode module; a test holds it to MODE_CYCLE.
 export const WIRE_MODES = [
@@ -220,12 +222,15 @@ export function sameCatalog(a: WireCatalog, b: WireCatalog): boolean {
   return sameJson(a, b);
 }
 
-// What the mode and model pills offer. `models` carries each target's base URL, as the model
+// What the mode and model pills offer, and what each slash command takes. `models` carries each target's base URL, as the model
 // picker's dialog does.
-export type WireCatalog = { models: ModelTarget[] };
+export type WireCatalog = { models: ModelTarget[]; hints: CommandHints };
 
 export function wireCatalog(controller: Controller): WireCatalog {
-  return { models: controller.modelTargets().map(t => ({ ...t })) };
+  return {
+    models: controller.modelTargets().map(t => ({ ...t })),
+    hints: controller.commandHints(),
+  };
 }
 
 // A completion list, or null for none. `partial` is the tail of the text an item replaces.
