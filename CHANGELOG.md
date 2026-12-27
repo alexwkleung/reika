@@ -25,6 +25,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   (#1384). When the tool is missing, the notice names the package to install (#1304).
 - The web page's busy line shows how long the turn has run (`Blooming… · 42s`), as the terminal's does,
   and keeps the right time after a reload (#1390).
+- The busy line's rotating verbs grew by thirty-two more: the caretaking half of the garden
+  (_Watering_, _Deadheading_, _Harvesting_), the perfumery bench's finishing steps (_Tincturing_,
+  _Sublimating_, _Decanting_), and a few plain ones (_Pondering_, _Tinkering_, _Untangling_) so a
+  long turn does not sound continuously in bloom.
 
 ### Changed
 

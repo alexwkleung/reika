@@ -30,6 +30,48 @@ describe('WORKING_WORDS', () => {
   it('holds a longer word longer, so it is swept in full', () => {
     expect(ticksPerWord('Photosynthesizing')).toBeGreaterThan(ticksPerWord('Budding'));
   });
+
+  // One capitalized word, nothing else: the busy line appends "…" to it and the web page's test
+  // reads the word back off the rendered label.
+  it('is one plain capitalized word each', () => {
+    expect(WORKING_WORDS.filter(w => !/^[A-Z][a-z]+$/.test(w))).toEqual([]);
+  });
+
+  // ~0.64s per letter (`ticksPerWord`), so a 25-char coinage would sit on the line half a minute
+  // after the turn moved on. 17 is what Photosynthesizing already takes (~15s).
+  it('keeps every word short enough to pass in a moment', () => {
+    const longest = WORKING_WORDS.reduce((a, b) => (b.length > a.length ? b : a));
+    expect(longest.length).toBeLessThanOrEqual(17);
+  });
+
+  // The rotation shares the busy line with real status. A word naming something the harness
+  // actually does would read as one — and the harness label wins, so the user sees the pool promise
+  // a state it cannot show. Mirrors the busy labels in App.tsx and format.ts, and TOOL_VERBS there.
+  const HARNESS_WORDS = [
+    'Typechecking',
+    'Recovering',
+    'Thinking',
+    'Processing',
+    'Waiting',
+    'Writing',
+    'Reading',
+    'Listing',
+    'Matching',
+    'Editing',
+    'Running',
+    'Fetching',
+    'Searching',
+    'Asking',
+    'Delegating',
+    'Starting',
+    'Calling',
+    'Pasting',
+    'Expanding',
+    'Resuming',
+  ];
+  it('never names a state the harness reports itself', () => {
+    expect(WORKING_WORDS.filter(w => HARNESS_WORDS.includes(w))).toEqual([]);
+  });
 });
 
 describe('Working on a wait ctrl-c can end', () => {
