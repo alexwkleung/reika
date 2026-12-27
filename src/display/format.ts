@@ -389,7 +389,8 @@ export function streamStallLabel(
 ): string | undefined {
   if (quietMs <= 0) return undefined;
   if (noDataMs < STREAM_STALL_LOST_MS) return `Waiting ${formatDurationMs(quietMs)} for the API`;
-  return `No data for ${formatDurationMs(noDataMs)} — ${offline ? 'offline' : 'connection may be lost'}`;
+  // The reason first: a narrow pane cuts the label at its end.
+  return `${offline ? 'Offline' : 'Connection may be lost'} — no data for ${formatDurationMs(noDataMs)}`;
 }
 
 // The busy label while a turn is held for its background tasks (#1174), in both front ends.

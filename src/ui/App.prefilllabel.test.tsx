@@ -311,10 +311,10 @@ describe('the label for a call being written', { timeout: 30_000 }, () => {
     turn!.onToolCallProgress!({ name: 'bash', chars: 4200 });
     await waitFor(app, 'Writing tool call (bash)');
     turn!.onStreamStall!(45_000, false, 45_000);
-    await waitFor(app, 'No data for 45s — connection may be lost');
+    await waitFor(app, 'Connection may be lost — no data for 45s');
     expect(workingAccent).toBe(theme.info);
     turn!.onStreamStall!(45_000, true, 45_000);
-    await waitFor(app, 'No data for 45s — offline');
+    await waitFor(app, 'Offline — no data for 45s');
     turn!.onStreamStall!(0, false, 0);
     await waitFor(app, 'Writing tool call (bash)');
     app.unmount();

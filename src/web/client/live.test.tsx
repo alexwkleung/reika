@@ -188,13 +188,13 @@ describe('busyLabel', () => {
         live({ streamStall: 45_000, streamStallNoData: 45_000, callProgress, looping: true }),
       ),
     ).toEqual({
-      text: 'No data for 45s — connection may be lost',
+      text: 'Connection may be lost — no data for 45s',
       tone: 'info',
     });
     expect(
       busyLabel(live({ streamStall: 45_000, streamStallNoData: 45_000, streamStallOffline: true })),
     ).toEqual({
-      text: 'No data for 45s — offline',
+      text: 'Offline — no data for 45s',
       tone: 'info',
     });
     // The ordinary turn, thinking or running tools, rotates the working verbs.

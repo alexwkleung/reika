@@ -242,7 +242,7 @@ describe('Working in a narrow pane (#1410)', () => {
     chalk.level = level;
   });
 
-  const label = 'No data for 45s — connection may be lost';
+  const label = 'Connection may be lost — no data for 45s';
   it.each([1, 3] as const)('cuts the label at its end on one row (color level %i)', color => {
     chalk.level = color;
     const at = (width: number) => {
@@ -258,7 +258,7 @@ describe('Working in a narrow pane (#1410)', () => {
     expect(at(60)[0]).toContain(`${label}… · 1m 15s`);
     const narrow = at(36);
     expect(narrow).toHaveLength(1);
-    expect(narrow[0]).toMatch(/^\S No data for 45s — conne\S*… · 1m 15s$/);
+    expect(narrow[0]).toMatch(/^\S Connection may be lost —… · 1m 15s$/);
   });
 });
 

@@ -376,10 +376,10 @@ describe('streamStallLabel', () => {
 
   it('names a lost connection past the long silence, and offline when there is no route', () => {
     expect(streamStallLabel(15_000, 15_000, false)).toBe(
-      'No data for 15s — connection may be lost',
+      'Connection may be lost — no data for 15s',
     );
-    expect(streamStallLabel(45_000, 45_000)).toBe('No data for 45s — connection may be lost');
-    expect(streamStallLabel(45_000, 45_000, true)).toBe('No data for 45s — offline');
+    expect(streamStallLabel(45_000, 45_000)).toBe('Connection may be lost — no data for 45s');
+    expect(streamStallLabel(45_000, 45_000, true)).toBe('Offline — no data for 45s');
   });
 });
 
