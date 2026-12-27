@@ -1704,8 +1704,9 @@ async function runTurnRounds(opts: {
   // is over. Progress, so it drives the busy label rather than the scrollback; nothing here is
   // remembered once the wait ends.
   onRateLimitWait?: (msLeft: number) => void;
-  // A hosted reply gone quiet part-way (#1355): milliseconds of silence so far, then 0. Busy label only.
-  onStreamStall?: (quietMs: number) => void;
+  // A hosted reply gone quiet part-way (#1355): milliseconds of silence so far, then 0, and whether
+  // the machine has any route out (#1410). Busy label only.
+  onStreamStall?: (quietMs: number, offline: boolean) => void;
   onPhase?: (phase: 'thinking' | 'tool') => void;
   // A subagent is running under one of this turn's tool calls (#342): true when it starts, false
   // when it returns. The parent is blocked inside the call with its own assistant message already

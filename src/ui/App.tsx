@@ -196,6 +196,7 @@ export function App({
     callProgress,
     rateLimitWait,
     streamStall,
+    streamStallOffline,
   } = liveView.view;
   const streamingTool = streamingToolBlock?.output ?? '';
   const streamingToolName = streamingToolBlock?.name ?? '';
@@ -1252,7 +1253,7 @@ export function App({
   const prefilling = prefillLabel(promptProgress ?? undefined);
   const writingCall = callProgressLabel(callProgress);
   const rateLimited = rateLimitWait > 0 ? rateLimitLabel(rateLimitWait) : undefined;
-  const stalled = streamStallLabel(streamStall);
+  const stalled = streamStallLabel(streamStall, streamStallOffline);
   const statusWidth = useContentWidth();
   const statusProps: StatusProps = {
     model: config?.profiles[activeProfile]?.model ?? config?.model ?? '',

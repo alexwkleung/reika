@@ -14,6 +14,7 @@ import {
   outputUnderRow,
   prefillLabel,
   rateLimitLabel,
+  streamStallLabel,
   TIMER_AFTER_S,
   toolLabel,
   callGlyphSlot,
@@ -353,6 +354,27 @@ describe('rateLimitLabel', () => {
     expect(rateLimitLabel(12_000)).toBe('Rate limited, retrying in 12s');
     expect(rateLimitLabel(11_200)).toBe('Rate limited, retrying in 12s');
     expect(rateLimitLabel(400)).toBe('Rate limited, retrying in 1s');
+  });
+});
+
+// The busy label while a hosted reply is quiet part-way (#1355): a short pause is a wait for the
+// API, and a long one says the connection may be gone (#1410).
+describe('streamStallLabel', () => {
+  it('says nothing while output is arriving', () => {
+    expect(streamStallLabel(0)).toBeUndefined();
+  });
+
+  it('counts a short silence as a wait for the API', () => {
+    expect(streamStallLabel(3_000)).toBe('Waiting 3s for the API');
+    expect(streamStallLabel(14_000)).toBe('Waiting 14s for the API');
+  });
+
+  it('names a lost connection past the long silence, and offline when there is no route', () => {
+    expect(streamStallLabel(15_000, false)).toBe(
+      'No data for 15s — connection may be lost (esc to stop)',
+    );
+    expect(streamStallLabel(45_000)).toBe('No data for 45s — connection may be lost (esc to stop)');
+    expect(streamStallLabel(45_000, true)).toBe('No data for 45s — offline (esc to stop)');
   });
 });
 

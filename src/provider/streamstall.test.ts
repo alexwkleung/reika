@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../types.js';
 import type { ChatCompletionChunk } from './transport.js';
 
-const h = vi.hoisted(() => ({ chunks: [] as { after: number; delta: object }[], fail: false }));
+const h = vi.hoisted(() => ({
+  chunks: [] as { after: number; delta: object }[],
+  fail: false,
+  offline: false,
+}));
 vi.mock('./transport.js', () => ({
   streamChatCompletion: () =>
     (async function* () {
@@ -16,18 +20,27 @@ vi.mock('./transport.js', () => ({
       }
     })(),
 }));
+// The real one reads this machine's interfaces; the stall callback reports what it says (#1410).
+vi.mock('../tools/_net.js', () => ({ isOffline: () => h.offline }));
 
 const { callModel } = await import('./client.js');
+
+// What the route check said at each report, parallel to the numbers `stalls` returns.
+let offlines: boolean[] = [];
 
 async function stalls(chunks: typeof h.chunks, baseURL = 'https://api.example.com/v1') {
   h.chunks = chunks;
   const seen: number[] = [];
+  offlines = [];
   const done = callModel({
     system: 's',
     history: [],
     tools: [],
     config: { baseURL, apiKey: 'x', model: 'test' } as Config,
-    onStreamStall: ms => seen.push(ms),
+    onStreamStall: (ms, offline) => {
+      seen.push(ms);
+      offlines.push(offline);
+    },
   }).catch(() => {});
   await vi.runAllTimersAsync();
   await done;
@@ -41,6 +54,7 @@ const args = (text: string) => ({
 describe('onStreamStall', () => {
   beforeEach(() => {
     h.fail = false;
+    h.offline = false;
     vi.useFakeTimers();
   });
   afterEach(() => vi.useRealTimers());
@@ -88,6 +102,17 @@ describe('onStreamStall', () => {
         'http://localhost:9931/v1',
       ),
     ).toEqual([]);
+  });
+
+  it('reports whether the machine still has a route with each silence, never with 0', async () => {
+    h.offline = true;
+    expect(
+      await stalls([
+        { after: 0, delta: { content: 'a' } },
+        { after: 2500, delta: { content: 'b' } },
+      ]),
+    ).toEqual([1000, 2000, 0]);
+    expect(offlines).toEqual([true, true, false]);
   });
 
   it('clears when the stream dies', async () => {

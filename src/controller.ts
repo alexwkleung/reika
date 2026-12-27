@@ -342,6 +342,8 @@ export type LiveTurn = {
   rateLimitWait: EventArg<'onRateLimitWait'>;
   // Milliseconds a hosted reply has been quiet part-way (#1355); 0 while it is arriving.
   streamStall: EventArg<'onStreamStall'>;
+  // Whether that silence happened with no route out (#1410); false when not stalled.
+  streamStallOffline: boolean;
   // The reasoning block may be looping (the live hint, not a verdict).
   looping: EventArg<'onReasoningStatus'>;
 };
@@ -381,6 +383,7 @@ export function emptyLive(): LiveTurn {
     callProgress: null,
     rateLimitWait: 0,
     streamStall: 0,
+    streamStallOffline: false,
     looping: false,
   };
 }
@@ -1176,9 +1179,9 @@ export function createController(opts: {
           setLive({ rateLimitWait });
           front.events?.onRateLimitWait?.(rateLimitWait);
         },
-        onStreamStall: streamStall => {
-          setLive({ streamStall });
-          front.events?.onStreamStall?.(streamStall);
+        onStreamStall: (streamStall, offline) => {
+          setLive({ streamStall, streamStallOffline: offline });
+          front.events?.onStreamStall?.(streamStall, offline);
         },
         onLiveUsage: usage => {
           setLive({ usage: usage ?? null }, 'usage');

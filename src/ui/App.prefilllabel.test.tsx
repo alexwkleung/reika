@@ -81,7 +81,7 @@ type Turn = {
   onPromptProgress?: (p: PromptProgress | undefined) => void;
   onRateLimitWait?: (msLeft: number) => void;
   onToolCallProgress?: (p: ToolCallProgress | undefined) => void;
-  onStreamStall?: (quietMs: number) => void;
+  onStreamStall?: (quietMs: number, offline: boolean) => void;
   onSubagent?: (active: boolean) => void;
 };
 let turn: Turn | undefined;
@@ -298,10 +298,24 @@ describe('the label for a call being written', { timeout: 30_000 }, () => {
     const app = await busyApp();
     turn!.onToolCallProgress!({ name: 'bash', chars: 4200 });
     await waitFor(app, 'Writing tool call (bash)');
-    turn!.onStreamStall!(3000);
+    turn!.onStreamStall!(3000, false);
     await waitFor(app, 'Waiting 3s for the API');
     expect(workingAccent).toBe(theme.info);
-    turn!.onStreamStall!(0);
+    turn!.onStreamStall!(0, false);
+    await waitFor(app, 'Writing tool call (bash)');
+    app.unmount();
+  });
+
+  it('names a lost connection after a long silence, and offline with no route', async () => {
+    const app = await busyApp();
+    turn!.onToolCallProgress!({ name: 'bash', chars: 4200 });
+    await waitFor(app, 'Writing tool call (bash)');
+    turn!.onStreamStall!(45_000, false);
+    await waitFor(app, 'No data for 45s — connection may be lost (esc to stop)');
+    expect(workingAccent).toBe(theme.info);
+    turn!.onStreamStall!(45_000, true);
+    await waitFor(app, 'No data for 45s — offline (esc to stop)');
+    turn!.onStreamStall!(0, false);
     await waitFor(app, 'Writing tool call (bash)');
     app.unmount();
   });

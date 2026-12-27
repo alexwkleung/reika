@@ -372,9 +372,20 @@ export function rateLimitLabel(msLeft: number): string {
   return `Rate limited, retrying in ${Math.ceil(msLeft / 1000)}s`;
 }
 
-// The busy label while a hosted reply is quiet part-way (#1355), in both front ends.
-export function streamStallLabel(quietMs: number): string | undefined {
-  return quietMs > 0 ? `Waiting ${formatDurationMs(quietMs)} for the API` : undefined;
+// Past every pause a real API makes mid-reply. The saved sessions measured for #1355 run to a 248ms
+// p99 gap and a longest of about 2.1s across 66 sessions, so the wording changes well clear of any
+// of them. Past it Reika still cannot tell a slow API from a dead socket, so the label changes and
+// nothing else: no abort, no retry.
+export const STREAM_STALL_LOST_MS = 15_000;
+
+// The busy label while a hosted reply is quiet part-way (#1355, #1410), in both front ends. `offline`
+// is the machine's own route state (`tools/_net.ts` `isOffline`, read by the provider that reported
+// the silence): with no interface up it says so rather than guess at the connection.
+export function streamStallLabel(quietMs: number, offline = false): string | undefined {
+  if (quietMs <= 0) return undefined;
+  const quiet = formatDurationMs(quietMs);
+  if (quietMs < STREAM_STALL_LOST_MS) return `Waiting ${quiet} for the API`;
+  return `No data for ${quiet} — ${offline ? 'offline' : 'connection may be lost'} (esc to stop)`;
 }
 
 // The busy label while a turn is held for its background tasks (#1174), in both front ends.

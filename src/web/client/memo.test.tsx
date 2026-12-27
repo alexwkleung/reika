@@ -74,6 +74,7 @@ describe('committed rows are memoised', () => {
         callProgress: null,
         rateLimitWait: 0,
         streamStall: 0,
+        streamStallOffline: false,
         looping: false,
       },
     });
