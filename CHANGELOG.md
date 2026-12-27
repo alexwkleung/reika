@@ -92,6 +92,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A connection that drops part-way through a reply no longer ends the turn at once. Reika asks for that
+  reply again, one time, and says so. If that fails too, the error says the connection dropped, where it
+  used to read only `terminated`, and the text that had arrived stays on screen (#PRNUM).
 - After a compaction, the recap still says how a long command ended (`exit 1`, `killed`). Before, a
   command past about 200 characters lost its exit status, so a failed run read like one that worked
   (#1396).

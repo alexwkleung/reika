@@ -12,6 +12,7 @@ import {
 } from './transport.js';
 import type { ChatCompletionChunk, ChatCompletionRequest, SSEEvent } from './transport.js';
 import { resetStreamDispatcher } from './dispatcher.js';
+import { StreamDroppedError } from './streamdropped.js';
 import { API_USER_AGENT } from '../version.js';
 
 const enc = new TextEncoder();
@@ -178,6 +179,25 @@ async function withServer(
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 }
+
+describe('a connection lost mid-reply', () => {
+  it('says the connection dropped, and does not ask again itself', async () => {
+    await withServer(
+      res => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+        setTimeout(() => res.destroy(), 20);
+      },
+      async (baseURL, requests) => {
+        const failure = await drain(baseURL).catch(e => e);
+        expect(failure).toBeInstanceOf(StreamDroppedError);
+        expect(failure.message).toContain('dropped part-way through the reply');
+        expect(failure.message).toContain(baseURL);
+        expect(requests()).toBe(1);
+      },
+    );
+  });
+});
 
 const BODY: ChatCompletionRequest = { model: 'm', messages: [], stream: true };
 

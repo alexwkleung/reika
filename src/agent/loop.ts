@@ -1,4 +1,5 @@
 import { isAbsolute, relative } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
   ApprovalAnswer,
   ApprovalRequest,
@@ -25,6 +26,7 @@ import type { NativeImage } from './attachments.js';
 import { callModel } from '../provider/client.js';
 import type { ModelResponse } from '../provider/client.js';
 import { latchesFor } from '../provider/latches.js';
+import { StreamDroppedError } from '../provider/streamdropped.js';
 import { observeNoteSlot, reasoningCharsBehindNote } from './noteslotmonitor.js';
 import {
   PARALLEL_READ_ONLY_FRAME,
@@ -3571,7 +3573,7 @@ async function runTurnRounds(opts: {
             }
           }
         : opts.onContentDelta;
-    const judgeCallArgs = callSpinWatch();
+    let judgeCallArgs = callSpinWatch();
     const stopCallArgs = (args: string, name: string): boolean => {
       const reading = judgeCallArgs(args);
       if (!reading) return false;
@@ -3596,107 +3598,146 @@ async function runTurnRounds(opts: {
       }
       return cut;
     };
-    // After a carried tail, a reply that opens by copying its marker is thinking written as the
-    // reply (#1214): routed to the reasoning handler, so it draws as thinking and the ceiling
-    // above counts it. Other rounds pass through untouched.
-    const routedContentDelta = pendingContinuation
-      ? markerEchoStream(
-          delta => onContentDelta?.(delta),
-          delta => onReasoningDelta?.(delta),
-        )
-      : onContentDelta;
-    const live = startLiveRound(() => sentEstimate);
-    const rawResponse = await callModel({
-      system,
-      history: callHistory,
-      tools: sentTools,
-      config: withGenReserve(opts.config, genReserve),
-      onContentDelta: routedContentDelta,
-      onReasoningDelta,
-      onOutputDelta: live && (text => live.add(text)),
-      stopCallArgs,
-      onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
-      onPromptProgress: opts.onPromptProgress,
-      onToolCallProgress: opts.onToolCallProgress,
-      onRateLimitWait: opts.onRateLimitWait,
-      onStreamStall: opts.onStreamStall,
-      signal: callAbort.signal,
-      calibration,
-      // Per-turn backstop: cap generation to the room actually left in the window so a
-      // spiraling small/quantized model can't run to the context end. The cap only fires
-      // on a genuine spiral — compaction keeps the prompt small enough that a normal turn
-      // has minGen-plus tokens to work with. See provider/budget.ts.
-      maxTokens: computeMaxTokens({
-        contextWindow: window,
-        promptTokens: Math.round(sentEstimate * calibration),
-        userMaxTokens: opts.config.maxTokens,
-        modelMaxOutput: opts.config.maxOutputTokens,
-      }),
-      // Set only on the one-shot Tier 2 logit-recovery round (see the rumination dead-end above);
-      // undefined otherwise, so a normal turn's request is byte-identical to before.
-      logitBias,
-      prefixStable,
-      trailingNote: roundSuffix,
-      // Constant across the turn (see runTurn): every round re-carries the same bytes at the same
-      // tail position, so the model keeps seeing the image it was shown without re-prefilling.
-      nativeImages: opts.nativeImages,
-      toolChoice: subagentForceReport ? 'none' : undefined,
-      // Measurement only (issue #134), and only when something will read it: the debug log is the
-      // sole consumer, so an un-logged run never pays the larger streaming payload.
-      logprobs: ENTROPY_LOGPROBS && debugEnabled() ? ENTROPY_TOP_K : undefined,
-      // Fit-to-window cap line (#253): what the cap did to the fresh tool payloads in THIS request.
-      // The cap is sized from the room left after everything else, so aging-watermark changes show
-      // up here as truncation of NEW output — the half of the retention trade that is otherwise
-      // invisible. Silent when nothing fresh arrived, so quiet rounds add no noise.
-      onCapStats: debugEnabled()
-        ? c => {
-            if (c.fresh === 0) return;
-            debugLog(
-              `[reika:debug] payload-cap round=${i} cap=${c.cap ?? 'none'} ` +
-                `fresh=${c.fresh} truncated=${c.truncated} omitted=${c.omitted}c ` +
-                `uncapped=${c.uncapped} starved=${c.starved}\n`,
-            );
-          }
-        : undefined,
-      // Eviction line (#260): what the aged half of the request actually serialized as — how many
-      // payloads collapsed to a bare summary, how many kept a diff skeleton or a declaration
-      // outline, and how many were small enough that keeping them whole cost less than the marker.
-      // Silent when nothing is aged yet, so early rounds add no noise.
-      onAgedStats: debugEnabled()
-        ? a => {
-            const total = a.summary + a.diff + a.outline + a.whole + a.report + a.command;
-            if (total === 0) return;
-            debugLog(
-              `[reika:debug] aged-payload round=${i} aged=${total} summary=${a.summary} ` +
-                `diff=${a.diff} outline=${a.outline} whole=${a.whole} report=${a.report} ` +
-                `command=${a.command}\n`,
-            );
-          }
-        : undefined,
-      // Prefix-divergence line (issue #69): where this request stopped matching the previous one,
-      // and which mechanism class broke it. Measured on the exact serialized request.
-      onRequest: debugEnabled()
-        ? msgs => {
-            // `trailingNote` lets the trace tell the note's own slot apart from real history
-            // churn — without it every append reads as `mid-history firstChanged=assistant` (#253).
-            const d = prefixTrace.record(msgs, {
-              trailingNote: !!roundSuffix,
-              tools: toolsToChatTools(sentTools),
-            });
-            const pct = d.totalChars > 0 ? Math.round((d.stableChars / d.totalChars) * 100) : 100;
-            roundReprocessTokens = reprocessedTokens(d, Math.round(sentEstimate * calibration));
-            roundReprocessBounded = d.cause === 'first-request';
-            debugLog(
-              `[reika:debug] prefix-cache round=${i} cause=${d.cause} ` +
-                `stable=${d.stableChars}/${d.totalChars}c (${pct}%) ` +
-                `msgs=${d.stableMessages}/${d.totalMessages}` +
-                (d.changedRole ? ` firstChanged=${d.changedRole}` : '') +
-                ` ${formatPrefillCost(roundReprocessTokens, prefillRate.get(), roundReprocessBounded)}` +
-                `\n`,
-            );
-          }
-        : undefined,
-    });
+    const requestReply = (): Promise<ModelResponse> => {
+      // After a carried tail, a reply that opens by copying its marker is thinking written as the
+      // reply (#1214): routed to the reasoning handler, so it draws as thinking and the ceiling
+      // above counts it. Other rounds pass through untouched.
+      const routedContentDelta = pendingContinuation
+        ? markerEchoStream(
+            delta => onContentDelta?.(delta),
+            delta => onReasoningDelta?.(delta),
+          )
+        : onContentDelta;
+      const live = startLiveRound(() => sentEstimate);
+      return callModel({
+        system,
+        history: callHistory,
+        tools: sentTools,
+        config: withGenReserve(opts.config, genReserve),
+        onContentDelta: routedContentDelta,
+        onReasoningDelta,
+        onOutputDelta: live && (text => live.add(text)),
+        stopCallArgs,
+        onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
+        onPromptProgress: opts.onPromptProgress,
+        onToolCallProgress: opts.onToolCallProgress,
+        onRateLimitWait: opts.onRateLimitWait,
+        onStreamStall: opts.onStreamStall,
+        signal: callAbort.signal,
+        calibration,
+        // Per-turn backstop: cap generation to the room actually left in the window so a
+        // spiraling small/quantized model can't run to the context end. The cap only fires
+        // on a genuine spiral — compaction keeps the prompt small enough that a normal turn
+        // has minGen-plus tokens to work with. See provider/budget.ts.
+        maxTokens: computeMaxTokens({
+          contextWindow: window,
+          promptTokens: Math.round(sentEstimate * calibration),
+          userMaxTokens: opts.config.maxTokens,
+          modelMaxOutput: opts.config.maxOutputTokens,
+        }),
+        // Set only on the one-shot Tier 2 logit-recovery round (see the rumination dead-end above);
+        // undefined otherwise, so a normal turn's request is byte-identical to before.
+        logitBias,
+        prefixStable,
+        trailingNote: roundSuffix,
+        // Constant across the turn (see runTurn): every round re-carries the same bytes at the same
+        // tail position, so the model keeps seeing the image it was shown without re-prefilling.
+        nativeImages: opts.nativeImages,
+        toolChoice: subagentForceReport ? 'none' : undefined,
+        // Measurement only (issue #134), and only when something will read it: the debug log is the
+        // sole consumer, so an un-logged run never pays the larger streaming payload.
+        logprobs: ENTROPY_LOGPROBS && debugEnabled() ? ENTROPY_TOP_K : undefined,
+        // Fit-to-window cap line (#253): what the cap did to the fresh tool payloads in THIS request.
+        // The cap is sized from the room left after everything else, so aging-watermark changes show
+        // up here as truncation of NEW output — the half of the retention trade that is otherwise
+        // invisible. Silent when nothing fresh arrived, so quiet rounds add no noise.
+        onCapStats: debugEnabled()
+          ? c => {
+              if (c.fresh === 0) return;
+              debugLog(
+                `[reika:debug] payload-cap round=${i} cap=${c.cap ?? 'none'} ` +
+                  `fresh=${c.fresh} truncated=${c.truncated} omitted=${c.omitted}c ` +
+                  `uncapped=${c.uncapped} starved=${c.starved}\n`,
+              );
+            }
+          : undefined,
+        // Eviction line (#260): what the aged half of the request actually serialized as — how many
+        // payloads collapsed to a bare summary, how many kept a diff skeleton or a declaration
+        // outline, and how many were small enough that keeping them whole cost less than the marker.
+        // Silent when nothing is aged yet, so early rounds add no noise.
+        onAgedStats: debugEnabled()
+          ? a => {
+              const total = a.summary + a.diff + a.outline + a.whole + a.report + a.command;
+              if (total === 0) return;
+              debugLog(
+                `[reika:debug] aged-payload round=${i} aged=${total} summary=${a.summary} ` +
+                  `diff=${a.diff} outline=${a.outline} whole=${a.whole} report=${a.report} ` +
+                  `command=${a.command}\n`,
+              );
+            }
+          : undefined,
+        // Prefix-divergence line (issue #69): where this request stopped matching the previous one,
+        // and which mechanism class broke it. Measured on the exact serialized request.
+        onRequest: debugEnabled()
+          ? msgs => {
+              // `trailingNote` lets the trace tell the note's own slot apart from real history
+              // churn — without it every append reads as `mid-history firstChanged=assistant` (#253).
+              const d = prefixTrace.record(msgs, {
+                trailingNote: !!roundSuffix,
+                tools: toolsToChatTools(sentTools),
+              });
+              const pct = d.totalChars > 0 ? Math.round((d.stableChars / d.totalChars) * 100) : 100;
+              roundReprocessTokens = reprocessedTokens(d, Math.round(sentEstimate * calibration));
+              roundReprocessBounded = d.cause === 'first-request';
+              debugLog(
+                `[reika:debug] prefix-cache round=${i} cause=${d.cause} ` +
+                  `stable=${d.stableChars}/${d.totalChars}c (${pct}%) ` +
+                  `msgs=${d.stableMessages}/${d.totalMessages}` +
+                  (d.changedRole ? ` firstChanged=${d.changedRole}` : '') +
+                  ` ${formatPrefillCost(roundReprocessTokens, prefillRate.get(), roundReprocessBounded)}` +
+                  `\n`,
+              );
+            }
+          : undefined,
+      });
+    };
+    // A connection lost part-way through the reply is asked again once, with the same bytes, so the
+    // prompt cache still serves it. Here rather than as a new round: the last budgeted round and the
+    // one-shot recovery rounds have no next round to retry in.
+    let rawResponse: ModelResponse;
+    for (let retried = false; ; retried = true) {
+      try {
+        rawResponse = await requestReply();
+        break;
+      } catch (e) {
+        if (!(e instanceof StreamDroppedError)) throw e;
+        debugLog(
+          `[reika:debug] stream-dropped round=${i} retry=${retried ? 'spent' : 'yes'} ` +
+            `content=${e.partial.content.length}c reasoning=${e.partial.reasoning?.length ?? 0}c\n`,
+        );
+        reportUsage({ ...e.partial, toolCalls: undefined }, true, () => sentEstimate);
+        if (spinning) opts.onReasoningStatus?.(false);
+        // Kept in the scrollback, or the text the user was reading vanishes.
+        opts.onReasoningReset?.();
+        if (retried) throw e;
+        opts.onMessage({
+          role: 'system',
+          tone: 'warn',
+          content: 'The connection dropped part-way through the reply — asking again.',
+        });
+        roundReasoning = '';
+        spinCheckedAt = 0;
+        spinning = false;
+        roundContent = '';
+        contentCheckedAt = 0;
+        judgeCallArgs = callSpinWatch();
+        await delay(DROPPED_STREAM_RETRY_MS, undefined, { signal: opts.signal }).catch(() => {});
+        if (opts.signal?.aborted) {
+          rawResponse = { content: '', toolCalls: undefined };
+          break;
+        }
+      }
+    }
     const response = pendingContinuation ? reclassifyMarkerEcho(rawResponse) : rawResponse;
     if (response !== rawResponse) {
       debugLog(
@@ -5185,6 +5226,9 @@ async function runTurnRounds(opts: {
 // Chars of partial reasoning kept on a manual abort — enough that a follow-up nudge has the model's
 // recent thinking to build on, capped so a long (possibly spiraling) block can't bloat history.
 const ABORTED_REASONING_CAP = 4000;
+
+// Long enough for a network switch to settle before a dropped reply is asked for again.
+const DROPPED_STREAM_RETRY_MS = 1000;
 
 function commitAborted(
   opts: { history: Message[]; onMessage: (m: Message) => void },

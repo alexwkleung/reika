@@ -14,6 +14,7 @@ import { markCutOffCall } from '../agent/cutoffcall.js';
 import { debugLog } from '../debug.js';
 import type { AgedStats, CapStats } from './toolcall.js';
 import { trackCallProgress } from './callprogress.js';
+import { StreamDroppedError } from './streamdropped.js';
 import { trackStreamStall } from './streamstall.js';
 import { cacheControlFor, promptCacheKeyFor } from './cachehints.js';
 import { chatTemplateKwargsFor, isLocalEngine } from './templatekwargs.js';
@@ -379,6 +380,8 @@ export async function callModel(opts: {
         await consume(req);
         break;
       } catch (e) {
+        // The finish reason had arrived, so the reply is whole and only the usage chunk was lost.
+        if (e instanceof StreamDroppedError && finishReason) break;
         if (received || opts.signal?.aborted) throw e;
         const reason = e instanceof Error ? e.message : String(e);
         // Shape rejection, matched on the backend's own words: a pruned old `reasoning_content`
@@ -501,6 +504,12 @@ export async function callModel(opts: {
         ...(engineTimings ? { engineTimings } : {}),
         ...(enginePrompt ? { enginePrompt } : {}),
         ...(sampled.length > 0 ? { sampled } : {}),
+      };
+    }
+    if (e instanceof StreamDroppedError) {
+      e.partial = {
+        content: contentParts.join(''),
+        reasoning: reasoningParts.join('') || undefined,
       };
     }
     throw e;

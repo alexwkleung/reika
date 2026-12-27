@@ -1,0 +1,182 @@
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import ignore from 'ignore';
+import { describe, expect, it } from 'vitest';
+import { PayloadStore } from '../store/payloads.js';
+import type { Config, ContextBundle, Message, Tool, Usage } from '../types.js';
+import { runTurn } from './loop.js';
+
+// A real server and socket: the drop is undici's own error, not a scripted one.
+const bundle: ContextBundle = {
+  projectSummary: '',
+  repoMap: '',
+  instructions: '',
+  cwd: tmpdir(),
+  hash: 'test',
+  fileIndex: [],
+  ignore: ignore(),
+  skills: [],
+};
+
+const config: Config = {
+  baseURL: '',
+  apiKey: 'x',
+  model: 'test',
+  models: ['test'],
+  maxTurns: 10,
+  repoMapBudget: 1000,
+  autoApprove: 'bypass',
+  subagentMaxTurns: 5,
+  profiles: {},
+  contextWindow: 64_000,
+  minGenTokens: 2048,
+  reasoningRounds: 1,
+  maxSearchesPerTurn: 0,
+  maxFetchesPerTurn: 0,
+  bashTimeoutMs: 5000,
+  bashIdleMs: 5000,
+  pasteFetch: 'off',
+  skillAuto: 'off',
+  anon: false,
+  sandbox: false,
+};
+
+type Reply = (res: ServerResponse) => void;
+const send = (res: ServerResponse, delta: object, finish?: string): void => {
+  res.write(
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish ?? null }] })}\n\n`,
+  );
+};
+const call = (name: string) => ({
+  tool_calls: [{ index: 0, id: 'c1', function: { name, arguments: '{}' } }],
+});
+const drop = (res: ServerResponse): void => void setTimeout(() => res.destroy(), 20);
+const whole =
+  (content: string): Reply =>
+  res => {
+    send(res, { content }, 'stop');
+    res.end('data: [DONE]\n\n');
+  };
+const dropped =
+  (delta: object): Reply =>
+  res => {
+    send(res, delta);
+    drop(res);
+  };
+
+async function turn(replies: Reply[], extra: Partial<Parameters<typeof runTurn>[0]> = {}) {
+  const bodies: string[] = [];
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', d => (body += d));
+    req.on('end', () => {
+      bodies.push(body);
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      (replies.shift() ?? whole('unscripted'))(res);
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const history: Message[] = [];
+  const messages: Message[] = [];
+  const usage: Usage[] = [];
+  let resets = 0;
+  let error: Error | undefined;
+  try {
+    await runTurn({
+      userInput: 'go',
+      history,
+      bundle,
+      config: {
+        ...config,
+        baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+      },
+      tools: [],
+      payloads: new PayloadStore(),
+      onMessage: m => messages.push(m),
+      onUsage: u => usage.push(u),
+      onReasoningReset: () => resets++,
+      ...extra,
+    });
+  } catch (e) {
+    error = e as Error;
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+  const notices = messages.filter(m => m.role === 'system' && m.content.includes('asking again'));
+  return { bodies, history, usage, resets, error, notices };
+}
+
+describe('a connection lost mid-reply', () => {
+  it('asks for the same reply again, and says so', async () => {
+    const t = await turn([dropped({ content: 'half a rep' }), whole('the whole reply')]);
+    expect(t.error).toBeUndefined();
+    expect(t.bodies).toHaveLength(2);
+    expect(t.bodies[1]).toBe(t.bodies[0]);
+    expect(t.history.at(-1)).toMatchObject({ role: 'assistant', content: 'the whole reply' });
+    expect(JSON.stringify(t.history)).not.toContain('half a rep');
+    expect(t.notices).toHaveLength(1);
+    expect(t.resets).toBe(1);
+    // The lost half was billed.
+    expect(t.usage).toHaveLength(1);
+    expect(t.usage[0]?.estimated).toBe(true);
+  });
+
+  it('gives up after one retry, keeping the text on screen', async () => {
+    const t = await turn([dropped({ content: 'one' }), dropped({ content: 'two' })]);
+    expect(t.bodies).toHaveLength(2);
+    expect(t.error?.message).toContain('dropped part-way through the reply');
+    expect(t.notices).toHaveLength(1);
+    expect(t.resets).toBe(2);
+  });
+
+  it('runs a tool call once when the reply carrying it was dropped and sent again', async () => {
+    let runs = 0;
+    const tool: Tool = {
+      name: 'probe',
+      description: 'probe',
+      parameters: { type: 'object', properties: {} },
+      run: async () => {
+        runs++;
+        return { summary: 'probed' };
+      },
+    };
+    const t = await turn(
+      [
+        dropped(call('probe')),
+        res => {
+          send(res, call('probe'), 'tool_calls');
+          res.end('data: [DONE]\n\n');
+        },
+        whole('done'),
+      ],
+      { tools: [tool] },
+    );
+    expect(t.error).toBeUndefined();
+    expect(runs).toBe(1);
+  });
+
+  it('keeps a reply that had finished before the connection went', async () => {
+    const t = await turn([
+      res => {
+        send(res, { content: 'finished' }, 'stop');
+        drop(res);
+      },
+    ]);
+    expect(t.bodies).toHaveLength(1);
+    expect(t.notices).toHaveLength(0);
+    expect(t.history.at(-1)).toMatchObject({ role: 'assistant', content: 'finished' });
+  });
+
+  it('stops at once when the user aborts during the wait', async () => {
+    const abort = new AbortController();
+    const t = await turn([dropped({ content: 'half' })], {
+      signal: abort.signal,
+      onReasoningReset: () => setTimeout(() => abort.abort(), 20),
+    });
+    expect(t.error).toBeUndefined();
+    expect(t.bodies).toHaveLength(1);
+    expect(t.history.at(-1)).toMatchObject({ role: 'assistant', interrupted: true });
+  });
+});
