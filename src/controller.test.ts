@@ -1209,6 +1209,69 @@ describe('controller auto-save', () => {
     expect(await listSessions(projectDir())).toHaveLength(1);
   });
 
+  // #1444: a second Reika on one session would rewrite the first's turns on its next save. The
+  // history is still all there, so the second one continues in a copy rather than being refused.
+  it('continues in a copy when another live Reika has the session open', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'taken.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
+    await writeFile(`${path}.lock`, `${process.ppid}\n`);
+
+    const rows = controller.loadConversation(sides, { path, title: 'fix the parser' });
+    expect(controller.sessionPath).toBeNull();
+    expect(rows.slice(-2)).toEqual([
+      note('Resumed "fix the parser" — 2 agent messages from ' + path),
+      expect.objectContaining({
+        role: 'system',
+        tone: 'warn',
+        skipAutosave: true,
+        content: expect.stringContaining('Another Reika has this session open'),
+      }),
+    ]);
+
+    // Where the copy goes: a file of its own, from the first new turn, with the held file intact.
+    controller.replace(rows);
+    controller.append(user('and the lexer'));
+    await settled(controller);
+    expect(controller.sessionPath).not.toBe(path);
+    expect(dirname(controller.sessionPath!)).toBe(projectDir());
+    expect((await loadSession(path)).agent).toEqual(sides.agent);
+    expect(await listSessions(projectDir())).toHaveLength(2);
+  });
+
+  it('holds the marker on the session it is writing, and gives it back on /new', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'earlier.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    controller.replace(controller.loadConversation(sides, { path }));
+    expect(controller.sessionPath).toBe(path);
+    expect(Number((await readFile(`${path}.lock`, 'utf8')).trim())).toBe(process.pid);
+
+    controller.newConversation({ role: 'user', content: '/new', meta: true });
+    expect(await readFile(`${path}.lock`, 'utf8').catch(() => null)).toBeNull();
+
+    // A new conversation's own file gets one too, so the next Reika `-c` sees it is live.
+    controller.append(user('second'));
+    await settled(controller);
+    const second = controller.sessionPath!;
+    expect(Number((await readFile(`${second}.lock`, 'utf8')).trim())).toBe(process.pid);
+  });
+
+  // With auto-save off nothing is written, so there is nothing to guard — and no marker to leave
+  // in a history directory the user asked Reika not to write to.
+  it('writes no marker when auto-save is off', async () => {
+    const { controller } = controllerIn('agent', {}, 'default', root);
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'earlier.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    controller.replace(controller.loadConversation(sides, { path }));
+    expect(controller.sessionPath).toBe(path);
+    expect(await readFile(`${path}.lock`, 'utf8').catch(() => null)).toBeNull();
+  });
+
   it('leaves a resumed root save untouched and continues in a project file', async () => {
     const { controller } = saving();
     controller.setStatus('idle');

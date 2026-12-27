@@ -227,6 +227,17 @@ describe('listSessions', () => {
     expect(await listSessions(dir)).toMatchObject([{ chatTurns: 1, chat: true }]);
   });
 
+  it('skips the marker a Reika holding a session leaves beside it (#1444)', async () => {
+    const path = join(dir, 'busy.jsonl');
+    await writeSession(
+      path,
+      { agent: [{ role: 'user', content: 'first' }], chat: [] },
+      meta('2026-09-20T00:00:00Z', 1),
+    );
+    await writeFile(`${path}.lock`, `${process.pid}\n`);
+    expect((await listSessions(dir)).map(e => e.path)).toEqual([path]);
+  });
+
   it('is empty for a directory that does not exist', async () => {
     expect(await listSessions(join(dir, 'nope'))).toEqual([]);
   });
