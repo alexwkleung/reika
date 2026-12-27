@@ -6,14 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { createSession, Session, SessionOptions, SubmitOptions } from '../session.js';
 import type { Config, Message } from '../types.js';
-import {
-  parseWebArgs,
-  runWeb,
-  terminalLink,
-  WINDOW_TIMINGS,
-  type WebHandle,
-  type WebIo,
-} from './command.js';
+import { runWeb, terminalLink, WINDOW_TIMINGS, type WebHandle, type WebIo } from './command.js';
+import { parseWebArgs } from './webargs.js';
 import { MAX_BACKOFF_MS } from './client/eventstream.js';
 import { PROTOCOL_VERSION, type ServerEvent } from './protocol.js';
 
@@ -35,6 +29,12 @@ describe('parseWebArgs', () => {
     expect(parseWebArgs(['web', '-h'])?.help).toBe(true);
     expect(parseWebArgs(['web', '--help'])?.help).toBe(true);
     expect(parseWebArgs(['web', '--window'])).toEqual({ port: 0, window: true, help: false });
+  });
+
+  it('takes the launch flags', () => {
+    expect(
+      parseWebArgs(['web', '--yolo', '--port', '8080', '--mode', 'plan', '--profile', 'kimi']),
+    ).toMatchObject({ port: 8080, yolo: true, mode: 'plan', profile: 'kimi' });
   });
 
   it('refuses a bad port with the usage', () => {

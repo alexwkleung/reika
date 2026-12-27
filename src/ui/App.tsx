@@ -144,8 +144,12 @@ function nextResumeSliceSize(size: number, tookMs: number): number {
 // Long enough for the rest of a split arrow sequence to arrive, short enough to read as instant.
 const ESC_STOP_DELAY_MS = 80;
 
-// `onLeave` gets the work that must finish before the process may exit.
-export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } = {}) {
+// `onLeave` gets the work that must finish before the process may exit. `launchProfile` is
+// `--profile`.
+export function App({
+  onLeave,
+  launchProfile,
+}: { onLeave?: (work: Promise<unknown>) => void; launchProfile?: string } = {}) {
   const { exit } = useApp();
   // What the pre-session frame says while bootstrap runs, or undefined for the usual launch where
   // there is nothing worth saying yet (#265). Only ever read in the `loading` frame: once the
@@ -414,6 +418,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       loadConfig,
       lastState: loadLastState(),
       defaultMode: resolveDefaultMode(),
+      profile: launchProfile,
       // Said before the await, because the wait is the point: a configured MCP server is the one
       // leg of bootstrap that can hold this frame for seconds (a subprocess handshake), and the
       // only one whose names are already known. No servers → nothing is painted at all (#265).

@@ -10,6 +10,7 @@ import {
   saveLastState,
   startMode,
   startProfile,
+  launchProfiles,
   startProfiles,
 } from './laststate.js';
 
@@ -184,6 +185,37 @@ describe('startProfiles (#616)', () => {
     expect(startProfiles(MODES, 'plan', { profile: 'kimi' }, only('REIKA_MODEL'))).toEqual({
       profile: 'default',
       own: 'default',
+    });
+  });
+});
+
+describe('launchProfiles (--profile, #710)', () => {
+  const MODES = { ...CONFIG, modeProfiles: { plan: 'kimi' } } as unknown as Config;
+
+  it("beats the saved profile and the mode's own model, matched case-insensitively", () => {
+    expect(launchProfiles(CONFIG, 'agent', {}, 'Kimi')).toEqual({
+      profile: 'kimi',
+      own: 'kimi',
+      named: true,
+    });
+    expect(launchProfiles(MODES, 'plan', { profile: 'kimi' }, 'default')).toEqual({
+      profile: 'default',
+      own: 'default',
+      named: true,
+    });
+  });
+
+  it('keeps the ordinary start profile on an unknown name, and says so', () => {
+    const chosen = launchProfiles(CONFIG, 'agent', {}, 'typo');
+    expect(chosen).toMatchObject({ profile: 'default', named: false });
+    expect(chosen.notice).toMatch(/no profile named "typo" \(defined: .*kimi.*\); using "default"/);
+  });
+
+  it('is the ordinary start profile without the flag', () => {
+    expect(launchProfiles(CONFIG, 'agent', { profile: 'kimi' }, undefined)).toEqual({
+      profile: 'kimi',
+      own: 'kimi',
+      named: false,
     });
   });
 });

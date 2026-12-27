@@ -10,47 +10,11 @@ import { PACKAGE_ROOT } from '../version.js';
 import { clientAssets } from './assets.js';
 import { createWebBridge } from './bridge.js';
 import { startWebServer } from './server.js';
+import type { WebArgs } from './webargs.js';
 import { openWindow, type OpenedWindow } from './window.js';
 
 // `reika web` (#584): one controller, the bridge and the local server in front of it. Ink-free, so
 // cli.tsx can load it without React.
-
-export type WebArgs = { port: number; window: boolean; help: boolean };
-
-export const WEB_USAGE = `usage: reika web [--port <n>] [--window]   serve the agent to a browser tab on this machine (experimental)
-
-  --port <n>    listen on this port (default: a free one)
-  --window      open it in an app window (Chrome, Edge, Brave or Chromium); closing the
-                window stops reika. Without one of those, a tab in the default browser
-  -h, --help    show this
-
-Prints a link that works once and for ten minutes; open it in a browser. Press Enter for a new
-link (a second tab, or after it expires). ctrl-c stops the server.`;
-
-// Null unless the first word is `web`, so every other command line falls through to the TUI and
-// headless parsers. Throws on what it does not know, as parseHeadlessArgs does.
-export function parseWebArgs(argv: string[]): WebArgs | null {
-  if (argv[0] !== 'web') return null;
-  const args: WebArgs = { port: 0, window: false, help: false };
-  for (let i = 1; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--port') {
-      const value = argv[++i];
-      const n = Number(value);
-      if (value === undefined || !/^\d+$/.test(value) || !(n >= 1 && n <= 65535)) {
-        throw new Error(`--port needs a whole number from 1 to 65535\n${WEB_USAGE}`);
-      }
-      args.port = n;
-    } else if (a === '--window') {
-      args.window = true;
-    } else if (a === '-h' || a === '--help') {
-      args.help = true;
-    } else {
-      throw new Error(`unexpected argument ${a}\n${WEB_USAGE}`);
-    }
-  }
-  return args;
-}
 
 // The sign-in link as the terminal prints it, in the TUI's link color: an OSC 8 hyperlink where the
 // terminal takes one, underlined because it clicks (renderLink's rule, ui/markdown.ts), and plain
@@ -132,6 +96,7 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
     loadConfig: io.loadConfig,
     lastState: io.loadLastState(),
     defaultMode: (io.defaultMode ?? resolveDefaultMode)(),
+    profile: args.profile,
   });
   if (!session) {
     io.stderr(`reika: ${controller.getSnapshot().error ?? 'could not start the session'}\n`);

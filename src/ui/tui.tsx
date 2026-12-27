@@ -3,12 +3,12 @@ import { exitAfterDrain } from '../drainexit.js';
 import { App } from './App.js';
 import { createSyncedStdout } from './syncframe.js';
 
-export function startTui(): void {
+export function startTui(opts: { profile?: string } = {}): void {
   let onLeave!: (work: Promise<unknown>) => void;
   const left = new Promise<unknown>(resolve => (onLeave = resolve));
   // Frames go out as one synchronized write each (#345) so a swapped-out process can't leave the
   // terminal painting a half-erased screen between Ink's writes.
-  const app = render(<App onLeave={onLeave} />, {
+  const app = render(<App onLeave={onLeave} launchProfile={opts.profile} />, {
     exitOnCtrlC: false,
     stdout: createSyncedStdout(process.stdout),
   });

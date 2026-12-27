@@ -82,7 +82,8 @@ window.
 | `REIKA_TYPECHECK`           | `1`                     | The post-edit typecheck: after a turn's edits Reika runs the project's own `tsc --noEmit` and sends the model back to fix errors the edits introduced. `0` turns the whole check off.                                                                                                                                                                                                                         |
 | `REIKA_REQUEST_TIMEOUT_MS`  | `0` (wait indefinitely) | How long the model server may send **nothing at all** before the request is aborted, ms.                                                                                                                                                                                                                                                                                                                      |
 
-- **`REIKA_AUTO_APPROVE`** — Leave it unset to keep `/approvals off` available as a session toggle;
+- **`REIKA_AUTO_APPROVE`** — `--yolo` (or `--bypass`) is `bypass` for one launch, and `--no-sandbox`
+  is `REIKA_SANDBOX=0`; see [Launch flags](usage.md#launch-flags). Leave it unset to keep `/approvals off` available as a session toggle;
   an explicit `safe` or `bypass` overrides the toggle
 - **`REIKA_UNATTENDED`** — The model is told nobody was there to approve, so it carries on without
   the step or leaves it for you. Each turn ends with a `Declined while unattended` notice listing
@@ -691,7 +692,7 @@ not remembered: the next session opens in the mode before it). When it
 does, the scrollback says so (`Resumed plan mode and profile 'kimi' (kimi-k2) from the last
 session.`). The precedence is:
 
-1. **Given at launch** — `REIKA_MODEL=x reika`, or an `export` in your shell rc. A model the shell
+1. **Given at launch** — `reika --mode plan`, `reika --profile kimi`, `REIKA_MODEL=x reika`, or an `export` in your shell rc. A model the shell
    hands Reika is what _this_ session should run, and beats everything below.
    `REIKA_DEFAULT_MODE=plan reika` names the mode instead: it picks the mode, and that mode's own
    model from the next line comes with it.

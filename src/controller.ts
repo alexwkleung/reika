@@ -75,7 +75,7 @@ import { bootstrap } from './context/bootstrap.js';
 import { budgetWarning, formatBudget } from './context/bundlesize.js';
 import { addFileToIndex } from './context/files.js';
 import { debugLog, processSessionStem } from './debug.js';
-import { persistableMode, startProfiles, type LastState } from './laststate.js';
+import { launchProfiles, persistableMode, type LastState } from './laststate.js';
 import { invokeMcpTool, parseMcpArgs, type McpCommand } from './mcp/tools.js';
 import { createSession as createRealSession, type Session, type SessionEvents } from './session.js';
 import {
@@ -285,6 +285,8 @@ export type BootInput = {
   lastState: LastState;
   // The mode the env alone would start in; opening in another one is announced.
   defaultMode: Mode;
+  // `--profile`: holds like a `/model` pick, but is never saved as the last session's.
+  profile?: string;
   onConfig?(config: Config): void;
   onSession?(session: Session, started: { profile: string; own: string }): void;
 };
@@ -986,7 +988,7 @@ export function createController(opts: {
       const cfg = input.loadConfig();
       // Resolved before the session is created so the window probe and the splash describe the
       // model it actually opens on.
-      const started = startProfiles(cfg, snapshot.mode, input.lastState);
+      const started = launchProfiles(cfg, snapshot.mode, input.lastState, input.profile);
       input.onConfig?.(cfg);
       // Unattended (#526): ask_user would open a dialog nobody answers, so it is not offered.
       const s = await createSession({
@@ -996,7 +998,8 @@ export function createController(opts: {
         canAsk: !cfg.unattended,
       });
       attachSession(s, started.own);
-      input.onSession?.(s, started);
+      modelPinned = started.named;
+      input.onSession?.(s, { profile: started.profile, own: started.own });
       // Startup only: a later /model switch reports its own window in /stats.
       const runtime = s.config;
       // The window/reserve arithmetic goes to the log always; the scrollback hears of it only
@@ -1016,8 +1019,19 @@ export function createController(opts: {
           config: cfg,
           mode: snapshot.mode,
           defaultMode: input.defaultMode,
-          profile: started.profile,
+          // A named profile was asked for just now, so it is not announced as resumed.
+          profile: started.named ? 'default' : started.profile,
         }),
+        ...(started.notice
+          ? [
+              {
+                role: 'system' as const,
+                content: started.notice,
+                tone: 'warn' as const,
+                skipAutosave: true,
+              },
+            ]
+          : []),
       );
       setStatus('idle');
       return s;
