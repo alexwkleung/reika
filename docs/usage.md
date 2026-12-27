@@ -270,8 +270,10 @@ takes the full name.
 These behave like `/resume`: the history comes back, and the mode and model are the ones a launch would
 open on, so `--mode` and `--profile` combine with them. A session that holds only a chat opens in chat
 mode, and one with no chat opens in agent mode if you were in chat. `reika web` takes `-c` and
-`--resume <id>` (its History pane is the list), and `-p` takes neither. Don't open one session in two
-terminals at once: both save to the same file, and the last to save wins.
+`--resume <id>` (its History pane is the list), and `-p` takes neither. Opening a session that another
+Reika already has open is fine: this one continues in a copy, which loads the whole history, saves its
+turns to a file of its own, and says so in the scrollback. Before, both wrote to the one file and the
+last to save lost the other's turns.
 
 ## Headless mode
 

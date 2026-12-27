@@ -17,6 +17,7 @@ import {
   writeSession,
   type SessionSides,
 } from '../store/sessions.js';
+import { claimSession } from '../store/sessionlock.js';
 import { createSession, type SessionEvents } from '../session.js';
 import { buildSubmitInput, skillToConfirm, urlsToConfirm } from '../agent/submitinput.js';
 import { sandboxWritePathLines } from '../agent/launchnotices.js';
@@ -479,7 +480,13 @@ export function createHeadlessAutosave(
     const msgs = messages();
     // An MCP command or a turn that never reached its user echo is not a session worth listing.
     if (countRealTurns(msgs) === 0) return chain;
-    if (!written) debugLog(`[reika:debug] session file=${basename(path)}`);
+    if (!written) {
+      debugLog(`[reika:debug] session file=${basename(path)}`);
+      // A headless run never resumes anything, so it cannot lose turns to another process — but a
+      // TUI `reika -c` started while this one is still running would open this file and rewrite
+      // it. The marker says it is still being written; the exit handler gives it back (#1444).
+      claimSession(path);
+    }
     written = true;
     const sides: SessionSides = { agent: [], chat: [], [side]: [...msgs] };
     const header = meta(midTurn);

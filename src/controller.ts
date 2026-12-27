@@ -84,6 +84,7 @@ import {
   typedLines,
   forAutosave,
   listSessions,
+  loadSession,
   modelHistoryFromScrollback,
   newSessionPath,
   projectHistoryDir,
@@ -93,6 +94,7 @@ import {
   type SessionEntry,
   type SessionSides,
 } from './store/sessions.js';
+import { claimSession, releaseSession, type SessionClaim } from './store/sessionlock.js';
 import {
   buildTranscriptMeta,
   saveTranscript as writeTranscript,
@@ -541,7 +543,14 @@ export type Controller = {
   // Puts a saved session in this one's place and hands back the rows to show: the side that is
   // now on screen, then a receipt. The caller shows them, in slices if it wants, starting with a
   // `replace`. A session with only one side opens on that side (#875).
-  loadConversation(sides: SessionSides, from: { title?: string; path: string }): Message[];
+  loadConversation(
+    sides: SessionSides,
+    from: { title?: string; path: string },
+    claim?: SessionClaim | null,
+  ): Message[];
+  // Reads a saved session and loads it, for every front end. Rejects when the file cannot be read,
+  // with the conversation on screen untouched.
+  resumeSession(from: { title?: string; path: string }): Promise<Message[]>;
   // Both sides' scrollbacks, whichever one is on screen.
   sides(): Record<Side, Message[]>;
   // The side not on screen, and how many prompts it holds: a resumed chat seen from agent mode is
@@ -666,6 +675,12 @@ export function createController(opts: {
   let conversation = 0;
   let stopped = false;
   let sessionPath: string | null = null;
+  // The file whose marker this process holds (store/sessionlock.ts) — the same as `sessionPath`
+  // whenever that file is one it claimed, and null when the continuation is a copy of somebody
+  // else's session, or a new conversation, or a root save left where it is.
+  let sessionLock: string | null = null;
+  // The file a resume has claimed and is still reading.
+  let resumingPath: string | null = null;
   // The process's first transcript shares the debug log's name (#761); a later one gets its own.
   let stemClaimed = false;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -792,6 +807,23 @@ export function createController(opts: {
     if (saveTimer !== null) clearTimeout(saveTimer);
     saveTimer = null;
   };
+  // Give back the marker on the file this process was writing, before the conversation moves on to
+  // another one. Only a session that is actually written takes a marker: with auto-save off
+  // nothing goes to disk, so there is nothing to guard and no file to leave behind.
+  // After the writes already queued: given back sooner, another Reika could read the file before
+  // the last of them landed and later save over it.
+  const handBack = (): void => {
+    const path = sessionLock;
+    sessionLock = null;
+    if (!path) return;
+    void saveChain.then(() => {
+      if (path !== sessionLock && path !== resumingPath) releaseSession(path);
+    });
+  };
+  const claimForResume = (path: string): SessionClaim | null =>
+    dirname(path) === projectDir() && session?.getSnapshot().config.autosave
+      ? claimSession(path)
+      : null;
   const saveNow = (): Promise<void> => {
     stopSaveTimer();
     const dir = projectDir();
@@ -805,7 +837,12 @@ export function createController(opts: {
     if (sessionPath === null) {
       const stem = stemClaimed ? undefined : processSessionStem();
       stemClaimed = true;
-      sessionPath = newSessionPath(dir, new Date(), stem);
+      const fresh = newSessionPath(dir, new Date(), stem);
+      // The stem ends in random hex, so no live Reika can already have this file; the marker is
+      // only here so that the next one to open the session sees this process still has it.
+      claimSession(fresh);
+      sessionLock = fresh;
+      sessionPath = fresh;
       logSessionFile(sessionPath);
       // Nothing in the snapshot moved, but a front end that marks the current session must hear
       // that this one now has a file.
@@ -1969,6 +2006,7 @@ export function createController(opts: {
       startedAt = Date.now();
       // A new conversation gets a new file.
       stopSaveTimer();
+      handBack();
       sessionPath = null;
       saveHold = null;
       set({
@@ -1995,7 +2033,24 @@ export function createController(opts: {
       applyModeModel();
       setLive(emptyLive());
     },
-    loadConversation: (sides, from) => {
+    resumeSession: async from => {
+      // Claimed before the read (#1444): claimed after it, an owner that saved its last turn and
+      // exited in between would leave this process holding the file with that turn missing.
+      const claim = claimForResume(from.path);
+      resumingPath = from.path;
+      try {
+        const sides = await loadSession(from.path);
+        // Save whatever this session had before it is replaced.
+        await controller.saveNow();
+        return controller.loadConversation(sides, from, claim);
+      } catch (e) {
+        if (claim?.kind === 'held' && sessionLock !== from.path) releaseSession(from.path);
+        throw e;
+      } finally {
+        resumingPath = null;
+      }
+    },
+    loadConversation: (sides, from, claim = claimForResume(from.path)) => {
       conversation++;
       setLive(emptyLive());
       stashed = {};
@@ -2003,8 +2058,22 @@ export function createController(opts: {
       // A project session carries on in its own file. A manual save from the root is left as it
       // was, and the continuation gets a project file of its own at its next save.
       stopSaveTimer();
-      sessionPath = dirname(from.path) === projectDir() ? from.path : null;
+      handBack();
+      // A project session carries on in its own file only if no other Reika is writing it (#1444):
+      // each save rewrites the whole file, so two of them on one session lose each other's turns.
+      // Finding a live owner's marker is not a refusal — the history loads in full and the next
+      // new turn opens a file of its own, which is better than turning the user away from a
+      // session that is all there. With auto-save off nothing is written, so nothing to guard.
+      const own = dirname(from.path) === projectDir();
+      const copy = claim?.kind === 'copy';
+      sessionPath = own && !copy ? from.path : null;
+      sessionLock = claim?.kind === 'held' ? from.path : null;
       if (sessionPath) logSessionFile(sessionPath);
+      if (claim?.kind === 'copy') {
+        debugLog(
+          `[reika:debug] session copy-of=${basename(from.path)} held-by=${claim.pid ?? 'unknown'}`,
+        );
+      }
       saveHold = countRealTurns(sides.agent) + countRealTurns(sides.chat);
       // Emptied first so a line the mode change prints below can be told from the old scrollback.
       // The decode rate stays: the model is the same one unless the mode change below brings another.
@@ -2032,12 +2101,26 @@ export function createController(opts: {
       // ↑ reaches what was typed in the session being continued, after this launch's own lines.
       recordHistory(...typedLines(active));
       const otherNote = other.length > 0 ? ` (+ ${other.length} on the ${offScreen} side)` : '';
+      // About this process rather than the conversation, so it is not written into the copy: a
+      // copy reopened later would be reading a line that stopped being true when this one exited.
+      const copyNote: Message[] = copy
+        ? [
+            {
+              role: 'system',
+              tone: 'warn',
+              skipAutosave: true,
+              content:
+                'Another Reika has this session open, so this one continues in a copy — the history is all here, and new turns are saved to a new file of their own.',
+            },
+          ]
+        : [];
       return [
         ...active,
         {
           role: 'system',
           content: `Resumed "${from.title ?? 'untitled'}" — ${active.length} ${onScreen} messages${otherNote}${switchedTo ? `, switched to ${switchedTo} mode,` : ''} from ${from.path}`,
         },
+        ...copyNote,
         // What the mode change printed: the model it brought, which belongs under the receipt.
         ...snapshot.messages,
       ];
