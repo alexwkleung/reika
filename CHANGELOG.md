@@ -138,7 +138,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   History pane, no longer loses turns. Each save rewrote the whole session file, so the last one to
   save overwrote the other terminal's turns without a word. Now the second Reika continues in a copy:
   the history loads in full, new turns go to a file of its own, and the scrollback says so. A session
-  left behind by a crash is not locked, and neither is anything with auto-save off (#1444).
+  left behind by a crash is not locked, and neither is anything with auto-save off (#1444, #1451).
 - The repo map now names exports it used to miss: `export { a, b as c }`, `export default App` and a
   default export wrapped in `memo(…)`, `forwardRef(…)`, `observer(…)` or `connect(…)(…)`,
   `export function*`, `export declare …`, `export namespace NS` and CommonJS `module.exports`, a class
