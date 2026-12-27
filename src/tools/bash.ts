@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { Tool, ToolContext, ToolResult } from '../types.js';
+import { debugLog } from '../debug.js';
 import { commandTail } from '../display/commandtail.js';
 import { buildCappedFooter, buildSpillFooter, spillEnabled, spillResult } from './_spill.js';
 import { detectDangerousPatterns } from './_danger.js';
@@ -161,7 +162,11 @@ export async function withTreeChanges(
 ): Promise<ToolResult> {
   const result = await run;
   if (!snapshot) return result;
-  const changes = await changesSince(snapshot);
+  // Display only, so a diff that throws must not turn a command that worked into a failed one.
+  const changes = await changesSince(snapshot).catch((err: unknown) => {
+    debugLog(`tree-diff failed: ${String(err)}`);
+    return null;
+  });
   return changes ? { ...result, changes } : result;
 }
 

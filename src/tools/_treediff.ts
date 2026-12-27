@@ -196,6 +196,8 @@ async function repoChanges(snap: TreeSnapshot, root: string): Promise<TreeChange
   for (const c of changed.slice(0, MAX_DIFFED_FILES)) {
     const after = await readBounded(join(root, c.path));
     if (after === 'oversize') continue;
+    // A worktree or nested repo made inside this one: git lists the directory, which has no bytes.
+    if (after === null && c.created) continue;
     let before: Bytes;
     if (snap.before.has(c.path)) {
       before = snap.before.get(c.path)!;

@@ -1458,6 +1458,7 @@ describe('sandboxFooter — a refused git metadata write', () => {
   ])('names it for %s', (_, out) => {
     const footer = sandboxFooter('pnpm test', 1, out, denied);
     expect(footer).toContain(note);
+    expect(footer).toContain('may have done part of its work');
     expect(footer).not.toContain('If the command must write there');
   });
 

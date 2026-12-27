@@ -677,6 +677,11 @@ const VERB_PATTERNS: Array<{ re: RegExp; label: string }> = [
     re: /^git\s+(?:(?:-C|-c|--git-dir|--work-tree)\s+(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)\s+|--?[\w-]+(?:=\S+)?\s+)*worktree\s+add(?![\w./-])/,
     label: 'Git worktree add (creates a checkout, may run a git hook)',
   },
+  // Same reason: sandboxed, a move renamed the checkout and was then refused the pointer to it.
+  {
+    re: /^git\s+(?:(?:-C|-c|--git-dir|--work-tree)\s+(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)\s+|--?[\w-]+(?:=\S+)?\s+)*worktree\s+(?:move|repair)(?![\w./-])/,
+    label: 'Git worktree move/repair (rewrites git metadata)',
+  },
   // Overwrites the bytes before unlinking, so nothing survives — not the file, not a git object.
   { re: /^shred(?![\w./-])/, label: 'Unrecoverable file wipe (shred)' },
 

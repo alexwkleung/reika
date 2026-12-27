@@ -1430,6 +1430,21 @@ describe('detectDangerousPatterns — branch and worktree force verbs', () => {
     expect(detectDangerousPatterns('grep -rn "git worktree add" docs')).toEqual([]);
     expect(detectDangerousPatterns('git log --grep worktree add')).toEqual([]);
   });
+
+  it('flags a worktree move and repair, in verb position only', () => {
+    const label = 'Git worktree move/repair (rewrites git metadata)';
+    for (const command of [
+      'git worktree move .worktrees/x ../x',
+      'cd app && ls -d ../x 2>/dev/null; git worktree move .worktrees/x ../x && git worktree list',
+      'git -C /repo worktree move x ../x',
+      'git worktree repair',
+      'git worktree repair ../x',
+    ]) {
+      expect(detectDangerousPatterns(command), command).toEqual([label]);
+    }
+    expect(detectDangerousPatterns('grep -rn "git worktree move" docs')).toEqual([]);
+    expect(detectDangerousPatterns('git log --grep worktree repair')).toEqual([]);
+  });
 });
 
 // Creates a git repo, which the sandbox refuses: skipped when a model runs the suite (#1176).
