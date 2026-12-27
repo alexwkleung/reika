@@ -367,7 +367,9 @@ In the terminal. The web page has its own, listed in [Web front end](web.md).
 ## Slash commands
 
 Type `/` in the input to see suggestions. A command that takes an argument shows it there, and dimmed in
-the input box (terminal and web page) after you type a space: `<path>` is required, `[name]` is optional. The hint goes away once you
+the input box (terminal and web page) after you type a space: `<path>` is required, `[name]` is optional. An MCP command's
+hint comes from the tool's schema: `<query>` when it takes one string field, `{"owner": …, "repo": …}` when it takes JSON
+(the required fields alone, or `<json>` / `[json]`, when the whole schema is too wide for the row). The hint goes away once you
 type, and is never sent. Highlights:
 
 | Command                                                                                                                         | What                                                                                                                                                                                                                                                                                                                                                                                                               |

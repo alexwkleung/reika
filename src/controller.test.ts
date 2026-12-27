@@ -3502,12 +3502,22 @@ describe('controller.submit', () => {
       session!.bundle.skills = [verify];
       session!.bundle.fileIndex = ['src/app.ts'];
       session!.mcp.commands = [
-        { name: 'docs:find', server: 'docs', description: 'find a page' } as McpCommand,
+        {
+          name: 'docs:find',
+          server: 'docs',
+          tool: 'find',
+          description: 'find a page',
+          parameters: { type: 'object', properties: { query: { type: 'string' } } },
+        },
       ];
       const names = (text: string) => controller.completions(text)?.items.map(i => i.value);
       expect(names('/ver')).toEqual(['/verify']);
       expect(names('/docs')).toEqual(['/docs:find']);
       expect(controller.completions('/docs')?.items[0].display).toContain('MCP docs · find a page');
+      // The hint is the tool's schema (#1439), shown in the list and drawn after the command in the
+      // input box: one optional string field, so the bare string in brackets.
+      expect(controller.completions('/docs')?.items[0].display).toContain('/docs:find [query]');
+      expect(controller.commandHints()['docs:find']).toBe('[query]');
       expect(names('see @app')).toEqual(['@src/app.ts']);
       expect(names('/model ')).toEqual(expect.arrayContaining(['/model default']));
       expect(controller.completions('plain words')).toBeNull();

@@ -8,6 +8,7 @@ import {
   findMcpCommand,
   formatMcpResult,
   invokeMcpTool,
+  mcpArgumentHint,
   mcpCommandName,
   mcpCommands,
   mcpTool,
@@ -15,6 +16,7 @@ import {
   MCP_ALWAYS_ASK_WARNING,
   parseMcpArgs,
   schemaToParameters,
+  type McpCommand,
 } from './tools.js';
 
 const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({ cwd: '/tmp', ...over });
@@ -158,8 +160,155 @@ describe('parseMcpArgs', () => {
   it('sends nothing for a tool with no arguments, and an empty string for an ungiven one', () => {
     expect(parseMcpArgs(none, '')).toEqual({ args: {} });
     expect(parseMcpArgs(single, '')).toEqual({ args: { path: '' } });
-    const bad = parseMcpArgs(multi, '');
+    // Nothing required: the bare command is a whole call. One required field and it is not.
+    expect(parseMcpArgs(multi, '')).toEqual({ args: {} });
+    const needsQ = { ...multi, parameters: { ...multi.parameters, required: ['q'] } };
+    const bad = parseMcpArgs(needsQ, '');
     expect('error' in bad && bad.error).toContain('takes JSON arguments');
+  });
+});
+
+describe('mcpArgumentHint', () => {
+  const command = (name: string, schema: Record<string, unknown>): McpCommand =>
+    mcpCommands('gh', [{ name, inputSchema: { type: 'object', ...schema } }])[0];
+
+  // What a user types from a hint, with a value wherever the hint asks for one: the aim is the form
+  // the hint names, which the parser has to read back without an error.
+  const filled = (text: string): string =>
+    /^[<[]json[>\]]$/.test(text)
+      ? '{}'
+      : text.startsWith('{')
+        ? text.replaceAll('…', '1')
+        : 'value';
+
+  it('says nothing for a tool with no fields', () => {
+    expect(mcpArgumentHint(command('now', { properties: {} }))).toBeUndefined();
+  });
+
+  it('asks for the bare string a one-string tool takes', () => {
+    const required = command('search', {
+      properties: { query: { type: 'string' } },
+      required: ['query'],
+    });
+    expect(mcpArgumentHint(required)).toEqual({ text: '<query>', needsArgument: true });
+    const optional = command('search', { properties: { query: { type: 'string' } } });
+    expect(mcpArgumentHint(optional)).toEqual({ text: '[query]', needsArgument: false });
+    // An untyped field is the string the parser reads it as, so the shortcut applies here too.
+    const untyped = command('y', { properties: { q: {} } });
+    expect(mcpArgumentHint(untyped)).toEqual({ text: '[q]', needsArgument: false });
+  });
+
+  it('names the row rather than a field whose own name is too wide for it', () => {
+    const long = 'a_field_name_that_cannot_fit_on_one_row';
+    const required = command('y', { properties: { [long]: { type: 'string' } }, required: [long] });
+    expect(mcpArgumentHint(required)).toEqual({ text: '<text>', needsArgument: true });
+    const optional = command('y', { properties: { [long]: { type: 'string' } } });
+    expect(mcpArgumentHint(optional)).toEqual({ text: '[text]', needsArgument: false });
+  });
+
+  it('spells the JSON form jsonHint names for anything else', () => {
+    const multi = command('search', {
+      properties: { owner: { type: 'string' }, repo: { type: 'string' } },
+      required: ['owner', 'repo'],
+    });
+    expect(mcpArgumentHint(multi)).toEqual({
+      text: '{"owner": …, "repo": …}',
+      needsArgument: true,
+    });
+    const optionalOnly = command('search', {
+      properties: { q: { type: 'string' }, limit: { type: 'number' } },
+    });
+    expect(mcpArgumentHint(optionalOnly)).toEqual({
+      text: '{"q": …, "limit": …}',
+      needsArgument: false,
+    });
+    // One field of another type is JSON to the parser too, so it is JSON here.
+    const numeric = command('y', { properties: { limit: { type: 'number' } } });
+    expect(mcpArgumentHint(numeric)).toEqual({ text: '{"limit": …}', needsArgument: false });
+  });
+
+  it('keeps a long schema on one row: the required fields, then <json>', () => {
+    // Five fields do not fit on the row; the two a user has to spell do.
+    const wide = command('issues', {
+      properties: {
+        owner: { type: 'string' },
+        repo: { type: 'string' },
+        state: { type: 'string' },
+        assignee: { type: 'string' },
+        labels: { type: 'string' },
+      },
+      required: ['owner', 'repo'],
+    });
+    expect(mcpArgumentHint(wide)).toEqual({
+      text: '{"owner": …, "repo": …}',
+      needsArgument: true,
+    });
+    // A required list that is still too long gives up its names rather than the row.
+    const tooLong = command('issues', {
+      properties: { repository_owner: { type: 'string' }, repository_name: { type: 'string' } },
+      required: ['repository_owner', 'repository_name'],
+    });
+    expect(mcpArgumentHint(tooLong)).toEqual({ text: '<json>', needsArgument: true });
+    // Nothing is required, so nothing is left to name.
+    const allOptional = command('issues', {
+      properties: {
+        repository_owner: { type: 'string' },
+        repository_name: { type: 'string' },
+      },
+    });
+    expect(mcpArgumentHint(allOptional)).toEqual({ text: '[json]', needsArgument: false });
+  });
+
+  // A field name is the server's text and the hint is drawn on a terminal row: an escape sequence
+  // would move the cursor and a newline would break the row in two.
+  it('strips an escape sequence or a control character from a field name', () => {
+    const single = command('y', {
+      properties: { '\x1b[31mq\x07': { type: 'string' } },
+      required: ['\x1b[31mq\x07'],
+    });
+    expect(mcpArgumentHint(single)).toEqual({ text: '<q>', needsArgument: true });
+    const json = command('y', {
+      properties: { '\x1b[2Ja': { type: 'string' }, 'b\nc': { type: 'string' } },
+    });
+    expect(mcpArgumentHint(json)?.text).toBe('{"a": …, "bc": …}');
+  });
+
+  // The hint and the parser read the schema the same way, so every shape it draws is one the parser
+  // takes: a hint can never send a user down an argument form that is refused.
+  it('names only forms parseMcpArgs accepts', () => {
+    const schemas: McpCommand[] = [
+      command('now', { properties: {} }),
+      command('search', { properties: { query: { type: 'string' } }, required: ['query'] }),
+      command('search', { properties: { query: { type: 'string' } } }),
+      command('y', { properties: { limit: { type: 'number' } } }),
+      command('search', {
+        properties: { owner: { type: 'string' }, repo: { type: 'string' } },
+        required: ['owner', 'repo'],
+      }),
+      command('search', { properties: { q: { type: 'string' }, limit: { type: 'number' } } }),
+      command('issues', {
+        properties: { repository_owner: { type: 'string' }, repository_name: { type: 'string' } },
+        required: ['repository_owner', 'repository_name'],
+      }),
+    ];
+    for (const cmd of schemas) {
+      const hint = mcpArgumentHint(cmd);
+      const parsed = parseMcpArgs(cmd, hint ? filled(hint.text) : '');
+      expect('error' in parsed).toBe(false);
+      // A hint that says the argument is optional means the bare command runs.
+      if (!hint?.needsArgument) expect('error' in parseMcpArgs(cmd, '')).toBe(false);
+    }
+  });
+
+  it('measures the row in columns, not characters', () => {
+    const wide = command('y', {
+      properties: { 查询关键词参数名称: { type: 'string' }, 仓库所有者的名称: { type: 'string' } },
+      required: ['查询关键词参数名称'],
+    });
+    expect(mcpArgumentHint(wide)).toEqual({
+      text: '{"查询关键词参数名称": …}',
+      needsArgument: true,
+    });
   });
 });
 
