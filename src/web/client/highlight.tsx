@@ -1,5 +1,7 @@
 import hljs from 'highlight.js/lib/common';
+import dockerfile from 'highlight.js/lib/languages/dockerfile';
 import openscad from 'highlight.js/lib/languages/openscad';
+import powershell from 'highlight.js/lib/languages/powershell';
 import type { ReactNode } from 'react';
 import {
   rowOfOffset,
@@ -11,8 +13,10 @@ import {
 } from '../../display/coderuns.js';
 import { shellSegments } from '../../display/shellsegments.js';
 
-// The TUI registers it too (`ui/highlight.ts`), so a scad fence reads the same in both.
+// The TUI registers the same ones (`ui/highlight.ts`), so a fence reads the same in both.
+hljs.registerLanguage('dockerfile', dockerfile);
 hljs.registerLanguage('openscad', openscad);
+hljs.registerLanguage('powershell', powershell);
 
 // highlight.js hands back an HTML string. It never reaches the DOM as HTML: this parser accepts
 // only the three shapes highlight.js emits (`<span class="hljs-…">`, `</span>`, entity-escaped

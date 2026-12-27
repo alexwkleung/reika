@@ -1,5 +1,5 @@
 import chalk, { type ForegroundColorName } from 'chalk';
-// The common set (36 languages, every one detectLanguage maps included), not the full ~190: the
+// The common set (36 languages) plus the few registered below, not the full ~190: the
 // full import registers every grammar at startup, ~75ms against ~19ms. A fence in a language
 // outside it renders plain, the same as one in a language highlight.js has never had.
 //
@@ -15,7 +15,9 @@ import chalk, { type ForegroundColorName } from 'chalk';
 // cannot await the load. The safe shape is a prefetch off the source text when a fence opens,
 // plus a highlighter generation in `paintKey`, for ~250KB off dist — not worth it here.
 import hljs from 'highlight.js/lib/common';
+import dockerfile from 'highlight.js/lib/languages/dockerfile';
 import openscad from 'highlight.js/lib/languages/openscad';
+import powershell from 'highlight.js/lib/languages/powershell';
 import { palette } from '../display/palette.js';
 import {
   rowOfOffset,
@@ -26,8 +28,10 @@ import {
 } from '../display/coderuns.js';
 import { shellSegments } from '../display/shellsegments.js';
 
-// Outside the common set; 2KB, so registering it costs nothing measurable at startup.
+// Outside the common set; 11KB together, a small fraction of what the common set costs at startup.
+hljs.registerLanguage('dockerfile', dockerfile);
 hljs.registerLanguage('openscad', openscad);
+hljs.registerLanguage('powershell', powershell);
 
 type Paint = (text: string) => string;
 

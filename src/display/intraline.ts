@@ -89,20 +89,77 @@ export function detectLanguage(path: string): string {
       return 'css';
     case 'scss':
       return 'scss';
+    case 'less':
+      return 'less';
     case 'html':
     case 'htm':
       return 'html';
+    case 'xml':
+    case 'svg':
+      return 'xml';
     case 'yml':
     case 'yaml':
       return 'yaml';
     case 'sh':
     case 'bash':
+    case 'zsh':
       return 'bash';
+    case 'ps1':
+    case 'psm1':
+    case 'psd1':
+      return 'powershell';
+    case 'c':
+      return 'c';
+    // A header can be either; the C++ grammar reads C as well.
+    case 'h':
+    case 'cpp':
+    case 'cc':
+    case 'cxx':
+    case 'hpp':
+    case 'hh':
+    case 'hxx':
+      return 'cpp';
+    case 'cs':
+      return 'csharp';
+    case 'java':
+      return 'java';
+    case 'kt':
+    case 'kts':
+      return 'kotlin';
+    case 'swift':
+      return 'swift';
+    case 'php':
+      return 'php';
+    case 'lua':
+      return 'lua';
+    case 'sql':
+      return 'sql';
+    case 'r':
+      return 'r';
+    case 'pl':
+    case 'pm':
+      return 'perl';
+    case 'graphql':
+    case 'gql':
+      return 'graphql';
+    case 'mk':
+      return 'makefile';
+    case 'dockerfile':
+      return 'dockerfile';
+    case 'ini':
     case 'toml':
       return 'ini';
     case 'scad':
       return 'openscad';
     default:
-      return 'plaintext';
+      return languageOfFileName(path);
   }
+}
+
+// Files named for their format. `Dockerfile.dev` and `Containerfile.prod` keep the name in front.
+function languageOfFileName(path: string): string {
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  if (/^(?:dockerfile|containerfile)(?:\.|$)/.test(name)) return 'dockerfile';
+  if (/^(?:gnu)?makefile$/.test(name)) return 'makefile';
+  return 'plaintext';
 }
