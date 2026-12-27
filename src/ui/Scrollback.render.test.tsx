@@ -146,6 +146,13 @@ describe('Scrollback system-message tone', () => {
       expect(info('lead')).toContain('\u001b[36m❯ Recovering:');
       expect(info('lead')).toContain(open(theme.muted) + ' a round.');
       expect(info()).toContain(open(theme.muted) + 'Recovering: a round.');
+      const task = frameFor({
+        role: 'system',
+        tone: 'info',
+        emphasis: 'lead',
+        content: 'Background task 1 finished: npm test (exit 1, 5s)',
+      });
+      expect(task).toContain(open(theme.warning) + 'exit 1');
     } finally {
       chalk.level = prevLevel;
     }

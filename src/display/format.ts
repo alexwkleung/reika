@@ -321,6 +321,26 @@ export function outcomeRuns(text: string): OutcomeRun[] {
   ];
 }
 
+// The end of a finished background task's receipt (backgroundReceipt, agent/backgroundtasks.ts).
+// Keyed on its opening too, so no other notice picks up a color. `exit 0` stays plain, as a bash
+// row never prints one.
+const BACKGROUND_STATUS =
+  /^(Background\s+task\s+\d+\s+finished:[\s\S]*\()(exit\s+[1-9]\d*|killed),\s+\d[\d.hms\s]*(?:;\s+changed\s[\s\S]*)?\)$/;
+
+// A notice's text past its lead, with a background task's failed status in the color a bash row
+// gives it.
+export function noticeRuns(text: string, leadLength = 0): OutcomeRun[] {
+  const m = BACKGROUND_STATUS.exec(text);
+  if (!m) return [{ text: text.slice(leadLength) }];
+  const from = m[1]!.length;
+  const to = from + m[2]!.length;
+  return [
+    { text: text.slice(leadLength, from) },
+    { text: text.slice(from, to), tone: m[2] === 'killed' ? 'error' : 'warn' },
+    { text: text.slice(to) },
+  ];
+}
+
 // `100% context (16k/16k)` against the usable ceiling when it is known — the number that says how
 // close the next shed is. `35% context (45k/128k)` when only the window is known, `45k context` when
 // only the size is, empty string when there's nothing to show yet.

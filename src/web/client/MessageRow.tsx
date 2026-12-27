@@ -1,9 +1,10 @@
-import { memo, type ReactNode } from 'react';
+import { Fragment, memo, type ReactNode } from 'react';
 import {
   callGlyphSlot,
   changeLabel,
   diffStatRuns,
   displayProse,
+  noticeRuns,
   toolLabel,
   toolTimer,
 } from '../../display/format.js';
@@ -285,7 +286,11 @@ function SystemRow({ m }: { m: Of<'system'> }) {
       </span>
       <span className="row-system-text">
         {lead ? <span className="row-system-lead">{lead}</span> : null}
-        {noticeBody(m.content.slice(lead.length))}
+        {noticeRuns(m.content, lead.length).map((r, i) => (
+          <Fragment key={i}>
+            {r.tone ? <span className={`outcome-${r.tone}`}>{r.text}</span> : noticeBody(r.text)}
+          </Fragment>
+        ))}
       </span>
     </div>
   );

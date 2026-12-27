@@ -5,6 +5,7 @@ import {
   backgroundWaitLabel,
   diffStatRuns,
   outcomeRuns,
+  noticeRuns,
   changeLabel,
   formatElapsed,
   formatDurationMs,
@@ -360,6 +361,25 @@ describe('outputUnderRow', () => {
     expect(['bash', 'read', 'fetch_url'].every(outputUnderRow)).toBe(true);
     expect(outputUnderRow('search')).toBe(false);
     expect(outputUnderRow('')).toBe(false);
+  });
+});
+
+describe('noticeRuns', () => {
+  it('returns the text past the lead, with a status broken by a wrap still found', () => {
+    const lead = 'Background task 2 finished:';
+    expect(noticeRuns(`${lead} npm test (exit\n  1, 5s)`, lead.length)).toEqual([
+      { text: ' npm test (' },
+      { text: 'exit\n  1', tone: 'warn' },
+      { text: ', 5s)' },
+    ]);
+  });
+  it('leaves other notices, and a status quoted in the command, alone', () => {
+    for (const text of [
+      'Ran something: x (exit 1, 5s)',
+      'Background task 1 finished: echo "(exit 1, 5s)" (exit 0, 2s)',
+    ]) {
+      expect(noticeRuns(text)).toEqual([{ text }]);
+    }
   });
 });
 
