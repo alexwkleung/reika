@@ -47,10 +47,9 @@ prompts at all, `REIKA_AUTO_APPROVE=bypass` (or `yolo`) runs dangerous commands 
 
 A subagent buys **context, not speed**: its reads arrive in the parent as one report instead of N
 payloads, at the cost of the server re-prefilling the parent's context when the subagent returns. On a
-hosted endpoint, `REIKA_PARALLEL_SUBAGENTS=1` (experimental, off by default; see
-[Configuration](configuration.md#experimental-flags)) can buy some speed too, by running several
-subagents from one round at the same time. They can edit files, one subagent per file, but not run
-tests or builds.
+hosted endpoint, several subagents from one round also run at the same time, which can buy some speed
+too. They can edit files, one subagent per file, but not run tests or builds.
+`REIKA_PARALLEL_SUBAGENTS=0` turns that off (see [Configuration](configuration.md)).
 
 Quality depends on the model, and three rules keep a weak one useful:
 

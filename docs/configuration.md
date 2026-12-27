@@ -150,6 +150,7 @@ window.
 | `REIKA_SUBAGENT_API_KEY`       | _falls back_         | Override key for subagents                                                                                                                                                                                                                                                                                          |
 | `REIKA_SUBAGENT_MAX_TURNS`     | `40`                 | Subagent round budget. The last round is a report round: every tool is withdrawn and the subagent is told to write up what it has, with a "Not covered" list, so the parent always gets a report, never `(reached max turns…)`.                                                                                     |
 | `REIKA_SUBAGENT_PRESSURE`      | `1`                  | Suggests a subagent mid-session: when a `grep`/`glob` result spans 4+ files and reading them would push the request over the compaction threshold, the result gets a one-line footer pointing at `subagent`. It shows up in the tool output at the moment the model decides, rather than as a standing prompt rule. |
+| `REIKA_PARALLEL_SUBAGENTS`     | `1`                  | Runs two or more subagents called in the same round at the same time instead of one after another, when the subagent endpoint is not a local one. They can edit files while they do, but not run tests or builds. `0` runs them one after another.                                                                  |
 | `REIKA_SUBAGENT_MAX_PER_ROUND` | `8`                  | Subagents honoured in one round — how wide a single reply may fan out. On a single-slot server they run one after another, so width is wall-clock.                                                                                                                                                                  |
 | `REIKA_SUBAGENT_MAX_ROUNDS`    | `4`                  | Rounds of one user turn that may dispatch a subagent at all. A round counts once however many subagents it spawns, so the ceiling on subagent calls per turn is the product of the two (8 × 4 = 32).                                                                                                                |
 
@@ -178,6 +179,11 @@ window.
 | `REIKA_PDF_VISION_PAGES` | `30`         | PDF pages with a figure the vision model describes per turn, on macOS. `0` leaves figures out.                                                                                                                   |
 | `REIKA_OCR_LANGS`        | _unset_      | Preferred languages (BCP-47, comma-separated) for OCR of pasted images and scanned PDFs, e.g. `en-US,ja-JP`.                                                                                                     |
 
+- **`REIKA_PARALLEL_SUBAGENTS`** — The first subagent to edit a file keeps it for that round. Another
+  one's edit to it is refused and named in its report, so the main agent makes that change. Shell
+  commands are limited to read-only ones, and the typecheck runs once after all of them finish. A
+  subagent sent on its own still has the full tools, and local endpoints are unchanged. More requests
+  in flight can reach a provider's rate limit sooner. `0` turns it off
 - **`REIKA_VISION`** — Can also be set per profile, as `REIKA_<NAME>_VISION`, since it is a property of the
   model, not the machine. `native` sends the image once, for the turn it was pasted in, and history
   keeps a short note in its place saying it was not transcribed.
@@ -551,28 +557,22 @@ enable). [`.env.example`](../.env.example) lists each one commented out
 (`REIKA_SUBAGENT_NUDGE` is superseded by `REIKA_SUBAGENT_PRESSURE` above). A flag
 becomes a default once tested further. That is what
 happened to `REIKA_SPILL`, `REIKA_PLAN_HANDOFF`, `REIKA_SUBAGENT_PRESSURE`, `REIKA_PLAN_VERIFY`,
-`REIKA_PLAN_ALIGN`, `REIKA_LOGIT_RECOVERY`, `REIKA_CONVERGE_RETRY` and `REIKA_VERBATIM_ABORT`, which
-is why they sit in the table above rather than here. The "Loop breaking & spiral handling", "Modes"
-and "Context management" sections of [`AGENTS.md`](../AGENTS.md) have the full reasoning. These
+`REIKA_PLAN_ALIGN`, `REIKA_LOGIT_RECOVERY`, `REIKA_CONVERGE_RETRY`, `REIKA_VERBATIM_ABORT` and
+`REIKA_PARALLEL_SUBAGENTS`, which is why they sit in the table above rather than here. The "Loop
+breaking & spiral handling", "Modes" and "Context management" sections of [`AGENTS.md`](../AGENTS.md) have the full reasoning. These
 flags mostly matter for small or quantized local models; on a strong cloud model they add little
 (and a couple cost a little).
 
-| Key                        | What `1` does                                                                                                                                                                                                                                                                                                                                       |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REIKA_SUBAGENT_NUDGE`     | Adds one routing rule to the agent prompt (rule 3, next to the grep rule): a request to trace, explain or summarize how something works across several files goes to `subagent` as the very first call, with the paths and symbols the model already knows, so those reads land in the main context as one digest instead of many separate results. |
-| `REIKA_PARALLEL_SUBAGENTS` | Runs two or more subagents called in the same round at the same time instead of one after another, when the subagent endpoint is not a local one. They can edit files while they do, but not run tests or builds.                                                                                                                                   |
-| `REIKA_URL_GROUNDING`      | Fetches the http(s) URLs a write, edit or finished plan introduces, on the model's behalf, and appends a ✓/✗ result, catching a plausible but wrong link that would otherwise fail silently at runtime.                                                                                                                                             |
-| `REIKA_WARM`               | Warms the KV cache ahead of time: the first keystroke of a prompt sends a throwaway 1-token request with the exact prefix the real request will send (system prompt and history), so a llama.cpp-style server fills its cache while you type and the real request only processes your message.                                                      |
-| `REIKA_ANON`               | Replaces your own git author name/email and your GitHub/GitLab/HuggingFace account slug with `<user>`/`<email>` in the scrollback and in saved transcripts, for screenshots and shared logs.                                                                                                                                                        |
+| Key                    | What `1` does                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_SUBAGENT_NUDGE` | Adds one routing rule to the agent prompt (rule 3, next to the grep rule): a request to trace, explain or summarize how something works across several files goes to `subagent` as the very first call, with the paths and symbols the model already knows, so those reads land in the main context as one digest instead of many separate results. |
+| `REIKA_URL_GROUNDING`  | Fetches the http(s) URLs a write, edit or finished plan introduces, on the model's behalf, and appends a ✓/✗ result, catching a plausible but wrong link that would otherwise fail silently at runtime.                                                                                                                                             |
+| `REIKA_WARM`           | Warms the KV cache ahead of time: the first keystroke of a prompt sends a throwaway 1-token request with the exact prefix the real request will send (system prompt and history), so a llama.cpp-style server fills its cache while you type and the real request only processes your message.                                                      |
+| `REIKA_ANON`           | Replaces your own git author name/email and your GitHub/GitLab/HuggingFace account slug with `<user>`/`<email>` in the scrollback and in saved transcripts, for screenshots and shared logs.                                                                                                                                                        |
 
 - **`REIKA_SUBAGENT_NUDGE`** — Questions about one or two files are still read directly. It covers
   exploration only; the tool and its own trigger text are unchanged. When off, the prompt is
   byte-identical, so it compares cleanly in A/B runs
-- **`REIKA_PARALLEL_SUBAGENTS`** — The first subagent to edit a file keeps it for that round. Another
-  one's edit to it is refused and named in its report, so the main agent makes that change. Shell
-  commands are limited to read-only ones, and the typecheck runs once after all of them finish. A
-  subagent sent on its own still has the full tools, and local endpoints are unchanged. More requests
-  in flight can reach a provider's rate limit sooner
 - **`REIKA_URL_GROUNDING`** — At most 2 URLs per call, each checked once per turn, and safe offline:
   a URL that gets no response is called dead only when another URL in the same batch got through.
   Only a 404/410 or a name that doesn't resolve counts as a dead link; a refusal (401/403/429), a

@@ -46,10 +46,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   instead of blocking the round, and a long gathering turn gets the standing line saying how much
   of the window is in use. Both were previously withheld because grind was treated as a fixed work
   surface, which is what minimal is and grind is not (#556, #1401).
-- With `REIKA_PARALLEL_SUBAGENTS=1`, subagents running at the same time can now edit files. The first
-  to edit a file keeps it for that round, and the main agent makes any change another one was refused.
-  They still can't run tests or builds; a subagent sent on its own can. The `subagent` tool no longer
-  has an `edits` argument (#1402).
+- Two or more subagents called in one round now run at the same time by default when their endpoint is
+  a hosted API. On a local endpoint they still run one after another. `REIKA_PARALLEL_SUBAGENTS=0`
+  turns it off.
+- Subagents running at the same time can now edit files. The first to edit a file keeps it for that
+  round, and the main agent makes any change another one was refused. They still can't run tests or
+  builds; a subagent sent on its own can. The `subagent` tool no longer has an `edits` argument (#1402).
 - Plan steps a subagent carries out are now checked off, from the files it changed. Before, they stayed
   open, and the main agent could be told those files were never edited (#1406).
 - A reasoning block cut off mid-thought is now carried forward up to 32 times in a row without a

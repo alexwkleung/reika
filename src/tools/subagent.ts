@@ -25,9 +25,9 @@ export const subagentTool: Tool = {
   },
 };
 
-// #1140: offered only under REIKA_PARALLEL_SUBAGENTS=1 on an API endpoint, so anywhere else the tool list in the round-0
-// prefix is byte-identical. No argument picks the sequential path (#1329): a subagent sent by itself
-// already takes it, so there is nothing for a model to forget or misspell.
+// #1140: offered only on an API endpoint, and not under REIKA_PARALLEL_SUBAGENTS=0, so a local
+// session's round-0 prefix is byte-identical. No argument picks the sequential path (#1329): a
+// subagent sent by itself already takes it, so there is nothing for a model to forget or misspell.
 export const parallelSubagentTool: Tool = {
   ...subagentTool,
   description:

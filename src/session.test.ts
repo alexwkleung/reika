@@ -212,7 +212,7 @@ describe('createSession', () => {
   });
 
   it('describes parallel subagents only when they run on an API (#1329)', async () => {
-    vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '1');
+    vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '');
     try {
       const api = 'https://api.example.com/v1';
       const mentionsParallel = async (config: Config, profile?: string) => {

@@ -4,12 +4,12 @@ import { claimedEditTool, type SubagentFiles } from './fileclaims.js';
 import { callTarget, type SubagentRow } from '../display/subagentrows.js';
 import type { Message, Tool, ToolCall, ToolResult } from '../types.js';
 
-// EXPERIMENT: parallel subagents (#1140, `REIKA_PARALLEL_SUBAGENTS=1`, default off). A round of two
-// or more `subagent` calls runs them at the same time when their endpoint is not a local engine: one
-// GPU gains little from it and usually splits its context between slots. Everything else, one
-// subagent included, keeps the sequential path.
+// Parallel subagents (#1140, default on; `REIKA_PARALLEL_SUBAGENTS=0` is the baseline arm). A round
+// of two or more `subagent` calls runs them at the same time when their endpoint is not a local
+// engine: one GPU gains little from it and usually splits its context between slots. Everything else,
+// one subagent included, keeps the sequential path.
 export function parallelSubagentsEnabled(): boolean {
-  return process.env.REIKA_PARALLEL_SUBAGENTS === '1';
+  return process.env.REIKA_PARALLEL_SUBAGENTS !== '0';
 }
 
 // One GPU gains little from several requests at once (#1311). The tool's description and the dispatch

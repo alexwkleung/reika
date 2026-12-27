@@ -49,7 +49,8 @@ const named = (name: string): Tool => ({ ...subagentTool, name });
 const text = (m: Message): string => ('content' in m ? String(m.content) : '');
 const API = 'https://api.example.com/v1';
 
-beforeEach(() => vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '1'));
+// Unset is the default, which is on.
+beforeEach(() => vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', ''));
 afterEach(() => vi.unstubAllEnvs());
 
 describe('parallelSubagentCalls', () => {
@@ -62,7 +63,7 @@ describe('parallelSubagentCalls', () => {
     expect(pick([sub('a')])).toBeNull();
   });
 
-  it('stays sequential on a local endpoint and with the flag off', () => {
+  it('stays sequential on a local endpoint and with the flag at 0', () => {
     expect(pick([sub('a'), sub('b')], 'http://127.0.0.1:8080/v1')).toBeNull();
     vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '0');
     expect(pick([sub('a'), sub('b')])).toBeNull();
@@ -88,14 +89,14 @@ it('gives a parallel subagent file edits, a read-only bash and nothing opaque', 
   expect(tools[3]).toBe(readOnlyBashTool);
 });
 
-it('changes only the tool description, under the flag and on an API', () => {
+it('changes only the tool description, on an API and not with the flag at 0', () => {
   const offered = (subagentBaseURL?: string) =>
     defaultTools(undefined, { subagentBaseURL }).find(t => t.name === 'subagent');
   expect(offered(API)).toBe(parallelSubagentTool);
   expect(offered('http://127.0.0.1:8080/v1')).toBe(subagentTool);
   expect(offered()).toBe(subagentTool);
   expect(parallelSubagentTool.parameters).toBe(subagentTool.parameters);
-  vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '');
+  vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '0');
   expect(offered(API)).toBe(subagentTool);
 });
 
