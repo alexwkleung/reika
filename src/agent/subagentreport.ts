@@ -1,4 +1,4 @@
-import type { Config, Message } from '../types.js';
+import type { ChangedFile, Config, Message } from '../types.js';
 
 // Subagent bounded return (#340). A subagent's end product is a report, exactly as plan mode's is a
 // plan, and it needs the same closure signal: without one, a subagent under aging re-reads what it
@@ -142,27 +142,30 @@ export function buildCoverageNote(task: string, history: Message[]): string {
 // diff (tools/_treediff.ts, a snapshot taken around the run), never from the report, so a file the
 // report leaves out still shows. Outside a repo, or when the snapshot is refused, it falls back to
 // what the subagent's own edit/write/bash results recorded, without counts.
-export type SubagentChange = { path: string; label?: string };
+export type SubagentChange = ChangedFile & { label?: string };
 export type SubagentChanges = { files: SubagentChange[]; more: number };
 
 // Paths in first-touched order, deduped. Summing per-call counts would misstate the net change
-// (an edit and its revert read as +4 -4), so the fallback names the files and nothing more.
+// (an edit and its revert read as +4 -4), so the fallback gives no label; the sums only tell a
+// deletion-only change apart when it checks a plan step off.
 export function changesFromHistory(history: Message[]): SubagentChanges | null {
-  const seen = new Set<string>();
-  const files: SubagentChange[] = [];
+  const byPath = new Map<string, SubagentChange>();
   let more = 0;
-  const add = (path: string) => {
-    if (seen.has(path)) return;
-    seen.add(path);
-    files.push({ path });
+  const add = ({ path, added, removed }: ChangedFile) => {
+    const before = byPath.get(path);
+    byPath.set(path, {
+      path,
+      added: (before?.added ?? 0) + added,
+      removed: (before?.removed ?? 0) + removed,
+    });
   };
   for (const m of history) {
     if (m.role !== 'tool') continue;
-    if (m.diff?.path) add(m.diff.path);
-    for (const f of m.changes?.files ?? []) add(f.path);
+    if (m.diff?.path) add(m.diff);
+    for (const f of m.changes?.files ?? []) add(f);
     more += m.changes?.more ?? 0;
   }
-  return files.length > 0 ? { files, more } : null;
+  return byPath.size > 0 ? { files: [...byPath.values()], more } : null;
 }
 
 function changedCount(c: SubagentChanges): string {

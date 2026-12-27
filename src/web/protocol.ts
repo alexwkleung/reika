@@ -77,7 +77,7 @@ export type SessionScope = (typeof SESSION_SCOPES)[number];
 type KeysOfUnion<T> = T extends unknown ? keyof T : never;
 
 // What no renderer draws: the model's copy of a tool result (up to 64KB each), the aging marks and
-// the record of a background delivery, which only the model history holds.
+// the record of a background delivery or a subagent's edits, kept for the plan checklist.
 // A key no Message has any more stops this compiling.
 export const DROPPED_MESSAGE_KEYS = [
   'payload',
@@ -88,6 +88,7 @@ export const DROPPED_MESSAGE_KEYS = [
   'argsAged',
   'continuationTail',
   'background',
+  'subagentFiles',
   // Which model ran the turn: the saved transcript's `modelRuns` timeline reads it, no renderer
   // draws it, and it rides every prompt on a wire that already states the session's model.
   'model',

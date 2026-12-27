@@ -127,6 +127,7 @@ import {
   applyEdit as applyPlanEdit,
   applyCommand as applyPlanCommand,
   applyTreeChanges as applyPlanTreeChanges,
+  applySubagentFiles,
   recordPlanSettled,
   buildPlanProgressLedger,
   decidePlanGate,
@@ -4593,7 +4594,7 @@ async function runTurnRounds(opts: {
             const changed = files.changed();
             if (changed.length === 0) throw e;
             throw new Error(
-              `${(e as Error).message} (it had already changed ${changed.join(', ')})`,
+              `${(e as Error).message} (it had already changed ${changed.map(f => f.path).join(', ')})`,
               { cause: e },
             );
           } finally {
@@ -4698,6 +4699,7 @@ async function runTurnRounds(opts: {
       let diff: ToolResult['diff'];
       let command: ToolResult['command'];
       let changes: ToolResult['changes'];
+      let subagentFiles: ToolResult['subagentFiles'];
       let results: ToolResult['results'];
       let rowNote: ToolResult['rowNote'];
       let newFigures = false;
@@ -4844,6 +4846,7 @@ async function runTurnRounds(opts: {
           diff = result.diff;
           command = result.command;
           changes = result.changes;
+          subagentFiles = result.subagentFiles;
           results = result.results;
           rowNote = result.rowNote;
           newFigures = result.newFigures === true;
@@ -5100,6 +5103,18 @@ async function runTurnRounds(opts: {
               : `Plan step ${planSteps[match.index].n}: ${what} (${done}/${planSteps.length} with evidence)${via}.`;
         }
       }
+      // A step handed to a subagent is done by the subagent's edits, which no call of this turn makes.
+      if (planSteps && subagentFiles) {
+        const checked = applySubagentFiles(planSteps, subagentFiles);
+        if (checked.length > 0) {
+          opts.onPlanProgress?.(planSteps);
+          const done = planSteps.filter(s => s.done).length;
+          planCheckoff =
+            done === planSteps.length
+              ? `Plan: all ${planSteps.length} steps have observed evidence (checklist complete).`
+              : `Plan step ${checked.join(', ')}: a subagent changed a file it names (${done}/${planSteps.length} with evidence).`;
+        }
+      }
       // Command steps ("run typecheck/tests"): a successful bash run whose command contains the
       // step's quoted command checks it off — previously these steps could never complete and
       // dragged the checklist down after a green run. Success is the exit status, not the summary
@@ -5122,7 +5137,9 @@ async function runTurnRounds(opts: {
         }
       }
       if (diff?.path) touchedByCalls.set(diff.path, i);
-      for (const f of changes?.files ?? []) touchedByCalls.set(f.path, i);
+      for (const f of [...(changes?.files ?? []), ...(subagentFiles ?? [])]) {
+        touchedByCalls.set(f.path, i);
+      }
       const payloadId = payload ? opts.payloads.put(payload) : undefined;
       const toolMsg: Message = {
         role: 'tool',
@@ -5133,6 +5150,7 @@ async function runTurnRounds(opts: {
         ...(diff ? { diff } : {}),
         ...(command ? { command } : {}),
         ...(changes ? { changes } : {}),
+        ...(subagentFiles ? { subagentFiles } : {}),
         ...(results?.length ? { results } : {}),
         ...(exitCode !== undefined ? { exitCode } : {}),
         ...(callDurationMs !== undefined ? { durationMs: callDurationMs } : {}),
@@ -5355,7 +5373,12 @@ async function subagentChanges(
   const diff = before?.root ? await changesSince(before).catch(() => null) : null;
   if (diff) {
     return {
-      files: diff.files.map(f => ({ path: f.path, label: changeLabel(f) })),
+      files: diff.files.map(f => ({
+        path: f.path,
+        added: f.added,
+        removed: f.removed,
+        label: changeLabel(f),
+      })),
       more: diff.more,
     };
   }
@@ -5364,7 +5387,7 @@ async function subagentChanges(
 
 function claimedChanges(files: SubagentFiles): SubagentChanges | null {
   const changed = files.changed();
-  return changed.length > 0 ? { files: changed.map(path => ({ path })), more: 0 } : null;
+  return changed.length > 0 ? { files: changed, more: 0 } : null;
 }
 
 // What a parallel subagent must not reach: the parent's live region is one slot, and a decode rate
@@ -5561,6 +5584,15 @@ function makeSpawnSubagent(
         (parallel ? `\n\n${PARALLEL_NOTE}` : '') +
         (refused.length > 0 ? `\n\n${buildRefusedEditsNote(refused)}` : '') +
         (changed ? `\n\n${buildChangedFilesNote(changed)}` : ''),
+      ...(changed
+        ? {
+            subagentFiles: changed.files.map(({ path, added, removed }) => ({
+              path,
+              added,
+              removed,
+            })),
+          }
+        : {}),
     };
   };
 }

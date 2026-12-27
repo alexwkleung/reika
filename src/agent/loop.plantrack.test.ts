@@ -8,6 +8,7 @@ import { PayloadStore } from '../store/payloads.js';
 import type { Config, ContextBundle, Message } from '../types.js';
 import { writeTool } from '../tools/write.js';
 import { bashTool } from '../tools/bash.js';
+import { subagentTool } from '../tools/subagent.js';
 import { seedPlanProgress, type PlanStep } from './plantrack.js';
 
 // Drive the real runTurn loop with a scripted model to exercise the plan-progress flow end to end
@@ -95,7 +96,7 @@ async function run(
     history,
     bundle: makeBundle(cwd),
     config: makeConfig(),
-    tools: [writeTool, bashTool],
+    tools: [writeTool, bashTool, subagentTool],
     payloads: new PayloadStore(),
     promptMode: 'agent',
     onMessage: m => messages.push(m),
@@ -275,6 +276,30 @@ describe('plan progress tracking (integration)', () => {
 
   // #1143: a command that only took lines out of a file the step names did none of a step that
   // adds, so it must neither tick the step nor leave the step looking done at the next turn.
+  it('checks off the steps a subagent did, and does not send the parent back for them', async () => {
+    const plan: Message = { role: 'assistant', content: PLAN, planFinal: true };
+    h.scripted.push(
+      { content: '', toolCalls: [{ id: 's1', name: 'subagent', args: { task: 'do step 1' } }] },
+      writeResponse('src/app.ts', 'export const app = 1;\n'),
+      finalResponse('report'),
+      // The parent's own edit is what arms the done-gate.
+      writeResponse('src/lib.ts', 'export const lib = 1;\n'),
+      finalResponse('done'),
+    );
+    const { history, messages, snapshots } = await run(cwd, [
+      { role: 'user', content: 'plan the thing' },
+      plan,
+    ]);
+    expect(vi.mocked(callModel)).toHaveBeenCalledTimes(5);
+    expect(snapshots.at(-1)?.map(s => s.done)).toEqual([true, true, false]);
+    const notices = messages.flatMap(m => (m.role === 'system' ? [m.content] : []));
+    expect(notices).toContain(
+      'Plan step 1: a subagent changed a file it names (1/3 with evidence).',
+    );
+    expect(notices.some(n => n.startsWith('Plan gate'))).toBe(false);
+    expect(seedPlanProgress(history)?.map(s => s.done)).toEqual([true, true, false]);
+  });
+
   it('ignores a deletion-only change for an adding step, and replays the same verdict', async () => {
     await mkdir(join(cwd, 'src'));
     await writeFile(join(cwd, 'src/app.ts'), 'export const app = 1;\nconst stray = 2;\n');

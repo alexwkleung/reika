@@ -1,6 +1,6 @@
 import { relative } from 'node:path';
 import { realTarget, resolveUserPath } from '../tools/_paths.js';
-import type { Tool, ToolResult } from '../types.js';
+import type { ChangedFile, Tool, ToolResult } from '../types.js';
 
 // Subagents running at the same time share one working tree (#1329). The first to edit a file owns
 // it until the round ends, and another's edit to it is refused and handed to the parent. Claims, not
@@ -11,15 +11,16 @@ type Claim = { owner: number; landed: boolean };
 export type SubagentFiles = {
   // Null when the file is this subagent's to edit, else the number of the one that has it.
   claim: (key: string, path: string) => number | null;
-  settle: (key: string, path: string, landed: boolean) => void;
-  changed: () => string[];
+  // `edit` is what landed, null when nothing did.
+  settle: (key: string, path: string, edit: Omit<ChangedFile, 'path'> | null) => void;
+  changed: () => ChangedFile[];
   refused: () => string[];
 };
 
 export function createFileClaims(): (owner: number) => SubagentFiles {
   const claims = new Map<string, Claim>();
   return owner => {
-    const changed = new Map<string, string>();
+    const changed = new Map<string, ChangedFile>();
     const refused = new Map<string, string>();
     return {
       claim: (key, path) => {
@@ -32,12 +33,17 @@ export function createFileClaims(): (owner: number) => SubagentFiles {
         return null;
       },
       // A failed or declined first edit gives the file back, or a guess at a path would lock it.
-      settle: (key, path, landed) => {
+      settle: (key, path, edit) => {
         const held = claims.get(key);
         if (held?.owner !== owner) return;
-        if (landed) {
+        if (edit) {
           held.landed = true;
-          changed.set(key, path);
+          const before = changed.get(key);
+          changed.set(key, {
+            path,
+            added: (before?.added ?? 0) + edit.added,
+            removed: (before?.removed ?? 0) + edit.removed,
+          });
           refused.delete(key);
         } else if (!held.landed) claims.delete(key);
       },
@@ -74,14 +80,14 @@ export function claimedEditTool(
             'with your other files.',
         };
       }
-      let landed = false;
+      let landed: ToolResult['diff'];
       try {
         await beforeEdit(tool.name, args);
         const result = await tool.run(args, ctx);
-        landed = result.diff !== undefined;
+        landed = result.diff;
         return result;
       } finally {
-        files.settle(key, path, landed);
+        files.settle(key, path, landed ?? null);
       }
     },
   };

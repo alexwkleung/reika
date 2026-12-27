@@ -75,7 +75,8 @@ While a written plan is being implemented, the UI shows its numbered steps as a 
 are checked off from what Reika sees happen, never from the model's own claim of progress. There are
 three signals:
 
-- a successful `edit`/`write`, or a `bash` command that changed the file, to a file the step names;
+- a successful `edit`/`write`, or a `bash` command that changed the file, to a file the step names,
+  by the main agent or by a subagent that finished;
 - a step-quoted code snippet appearing in the lines an edit changed, so a plan that names the wrong
   file still checks off when the model edits the right one (the receipt says so);
 - a successful (exit-0) `bash` run containing the step's quoted command, so "run typecheck/tests" steps
