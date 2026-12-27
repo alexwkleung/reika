@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COMMANDS, isSaveCommand, planWritten } from './commands.js';
 import { isImplementCommand } from '../agent/turncommands.js';
+import { MODE_CYCLE, modeTakesPrompt } from '../agent/modes.js';
 import type { Message } from '../types.js';
 
 describe('COMMANDS — /implement', () => {
@@ -24,6 +25,15 @@ describe('COMMANDS — /vibe', () => {
     const vibe = COMMANDS.find(c => c.name === 'vibe');
     expect(vibe).toBeDefined();
     expect(vibe?.desc).toMatch(/plan/i);
+  });
+});
+
+describe('COMMANDS — mode prompts (#1437)', () => {
+  it('hints [prompt] on every mode that takes one, and on shell, which does not', () => {
+    for (const mode of MODE_CYCLE) {
+      const spec = COMMANDS.find(c => c.name === mode);
+      expect(spec?.args, mode).toBe(modeTakesPrompt(mode) ? '[prompt]' : undefined);
+    }
   });
 });
 

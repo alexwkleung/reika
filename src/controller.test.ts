@@ -24,6 +24,7 @@ import type { QueuedMessage } from './agent/busyqueue.js';
 import type { ImageAttachment } from './agent/attachments.js';
 import type * as PastedUrls from './agent/pastedurls.js';
 import { IMPLEMENT_MODES } from './agent/turncommands.js';
+import { MODE_BANNERS } from './agent/modes.js';
 import type * as Bash from './tools/bash.js';
 import type * as Identity from './ui/identity.js';
 import { setAtLaunch } from './config.js';
@@ -2838,6 +2839,118 @@ describe('controller.runCommand', () => {
     ]);
   });
 
+  describe('a mode command with text (#1437)', () => {
+    it('switches and sends the text as the first prompt in that mode', async () => {
+      const { controller, session } = controllerIn('agent');
+      await controller.runCommand('/plan add a dark mode', commandFront());
+      expect(controller.mode).toBe('plan');
+      const [text, opts] = session!.submit.mock.calls[0];
+      expect(text).toBe('add a dark mode');
+      // The typed line is the turn's bubble: no separate echo row repeating the text.
+      expect(opts).toMatchObject({
+        mode: 'plan',
+        recordAs: 'plan',
+        display: '/plan add a dark mode',
+      });
+      expect(controller.messages).toEqual([note(MODE_BANNERS.plan), user('/plan add a dark mode')]);
+    });
+
+    it('runs no turn for a bare mode command', async () => {
+      const bare = controllerIn('agent');
+      await bare.controller.runCommand('/plan', commandFront());
+      expect(bare.session!.submit).not.toHaveBeenCalled();
+      expect(bare.controller.mode).toBe('plan');
+    });
+
+    it('only sends the text when the session is already in that mode', async () => {
+      const { controller, session } = controllerIn('plan');
+      await controller.runCommand('/plan add a dark mode', commandFront());
+      expect(session!.submit).toHaveBeenCalledTimes(1);
+      expect(session!.submit.mock.calls[0][0]).toBe('add a dark mode');
+      // No banner: nothing was switched.
+      expect(controller.messages).toEqual([user('/plan add a dark mode')]);
+    });
+
+    it('refuses while busy and keeps the text on screen', async () => {
+      const { controller, session } = controllerIn('agent');
+      controller.setStatus('busy');
+      await controller.runCommand('/plan add a dark mode', commandFront());
+      expect(session!.submit).not.toHaveBeenCalled();
+      expect(controller.mode).toBe('agent');
+      expect(controller.messages).toEqual([
+        echo('/plan add a dark mode'),
+        note('Cannot switch modes while busy. Wait or ctrl-c to abort.'),
+      ]);
+    });
+
+    it('switches to shell but says its text was not run', async () => {
+      const { controller, session } = controllerIn('agent');
+      await controller.runCommand('/shell ls -la', commandFront());
+      expect(controller.mode).toBe('shell');
+      expect(session!.submit).not.toHaveBeenCalled();
+      expect(controller.messages.slice(0, 2)).toEqual([
+        echo('/shell ls -la'),
+        note(MODE_BANNERS.shell),
+      ]);
+      expect(controller.messages[2]).toMatchObject({
+        role: 'system',
+        tone: 'warn',
+        content: expect.stringContaining('was not run'),
+      });
+    });
+
+    it('expands the text like a typed prompt: pastes, images and @ mentions', async () => {
+      const cwd = await realpath(await mkdtemp(join(tmpdir(), 'reika-mode-prompt-')));
+      try {
+        await writeFile(join(cwd, 'note.txt'), 'the file body\n');
+        const { controller, session } = controllerIn('agent');
+        session!.bundle.cwd = cwd;
+        const { pastes, marker } = rememberPaste([], 'the pasted log');
+        const image: ImageAttachment = {
+          marker: '[Image 1]',
+          text: 'a screenshot',
+          source: 'clipboard',
+        };
+        const front = commandFront({ pastes, images: [image], onStage: vi.fn() });
+        await controller.runCommand(`/plan read ${marker} and @note.txt and [Image 1]`, front);
+        const sent = session!.submit.mock.calls[0][0];
+        expect(sent).toContain('the pasted log');
+        expect(sent).toContain('the file body');
+        expect(sent).toContain('a screenshot');
+        // The bubble shows the line as typed, markers and all (a fake turn puts the display, which
+        // a real one carries as `display`, on the message's content).
+        expect(controller.messages.at(-1)).toEqual(
+          user(`/plan read ${marker} and @note.txt and [Image 1]`),
+        );
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+      }
+    });
+
+    it('runs a skill command given as the text, in that mode', async () => {
+      const { controller, session } = controllerIn('agent');
+      session!.bundle.skills = [issueSkill];
+      await controller.runCommand('/plan /issue 14', commandFront());
+      const [text, opts] = session!.submit.mock.calls[0];
+      expect(text).toBe('Run gh issue view.\n\n14');
+      expect(opts).toMatchObject({ mode: 'plan', display: '/plan /issue 14' });
+      expect(controller.messages[0]).toEqual(note(MODE_BANNERS.plan));
+      expect(controller.messages.at(-1)).toMatchObject({
+        content: expect.stringContaining('Skill /issue applied'),
+      });
+    });
+
+    it('sends any other text opening with a slash as typed, a built-in name included', async () => {
+      const shadowed = { ...issueSkill, name: 'implement' };
+      for (const text of ['/usr/bin is missing git', '/implement']) {
+        const { controller, session } = controllerIn('agent');
+        session!.bundle.skills = [shadowed];
+        await controller.runCommand(`/plan ${text}`, commandFront());
+        expect(session!.submit.mock.calls.map(c => c[0])).toEqual([text]);
+      }
+    });
+  });
+
   it('runs /compact as a turn with its echo and line in front', async () => {
     const { controller, session } = controllerIn('vibe');
     await controller.runCommand('/compact', commandFront());
@@ -3131,6 +3244,58 @@ describe('controller.submit', () => {
     expect(front.onTaken).toHaveBeenCalledWith(undefined);
     expect(session!.submit).not.toHaveBeenCalled();
     expect(controller.messages).toEqual([]);
+  });
+
+  describe('the questions a mode command with text raises (#1437)', () => {
+    it('asks about the text in the mode it will run in, before the box clears', async () => {
+      const { controller, session } = idle('shell', { skillAuto: 'ask' });
+      session!.bundle.skills = [verify];
+      const { front, calls } = inputFront();
+      const ask = asking(CONFIRM_ACCEPT, calls);
+      await controller.submit('/plan verify the change', { ...front, ask });
+      expect(calls.indexOf('ask')).toBeLessThan(calls.indexOf('taken:/plan verify the change'));
+      expect(session!.submit.mock.calls[0][0]).toBe('VERIFY BODY\n\nverify the change');
+      expect(session!.submit.mock.calls[0][1]).toMatchObject({ mode: 'plan' });
+    });
+
+    it('asks nothing about a skill for a mode that runs none', async () => {
+      const { controller, session } = idle('agent', { skillAuto: 'ask' });
+      session!.bundle.skills = [verify];
+      const ask = asking(CONFIRM_ACCEPT);
+      await controller.submit('/chat verify the change', { ...inputFront().front, ask });
+      expect(ask).not.toHaveBeenCalled();
+      expect(session!.submit.mock.calls[0][0]).toBe('verify the change');
+    });
+
+    it('asks about a pasted link and carries the no into the turn, after a ! too', async () => {
+      for (const text of [incidental, `!${incidental}`]) {
+        const { controller, session } = idle();
+        const ask = asking(PASTED_LINK_KEEP_CLOSED);
+        await controller.submit(`/plan ${text}`, { ...inputFront().front, ask });
+        expect(ask).toHaveBeenCalledTimes(1);
+        expect(session!.submit.mock.calls[0][1]).toMatchObject({
+          declinedUrls: ['https://example.com/docs'],
+        });
+      }
+    });
+
+    it('leaves the line in the box and the mode alone when a question is dismissed', async () => {
+      const { controller, session } = idle();
+      const { front } = inputFront();
+      await controller.submit(`/plan ${incidental}`, { ...front, ask: asking('abort') });
+      expect(front.onTaken).not.toHaveBeenCalled();
+      expect(front.onImagesTaken).not.toHaveBeenCalled();
+      expect(controller.mode).toBe('agent');
+      expect(controller.messages).toEqual([]);
+      expect(session!.submit).not.toHaveBeenCalled();
+    });
+  });
+
+  it('takes a mode command whose text starts on the next line (#1437)', async () => {
+    const { controller, session } = idle();
+    await controller.submit('/plan\nadd a dark mode\nand a toggle', inputFront().front);
+    expect(controller.mode).toBe('plan');
+    expect(session!.submit.mock.calls[0][0]).toBe('add a dark mode\nand a toggle');
   });
 
   it('dispatches a command and records it', async () => {
@@ -3461,6 +3626,41 @@ describe('controller.submit', () => {
       await controller.submit('/save', front);
       expect(controller.getSnapshot().queue).toEqual([{ content: '/save', answers: {} }]);
       expect(front.onTaken).toHaveBeenCalledWith();
+    });
+
+    it("asks a mode command's question now, so its replay does not (#1437)", async () => {
+      const { controller, session } = busy();
+      const now = asking(CONFIRM_ACCEPT);
+      await controller.submit('/plan verify the change', { ...inputFront().front, ask: now });
+      expect(now).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot().queue).toEqual([
+        { content: '/plan verify the change', answers: { skill: 'verify' } },
+      ]);
+      controller.setStatus('idle');
+      const next = controller.takeQueued({ resuming: false })!;
+      const later = asking('abort');
+      await controller.submit(next.content, { ...inputFront().front, ask: later }, next.answers);
+      expect(later).not.toHaveBeenCalled();
+      expect(session!.submit.mock.calls[0][0]).toBe('VERIFY BODY\n\nverify the change');
+      expect(session!.submit.mock.calls[0][1]).toMatchObject({ mode: 'plan' });
+    });
+
+    it('queues a mode command with its text whole, and switches when it replays (#1437)', async () => {
+      const { controller, session } = busy();
+      const { front } = inputFront();
+      await controller.submit('/plan add a dark mode', front);
+      expect(controller.getSnapshot().queue).toEqual([
+        { content: '/plan add a dark mode', answers: {} },
+      ]);
+      expect(controller.mode).toBe('agent');
+      expect(session!.submit).not.toHaveBeenCalled();
+      // Nothing was lost with the queue: the replayed line is the switch and the prompt.
+      controller.setStatus('idle');
+      const next = controller.takeQueued({ resuming: false })!;
+      await controller.submit(next.content, inputFront().front, next.answers);
+      controller.replayDone();
+      expect(controller.mode).toBe('plan');
+      expect(session!.submit.mock.calls[0][0]).toBe('add a dark mode');
     });
 
     describe('/save', () => {

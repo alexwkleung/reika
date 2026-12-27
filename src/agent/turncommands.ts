@@ -41,10 +41,10 @@ export type TurnCommandContext = {
   offline: () => boolean;
 };
 
-// `/name args`: the name lowercased, the args as typed after the first space.
+// `/name args`: the name lowercased, the args as typed after the first space, tab or line break.
 export function parseCommand(raw: string): { name: string; args: string } {
   const rest = raw.slice(1);
-  const space = rest.indexOf(' ');
+  const space = rest.search(/\s/);
   return {
     name: (space === -1 ? rest : rest.slice(0, space)).toLowerCase(),
     args: space === -1 ? '' : rest.slice(space + 1),

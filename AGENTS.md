@@ -197,6 +197,8 @@ it would report a server that has since exited as a healthy one while every call
 
 A command that both **switches mode and submits to the model in one tick** (e.g. `/implement`, which flips to agent mode and runs "execute the plan above") must pass an explicit mode to `controller.runTurn`'s `mode` option — the turn otherwise runs as the controller's mode, and a front end's own copy of the mode may not have caught up with the switch.
 
+A **mode command with text** (`/plan <text>`, #1437) is the other shape of that: `resolveModeCommand` (`agent/modes.ts`) returns the text as `prompt`, and the controller's `submitModePrompt` sends it through `submitPrompt` after the switch, with the typed line as the turn's bubble (`display`). Its skill and pasted-link questions are asked in `askSubmitAnswers` like any line's (`modePromptOf`), about the text and in the target mode, before the switch: asked after it, a queued line opened its dialog at replay with nobody at the desk. Text that is a skill command runs the skill (`/plan /issue 14`); a built-in's name there is plain text. `/shell` takes no prompt (`modeTakesPrompt`) and says the text was not run. Each mode that takes one declares `[prompt]` in `COMMANDS`.
+
 ## Adding UI
 
 - Components: `.tsx` in `src/ui/`

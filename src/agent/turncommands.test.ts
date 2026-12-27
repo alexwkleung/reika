@@ -24,6 +24,11 @@ describe('parseCommand', () => {
     expect(parseCommand('/Search  React 19 ')).toEqual({ name: 'search', args: ' React 19 ' });
   });
 
+  it('ends the name at a line break or a tab too', () => {
+    expect(parseCommand('/plan\nadd a mode')).toEqual({ name: 'plan', args: 'add a mode' });
+    expect(parseCommand('/plan\tadd a mode')).toEqual({ name: 'plan', args: 'add a mode' });
+  });
+
   it('has no args for a bare command', () => {
     expect(parseCommand('/compact')).toEqual({ name: 'compact', args: '' });
   });
