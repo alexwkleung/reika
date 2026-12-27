@@ -542,6 +542,9 @@ function redactMessage(msg: Message, cwd: string): Message {
         ...(msg.results
           ? { results: msg.results.map(r => ({ title: red(r.title), url: red(r.url) })) }
           : {}),
+        ...(msg.subagentFiles
+          ? { subagentFiles: msg.subagentFiles.map(f => ({ ...f, path: red(f.path) })) }
+          : {}),
         ...(msg.changes
           ? {
               changes: {

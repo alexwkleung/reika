@@ -38,6 +38,7 @@ vi.mock('../check/typecheck.js', async original => ({
 }));
 vi.mock('../provider/client.js', () => ({ callModel: vi.fn((r: unknown) => h.respond(r)) }));
 const { runTurn } = await import('./loop.js');
+const { seedPlanProgress } = await import('./plantrack.js');
 
 const sub = (task: string, extra: Record<string, unknown> = {}): ToolCall => ({
   id: task,
@@ -351,11 +352,15 @@ describe('parallel subagents editing one tree (#1329)', () => {
   });
 
   // Each script is one subagent's replies in order; the parent answers 'finished' after the round.
-  const run = async (scripts: Record<string, (ToolCall | string | Error)[]>) => {
+  const run = async (
+    scripts: Record<string, (ToolCall | string | Error)[]>,
+    history: Message[] = [],
+  ) => {
     const parentSaw: Message[][] = [];
     h.respond = async raw => {
       const r = raw as Request;
-      const user = text(r.history.find(m => m.role === 'user')!);
+      const users = r.history.filter(m => m.role === 'user').map(text);
+      const user = users.includes('go') ? 'go' : users[0];
       if (user === 'go') {
         parentSaw.push([...r.history]);
         return parentSaw.length === 1
@@ -366,7 +371,7 @@ describe('parallel subagents editing one tree (#1329)', () => {
       if (next instanceof Error) throw next;
       return typeof next === 'string' ? { content: next } : { content: '', toolCalls: [next] };
     };
-    const history: Message[] = [];
+    let plan: boolean[] = [];
     await runTurn({
       userInput: 'go',
       history,
@@ -403,12 +408,14 @@ describe('parallel subagents editing one tree (#1329)', () => {
       } as Config,
       tools: [named('read'), editTool, writeTool, parallelSubagentTool],
       payloads: new PayloadStore(),
+      promptMode: 'agent',
       onMessage: () => {},
+      onPlanProgress: steps => (plan = steps.map(s => s.done)),
     });
     const reports = history.flatMap(m =>
       m.role === 'tool' ? [`${m.summary}\n${m.payload ?? ''}`] : [],
     );
-    return { reports, parentSaw };
+    return { reports, parentSaw, plan };
   };
 
   it('lands edits to different files and credits each to its own subagent', async () => {
@@ -437,6 +444,20 @@ describe('parallel subagents editing one tree (#1329)', () => {
     expect(reports[loser]).not.toContain('changed 1 file');
     expect(reports[1 - loser]).toContain('changed 1 file: same.txt');
     expect(reports[1 - loser]).not.toContain('were refused');
+  });
+
+  it('checks a plan step off for each file they changed, live and on the next turn', async () => {
+    const history: Message[] = [
+      { role: 'user', content: 'plan it' },
+      {
+        role: 'assistant',
+        content: '1. Create `a.txt`\n2. Create `b.txt`\n3. Create `c.txt`',
+        planFinal: true,
+      },
+    ];
+    const { plan } = await run({ a: [write('a.txt', 'one')], b: [write('b.txt', 'two')] }, history);
+    expect(plan).toEqual([true, true, false]);
+    expect(seedPlanProgress(history)?.map(s => s.done)).toEqual([true, true, false]);
   });
 
   it('names what a failed subagent had already changed', async () => {

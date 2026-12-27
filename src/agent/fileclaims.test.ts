@@ -39,7 +39,7 @@ it('holds a file for the first to edit it, through every spelling of its path', 
   for (const path of ['a.ts', './a.ts', join(cwd, 'a.ts'), 'link.ts', 'A.ts'])
     expect((await two.edit(path)).summary).toMatch(/^Edit refused: subagent 1 is changing/);
   expect((await one.edit('a.ts')).summary).toBe('Edited a.ts');
-  expect(one.files.changed()).toEqual(['a.ts']);
+  expect(one.files.changed()).toEqual([{ path: 'a.ts', added: 2, removed: 0 }]);
   expect(two.files.changed()).toEqual([]);
 });
 

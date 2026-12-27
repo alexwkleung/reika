@@ -50,6 +50,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   to edit a file keeps it for that round, and the main agent makes any change another one was refused.
   They still can't run tests or builds; a subagent sent on its own can. The `subagent` tool no longer
   has an `edits` argument (#1402).
+- Plan steps a subagent carries out are now checked off, from the files it changed. Before, they stayed
+  open, and the main agent could be told those files were never edited (#1406).
 - A reasoning block cut off mid-thought is now carried forward up to 32 times in a row without a
   tool call or an answer, up from 8 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
   previous one is still stopped at once (#1399).
