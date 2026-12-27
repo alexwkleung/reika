@@ -27,14 +27,15 @@ import type { ModelResponse } from '../provider/client.js';
 import { latchesFor } from '../provider/latches.js';
 import { observeNoteSlot, reasoningCharsBehindNote } from './noteslotmonitor.js';
 import {
-  PARALLEL_READ_ONLY_FRAME,
-  PARALLEL_READ_ONLY_NOTE,
+  PARALLEL_FRAME,
+  PARALLEL_NOTE,
   type ParallelRun,
   parallelSubagentCalls,
   queueApprovals,
-  readOnlySubagentTools,
+  parallelSubagentTools,
   runSubagentsInParallel,
 } from './parallelsubagents.js';
+import { buildRefusedEditsNote, createFileClaims, type SubagentFiles } from './fileclaims.js';
 import { isLocalEngine } from '../provider/templatekwargs.js';
 import { estimateRequestTokens, estimateTokens } from '../provider/tokens.js';
 import {
@@ -1751,8 +1752,8 @@ async function runTurnRounds(opts: {
   // is what the parent receives as the digest — is a report and never `(reached max turns…)`.
   // Set by makeSpawnSubagent; the parent turn's cap keeps its honest-exhaustion message.
   reportAtCap?: boolean;
-  // A subagent running beside others (#1140): its tools are read-only and its prompt says so.
-  readOnlySubagent?: boolean;
+  // A subagent running beside others (#1140): its prompt says what it cannot do.
+  parallelSubagent?: boolean;
   // Every shrink event the turn performs — a batch-age shed or a compaction fold — with the
   // session-cumulative counts after it. The UI shows the counts as ambient status chips (the
   // gauge sawtooth already shows the events; a counter says how many teeth) and the transcript
@@ -1879,7 +1880,7 @@ async function runTurnRounds(opts: {
     ? [
         promptForMode,
         SUBAGENT_REPORT_FRAME,
-        ...(opts.readOnlySubagent ? [PARALLEL_READ_ONLY_FRAME] : []),
+        ...(opts.parallelSubagent ? [PARALLEL_FRAME] : []),
       ].join('\n\n')
     : promptForMode;
   // In plan mode the system is recomputed each round with a fresh, pinned exploration ledger
@@ -2093,9 +2094,6 @@ async function runTurnRounds(opts: {
   // introduced. null = not captured (a turn that never edits, a non-TS project, or a checker that
   // couldn't run) and disables the gate — fail-open. A non-null (possibly empty) array = captured.
   let typecheckBaseline: Diagnostic[] | null = null;
-  // One-shot guard so the baseline is captured at most once per turn (and a fail-open capture
-  // isn't re-probed on every subsequent edit).
-  let typecheckBaselineAttempted = false;
   // The tsconfig governing this turn's edits, resolved once (walk-up from the first edited file,
   // bounded at cwd) at baseline capture and reused for the final check, so both diff the same
   // config. undefined = not yet resolved / nothing found → runTypecheck falls back to detection.
@@ -2260,13 +2258,45 @@ async function runTurnRounds(opts: {
   // project without a tsconfig even when the flag is on.
   const typecheckEnabled = opts.config.typecheck !== false;
 
+  // Kept apart from editingStarted, which would hold the parent to plan steps it did not edit.
+  let parallelSubagentsEdited = false;
+  // Captured at most once per turn, a fail-open capture included. One promise: parallel subagents (#1329) reach this at the same time, and an edit
+  // must not land while another's capture is still reading the tree.
+  let typecheckBaselineCapture: Promise<void> | undefined;
+  const captureTypecheckBaseline = async (
+    name: string,
+    args: Record<string, unknown>,
+    round: number,
+  ): Promise<void> => {
+    if (!typecheckEnabled || !mayAffectTypes(name, args, opts.bundle.cwd)) return;
+    typecheckBaselineCapture ??= (async () => {
+      // Resolve the governing tsconfig from the file being edited (walk-up, bounded at cwd) so a
+      // monorepo subpackage edit is checked against that package's config, not just a root one —
+      // and so the baseline and the final check pin the same config. null → undefined leaves the
+      // closure on its detection fallback (which agrees: no config found = gate stays off).
+      // For bash the anchor is the first file the command names — writeTargets returns them
+      // resolved against cwd, which detectTsProject's own resolve() accepts unchanged.
+      typecheckTsconfig =
+        (await detectTsProject(opts.bundle.cwd, typecheckAnchor(name, args, opts.bundle.cwd))) ??
+        undefined;
+      const base = await typecheck();
+      typecheckBaseline = base.ran ? base.diagnostics : null;
+      debugLog(
+        `[reika:debug] round=${round} typecheck-baseline ${
+          base.ran ? `${base.diagnostics.length} diags` : `skipped: ${base.reason}`
+        }\n`,
+      );
+    })();
+    await typecheckBaselineCapture;
+  };
+
   // A turn the harness ends itself (loop stop, edit-recovery stop, round cap) never reaches the
   // isFinal gate, and those are the turns likeliest to leave the tree broken (#830). Run the final
   // check there too and report it: the returned text rides the stop message, the notice the UI.
   const reportTypecheckAtStop = async (): Promise<string> => {
     // The baseline is captured at the first call that MIGHT mutate (a test run counts), so a turn
     // that never edited could still reach here and print "no new type errors from your edits".
-    if (!editingStarted) return '';
+    if (!editingStarted && !parallelSubagentsEdited) return '';
     if (!typecheckEnabled || typecheckBaseline === null || opts.signal?.aborted) return '';
     const report = stopTypecheckReport(typecheckBaseline, await typecheck());
     debugLog(`[reika:debug] typecheck-at-stop tone=${report.tone ?? 'skipped'}\n`);
@@ -4540,6 +4570,7 @@ async function runTurnRounds(opts: {
     if (parallelCalls && !opts.signal?.aborted) {
       opts.onToolStart?.('subagent');
       const wallStart = Date.now();
+      const claimsFor = createFileClaims();
       const requestApproval =
         opts.requestApproval &&
         queueApprovals<ApprovalRequest, ApprovalAnswer>(opts.requestApproval, false, opts.signal);
@@ -4547,14 +4578,28 @@ async function runTurnRounds(opts: {
         parallelCalls,
         opts.onMessage,
         rows => opts.onSubagentRows?.(rows),
-        (task, hold) =>
-          makeSpawnSubagent(
-            { ...withoutLiveCallbacks(opts), onMessage: hold, requestApproval },
-            subagentCalls,
-            decodeThroughput,
-            genReserve,
-            true,
-          )({ task }),
+        async (task, hold, number) => {
+          const files = claimsFor(number);
+          try {
+            return await makeSpawnSubagent(
+              { ...withoutLiveCallbacks(opts), onMessage: hold, requestApproval },
+              subagentCalls,
+              decodeThroughput,
+              genReserve,
+              { files, beforeEdit: (name, args) => captureTypecheckBaseline(name, args, i) },
+            )({ task });
+          } catch (e) {
+            // Its edits outlive it, and the parent would otherwise hear only that it failed.
+            const changed = files.changed();
+            if (changed.length === 0) throw e;
+            throw new Error(
+              `${(e as Error).message} (it had already changed ${changed.join(', ')})`,
+              { cause: e },
+            );
+          } finally {
+            if (files.changed().length > 0) parallelSubagentsEdited = true;
+          }
+        },
       );
       const durations = [...parallelRuns.values()].map(run => run.durationMs);
       debugLog(
@@ -4688,34 +4733,8 @@ async function runTurnRounds(opts: {
       // does not report a pass it did not earn. The baseline capture is the first thing
       // REIKA_TYPECHECK=0 (typecheckEnabled) switches off — with it off nothing downstream can
       // fire either, since the gate is null-baseline fail-open.
-      if (
-        typecheckEnabled &&
-        !typecheckBaselineAttempted &&
-        tool &&
-        !refused &&
-        !bouncedBlindEdit &&
-        !refusedArgEcho &&
-        mayAffectTypes(call.name, call.args, opts.bundle.cwd)
-      ) {
-        typecheckBaselineAttempted = true;
-        // Resolve the governing tsconfig from the file being edited (walk-up, bounded at cwd) so a
-        // monorepo subpackage edit is checked against that package's config, not just a root one —
-        // and so the baseline and the final check pin the same config. null → undefined leaves the
-        // closure on its detection fallback (which agrees: no config found = gate stays off).
-        // For bash the anchor is the first file the command names — writeTargets returns them
-        // resolved against cwd, which detectTsProject's own resolve() accepts unchanged.
-        typecheckTsconfig =
-          (await detectTsProject(
-            opts.bundle.cwd,
-            typecheckAnchor(call.name, call.args, opts.bundle.cwd),
-          )) ?? undefined;
-        const base = await typecheck();
-        typecheckBaseline = base.ran ? base.diagnostics : null;
-        debugLog(
-          `[reika:debug] round=${i} typecheck-baseline ${
-            base.ran ? `${base.diagnostics.length} diags` : `skipped: ${base.reason}`
-          }\n`,
-        );
+      if (tool && !refused && !bouncedBlindEdit && !refusedArgEcho) {
+        await captureTypecheckBaseline(call.name, call.args, i);
       }
       if (refused) {
         // Name the refusal honestly: a read-only bash call is "shell inspection", not "bash" (only
@@ -5343,6 +5362,11 @@ async function subagentChanges(
   return changesFromHistory(subHistory);
 }
 
+function claimedChanges(files: SubagentFiles): SubagentChanges | null {
+  const changed = files.changed();
+  return changed.length > 0 ? { files: changed.map(path => ({ path })), more: 0 } : null;
+}
+
 // What a parallel subagent must not reach: the parent's live region is one slot, and a decode rate
 // measured beside other requests would teach the parent's learner a wrong one. Token counts stay.
 function withoutLiveCallbacks(opts: RunTurnOpts): RunTurnOpts {
@@ -5367,12 +5391,17 @@ function withoutLiveCallbacks(opts: RunTurnOpts): RunTurnOpts {
   };
 }
 
+type ParallelSubagent = {
+  files: SubagentFiles;
+  beforeEdit: (name: string, args: Record<string, unknown>) => Promise<void>;
+};
+
 function makeSpawnSubagent(
   parent: RunTurnOpts,
   budget: SubagentBudget,
   parentDecodeRate: DecodeRate,
   parentGenReserve: GenReserve,
-  readOnly = false,
+  parallel?: ParallelSubagent,
 ) {
   return async (sub: { task: string }): Promise<ToolResult> => {
     const caps = subagentCaps(parent.config);
@@ -5402,6 +5431,8 @@ function makeSpawnSubagent(
       baseURL: parent.config.subagentBaseURL ?? parent.config.baseURL,
       apiKey: parent.config.subagentApiKey ?? parent.config.apiKey,
       maxTurns: parent.config.subagentMaxTurns,
+      // Beside others, its own check would report their half-made edits. The parent's covers them all.
+      ...(parallel ? { typecheck: false } : {}),
       // The catalog's output cap is the parent model's; a different subagent model has its own.
       maxOutputTokens:
         parent.config.subagentModel && parent.config.subagentModel !== parent.config.model
@@ -5413,8 +5444,8 @@ function makeSpawnSubagent(
     // No `subagent` (no recursion) and no `ask_user`: a subagent runs underneath a tool call the
     // parent is already blocked on, so a question from down here would stack a second prompt on the
     // user with no context for where it came from. It degrades to "decide it yourself" instead.
-    const subTools = readOnly
-      ? readOnlySubagentTools(parent.tools)
+    const subTools = parallel
+      ? parallelSubagentTools(parent.tools, parallel.files, parallel.beforeEdit)
       : parent.tools.filter(
           t => t.name !== 'subagent' && t.name !== 'ask_user' && t.name !== 'background_task',
         );
@@ -5429,7 +5460,8 @@ function makeSpawnSubagent(
 
     // Before the run, so the parent's own uncommitted edits are the baseline rather than reported
     // as the subagent's. Null outside a repo or past the dirty-entry cap.
-    const before = readOnly ? null : await snapshotTree(parent.bundle.cwd, '').catch(() => null);
+    // Beside others the tree also moves under their edits, so the claims say what this one changed.
+    const before = parallel ? null : await snapshotTree(parent.bundle.cwd, '').catch(() => null);
 
     parent.onSubagent?.(true);
     // Its rounds count from 0 like the parent's, so the log needs the edges to tell them apart.
@@ -5453,7 +5485,7 @@ function makeSpawnSubagent(
         priorDecodeRate: sameEngine ? parentDecodeRate.get() : undefined,
         genReserve: sameEngine ? parentGenReserve : undefined,
         onDecodeRate: rate => {
-          if (sameEngine && !readOnly && rate != null) parentDecodeRate.adopt(rate);
+          if (sameEngine && !parallel && rate != null) parentDecodeRate.adopt(rate);
           parent.onDecodeRate?.(rate);
         },
         onMessage: msg => parent.onMessage({ ...msg, nested: true } as Message),
@@ -5492,7 +5524,7 @@ function makeSpawnSubagent(
         onPrefillRate: undefined,
         onPlanProgress: undefined,
         reportAtCap: true,
-        readOnlySubagent: readOnly,
+        parallelSubagent: parallel !== undefined,
       } satisfies RunTurnOpts & Record<TurnCallbackName, unknown>);
     } finally {
       // A request that throws ends the run between a recovery round's start and its clear.
@@ -5513,7 +5545,10 @@ function makeSpawnSubagent(
     // What the task named that the subagent never opened — the parent's cue to re-spawn for the
     // remainder instead of reading it into its own context. See subagentreport.ts.
     const coverage = buildCoverageNote(sub.task, subHistory);
-    const changed = readOnly ? null : await subagentChanges(before, subHistory);
+    const changed = parallel
+      ? claimedChanges(parallel.files)
+      : await subagentChanges(before, subHistory);
+    const refused = parallel?.files.refused() ?? [];
     return {
       summary:
         (usedDifferentModel
@@ -5523,7 +5558,8 @@ function makeSpawnSubagent(
       payload:
         (result || '(no output)') +
         (coverage ? `\n\n${coverage}` : '') +
-        (readOnly ? `\n\n${PARALLEL_READ_ONLY_NOTE}` : '') +
+        (parallel ? `\n\n${PARALLEL_NOTE}` : '') +
+        (refused.length > 0 ? `\n\n${buildRefusedEditsNote(refused)}` : '') +
         (changed ? `\n\n${buildChangedFilesNote(changed)}` : ''),
     };
   };

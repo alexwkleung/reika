@@ -1,25 +1,40 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import ignore from 'ignore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelResponse } from '../provider/client.js';
 import { PayloadStore } from '../store/payloads.js';
+import type { CheckOutcome } from '../check/typecheck.js';
 import { bashTool, readOnlyBashTool } from '../tools/bash.js';
+import { editTool } from '../tools/edit.js';
+import { writeTool } from '../tools/write.js';
 import { defaultTools } from '../tools/index.js';
 import { parallelSubagentTool, subagentTool } from '../tools/subagent.js';
 import { THINKING_AFTER_MS, type SubagentRow, subagentRowDetail } from '../display/subagentrows.js';
 import type { Config, Message, Tool, ToolCall } from '../types.js';
 import {
-  PARALLEL_READ_ONLY_FRAME,
-  PARALLEL_READ_ONLY_NOTE,
+  PARALLEL_FRAME,
+  PARALLEL_NOTE,
   parallelSubagentCalls,
   queueApprovals,
   ROWS_COALESCE_MS,
   runSubagentsInParallel,
-  readOnlySubagentTools,
+  parallelSubagentTools,
 } from './parallelsubagents.js';
+import { createFileClaims } from './fileclaims.js';
 
 type Request = { system: string; tools: Tool[]; history: Message[]; signal?: AbortSignal };
 const h = vi.hoisted(() => ({
   respond: (async () => ({ content: 'done' })) as (r: unknown) => Promise<unknown>,
+}));
+const checks = vi.hoisted(() => ({ outcomes: [] as unknown[], ran: 0 }));
+vi.mock('../check/typecheck.js', async original => ({
+  ...(await original<object>()),
+  runTypecheck: vi.fn(async (): Promise<CheckOutcome> => {
+    checks.ran += 1;
+    return (checks.outcomes.shift() ?? { ran: true, diagnostics: [] }) as CheckOutcome;
+  }),
 }));
 vi.mock('../provider/client.js', () => ({ callModel: vi.fn((r: unknown) => h.respond(r)) }));
 const { runTurn } = await import('./loop.js');
@@ -52,27 +67,35 @@ describe('parallelSubagentCalls', () => {
     expect(pick([sub('a'), sub('b')])).toBeNull();
   });
 
-  it('stays sequential when any call edits or a sibling would run', () => {
-    expect(pick([sub('a'), sub('b', { edits: true })])).toBeNull();
-    expect(pick([sub('a'), sub('b', { edits: 'true' })])).toBeNull();
+  it('stays sequential when a sibling would run', () => {
     expect(pick([sub('a'), sub('b'), { id: 'e', name: 'edit', args: {} }])).toBeNull();
   });
 });
 
-it('gives a parallel subagent no tool that can change anything', () => {
-  const tools = readOnlySubagentTools([
-    ...['read', 'edit', 'write', 'subagent', 'ask_user', 'background_task', 'mcp__x__y'].map(named),
-    bashTool,
-  ]);
-  expect(tools.map(t => t.name)).toEqual(['read', 'bash']);
-  expect(tools[1]).toBe(readOnlyBashTool);
+it('gives a parallel subagent file edits, a read-only bash and nothing opaque', () => {
+  const tools = parallelSubagentTools(
+    [
+      ...['read', 'subagent', 'ask_user', 'background_task', 'mcp__x__y'].map(named),
+      editTool,
+      writeTool,
+      bashTool,
+    ],
+    createFileClaims()(1),
+    async () => {},
+  );
+  expect(tools.map(t => t.name)).toEqual(['read', 'edit', 'write', 'bash']);
+  expect(tools[3]).toBe(readOnlyBashTool);
 });
 
-it('offers the edits argument only under the flag', () => {
-  const offered = () => defaultTools().find(t => t.name === 'subagent');
-  expect(offered()).toBe(parallelSubagentTool);
-  vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '');
+it('changes only the tool description, under the flag and on an API', () => {
+  const offered = (subagentBaseURL?: string) =>
+    defaultTools(undefined, { subagentBaseURL }).find(t => t.name === 'subagent');
+  expect(offered(API)).toBe(parallelSubagentTool);
+  expect(offered('http://127.0.0.1:8080/v1')).toBe(subagentTool);
   expect(offered()).toBe(subagentTool);
+  expect(parallelSubagentTool.parameters).toBe(subagentTool.parameters);
+  vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '');
+  expect(offered(API)).toBe(subagentTool);
 });
 
 it('asks one approval at a time and declines the ones waiting at an abort', async () => {
@@ -243,12 +266,12 @@ describe('runTurn with several subagents in a round', () => {
   const results = (history: Message[]) =>
     history.flatMap(m => (m.role === 'tool' ? [`${m.summary} ${m.payload ?? ''}`] : []));
 
-  it('runs them together, read-only, and returns the reports in call order', async () => {
+  it('runs them together and returns the reports in call order', async () => {
     const { turn, messages, history, rows } = await run([sub('a'), sub('b'), sub('c')], API);
     await vi.waitFor(() => expect(inFlight).toEqual(['a', 'b', 'c']));
     for (const r of subRequests) {
-      expect(r.tools.map(t => t.name)).toEqual(['read']);
-      expect(r.system).toContain(PARALLEL_READ_ONLY_FRAME);
+      expect(r.tools.map(t => t.name)).toEqual(['read', 'edit']);
+      expect(r.system).toContain(PARALLEL_FRAME);
     }
     // Out of order, and one of them failing.
     release.c({ content: 'report c' } as ModelResponse);
@@ -262,13 +285,13 @@ describe('runTurn with several subagents in a round', () => {
     expect(rows.at(-1)).toBeNull();
     // Said once, after the runs: while they go, the live header says it.
     const receipts = messages.filter(m => m.role === 'system' && /in parallel/.test(m.content));
-    expect(receipts.map(text)).toEqual(['Ran 3 subagents in parallel (read-only)']);
+    expect(receipts.map(text)).toEqual(['Ran 3 subagents in parallel (no tests or builds)']);
     expect(messages.indexOf(receipts[0])).toBeGreaterThan(
       messages.findIndex(m => text(m) === 'report a'),
     );
     const reports = results(history);
     expect(reports[0]).toContain('report a');
-    expect(reports[0]).toContain(PARALLEL_READ_ONLY_NOTE);
+    expect(reports[0]).toContain(PARALLEL_NOTE);
     expect(reports[1]).toContain('rate limited');
     expect(reports[2]).toContain('report c');
     // Each block is contiguous: c's header, then only c's rows until a's header.
@@ -280,21 +303,19 @@ describe('runTurn with several subagents in a round', () => {
     expect(nested.slice(from, from + 3)).toEqual(['Subagent 3 of 3: c', 'c', 'report c']);
   });
 
-  it.each([
-    ['a local endpoint', 'http://127.0.0.1:8080/v1', {}],
-    ['an edits call', API, { edits: true }],
-  ])('runs them one after another with %s', async (_, url, extra) => {
-    const { turn, messages, history, rows } = await run([sub('a', extra), sub('b')], url);
+  it('runs them one after another on a local endpoint', async () => {
+    const local = 'http://127.0.0.1:8080/v1';
+    const { turn, messages, history, rows } = await run([sub('a'), sub('b')], local);
     await vi.waitFor(() => expect(inFlight).toEqual(['a']));
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(inFlight).toEqual(['a']);
     expect(subRequests[0].tools.map(t => t.name)).toEqual(['read', 'edit']);
-    expect(subRequests[0].system).not.toContain(PARALLEL_READ_ONLY_FRAME);
+    expect(subRequests[0].system).not.toContain(PARALLEL_FRAME);
     release.a({ content: 'report a' } as ModelResponse);
     await vi.waitFor(() => expect(inFlight).toEqual(['a', 'b']));
     release.b({ content: 'report b' } as ModelResponse);
     await turn;
-    expect(results(history).join()).not.toContain(PARALLEL_READ_ONLY_NOTE);
+    expect(results(history).join()).not.toContain(PARALLEL_NOTE);
     expect(rows).toEqual([]);
     expect(messages.some(m => m.role === 'system' && /in parallel/.test(m.content))).toBe(false);
   });
@@ -306,5 +327,139 @@ describe('runTurn with several subagents in a round', () => {
     abort.abort();
     await turn.catch(() => {});
     expect(inFlight).toEqual(['a', 'b']);
+  });
+});
+
+describe('parallel subagents editing one tree (#1329)', () => {
+  let cwd: string;
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'reika-parallel-'));
+    checks.outcomes = [];
+    checks.ran = 0;
+  });
+  afterEach(() => rm(cwd, { recursive: true, force: true }));
+
+  const write = (path: string, content: string): ToolCall => ({
+    id: path,
+    name: 'write',
+    args: { path, content },
+  });
+  const edit = (path: string, old_string: string, new_string: string): ToolCall => ({
+    id: `${path}-${new_string}`,
+    name: 'edit',
+    args: { path, old_string, new_string },
+  });
+
+  // Each script is one subagent's replies in order; the parent answers 'finished' after the round.
+  const run = async (scripts: Record<string, (ToolCall | string | Error)[]>) => {
+    const parentSaw: Message[][] = [];
+    h.respond = async raw => {
+      const r = raw as Request;
+      const user = text(r.history.find(m => m.role === 'user')!);
+      if (user === 'go') {
+        parentSaw.push([...r.history]);
+        return parentSaw.length === 1
+          ? { content: '', toolCalls: Object.keys(scripts).map(t => sub(t)) }
+          : { content: 'finished' };
+      }
+      const next = scripts[user].shift() ?? 'report';
+      if (next instanceof Error) throw next;
+      return typeof next === 'string' ? { content: next } : { content: '', toolCalls: [next] };
+    };
+    const history: Message[] = [];
+    await runTurn({
+      userInput: 'go',
+      history,
+      bundle: {
+        projectSummary: '',
+        repoMap: '',
+        instructions: '',
+        cwd,
+        hash: 'test',
+        fileIndex: [],
+        ignore: ignore(),
+        skills: [],
+      },
+      config: {
+        baseURL: API,
+        apiKey: 'x',
+        model: 'test',
+        models: ['test'],
+        maxTurns: 10,
+        repoMapBudget: 1000,
+        autoApprove: 'bypass',
+        subagentMaxTurns: 5,
+        profiles: {},
+        minGenTokens: 1024,
+        reasoningRounds: 1,
+        maxSearchesPerTurn: 0,
+        maxFetchesPerTurn: 0,
+        bashTimeoutMs: 5000,
+        bashIdleMs: 5000,
+        pasteFetch: 'off',
+        skillAuto: 'off',
+        anon: false,
+        sandbox: false,
+      } as Config,
+      tools: [named('read'), editTool, writeTool, parallelSubagentTool],
+      payloads: new PayloadStore(),
+      onMessage: () => {},
+    });
+    const reports = history.flatMap(m =>
+      m.role === 'tool' ? [`${m.summary}\n${m.payload ?? ''}`] : [],
+    );
+    return { reports, parentSaw };
+  };
+
+  it('lands edits to different files and credits each to its own subagent', async () => {
+    const { reports } = await run({
+      a: [write('a.txt', 'one')],
+      b: [write('b.txt', 'two')],
+    });
+    expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('one');
+    expect(await readFile(join(cwd, 'b.txt'), 'utf8')).toBe('two');
+    expect(reports[0]).toContain('changed 1 file: a.txt');
+    expect(reports[0]).not.toContain('b.txt');
+    expect(reports[1]).toContain('changed 1 file: b.txt');
+  });
+
+  it('refuses the second subagent on one file and tells the parent', async () => {
+    const line = 'const value = compute(first, second);';
+    await writeFile(join(cwd, 'same.txt'), `${line}\n`);
+    const { reports } = await run({
+      a: [edit('same.txt', line, `${line} // a`)],
+      b: [edit(join(cwd, 'same.txt'), line, `${line} // b`)],
+    });
+    const after = await readFile(join(cwd, 'same.txt'), 'utf8');
+    expect([`${line} // a\n`, `${line} // b\n`]).toContain(after);
+    const loser = after.includes('// a') ? 1 : 0;
+    expect(reports[loser]).toContain("this subagent's edits to same.txt were refused");
+    expect(reports[loser]).not.toContain('changed 1 file');
+    expect(reports[1 - loser]).toContain('changed 1 file: same.txt');
+    expect(reports[1 - loser]).not.toContain('were refused');
+  });
+
+  it('names what a failed subagent had already changed', async () => {
+    const { reports } = await run({
+      a: [write('a.txt', 'one'), new Error('rate limited')],
+      b: ['nothing to do'],
+    });
+    expect(reports[0]).toContain('rate limited (it had already changed a.txt)');
+  });
+
+  it('typechecks once around all of them and sends the parent the errors', async () => {
+    await writeFile(join(cwd, 'tsconfig.json'), '{}');
+    const diagnostic = { file: 'a.ts', line: 1, col: 1, code: 'TS2322', message: 'not a string' };
+    checks.outcomes = [
+      { ran: true, diagnostics: [] },
+      { ran: true, diagnostics: [diagnostic] },
+    ];
+    const { parentSaw } = await run({
+      a: [write('a.ts', 'export const a = 1;')],
+      b: [write('b.ts', 'export const b = 2;')],
+    });
+    // The baseline, the check that found the error, and the one after the parent's next reply.
+    expect(checks.ran).toBe(3);
+    expect(text(parentSaw[2].at(-1)!)).toContain('not a string');
   });
 });

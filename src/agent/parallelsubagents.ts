@@ -1,5 +1,6 @@
 import { isLocalEngine } from '../provider/templatekwargs.js';
 import { readOnlyBashTool } from '../tools/bash.js';
+import { claimedEditTool, type SubagentFiles } from './fileclaims.js';
 import { callTarget, type SubagentRow } from '../display/subagentrows.js';
 import type { Message, Tool, ToolCall, ToolResult } from '../types.js';
 
@@ -11,29 +12,41 @@ export function parallelSubagentsEnabled(): boolean {
   return process.env.REIKA_PARALLEL_SUBAGENTS === '1';
 }
 
-// Rides a parallel subagent's system prompt: the agent prompt is written for a model that can edit.
-export const PARALLEL_READ_ONLY_FRAME = [
-  'This run is read-only: you have no edit or write tool, and bash runs inspection commands only,',
-  'so no tests or builds. Do not look for a way around it. If the task needs a change or a command',
-  'you cannot run, say in the report exactly what is needed and where.',
-].join('\n');
-
-export const PARALLEL_READ_ONLY_NOTE =
-  '(reika: this subagent ran in parallel with the others in its round, so it was read-only and ' +
-  'changed nothing. For a task that must edit files or run tests, call subagent with edits: true.)';
-
-// By name, not by removing the mutating ones: an MCP tool is opaque, so it must not pass.
-const READ_ONLY_TOOLS = new Set(['read', 'list', 'grep', 'glob', 'fetch_url', 'search']);
-
-export function readOnlySubagentTools(tools: Tool[]): Tool[] {
-  return tools.flatMap(t =>
-    t.name === 'bash' ? [readOnlyBashTool] : READ_ONLY_TOOLS.has(t.name) ? [t] : [],
-  );
+// One GPU gains little from several requests at once (#1311). The tool's description and the dispatch
+// both ask this, so a local session never carries wording for what it cannot do.
+export function canRunSubagentsInParallel(subagentBaseURL: string): boolean {
+  return parallelSubagentsEnabled() && !isLocalEngine(subagentBaseURL);
 }
 
-// `'true'` too: a model without a native tool template sends its arguments as text.
-function asksToEdit(call: ToolCall): boolean {
-  return call.args.edits === true || call.args.edits === 'true';
+// Rides a parallel subagent's system prompt: the agent prompt is written for a model with a shell.
+export const PARALLEL_FRAME = [
+  'Other subagents are working in this project at the same time. Change files only with edit or write,',
+  'and only the ones your task needs. An edit to a file another subagent is changing is refused: put',
+  'that change in your report instead. bash runs inspection commands only, so no tests or builds: say',
+  'in the report which ones your changes need. Do not look for a way around either rule.',
+].join('\n');
+
+export const PARALLEL_NOTE =
+  '(reika: this subagent ran in parallel with the others in its round, so it could not run tests or ' +
+  'builds, and nothing it changed has been tested. For a task that must run them, call subagent in a ' +
+  'round by itself.)';
+
+// By name, not by removing the unsafe ones: an MCP tool is opaque, so it must not pass.
+const READ_ONLY_TOOLS = new Set(['read', 'list', 'grep', 'glob', 'fetch_url', 'search']);
+const CLAIMED_TOOLS = new Set(['edit', 'write']);
+
+// bash stays read-only: it could write past the claims, and a test run would see another
+// subagent's half-made edit.
+export function parallelSubagentTools(
+  tools: Tool[],
+  files: SubagentFiles,
+  beforeEdit: (name: string, args: Record<string, unknown>) => Promise<void>,
+): Tool[] {
+  return tools.flatMap(t => {
+    if (t.name === 'bash') return [readOnlyBashTool];
+    if (CLAIMED_TOOLS.has(t.name)) return [claimedEditTool(t, files, beforeEdit)];
+    return READ_ONLY_TOOLS.has(t.name) ? [t] : [];
+  });
 }
 
 // The round's subagent calls when they may run together, else null. A sibling that would really run
@@ -43,10 +56,10 @@ export function parallelSubagentCalls(
   subagentBaseURL: string,
   siblingIsHeld: (call: ToolCall) => boolean,
 ): ToolCall[] | null {
-  if (!parallelSubagentsEnabled() || isLocalEngine(subagentBaseURL)) return null;
+  if (!canRunSubagentsInParallel(subagentBaseURL)) return null;
   const subagents = calls.filter(c => c.name === 'subagent');
   if (subagents.length < 2) return null;
-  if (subagents.some(c => asksToEdit(c) || !String(c.args.task ?? '').trim())) return null;
+  if (subagents.some(c => !String(c.args.task ?? '').trim())) return null;
   if (calls.some(c => c.name !== 'subagent' && !siblingIsHeld(c))) return null;
   return subagents;
 }
@@ -96,7 +109,7 @@ export async function runSubagentsInParallel(
   calls: ToolCall[],
   onMessage: (m: Message) => void,
   onRows: (rows: SubagentRow[] | null) => void,
-  spawn: (task: string, hold: (m: Message) => void) => Promise<ToolResult>,
+  spawn: (task: string, hold: (m: Message) => void, number: number) => Promise<ToolResult>,
 ): Promise<Map<ToolCall, ParallelRun>> {
   const rows = calls.map((call): SubagentRow => ({
     task: taskLabel(call),
@@ -141,7 +154,7 @@ export async function runSubagentsInParallel(
       let failed = false;
       let result: () => ToolResult;
       try {
-        const value = await spawn(String(call.args.task).trim(), hold);
+        const value = await spawn(String(call.args.task).trim(), hold, index + 1);
         result = () => value;
       } catch (e) {
         failed = true;
@@ -174,7 +187,7 @@ export async function runSubagentsInParallel(
     role: 'system',
     tone: 'info',
     nested: true,
-    content: `Ran ${calls.length} subagents in parallel (read-only)`,
+    content: `Ran ${calls.length} subagents in parallel (no tests or builds)`,
   });
   return new Map(runs);
 }

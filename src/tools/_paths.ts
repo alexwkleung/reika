@@ -172,7 +172,7 @@ function commonGitDir(cwd: string): string | null {
 // rest, with a dangling symlink followed by hand (writeFile creates its target). The sandbox gets
 // this from the kernel; a string check does not, and a sandboxed `ln -s .git/hooks h` is an
 // ordinary in-project write that would turn `write h/pre-commit` into a hook.
-function realTarget(full: string): string {
+export function realTarget(full: string): string {
   let head = full;
   const tail: string[] = [];
   for (let hops = 0; hops < 40; hops++) {

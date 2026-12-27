@@ -49,7 +49,8 @@ A subagent buys **context, not speed**: its reads arrive in the parent as one re
 payloads, at the cost of the server re-prefilling the parent's context when the subagent returns. On a
 hosted endpoint, `REIKA_PARALLEL_SUBAGENTS=1` (experimental, off by default; see
 [Configuration](configuration.md#experimental-flags)) can buy some speed too, by running several
-read-only subagents from one round at the same time.
+subagents from one round at the same time. They can edit files, one subagent per file, but not run
+tests or builds.
 
 Quality depends on the model, and three rules keep a weak one useful:
 

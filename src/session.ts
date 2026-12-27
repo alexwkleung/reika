@@ -266,12 +266,13 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   const offline = isOffline();
   const filter = (tools: Tool[]): Tool[] =>
     opts.canAsk === false ? tools.filter(t => t.name !== 'ask_user') : tools;
+  const subagentBaseURL = cfg.subagentBaseURL ?? resolveProfile(cfg, profile).baseURL;
   const lists: ToolLists = {
     // MCP tools ride the agent list only, by the rule that decides every other list: a mode's
     // guarantee is structural, and an MCP tool is opaque to the harness — nothing here can prove a
     // server's tool does not write files, so plan mode (which cannot mutate the repo) and chat
     // (no filesystem or shell) cannot have one. Agent mode is where an added capability belongs.
-    agent: filter([...defaultTools(cfg, { offline }), ...mcp.tools]),
+    agent: filter([...defaultTools(cfg, { offline, subagentBaseURL }), ...mcp.tools]),
     plan: filter(planTools(cfg, { offline })),
     chat: filter(chatTools(cfg, { offline })),
     minimal: filter(minimalTools()),
