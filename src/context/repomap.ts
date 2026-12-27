@@ -189,7 +189,7 @@ async function walk(
     const items = await readdir(dir, { withFileTypes: true }).catch(() => null);
     if (!items) continue;
     items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    const candidates: Array<{ full: string; relPath: string; ext: string }> = [];
+    const candidates: Array<{ full: string; relPath: string; ext: string; name: string }> = [];
     for (const entry of items) {
       if (entry.isDirectory()) {
         if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
@@ -206,7 +206,7 @@ async function walk(
       const relPath = relative(root, full);
       if (ig.ignores(relPath)) continue;
       if (out.length + candidates.length >= limits.files) break;
-      candidates.push({ full, relPath, ext });
+      candidates.push({ full, relPath, ext, name: entry.name });
     }
     const capped = out.length + candidates.length >= limits.files;
     // A directory's files are read a bounded number at a time rather than one by one (the walk was
@@ -219,7 +219,11 @@ async function walk(
       if (text === null) return null;
       return {
         path: c.relPath,
-        symbols: extractSymbols(text, c.ext),
+        // The file name goes in because a component (`UserCard.vue`) is named by its file, not by
+        // anything inside it.
+        symbols: extractSymbols(text, c.ext, c.name),
+        // From the whole file, markup included: a component used in a `<template>` or a svelte
+        // route's markup is a mention like any other.
         identifiers: identifierHashes(text),
       };
     });
