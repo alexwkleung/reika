@@ -254,8 +254,9 @@ reika --resume            # or -r: pick from this project's sessions
 reika --resume 8d90ed     # that exact session
 ```
 
-When you exit, the summary ends with the command that reopens the session you were in, so two terminals
-in one project don't get mixed up. It isn't printed when nothing was saved (an empty session, or
+When you exit, the last line printed is the command that reopens the session you were in
+(`Resume this session: reika --resume 8d90ed`), so two terminals in one project don't get mixed up. It
+isn't printed when nothing was saved (an empty session, or
 `REIKA_AUTOSAVE=0`). The id is the end of the session's file name; if two share one, Reika lists both and
 takes the full name.
 

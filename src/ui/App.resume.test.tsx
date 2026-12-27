@@ -104,8 +104,11 @@ function plain(frame: string | undefined): string {
   return (frame ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 }
 
-async function mountApp(launchResume?: LaunchResume) {
-  const app = render(<App launchResume={launchResume} />);
+async function mountApp(
+  launchResume?: LaunchResume,
+  onLeave?: (work: Promise<unknown>, resume: string | null) => void,
+) {
+  const app = render(<App launchResume={launchResume} onLeave={onLeave} />);
   for (let i = 0; i < 400 && !plain(app.lastFrame()).includes('╭'); i++) await tick(25);
   if (!plain(app.lastFrame()).includes('╭')) throw new Error('App never finished loading');
   return app;
@@ -191,20 +194,31 @@ describe('session auto-save and /resume', () => {
     first.unmount();
     const [entry] = await listSessions(projectDir);
 
-    const app = await mountApp({ kind: 'entry', entry });
+    const onLeave = vi.fn();
+    const app = await mountApp({ kind: 'entry', entry }, onLeave);
     await waitFor(() => plain(app.lastFrame()).includes('Resumed "fix the parser"'), 'the resume');
     await submit(app, 'carry on');
     expect(historiesSeen.at(-1)!.map(m => ('content' in m ? m.content : m.role))).toEqual([
       'fix the parser',
       're: fix the parser',
     ]);
-    await submit(app, '/exit');
     const id = entry.path.match(/([0-9a-f]{6})\.jsonl$/)![1];
-    expect(app.frames.map(plain).join('\n')).toContain(`reika --resume ${id}`);
     app.unmount();
+    await waitFor(() => onLeave.mock.calls.length === 1, 'the leave');
+    // The save it hands over, or it could land in the next test's directory.
+    await onLeave.mock.calls[0][0];
+    expect(onLeave).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining(`reika --resume ${id}`),
+    );
   });
 
   it('opens the picker for a bare --resume, and says so when there is nothing', async () => {
+    const untouched = vi.fn();
+    (await mountApp(undefined, untouched)).unmount();
+    await waitFor(() => untouched.mock.calls.length === 1, 'the leave');
+    expect(untouched).toHaveBeenCalledWith(expect.anything(), null);
+
     const empty = await mountApp({ kind: 'pick' });
     await waitFor(() => plain(empty.lastFrame()).includes('No saved sessions'), 'the notice');
     await submit(empty, 'fix the parser');

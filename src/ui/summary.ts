@@ -15,8 +15,6 @@ export function buildSummary(
   // How often the session's context was trimmed and compacted. The status bar used to carry these;
   // the scrollback has a line for each event, and this is the running total.
   shrink?: { sheds: number; folds: number },
-  // The command that reopens the session, on the exit summary only.
-  resume?: string | null,
 ): string {
   const elapsed = Math.floor((Date.now() - startedAt) / 1000);
   const userTurns = messages.filter(m => m.role === 'user' && !m.nested && !m.meta).length;
@@ -78,7 +76,6 @@ export function buildSummary(
       : []),
     `Files modified:  ${filesText}`,
     `Approvals:       ${approvals.approved} approved, ${approvals.declined} declined`,
-    ...(resume ? [`Resume:          ${resume}`] : []),
   ].join('\n');
 }
 

@@ -145,14 +145,15 @@ function nextResumeSliceSize(size: number, tookMs: number): number {
 // Long enough for the rest of a split arrow sequence to arrive, short enough to read as instant.
 const ESC_STOP_DELAY_MS = 80;
 
-// `onLeave` gets the work that must finish before the process may exit. `launchProfile` is
+// `onLeave` gets the work that must finish before the process may exit, and the command that reopens
+// the session, null when none was saved. `launchProfile` is
 // `--profile`, and `launchResume` what `--continue` or `--resume` came to.
 export function App({
   onLeave,
   launchProfile,
   launchResume,
 }: {
-  onLeave?: (work: Promise<unknown>) => void;
+  onLeave?: (work: Promise<unknown>, resume: string | null) => void;
   launchProfile?: string;
   launchResume?: LaunchResume;
 } = {}) {
@@ -478,7 +479,15 @@ export function App({
       // MCP servers are child processes: reika leaving is what should end them (#265). The module's
       // own exit hook is the backstop for a crash; this is the orderly path.
       const closed = sessionRef.current?.mcp.close();
-      onLeave?.(Promise.allSettled([controller.saveNow(), closed]));
+      if (!onLeave) return;
+      // Before the path is read: a session's first save is what gives it a file.
+      const saved = controller.saveNow();
+      const launch = process.cwd();
+      const current = controller.session?.bundle.cwd ?? launch;
+      onLeave(
+        Promise.allSettled([saved, closed]),
+        resumeCommand(controller.sessionPath, { launch, current }),
+      );
     },
     // Runs at unmount only; the controller and `onLeave` never change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -859,10 +868,6 @@ export function App({
         controller.startedAt,
         controller.getSnapshot().approvals,
         controller.getSnapshot().shrink,
-        resumeCommand(controller.sessionPath, {
-          launch: process.cwd(),
-          current: bundle?.cwd ?? process.cwd(),
-        }),
       );
       controller.append({ role: 'system', content: summary, skipAutosave: true });
     }
