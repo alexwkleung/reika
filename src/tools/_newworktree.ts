@@ -26,13 +26,14 @@ export async function withNewWorktreeNote(
   if (outside.length === 0) return result;
   const lines = outside.map(p => {
     const shown = homeRelative(p);
-    return `Worktree created at ${shown}. To have the model work there, type \`/cd ${shown}\`, then send your next message.`;
+    // The colon ends the lead both front ends tint (`noticeLead`).
+    return `Worktree created: ${shown}. To have the model work there, type \`/cd ${shown}\`, then send your next message.`;
   });
   return {
     ...result,
     payload: (result.payload ?? '') + modelNote(outside),
     notice: {
-      ...result.notice,
+      ...(result.notice ?? { emphasis: 'lead' }),
       tone: result.notice?.tone ?? 'info',
       content: [result.notice?.content, ...lines].filter(Boolean).join('\n'),
     },
