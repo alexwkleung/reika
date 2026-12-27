@@ -48,7 +48,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   surface, which is what minimal is and grind is not (#556, #1401).
 - Two or more subagents called in one round now run at the same time by default when their endpoint is
   a hosted API. On a local endpoint they still run one after another. `REIKA_PARALLEL_SUBAGENTS=0`
-  turns it off.
+  turns it off (#1407).
 - Subagents running at the same time can now edit files. The first to edit a file keeps it for that
   round, and the main agent makes any change another one was refused. They still can't run tests or
   builds; a subagent sent on its own can. The `subagent` tool no longer has an `edits` argument (#1402).
