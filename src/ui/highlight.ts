@@ -1,10 +1,7 @@
 import chalk, { type ForegroundColorName } from 'chalk';
-// The common set (36 languages) plus the few registered below, not the full ~190: the
-// full import registers every grammar at startup, ~75ms against ~19ms. A fence in a language
-// outside it renders plain, the same as one in a language highlight.js has never had.
-//
-// Eagerly, and that is the point rather than an oversight: the 370KB here is ~8-15ms of parse and
-// grammar registration, and deferring it does not remove that cost, only chooses when to pay it.
+// Loaded eagerly, and that is the point rather than an oversight: the 370KB here is ~8-15ms of
+// parse and grammar registration, and deferring it does not remove that cost, only chooses when
+// to pay it.
 // A dynamic `import()` on the first fence puts it inside whatever frame carries the first
 // highlight — a stream flush is 33ms, so it reads as a hitch mid-answer, where module init pays
 // it before `render()` and nothing is animating. It also breaks two things that are not obvious
@@ -14,10 +11,7 @@ import chalk, { type ForegroundColorName } from 'chalk';
 // until its text changes. `highlightCode` is called during render and returns a string, so it
 // cannot await the load. The safe shape is a prefetch off the source text when a fence opens,
 // plus a highlighter generation in `paintKey`, for ~250KB off dist — not worth it here.
-import hljs from 'highlight.js/lib/common';
-import dockerfile from 'highlight.js/lib/languages/dockerfile';
-import openscad from 'highlight.js/lib/languages/openscad';
-import powershell from 'highlight.js/lib/languages/powershell';
+import { hljs } from '../display/languages.js';
 import { palette } from '../display/palette.js';
 import {
   rowOfOffset,
@@ -27,11 +21,6 @@ import {
   type RunTokens,
 } from '../display/coderuns.js';
 import { shellSegments } from '../display/shellsegments.js';
-
-// Outside the common set; 11KB together, a small fraction of what the common set costs at startup.
-hljs.registerLanguage('dockerfile', dockerfile);
-hljs.registerLanguage('openscad', openscad);
-hljs.registerLanguage('powershell', powershell);
 
 type Paint = (text: string) => string;
 
