@@ -100,6 +100,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A compaction note no longer ends in a tool call written out as text, which some small models
+  (ling-3.0-tiny) add after their findings. It took up room in what the model reads after a compaction
+  (#1413).
 - A connection that drops part-way through a reply no longer ends the turn at once. Reika asks for that
   reply again, one time, and says so. If that fails too, the error says the connection dropped, where it
   used to read only `terminated`, and the text that had arrived stays on screen (#1408).
