@@ -170,7 +170,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - On the web page, the on/off dialogs for `/approvals`, `/unattended` and `/anon` are headed by the
   setting's name instead of "Before sending", and no longer show "Don't send" beside their own
-  Cancel. Nothing was being sent.
+  Cancel. Nothing was being sent (#1469).
 - Commands run by the model or in shell mode no longer inherit `REIKA_*` variables. `env` used to print
   your provider API keys into the model's context and the saved session. To pass a command one of these
   variables, set it on the command itself. API keys and tokens in output (`cat .env`, `GH_TOKEN=…`,
