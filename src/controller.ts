@@ -15,6 +15,7 @@ import {
   isMinimalPrompt,
   modePromptOf,
   modeSide,
+  modeTakesPrompt,
   resolveModeCommand,
   turnMode,
   turnPromptMode,
@@ -31,6 +32,7 @@ import {
   shellShortcutRefusal,
 } from './display/shellline.js';
 import { resolveReplyCommand, unknownCommandText } from './agent/replycommands.js';
+import { matchSkill } from './skills/skillmatch.js';
 import { makeWorktree, parseWorktreeArgs, worktreePromptOf } from './agent/worktree.js';
 import { copyReceipt, pickCopyText } from './agent/copycommand.js';
 import { writeClipboardText } from './ui/clipboard.js';
@@ -1673,7 +1675,10 @@ export function createController(opts: {
     }
     const s = session;
     if (!s) return;
-    const { name, prompt } = parsed;
+    const { name } = parsed;
+    // Shell mode has no model to send a prompt to, so the text is reported below, not run.
+    const prompt = modeTakesPrompt(snapshot.mode) ? parsed.prompt : '';
+    const unsent = parsed.prompt !== '' && prompt === '';
     const old = s.bundle.cwd;
     // With a prompt the typed line is that turn's own bubble, so it is not echoed here too —
     // `/plan <text>`'s rule (#1437). Without one the echo is the only row the command leaves.
@@ -1688,14 +1693,20 @@ export function createController(opts: {
         { role: 'system', content: `Making worktree ${name}…` },
       ],
     });
-    const outcome = await makeWorktree(old, name);
+    const running = new AbortController();
+    aborter = running;
+    const done = (): void => {
+      if (aborter === running) aborter = null;
+      set({ status: 'idle' });
+    };
+    const outcome = await makeWorktree(old, name, running.signal);
     if (outcome.kind === 'stop') {
       // git's own error is in the lines: stay put, and send no prompt.
       append(
         ...echoIfSending(),
         ...outcome.lines.map(content => ({ role: 'system' as const, content })),
       );
-      set({ status: 'idle' });
+      done();
       return;
     }
     append(...outcome.lines.map(content => ({ role: 'system' as const, content })), {
@@ -1704,6 +1715,14 @@ export function createController(opts: {
     });
     try {
       const bundle = await bootstrap(outcome.path, s.bundle.repoMapBudget);
+      if (running.signal.aborted) {
+        append(...echoIfSending(), {
+          role: 'system',
+          content: `Cancelled. The worktree is at ${outcome.path}, and the session stayed in ${old}.`,
+        });
+        done();
+        return;
+      }
       s.updateBundle(() => bundle);
     } catch (e) {
       // Made, but not moved into: say where it is, so nothing is silently left behind.
@@ -1712,7 +1731,7 @@ export function createController(opts: {
         tone: 'warn',
         content: `The worktree is at ${outcome.path}, but the session could not move there: ${(e as Error).message}`,
       });
-      set({ status: 'idle' });
+      done();
       return;
     }
     append(
@@ -1722,8 +1741,26 @@ export function createController(opts: {
     );
     // Another project's branch, maybe another PR.
     if (opts.pollPr) void checkPr();
-    set({ status: 'idle' });
+    done();
+    if (unsent) {
+      append({
+        role: 'system',
+        tone: 'warn',
+        content: `Shell mode has no model, so the text after ${name} was not run. Type it at the shell prompt.`,
+      });
+    }
     if (!prompt) return;
+    // The skill was accepted against the old checkout's copy. One the new checkout would not match
+    // is not applied, and sending the prompt without it is not what the user agreed to.
+    const accepted = front.promptAnswers?.skill;
+    if (accepted && matchSkill(prompt, s.bundle.skills)?.skill.name !== accepted) {
+      append(echo, {
+        role: 'system',
+        tone: 'warn',
+        content: `Skill /${accepted} does not apply in the new worktree (${outcome.path}) — a project skill that was never committed is not there. The prompt was not sent.`,
+      });
+      return;
+    }
     // Looked up after the move, so a skill is the new checkout's copy: a project skill that was
     // never committed is not there, and says so rather than going to the model as text.
     if (prompt.startsWith('/')) {

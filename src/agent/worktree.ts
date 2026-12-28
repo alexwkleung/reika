@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { parseCommand } from './turncommands.js';
@@ -15,6 +15,10 @@ import { parseCommand } from './turncommands.js';
 
 const GIT_TIMEOUT_MS = 10_000;
 const FETCH_TIMEOUT_MS = 30_000;
+// No bound on the checkout: its length is the repo's size and the disk's speed, and ctrl-c ends it.
+const CHECKOUT_TIMEOUT_MS = 0;
+const KILL_GRACE_MS = 5_000;
+const CANCELLED = 'Cancelled. Nothing was created.';
 // What a new checkout of this project would need installed. Only node's: `node_modules` is what
 // the note names, and the lockfile is the signal — never an install, which runs third-party code.
 const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock'];
@@ -102,36 +106,74 @@ export type WorktreeOutcome =
   // The session's folder should move to `path`; `lines` is the receipt, `back` its last line.
   | { kind: 'ready'; path: string; created: boolean; lines: string[]; back: string };
 
-type GitRun = { ok: true; out: string } | { ok: false; error: string; code?: number };
+type GitRun = { ok: true; out: string } | { ok: false; error: string };
 
-// The harness's own git, on a repo the model's commands can write: the same hardening
-// `tools/_treediff.ts` runs its reads under (#706) — a planted `core.fsmonitor` or hook must not
-// run in reika's own process — plus a prompt-less, smudge-less environment, since `/worktree` is
-// the user's command and must not stop on a credential or an LFS download in the scrollback.
-function git(args: string[], cwd: string, timeout = GIT_TIMEOUT_MS): Promise<GitRun> {
+type GitOptions = { timeout?: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv };
+
+// Two of `tools/_treediff.ts`'s guards (#706): a planted `core.fsmonitor` or hook must not run in
+// reika's own process. Its filter guard is left out on purpose: this makes a checkout the user
+// works in, and a blanked driver (LFS, a decrypting filter) would write the wrong file contents.
+//
+// `detached` does two jobs. The child has no controlling terminal, so ssh cannot ask for a
+// passphrase over the TUI and fails instead; and a kill reaches the whole group, since
+// `worktree add` checks out in a child of its own.
+function git(args: string[], cwd: string, opts: GitOptions = {}): Promise<GitRun> {
+  const { timeout = GIT_TIMEOUT_MS, signal, env } = opts;
   return new Promise(done => {
-    execFile(
+    if (signal?.aborted) return done({ ok: false, error: 'cancelled' });
+    const proc = spawn(
       'git',
       ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args],
       {
         cwd,
-        env: { ...process.env, GIT_LFS_SKIP_SMUDGE: '1', GIT_TERMINAL_PROMPT: '0' },
-        timeout,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
+        detached: true,
         windowsHide: true,
-        maxBuffer: 16 * 1024 * 1024,
-        encoding: 'utf8',
-      },
-      (err, stdout, stderr) => {
-        if (!err) return done({ ok: true, out: stdout });
-        const code = typeof err.code === 'number' ? err.code : undefined;
-        done({
-          ok: false,
-          error:
-            firstLine(stderr) || (err.killed ? `git timed out after ${timeout}ms` : err.message),
-          ...(code === undefined ? {} : { code }),
-        });
+        stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
+    let stdout = '';
+    let stderr = '';
+    let stopped: string | null = null;
+    let killId: NodeJS.Timeout | undefined;
+    proc.stdout.setEncoding('utf8').on('data', (s: string) => (stdout += s));
+    proc.stderr.setEncoding('utf8').on('data', (s: string) => (stderr += s));
+    const kill = (sig: NodeJS.Signals): void => {
+      if (proc.pid === undefined) return;
+      try {
+        process.kill(-proc.pid, sig);
+      } catch {
+        proc.kill(sig);
+      }
+    };
+    const stop = (why: string): void => {
+      if (stopped !== null) return;
+      stopped = why;
+      // SIGTERM first: git removes a half-made worktree on it.
+      kill('SIGTERM');
+      killId = setTimeout(() => kill('SIGKILL'), KILL_GRACE_MS);
+    };
+    const onAbort = (): void => stop('cancelled');
+    const onExit = (): void => kill('SIGTERM');
+    const timer =
+      timeout > 0 ? setTimeout(() => stop(`git timed out after ${timeout}ms`), timeout) : undefined;
+    signal?.addEventListener('abort', onAbort, { once: true });
+    process.once('exit', onExit);
+    const settle = (run: GitRun): void => {
+      clearTimeout(timer);
+      clearTimeout(killId);
+      signal?.removeEventListener('abort', onAbort);
+      process.removeListener('exit', onExit);
+      done(run);
+    };
+    proc.on('error', e => settle({ ok: false, error: e.message }));
+    proc.on('close', code => {
+      if (code === 0 && stopped === null) return settle({ ok: true, out: stdout });
+      settle({
+        ok: false,
+        error: stopped ?? (firstLine(stderr) || `git exited with ${code ?? 'a signal'}`),
+      });
+    });
   });
 }
 
@@ -176,7 +218,11 @@ function realPath(p: string): string {
 // Makes the worktree or finds the one that already has that name, and hands the controller what
 // to print. Never makes a name up (`foo-2`): every "taken" case either switches to the worktree
 // that is there or says what is in the way.
-export async function makeWorktree(cwd: string, name: string): Promise<WorktreeOutcome> {
+export async function makeWorktree(
+  cwd: string,
+  name: string,
+  signal?: AbortSignal,
+): Promise<WorktreeOutcome> {
   const common = await git(['rev-parse', '--git-common-dir'], cwd);
   if (!common.ok) {
     return {
@@ -184,8 +230,10 @@ export async function makeWorktree(cwd: string, name: string): Promise<WorktreeO
       lines: [`/worktree needs a git repository — ${common.error || 'not a repository'}`],
     };
   }
+  // git answers relative to the real folder, so a symlinked cwd is resolved first.
+  const gitDir = resolve(realPath(cwd), common.out.trim());
   // The main checkout, whichever worktree the session is in: the common git dir's parent.
-  const mainRoot = dirname(resolve(cwd, common.out.trim()));
+  const mainRoot = dirname(gitDir);
   const listed = await listWorktrees(cwd);
   if (listed === null) {
     return { kind: 'stop', lines: ['/worktree needs a git repository — git worktree list failed'] };
@@ -212,6 +260,18 @@ export async function makeWorktree(cwd: string, name: string): Promise<WorktreeO
       created: false,
       lines: await switched(onBranch),
       back,
+    };
+  }
+
+  // A submodule's git dir is inside the parent repo's `.git`, and a bare or separate one is beside
+  // no checkout, so its parent folder says nothing about where a worktree belongs.
+  if (basename(gitDir) !== '.git') {
+    return {
+      kind: 'stop',
+      lines: [
+        `/worktree cannot tell where to put the folder: this repository's git dir (${gitDir}) is not in its main checkout (a submodule, a bare repository or a separate git dir).`,
+        `Make it with \`git worktree add <path> -b ${name}\`, then \`/cd <path>\`.`,
+      ],
     };
   }
 
@@ -243,7 +303,8 @@ export async function makeWorktree(cwd: string, name: string): Promise<WorktreeO
     };
   }
 
-  const base = await pickBase(cwd);
+  const base = await pickBase(cwd, signal);
+  if (signal?.aborted) return { kind: 'stop', lines: [CANCELLED] };
   if (base === null) {
     return { kind: 'stop', lines: ['Could not work out what to start the branch from.'] };
   }
@@ -275,9 +336,15 @@ export async function makeWorktree(cwd: string, name: string): Promise<WorktreeO
   const added = await git(
     ['worktree', 'add', '--no-track', '-b', name, wantPath, base.startRef],
     mainRoot,
+    { timeout: CHECKOUT_TIMEOUT_MS, signal },
   );
   if (!added.ok) {
-    return { kind: 'stop', lines: [`git worktree add failed — ${added.error}`] };
+    const left = await undoBranch(mainRoot, name, wantPath, base.startRef);
+    if (signal?.aborted) return { kind: 'stop', lines: left ? ['Cancelled.', left] : [CANCELLED] };
+    return {
+      kind: 'stop',
+      lines: [`git worktree add failed — ${added.error}`, ...(left ? [left] : [])],
+    };
   }
 
   const lines: string[] = [
@@ -295,6 +362,23 @@ export async function makeWorktree(cwd: string, name: string): Promise<WorktreeO
     );
   }
   return { kind: 'ready', path: wantPath, created: true, lines, back };
+}
+
+// A failed `worktree add` removes its folder but keeps the branch it made, and that branch would
+// refuse the retry. Deleted only while it is still at the commit it started from. When the folder
+// is still there nothing is removed, and the returned line names it.
+async function undoBranch(
+  mainRoot: string,
+  name: string,
+  path: string,
+  startRef: string,
+): Promise<string | null> {
+  if (existsSync(path)) {
+    return `A partial checkout is at ${path}. Remove it with: git worktree remove --force ${path}`;
+  }
+  const at = await git(['rev-parse', '--verify', '--quiet', `${startRef}^{commit}`], mainRoot);
+  if (at.ok) await git(['update-ref', '-d', `refs/heads/${name}`, at.out.trim()], mainRoot);
+  return null;
 }
 
 // Switching to a worktree that already has the branch: useful, but it may be behind the default
@@ -315,7 +399,9 @@ function samePath(a: string, b: string): boolean {
 // `git status --porcelain` with nothing of its own to run: untracked files count (they stay in
 // the old checkout like any other change), a submodule's status is not ours to walk.
 async function isDirty(cwd: string): Promise<boolean> {
-  const run = await git(['status', '--porcelain', '--ignore-submodules=all'], cwd);
+  const run = await git(['status', '--porcelain', '--ignore-submodules=all'], cwd, {
+    env: { GIT_LFS_SKIP_SMUDGE: '1' },
+  });
   return run.ok && run.out.trim().length > 0;
 }
 
@@ -325,11 +411,10 @@ async function lockfileIn(path: string): Promise<string | null> {
 }
 
 // The branch a new worktree starts from: the remote's default branch after a fetch, so branching
-// off another feature branch by accident cannot happen, and the local copy when the fetch fails
-// (offline). A remote whose default is not main/master and whose `refs/remotes/<remote>/HEAD` was
-// never set falls back to the local default branch, then to the current HEAD — never silently to
-// an unrelated remote branch.
-async function pickBase(cwd: string): Promise<WorktreeBase | null> {
+// off another feature branch by accident cannot happen. When the fetch fails (offline), the copy
+// of it the last fetch left, then the local branch of that name. Only a repo with none of those
+// starts from the current HEAD, and every base but a freshly fetched one comes with a note.
+async function pickBase(cwd: string, signal?: AbortSignal): Promise<WorktreeBase | null> {
   const remotes = await git(['remote'], cwd);
   const list = remotes.ok
     ? remotes.out
@@ -340,7 +425,10 @@ async function pickBase(cwd: string): Promise<WorktreeBase | null> {
   const remote = list.includes('origin') ? 'origin' : list[0];
   let failed: string | null = null;
   if (remote !== undefined) {
-    const fetched = await git(['fetch', '--no-tags', remote], cwd, FETCH_TIMEOUT_MS);
+    const fetched = await git(['fetch', '--no-tags', remote], cwd, {
+      timeout: FETCH_TIMEOUT_MS,
+      signal,
+    });
     if (!fetched.ok) failed = fetched.error;
   }
   const why =
@@ -350,41 +438,28 @@ async function pickBase(cwd: string): Promise<WorktreeBase | null> {
         ? `the fetch of ${remote} failed (${failed})`
         : `${remote} has no default branch ref`;
 
-  // After the fetch: what the remote calls its default, then the usual two names; then the local
-  // branches, then HEAD.
+  // What the remote calls its default, then the usual two names; on the remote, then locally.
+  const names = ['main', 'master'];
   const found: { ref: string; label: string; remoteRef: boolean }[] = [];
-  if (remote !== undefined && failed === null) {
-    const head = await git(
-      ['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`],
-      cwd,
-    );
+  if (remote !== undefined) {
+    const prefix = `refs/remotes/${remote}/`;
+    const head = await git(['symbolic-ref', '--quiet', `${prefix}HEAD`], cwd);
     const named = head.ok ? head.out.trim() : '';
-    const prefix = `${remote}/`;
-    if (named.startsWith(prefix)) {
-      const branch = named.slice(prefix.length);
-      found.push({ ref: `refs/remotes/${remote}/${branch}`, label: named, remoteRef: true });
-    }
-    for (const guess of ['main', 'master']) {
-      found.push({
-        ref: `refs/remotes/${remote}/${guess}`,
-        label: `${remote}/${guess}`,
-        remoteRef: true,
-      });
+    if (named.startsWith(prefix)) names.unshift(named.slice(prefix.length));
+    for (const n of names) {
+      found.push({ ref: `${prefix}${n}`, label: `${remote}/${n}`, remoteRef: true });
     }
   }
-  for (const guess of ['main', 'master']) {
-    found.push({ ref: `refs/heads/${guess}`, label: guess, remoteRef: false });
-  }
+  for (const n of names) found.push({ ref: `refs/heads/${n}`, label: n, remoteRef: false });
   for (const cand of found) {
     const commit = await shortCommit(cwd, cand.ref);
     if (commit === null) continue;
-    return {
-      startRef: cand.ref,
-      label: cand.label,
-      commit,
-      // The note is for a base that is not the remote's own: which one was used and why.
-      ...(cand.remoteRef ? {} : { note: `Started from the local ${cand.label}: ${why}.` }),
-    };
+    const note = !cand.remoteRef
+      ? `Started from the local ${cand.label}: ${why}.`
+      : failed !== null
+        ? `Started from the last fetched ${cand.label}, which may be behind: ${why}.`
+        : undefined;
+    return { startRef: cand.ref, label: cand.label, commit, ...(note ? { note } : {}) };
   }
   const commit = await shortCommit(cwd, 'HEAD');
   if (commit === null) return null;

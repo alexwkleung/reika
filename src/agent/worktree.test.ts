@@ -1,8 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runningSandboxed } from '../tools/_sandbox.js';
 import {
   listWorktrees,
@@ -69,7 +78,6 @@ describe('parseWorktreeArgs', () => {
 });
 
 // The fixtures create git repos, which the sandbox refuses: skipped when a model runs the suite.
-// The fixtures create git repos, which the sandbox refuses: skipped when a model runs the suite.
 describe.skipIf(runningSandboxed())('makeWorktree', () => {
   // A bare remote, and a clone of it: one project in temp with a real `origin` and `origin/HEAD`.
   beforeEach(() => {
@@ -117,19 +125,121 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     expect(git(repo, 'rev-parse', '--short', 'origin/main')).toBe(mainSha);
   });
 
-  it('starts from the local default branch when the fetch fails, and says so', async () => {
+  it('starts from the last fetched default branch when the fetch fails, and says so', async () => {
+    // The default is neither main nor master, and the session is on a feature branch.
+    git(repo, 'push', '-q', 'origin', 'main:develop');
+    git(repo, 'fetch', '-q');
+    git(repo, 'remote', 'set-head', 'origin', 'develop');
+    const sha = git(repo, 'rev-parse', '--short', 'origin/develop');
+    git(repo, 'checkout', '-q', '-b', 'feature');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'feature work');
+    git(repo, 'branch', '-q', '-D', 'main');
     git(repo, 'remote', 'set-url', 'origin', join(base, 'gone.git'));
-    const localSha = git(repo, 'rev-parse', '--short', 'main');
 
     const out = await makeWorktree(repo, '1418');
 
     expect(out.kind).toBe('ready');
     if (out.kind !== 'ready') return;
     expect(out.lines[0]).toBe(
-      `Worktree ${join(base, 'app-1418')} — new branch 1418 from main at ${localSha}.`,
+      `Worktree ${join(base, 'app-1418')} — new branch 1418 from origin/develop at ${sha}.`,
     );
-    expect(out.lines[1]).toMatch(/^Started from the local main: the fetch of origin failed \(/);
-    expect(git(join(base, 'app-1418'), 'rev-parse', '--short', 'HEAD')).toBe(localSha);
+    expect(out.lines[1]).toMatch(
+      /^Started from the last fetched origin\/develop, which may be behind: the fetch of origin failed \(/,
+    );
+    expect(git(join(base, 'app-1418'), 'rev-parse', '--short', 'HEAD')).toBe(sha);
+  });
+
+  it('starts from the local default branch when there is no remote', async () => {
+    git(repo, 'remote', 'remove', 'origin');
+    const out = await makeWorktree(repo, '1418');
+    expect(out.kind === 'ready' && out.lines[1]).toBe(
+      'Started from the local main: the repository has no remote.',
+    );
+  });
+
+  // A smudge driver that never finishes stands in for a long checkout.
+  const slowCheckout = (): string => {
+    const started = join(base, 'started');
+    writeFileSync(join(repo, '.gitattributes'), '*.big filter=slow\n');
+    writeFileSync(join(repo, 'a.big'), 'x\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'big');
+    git(repo, 'push', '-q');
+    git(repo, 'config', 'filter.slow.smudge', `touch '${started}'; sleep 60`);
+    return started;
+  };
+
+  it('cancels mid-checkout and leaves neither the folder nor the branch, so a retry works', async () => {
+    const started = slowCheckout();
+    const ac = new AbortController();
+    const making = makeWorktree(repo, '1418', ac.signal);
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10_000 });
+    ac.abort();
+
+    expect(await making).toEqual({ kind: 'stop', lines: ['Cancelled. Nothing was created.'] });
+    expect(existsSync(join(base, 'app-1418'))).toBe(false);
+    expect(git(repo, 'branch', '--list', '1418')).toBe('');
+    git(repo, 'config', '--unset', 'filter.slow.smudge');
+    expect(await makeWorktree(repo, '1418')).toMatchObject({ kind: 'ready', created: true });
+  });
+
+  it('creates nothing when cancelled before the checkout', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    expect(await makeWorktree(repo, '1418', ac.signal)).toEqual({
+      kind: 'stop',
+      lines: ['Cancelled. Nothing was created.'],
+    });
+    expect(git(repo, 'branch', '--list', '1418')).toBe('');
+  });
+
+  it('checks files out through the filters, with the LFS download left on', async () => {
+    writeFileSync(join(repo, '.gitattributes'), '*.big filter=env\n');
+    writeFileSync(join(repo, 'a.big'), 'pointer\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'big');
+    git(repo, 'push', '-q');
+    git(repo, 'config', 'filter.env.smudge', 'echo "skip=$GIT_LFS_SKIP_SMUDGE"');
+    await makeWorktree(repo, '1418');
+    expect(readFileSync(join(base, 'app-1418', 'a.big'), 'utf8')).toBe('skip=\n');
+  });
+
+  it('gives ssh no terminal to ask for a passphrase on', async () => {
+    const tty = join(base, 'tty');
+    git(repo, 'remote', 'set-url', 'origin', 'ssh://git@example.com/app.git');
+    git(
+      repo,
+      'config',
+      'core.sshCommand',
+      `sh -c '(: < /dev/tty) 2>/dev/null && echo yes > "${tty}" || echo no > "${tty}"; exit 1' --`,
+    );
+    await makeWorktree(repo, '1418');
+    expect(readFileSync(tty, 'utf8')).toBe('no\n');
+  });
+
+  it('resolves a symlinked session folder before finding the main checkout', async () => {
+    mkdirSync(join(repo, 'packages', 'web'), { recursive: true });
+    mkdirSync(join(base, 'links'));
+    const link = join(base, 'links', 'web');
+    symlinkSync(join(repo, 'packages', 'web'), link);
+    expect(await makeWorktree(link, '1418')).toMatchObject({
+      kind: 'ready',
+      path: join(base, 'app-1418'),
+    });
+  });
+
+  it('refuses a submodule, a bare repository and a separate git dir', async () => {
+    git(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', remote, 'sub');
+    const separate = join(base, 'separate');
+    git(base, 'clone', '-q', '--separate-git-dir', join(base, 'store'), remote, separate);
+    for (const cwd of [join(repo, 'sub'), remote, separate]) {
+      const out = await makeWorktree(cwd, '1418');
+      expect(out, cwd).toMatchObject({
+        kind: 'stop',
+        lines: [expect.stringContaining('cannot tell where to put the folder'), expect.any(String)],
+      });
+      expect(git(cwd, 'branch', '--list', '1418'), cwd).toBe('');
+    }
   });
 
   it('keeps a slash in the branch and turns it into a dash in the folder', async () => {

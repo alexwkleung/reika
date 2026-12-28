@@ -3976,6 +3976,54 @@ describe.skipIf(runningSandboxed())('controller /worktree', () => {
     });
   });
 
+  it('does not send the prompt without a skill the user accepted', async () => {
+    await mkdir(join(repo, '.reika', 'skills'), { recursive: true });
+    await writeFile(
+      join(repo, '.reika', 'skills', 'local.md'),
+      '---\nname: local\ndescription: A local skill\ntriggers: verify the change\n---\nBody.\n',
+    );
+    const { controller, session } = inRepo();
+    await controller.runCommand(
+      '/worktree 1418 verify the change',
+      commandFront({ promptAnswers: { skill: 'local' } }),
+    );
+    expect(session.bundle.cwd).toBe(join(root, 'app-1418'));
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.messages).toContainEqual(echo('/worktree 1418 verify the change'));
+    expect(controller.messages.at(-1)).toMatchObject({
+      tone: 'warn',
+      content: expect.stringContaining('Skill /local does not apply in the new worktree'),
+    });
+  });
+
+  it('moves but starts no model turn from shell mode', async () => {
+    const { controller, session } = inRepo();
+    await controller.runCommand('/shell', commandFront());
+    await controller.runCommand('/worktree 1418 npm test', commandFront());
+    expect(session.bundle.cwd).toBe(join(root, 'app-1418'));
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.messages).toContainEqual(echo('/worktree 1418 npm test'));
+    expect(controller.messages.at(-1)).toMatchObject({
+      tone: 'warn',
+      content: expect.stringContaining('the text after 1418 was not run'),
+    });
+  });
+
+  it('is cancelled by abort: no worktree, no move, no prompt', async () => {
+    const { controller, session } = inRepo();
+    const running = controller.runCommand('/worktree 1418 work on it', commandFront());
+    expect(controller.status).toBe('busy');
+    expect(controller.abort()).toBe(true);
+    await running;
+    expect(session.bundle.cwd).toBe(repo);
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.messages).toContainEqual(echo('/worktree 1418 work on it'));
+    expect(notes(controller).at(-1)).toBe('Cancelled. Nothing was created.');
+    expect(git('branch', '--list', '1418')).toBe('');
+    expect(controller.status).toBe('idle');
+    expect(controller.abort()).toBe(false);
+  });
+
   it('stays put and sends no prompt when git fails', async () => {
     const { controller, session } = inRepo();
     await controller.runCommand('/worktree foo/.bar do the thing', commandFront());
