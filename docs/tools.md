@@ -13,8 +13,8 @@ The agent has these tools. Optional ones register only when their config is pres
 | `edit`                  | Strict find-and-replace of one exact match; fails if none or several                                                                                     | yes                          | —                                                                     |
 | `write`                 | Create a new file; refuses to overwrite                                                                                                                  | yes                          | —                                                                     |
 | `bash`                  | Run a shell command (streamed output, danger-pattern warnings)                                                                                           | yes                          | —                                                                     |
-| `background_task`       | Run a shell command in the background; its output arrives when it finishes                                                                               | yes (same gate as `bash`)    | agent mode (`REIKA_BACKGROUND_TASK=0` drops it)                       |
-| `subagent`              | Spawn an isolated subagent for focused exploration                                                                                                       | no (its own tools may)       | —                                                                     |
+| `background_task`       | Run a shell command in the background; its output arrives when it finishes                                                                               | yes (same gate as `bash`)    | agent and grind mode (`REIKA_BACKGROUND_TASK=0` drops it)             |
+| `subagent`              | Spawn an isolated subagent for focused exploration (a parallel variant on a hosted subagent endpoint)                                                    | no (its own tools may)       | —                                                                     |
 | `search`                | Web search (returns title + URL + snippet, up to 8)                                                                                                      | no                           | Chrome on macOS (auto), or `REIKA_CDP_SEARCH=1` / `REIKA_SEARXNG_URL` |
 | `fetch_url`             | Fetch a URL: a page's main content as markdown, a raw text file as is, a PDF's text                                                                      | only a new URL carrying data | always registered while online                                        |
 | `mcp__<server>__<tool>` | A tool offered by a configured MCP server (one row per tool; see below)                                                                                  | yes                          | `REIKA_MCP_SERVERS`                                                   |
@@ -99,7 +99,8 @@ conditions. A plan or a change sometimes turns on something the repo cannot sett
 an API's shape, an issue the request links to), and fetching or searching is only a read, so plan
 mode's "cannot change anything" guarantee still holds. In grind the alternative is `curl`, which asks on every call
 under `safe` and has no network under `bypass` or unattended. Minimal mode stays bash-only. Each mode's
-prompt mentions them only when they are actually available.
+prompt mentions them only when they are actually available. Plan (and vibe) mode also gets its
+read-only `bash` unless `REIKA_PLAN_BASH=0`; see [Read-only bash](usage.md#read-only-bash).
 
 ## MCP servers
 
@@ -110,7 +111,8 @@ back to the `initialize` handshake (`2025-11-25`, accepting any revision back to
 shows which one each server ended up on. After that it uses `tools/list` and `tools/call`.
 
 A server inherits only `HOME`, `PATH`, `SHELL`, `TERM`, `USER`, `LOGNAME`, `TMPDIR` and the locale from
-Reika's environment, never its API keys, so anything else it needs goes in its entry's `env`.
+Reika's environment (on native Windows, a fixed set of Windows variables instead), never its API
+keys, so anything else it needs goes in its entry's `env`.
 
 Every tool a server offers is added to the **agent** tool list as `mcp__<server>__<tool>` and advertised
 with the server's own description and JSON Schema, so the model calls it like any other tool. What comes
@@ -163,8 +165,8 @@ exits, each server's stdin is closed and it gets two seconds to exit on its own 
 
 The file index, the repo map, `list`, `glob` and `grep` all skip paths matched by your project's
 `.gitignore` (plus `.git/info/exclude`, which worktrees share, and any nested `.gitignore` files, scoped to their own directory
-as git does). Hardcoded skip dirs (`node_modules`, `dist`, `build`, `target`, `coverage`, `out`) apply
-on top, so even projects without a `.gitignore` get sensible exclusions. A `glob` pattern that names
+as git does). Hardcoded skip dirs (`node_modules`, `dist`, `build`, `target`, `coverage`, `out`) and
+every dot-directory apply on top, so even projects without a `.gitignore` get sensible exclusions. A `glob` pattern that names
 one of those directories (`.github/**/*.yml`, `dist/**`) looks inside it, the same as setting `path`
 to it, and a `grep` or `glob` that finds nothing lists the skipped directories it did not enter.
 

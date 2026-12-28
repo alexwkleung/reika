@@ -22,7 +22,7 @@ Reika's protections contain a **confused model**: a small, heavily quantized mod
 
 A way around one of these, under the default `safe` approval mode:
 
-- **The sandbox** (macOS, `REIKA_SANDBOX` on): a model-chosen shell command that writes outside the project, temp and cache directories, or reaches the network beyond loopback and the unflagged `git`/`gh` commands it allows.
+- **The sandbox** (macOS, `REIKA_SANDBOX` on): a model-chosen shell command that writes outside the project, temp and cache directories, or reaches the network beyond loopback and the unflagged `git`/`gh`/`glab`/`hf` commands it allows.
 - **The approval gate:** a command matching a dangerous pattern (destructive commands, installs, pushes, `curl`/`wget`, …), or a `write`/`edit` to a path outside the project, that runs without a prompt.
 - **The exfiltration guard:** data leaving through a URL the model built. That covers a `fetch_url` or a `git`/`gh` remote that carries data and appears nowhere in your messages or tool results, and that is fetched or pushed without a prompt.
 - **Credential handling:** Reika passing its API keys or your environment to an MCP server, a fetched page or a model request where it isn't meant to. MCP servers inherit only a fixed set of variables such as `HOME` and `PATH`.

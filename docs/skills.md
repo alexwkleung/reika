@@ -143,13 +143,15 @@ and ctrl-c drops the submit and leaves the prompt for you to edit.
 
 - **Applying** prepends the skill body to your prompt, with a scrollback receipt naming which phrases
   matched. **Declining** sends it as typed, with no hint line.
-- **Strong** means the prompt has the shape of a command, not just its keywords: two distinct triggers,
-  or one multi-word phrase opening the prompt (a `please` / `can you` lead is fine). So `review pr 420
+- **Strong** means the prompt has the shape of a command, not just its keywords: two matched trigger
+  words' worth of score (two single-word triggers, or one multi-word phrase), with one of them opening
+  the prompt (a `please` / `can you` lead is fine). So `review pr 420
 but first explain how the recap is built` asks, while `there is an issue with the pr review flow` only
   suggests.
 - It is **refused** when the body would take more than ~15% of the context window, and never offered in
-  chat mode, which has no `bash` for a skill's first step. Plan mode asks like the others, and its own
-  prompt keeps the model planning the skill's steps rather than carrying them out.
+  chat or shell mode (chat has no `bash` for a skill's first step, and shell runs the line directly).
+  Plan mode asks like the others, and its own prompt keeps the model planning the skill's steps rather
+  than carrying them out.
 - A prompt submitted while a turn is running is asked about right then, and the queued entry carries
   your answer to the replay.
 - **Headless has nobody to ask,** so `ask` sends the prompt as typed there. `REIKA_SKILL_AUTO=apply` (or
@@ -191,8 +193,8 @@ model writes are handled separately by URL grounding (`REIKA_URL_GROUNDING`).
 ### Rules
 
 - Built-in commands always win over skills with the same name, so you can't shadow `/help` or `/exit`
-- Skill names are lowercased filenames; only `[a-z0-9_-]` are accepted, and files with other names are
-  skipped
+- Skill names are lowercased filenames; they must start with a letter or digit and hold only
+  `[a-z0-9_-]`, and files with other names are skipped
 - Skills load at startup and on `/cd`; after editing one mid-session, run `/cd .` to reload
 - Files under `<cwd>/.reika/` (such as `.reika/skills/` and `.reika/handoff/`) appear in `@`
   autocomplete, which is handy for inlining a project-local handoff doc, an in-repo skill file, or any

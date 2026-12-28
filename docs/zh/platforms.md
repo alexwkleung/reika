@@ -2,7 +2,7 @@
 
 > 本页是[英文页面](../platforms.md)的简体中文译文。英文为准，译文可能滞后。
 
-<!-- translated-from: 82650dd -->
+<!-- translated-from: 619e3ef -->
 
 [← README](../../README.md)
 
@@ -13,7 +13,7 @@ Node.js 22 或更新版本。操作系统的最低版本要求由 Node 决定，
 | 操作系统 | 最低要求                                            |
 | -------- | --------------------------------------------------- |
 | macOS    | 11（Big Sur）                                       |
-| Linux    | glibc 2.28 或更新版本，通常适用于 2018 年起的发行版 |
+| Linux    | glibc 2.28 或更新版本，通常适用于 2019 年起的发行版 |
 | Windows  | 10，通过 WSL 运行（见 [Windows](#windows)）         |
 
 Reika 本身很轻量：它是一个向模型服务器发送请求的终端界面，因此自身的 CPU 和内存占用远小于模型。机器需要什么配置才能运行**模型**，取决于模型服务器，而不是 Reika。
@@ -35,23 +35,24 @@ Reika 只与兼容 OpenAI 的接口通信，因此模型不必在运行 Reika �
 
 下表之外的功能在各平台上的行为一致。
 
-| 功能                                           | macOS                         | Linux                                                                      | Windows（WSL）                                                             |
-| ---------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| 命令沙箱（`REIKA_SANDBOX`）                    | 默认开启                      | 不可用，命令在无沙箱约束的环境中运行                                       | 不可用，命令在无沙箱约束的环境中运行                                       |
-| 通过 Chrome 进行网页搜索                       | 检测到 Chrome 时开启          | 默认关闭，使用 `REIKA_CDP_SEARCH=1` 开启                                   | 默认关闭，使用 `REIKA_CDP_SEARCH=1` 开启                                   |
-| 从剪贴板粘贴图像（ctrl-v）                     | 支持                          | 不支持                                                                     | 不支持                                                                     |
-| 通过路径附加图像（`@shot.png`）                | 支持，默认使用系统 OCR        | 需安装 `tesseract-ocr`，或设置 `REIKA_VISION_MODEL`、`REIKA_VISION=native` | 需安装 `tesseract-ocr`，或设置 `REIKA_VISION_MODEL`、`REIKA_VISION=native` |
-| `read` 读取图像文件                            | 支持，默认使用系统 OCR        | 需安装 `tesseract-ocr` 或设置 `REIKA_VISION_MODEL`                         | 需安装 `tesseract-ocr` 或设置 `REIKA_VISION_MODEL`                         |
-| PDF 文字（`read`、`@report.pdf`、`fetch_url`） | 支持（PDFKit 或 `pdftotext`） | 需安装 `pdftotext`（poppler-utils）                                        | 需安装 `pdftotext`（poppler-utils）                                        |
-| 扫描版 PDF（无文字层）                         | 支持（系统 OCR）              | 不支持                                                                     | 不支持                                                                     |
+| 功能                                           | macOS                         | Linux                                              | Windows（WSL）                                     |
+| ---------------------------------------------- | ----------------------------- | -------------------------------------------------- | -------------------------------------------------- |
+| 命令沙箱（`REIKA_SANDBOX`）                    | 默认开启                      | 不可用，命令在无沙箱约束的环境中运行               | 不可用，命令在无沙箱约束的环境中运行               |
+| 通过 Chrome 进行网页搜索                       | 检测到 Chrome 时开启          | 默认关闭，使用 `REIKA_CDP_SEARCH=1` 开启           | 默认关闭，使用 `REIKA_CDP_SEARCH=1` 开启           |
+| 从剪贴板粘贴图像（ctrl-v）                     | 支持                          | 需 `wl-clipboard`（Wayland）或 `xclip`（X11）      | 通过 PowerShell，尚未确认                          |
+| 通过路径附加图像（`@shot.png`）                | 支持，默认使用系统 OCR        | 需安装 `tesseract-ocr` 或设置 `REIKA_VISION_MODEL` | 需安装 `tesseract-ocr` 或设置 `REIKA_VISION_MODEL` |
+| `read` 读取图像文件                            | 支持，默认使用系统 OCR        | 需安装 `tesseract-ocr` 或设置 `REIKA_VISION_MODEL` | 需安装 `tesseract-ocr` 或设置 `REIKA_VISION_MODEL` |
+| PDF 文字（`read`、`@report.pdf`、`fetch_url`） | 支持（PDFKit 或 `pdftotext`） | 需安装 `pdftotext`（poppler-utils）                | 需安装 `pdftotext`（poppler-utils）                |
+| 扫描版 PDF（无文字层）                         | 支持（系统 OCR）              | 不支持                                             | 不支持                                             |
+| PDF 中的图表                                   | 需设置 `REIKA_VISION_MODEL`   | 不支持                                             | 不支持                                             |
 
 **沙箱。** 使用 macOS 自带的 `sandbox-exec`。在 Linux 上，承担同样任务的工具无法让沙箱中的命令连接同一机器上的模型服务器，因此目前没有沙箱。审批提示在所有平台上的行为一致：默认 `REIKA_AUTO_APPROVE=safe` 下，危险命令仍会先询问。参见[配置](../configuration.md)中的 `REIKA_SANDBOX`。
 
 **Chrome 搜索。** 在 macOS 以外的平台，启动 Chrome 会打开可见窗口并夺取焦点，因此需要你主动开启。Reika 会在常见安装路径中查找 Chrome 或 Chromium；`REIKA_CHROME_PATH` 可指向其他二进制文件。
 
-**图像。** Reika 自行读取剪贴板，目前仅支持 macOS 和 Windows 的剪贴板读取；WSL 按 Linux 处理。只要有组件能够读取图像，通过路径附加（或在网页端上传）图像就能在各平台工作。在 macOS 和 Windows 上，Reika 使用 `@napi-rs/system-ocr`；在 Linux（及 WSL）上，如已安装则使用本地 `tesseract` 命令（可选语言包如 `tesseract-ocr-jpn`、`tesseract-ocr-chi-sim`、`tesseract-ocr-chi-tra` 或 `tesseract-ocr-kor`）。如果没有安装 `tesseract`，或者你需要超出文字提取的描述，可设置 `REIKA_VISION_MODEL`（由视觉模型将图像描述为文本）或 `REIKA_VISION=native`（主模型本身能看图）。参见[配置](../configuration.md)。
+**图像。** Reika 自行读取剪贴板：在 macOS 和 Windows 上直接读取，在 Linux 上通过 `wl-paste`（Wayland，来自 `wl-clipboard`）或 `xclip`（X11），在 WSL 中通过 `powershell.exe`。在 Linux 上，目前仅用 xterm 在 X11 下测试过；Wayland 和 WSL 尚未在真实桌面环境中确认。Windows Terminal 的默认设置把 ctrl-v 留作自身的粘贴，因此在那里该按键可能到不了 Reika；alt-v 做同样的事。如果你试过其中任一方式，欢迎在 [#1384](https://github.com/alexwkleung/reika/issues/1384) 报告结果。只要有组件能够读取图像，通过路径附加（或在网页前端上传）图像就能在各平台工作。在 macOS 和 Windows 上，Reika 使用 `@napi-rs/system-ocr`；在 Linux（及 WSL）上，如已安装则使用本地 `tesseract` 命令（可选语言包如 `tesseract-ocr-jpn`、`tesseract-ocr-chi-sim`、`tesseract-ocr-chi-tra` 或 `tesseract-ocr-kor`）。如果没有安装 `tesseract`，或者你需要超出文字提取的描述，可设置 `REIKA_VISION_MODEL`（由视觉模型将图像描述为文本）。对于本身能看图的主模型，`REIKA_VISION=native` 会原样发送粘贴的或网页上传的图像；`@` 引用的路径仍会经过识别器，因为引用展开为文本。参见[配置](../configuration.md)。
 
-**PDF。** Reika 在 `PATH` 中有 `pdftotext` 时用它读取 PDF 文字，否则使用 macOS 自带的 PDFKit。因此在 Linux 上请安装 poppler（Debian 和 Ubuntu 上为 `poppler-utils`），`read`、`@` 引用和 `fetch_url` 才能返回 PDF 的文字。扫描版 PDF 没有可提取的文字：在 macOS 上由系统 OCR 每次读取 20 页，在其他平台上读取会说明该 PDF 没有文字层且 OCR 无法读取。
+**PDF。** Reika 在 `PATH` 中有 `pdftotext` 时用它读取 PDF 文字，否则使用 macOS 自带的 PDFKit。因此在 Linux 上请安装 poppler（Debian 和 Ubuntu 上为 `poppler-utils`），`read`、`@` 引用和 `fetch_url` 才能返回 PDF 的文字。扫描版 PDF 没有可提取的文字：在 macOS 上由系统 OCR 每次读取 20 页，在其他平台上读取会说明该 PDF 没有文字层且 OCR 无法读取。用视觉模型描述 PDF 中的图表也需要 macOS，因为页面由 PDFKit 绘制。
 
 ## Windows
 
