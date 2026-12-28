@@ -40,6 +40,8 @@ export type ConfirmSpec = {
   accept?: string;
   // Where `n` lands when row 0 is not itself a "no", and its footer word. Row 0 when absent.
   decline?: { index: number; label: string };
+  // The question holds no prompt, so the page's "Before sending" and "Don't send" would be wrong.
+  sendsNothing?: true;
 };
 
 export function skillConfirmSpec(match: SkillMatch): ConfirmSpec {
@@ -130,5 +132,6 @@ export function resumeFolderConfirmSpec(opts: {
     subtitle: `${opts.title ? `"${opts.title}"` : 'this session'} was last open in another folder`,
     details: [],
     options: [`Go to ${displayCwd(opts.last)}`, `Stay in ${displayCwd(opts.current)}`],
+    sendsNothing: true,
   };
 }

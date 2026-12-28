@@ -602,19 +602,23 @@ function ConfirmDialog({
   const dontSend = () => {
     // Before the answer: the line's preparation ends with it, and the box decides whether the
     // line was its own while that is still known.
-    onDontSend();
+    if (!d.sendsNothing) onDontSend();
     void a.answer({ type: 'answer', id, kind: 'confirm', choice: 'abort' });
   };
   useEscape(dontSend, a.disabled);
   return (
     <Frame
-      kicker="Before sending"
+      kicker={d.sendsNothing ? d.title : 'Before sending'}
       error={a.error}
       title={
-        <>
-          <span className="dialog-verb">{d.title}</span>
-          <span className="dialog-subtitle">{d.subtitle}</span>
-        </>
+        d.sendsNothing ? (
+          <span>{d.subtitle}</span>
+        ) : (
+          <>
+            <span className="dialog-verb">{d.title}</span>
+            <span className="dialog-subtitle">{d.subtitle}</span>
+          </>
+        )
       }
     >
       {d.details.length > 0 ? (
@@ -636,7 +640,11 @@ function ConfirmDialog({
             onPick={() => pick(i)}
           />
         ))}
-        <Quiet label="Don’t send" disabled={a.disabled} onClick={dontSend} />
+        <Quiet
+          label={d.sendsNothing ? 'Cancel' : 'Don’t send'}
+          disabled={a.disabled}
+          onClick={dontSend}
+        />
       </div>
     </Frame>
   );

@@ -1,6 +1,7 @@
 import { parseHTML } from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
-import type { ClientMessage, WireDialog } from '../protocol.js';
+import { resumeFolderConfirmSpec } from '../../ui/dialogspecs.js';
+import { confirmDialog, type ClientMessage, type WireDialog } from '../protocol.js';
 import type { SendResult, UploadResult } from './send.js';
 import type { OpenDialog } from './store.js';
 import type { Upload } from './Composer.js';
@@ -423,6 +424,18 @@ describe('confirm, model and session', () => {
     await m.click('Don’t send');
     expect(m.sent).toEqual([{ type: 'answer', id: 'd1', kind: 'confirm', choice: 'abort' }]);
     expect(m.restored).toBe(1);
+    await m.unmount();
+  });
+
+  it('a question no prompt waits on is headed by its title and cancels as Cancel', async () => {
+    const m = await mount(
+      confirmDialog(resumeFolderConfirmSpec({ title: 'fix it', last: '/a', current: '/b' })),
+    );
+    expect(m.container.querySelector('.dialog-kicker')!.textContent).toBe('Resume');
+    expect(m.container.textContent).not.toContain('send');
+    await m.click('Cancel');
+    expect(m.sent).toEqual([{ type: 'answer', id: 'd1', kind: 'confirm', choice: 'abort' }]);
+    expect(m.restored).toBe(0);
     await m.unmount();
   });
 

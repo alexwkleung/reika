@@ -285,6 +285,8 @@ export type WireDialog =
       accept?: string;
       // The row `n` moves to, when that is not row 0.
       decline?: number;
+      // No prompt waits on the answer: cancelling is "Cancel", not "Don't send".
+      sendsNothing?: true;
       initial: number;
     }
   | { kind: 'model'; targets: ModelTarget[] }
@@ -318,6 +320,7 @@ export function confirmDialog(spec: ConfirmSpec, initial = 0): WireDialog {
     options: [...spec.options],
     ...(spec.accept !== undefined ? { accept: spec.accept } : {}),
     ...(spec.decline !== undefined ? { decline: spec.decline.index } : {}),
+    ...(spec.sendsNothing ? { sendsNothing: true as const } : {}),
     initial,
   };
 }
