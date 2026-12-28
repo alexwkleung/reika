@@ -609,9 +609,11 @@ describe('--continue and --resume', () => {
       },
       loadConfig: () => ({ ...config, projectEnvNotice: 'kept notice' }) as Config,
     });
-    expect(t.session().loadHistory).toHaveBeenCalledWith(
-      [{ role: 'user', content: 'fix the parser' }],
-      [],
+    await vi.waitFor(() =>
+      expect(t.session().loadHistory).toHaveBeenCalledWith(
+        [{ role: 'user', content: 'fix the parser' }],
+        [],
+      ),
     );
     const events = await new Promise<string>((resolve, reject) => {
       const req = request(
@@ -637,6 +639,35 @@ describe('--continue and --resume', () => {
     expect(events).toContain('Resumed \\"fix the parser\\"');
   });
 
+  it('hands back control while the folder question is open, holds lines, and still stops', async () => {
+    const root = await mkdtemp(join(tmp, 'history-'));
+    const path = join(root, '2026-12-01T00-00-00-000Z-8d90ed.jsonl');
+    await writeFile(
+      path,
+      [JSON.stringify({ version: 1, cwd: root }), '{"role":"user","content":"hi"}'].join('\n'),
+    );
+    const t = await start({
+      resume: { kind: 'entry', entry: { path, savedAt: '2026-12-01', messageCount: 1 } },
+    });
+    expect(t.run.newLink()).toContain('#code=');
+    const origin = `http://127.0.0.1:${t.run.port}`;
+    const res = await fetch(`${origin}/message`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        Authorization: `Bearer ${t.token}`,
+      },
+      body: JSON.stringify({ type: 'submit', text: 'too early' }),
+    });
+    expect(await res.text()).toContain('still loading');
+    expect(t.session().submit).not.toHaveBeenCalled();
+    await t.run.shutdown();
+    expect(await t.run.done).toBe(0);
+    expect(t.session().loadHistory).not.toHaveBeenCalled();
+    expect(t.session().mcp.close).toHaveBeenCalled();
+  });
+
   it('exits with an error when the file cannot be read', async () => {
     const t = ioWith({
       resume: {
@@ -644,7 +675,8 @@ describe('--continue and --resume', () => {
         entry: { path: join(tmp, 'gone.jsonl'), savedAt: '2026-12-01', messageCount: 1 },
       },
     });
-    expect(await runWeb({ port: 0, window: false, help: false }, t.io)).toBe(1);
+    const run = await runWeb({ port: 0, window: false, help: false }, t.io);
+    expect(await (run as WebHandle).done).toBe(1);
     expect(t.err.join('')).toMatch(/could not resume/);
     expect(t.session().mcp.close).toHaveBeenCalled();
   });

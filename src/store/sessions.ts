@@ -167,13 +167,16 @@ export async function sessionPlaceOf(
 // The project's sessions, widened to the whole repo (#1426): every worktree's sessions are listed
 // from any of them, including worktrees already deleted, since a session keeps the repo it ran in
 // in its header. Outside a git repo this is just the folder's own list, as it always was. Matching
-// is on the repo plus the path inside the checkout, so two monorepo packages stay apart.
+// is on the repo plus the path inside the checkout, so two monorepo packages stay apart. The
+// folder's own history dir is always listed whole: a session that `/cd`'d to another repo keeps
+// its file here while its header names the other one, and the exit line says to resume it here.
 export async function listProjectSessions(
   cwd: string,
   root = ROOT_HISTORY_DIR,
 ): Promise<SessionEntry[]> {
   const place = await repoPlace(cwd);
-  if (!place) return listSessions(projectHistoryDir(cwd, root));
+  const ownDir = projectHistoryDir(cwd, root);
+  if (!place) return listSessions(ownDir);
   const projects = join(root, 'projects');
   let names: string[];
   try {
@@ -206,9 +209,10 @@ export async function listProjectSessions(
       const meta = await readHeader(path);
       if (!meta) continue;
       const at = await sessionPlaceOf(meta, lookup);
-      if (!at || at.repo !== place.repo || at.rel !== place.rel) continue;
+      const samePlace = at !== null && at.repo === place.repo && at.rel === place.rel;
+      if (!samePlace && dir !== ownDir) continue;
       const entry = entryFromHeader(path, meta, false);
-      if (entry) entries.push({ ...entry, repo: at.repo, rel: at.rel });
+      if (entry) entries.push({ ...entry, ...at });
     }
   }
   return sortEntries(entries);

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, unlinkSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   createController,
@@ -404,6 +404,19 @@ describe('controller.stop', () => {
     } as never);
     expect(await controller.runTurn('hi', {}, {})).toEqual([]);
     expect(session!.submit).not.toHaveBeenCalled();
+  });
+
+  it('dismisses every open and waiting confirm, and any asked later', async () => {
+    const { controller } = controllerIn('agent');
+    const spec = { title: 'Resume', options: ['a', 'b'] } as never;
+    const asked = [controller.openConfirm(spec), controller.openConfirm(spec)];
+    controller.stop();
+    expect(await Promise.all([...asked, controller.openConfirm(spec)])).toEqual([
+      'abort',
+      'abort',
+      'abort',
+    ]);
+    expect(controller.confirm).toBeNull();
   });
 
   it('counts conversations: /new and a resume each start one', () => {
@@ -4059,6 +4072,25 @@ describe.skipIf(runningSandboxed())('controller /worktree', () => {
   });
 });
 
+describe('resuming a /save transcript', () => {
+  it('reads its redacted ~ folder as the folder it names', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-resume-save-'));
+    try {
+      const path = join(dir, 'saved.jsonl');
+      await writeFile(path, '{"version":1,"cwd":"~"}\n{"role":"user","content":"hi"}\n');
+      const { controller, session } = controllerIn('agent');
+      session!.bundle.cwd = homedir();
+      const rows = (await controller.resumeSession({ path, title: 'hi' }))!;
+      expect(controller.confirm).toBeNull();
+      expect(rows.some(m => m.role === 'system' && m.content.includes('is gone'))).toBe(false);
+      await controller.runTurn('carry on', {}, {});
+      expect(session!.submit.mock.calls.at(-1)![0]).toBe('carry on');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 // Repo-wide /resume across worktrees (#1426), against real git repos: the folder question, where a
 // resume opens, the file it continues in, and what the model is told. Skipped under the sandbox.
 describe.skipIf(runningSandboxed())('controller resume across worktrees', () => {
@@ -4156,6 +4188,8 @@ describe.skipIf(runningSandboxed())('controller resume across worktrees', () => 
     expect(sent).toContain(one);
     expect(sent).toContain(repo);
     expect(sent).toContain('carry on');
+    // The bubble, the saved file and ↑ show what was typed.
+    expect(session.submit.mock.calls.at(-1)![1]).toMatchObject({ display: 'carry on' });
 
     // Continuing writes the same file, in the other worktree's history directory: no copy here.
     controller.append(user('and the lexer'));
@@ -4205,6 +4239,17 @@ describe.skipIf(runningSandboxed())('controller resume across worktrees', () => 
     const sent = lastSent(session);
     expect(sent).toContain(one);
     expect(sent).toContain(repo);
+  });
+
+  it('keeps the folder note through a /compact, which sends the model no message', async () => {
+    const path = await saveSession(one, 'gone');
+    await rm(one, { recursive: true, force: true });
+    const { controller, session } = open(repo);
+    await controller.resumeSession({ path, title: 'fix the parser' });
+    await controller.runTurn('/compact', { manualCompact: true }, {});
+    expect(lastSent(session)).toBe('/compact');
+    await controller.runTurn('carry on', {}, {});
+    expect(lastSent(session)).toContain('<folder>');
   });
 
   it('leaves out an old header whose folder is gone when listing the repo', async () => {

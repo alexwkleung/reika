@@ -604,9 +604,11 @@ function scrub(s: string, cwd: string): string {
 
 // The meta header carries the absolute cwd on its own. Scrubbing it against itself would empty
 // the field (the cwd-prefix rule needs a trailing separator), so it collapses to `~/…` via the
-// home rule and stays readable.
+// home rule and stays readable. The repo place is dropped: only an auto-saved session's listing
+// reads it, and those are never redacted.
 function scrubMeta(meta: TranscriptMeta): TranscriptMeta {
-  return { ...meta, cwd: scrub(meta.cwd, meta.cwd), model: scrub(meta.model, meta.cwd) };
+  const { repo: _repo, rel: _rel, ...rest } = meta;
+  return { ...rest, cwd: scrub(meta.cwd, meta.cwd), model: scrub(meta.model, meta.cwd) };
 }
 
 function capitalize(s: string): string {

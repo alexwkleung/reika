@@ -215,6 +215,13 @@ export function History({
     }
     refused(r);
   };
+  // A resume can ask which folder to open in (#1426), and the drawer would cover the question.
+  useEffect(() => {
+    if (!waiting || pending === null || asPane || !drawerOpen) return;
+    setFilter('');
+    setQuery('');
+    setDrawerOpen(false);
+  }, [waiting, pending, asPane, drawerOpen]);
   const refused = (r: Exclude<Awaited<ReturnType<Send>>, { kind: 'ok' }>) => {
     if (r.kind === 'conflict') {
       setError(r.error.replace(/^./, c => c.toUpperCase()) + '.');

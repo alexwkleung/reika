@@ -68,10 +68,11 @@ export function resumeCommand(
   const command = `${program} --resume ${shortSessionId(sessionPath)}`;
   const saved = dirname(sessionPath);
   if (saved === dirOf(dirs.launch)) return command;
-  if (saved === dirOf(dirs.current)) {
-    return `${command}  (in ${scrubPaths(dirs.current, dirs.launch)})`;
-  }
+  const inCurrent = `${command}  (in ${scrubPaths(dirs.current, dirs.launch)})`;
+  if (saved === dirOf(dirs.current)) return inCurrent;
   // os.homedir()/.config/reika/history/projects/<slug>-<hash>: any project dir's session is
-  // reachable from any folder of its repo. Another history root's dirs are not named here.
-  return basename(dirname(saved)) === 'projects' ? command : null;
+  // reachable from any folder of its repo, which after a `/cd` is the current one's and may not be
+  // the launch folder's. Another history root's dirs are not named here.
+  if (basename(dirname(saved)) !== 'projects') return null;
+  return dirs.current === dirs.launch ? command : inCurrent;
 }

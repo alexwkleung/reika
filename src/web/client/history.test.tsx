@@ -110,12 +110,12 @@ async function mount(opts: Opts = {}) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
-  const render = (state: Partial<WireState> | null = {}) =>
+  const render = (state: Partial<WireState> | null = {}, waiting = opts.waiting ?? false) =>
     act(async () =>
       root.render(
         <History
           session={state === null ? null : session({ ...opts.state, ...state })}
-          waiting={opts.waiting ?? false}
+          waiting={waiting}
           locked={false}
           send={send}
         />,
@@ -177,6 +177,20 @@ describe('History as a drawer', () => {
     await h.click(h.q('.history-new'));
     expect(h.sent.filter(m => m.type !== 'sessions')).toHaveLength(1);
     await act(async () => settle({ kind: 'ok' }));
+  });
+
+  it('gets out of the way of a question the resume asks', async () => {
+    let settle!: (r: SendResult) => void;
+    const h = await mount({ hold: new Promise<SendResult>(r => (settle = r)) });
+    await h.open();
+    await h.click(h.rows()[1]);
+    expect(h.q('.history')).not.toBeNull();
+    await h.render({}, true);
+    expect(h.q('.history')).toBeNull();
+    await act(async () => settle({ kind: 'ok' }));
+    // A drawer opened while some other dialog is up stays.
+    await h.open();
+    expect(h.q('.history')).not.toBeNull();
   });
 
   it('opens a row by id in the listed scope and closes', async () => {

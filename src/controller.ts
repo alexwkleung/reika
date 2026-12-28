@@ -1057,6 +1057,7 @@ export function createController(opts: {
     });
   const openConfirm = (spec: ConfirmSpec): Promise<number | 'abort'> =>
     new Promise(resolve => {
+      if (stopped) return resolve('abort');
       const show = (): void => {
         resolveConfirm = resolve;
         set({ confirm: spec });
@@ -1165,8 +1166,11 @@ export function createController(opts: {
     // A resumed session that opened somewhere else tells the model so with its next message
     // (#1426). Prefixed to the user's text, as shell-mode runs are: their message has no request
     // of its own beside the conversation it continues.
+    // A /compact turn sends no user message, so the note waits for one that does.
     let input = text;
-    if (openedElsewhere) {
+    let display = turn.display;
+    if (openedElsewhere && !turn.manualCompact) {
+      display ??= text;
       input = `${folderMovedBlock(openedElsewhere.from, openedElsewhere.to)}\n\n${input}`;
       openedElsewhere = null;
     }
@@ -1174,7 +1178,7 @@ export function createController(opts: {
       mode: activeMode,
       // What this turn is recorded as on its prompt, which is not always what it runs as.
       recordAs: turnMode(snapshot.mode, activeMode),
-      display: turn.display,
+      display,
       skill: turn.skill,
       nativeImages: turn.nativeImages,
       manualCompact: turn.manualCompact,
@@ -2242,7 +2246,9 @@ export function createController(opts: {
       resumingPath = from.path;
       try {
         const header = await readSessionHeader(from.path);
-        const lastCwd = typeof header?.cwd === 'string' ? header.cwd : undefined;
+        // A /save header holds the redacted `~/…` form.
+        const savedCwd = typeof header?.cwd === 'string' ? expandHome(header.cwd) : '';
+        const lastCwd = isAbsolute(savedCwd) ? savedCwd : undefined;
         const currentCwd = session?.bundle.cwd;
         let targetCwd = currentCwd ?? '';
         let goneFrom: string | undefined;
@@ -2664,6 +2670,8 @@ export function createController(opts: {
       stopped = true;
       warmer.cancel('stop');
       controller.abort();
+      // Nobody is left to answer, and a resume waiting on its folder question holds the exit.
+      while (resolveConfirm) controller.answerConfirm('abort');
     },
     runCommand,
     submit,

@@ -80,6 +80,9 @@ export type WebBridge = {
   // server hands a reader, called only once this upload holds the read slot.
   // `signal` is the sender giving up on it: the tab went away, or its chip was removed.
   upload(body: UploadBody, contentType: string, signal?: AbortSignal): Promise<UploadResult>;
+  // `--continue` / `--resume <id>`: refuses submits from the call itself until it settles, as a
+  // tab's resume does. Rejects when the session cannot be read.
+  resumeAtLaunch(entry: SessionEntry): Promise<void>;
   close(): void;
 };
 
@@ -1061,6 +1064,18 @@ export function createWebBridge(
       };
     },
     upload,
+    resumeAtLaunch: async entry => {
+      resuming = true;
+      try {
+        // Printed for this launch, so they stay, under the resumed rows.
+        const notices = controller.messages;
+        const rows = await controller.resumeSession(entry);
+        if (rows) controller.replace([...rows, ...notices]);
+      } finally {
+        resuming = false;
+        scheduleDrain();
+      }
+    },
     handle: message => {
       const result = handleRaw(message);
       return result instanceof Promise ? result.then(scrubResult) : scrubResult(result);

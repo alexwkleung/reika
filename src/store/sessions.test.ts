@@ -554,6 +554,20 @@ describe.skipIf(runningSandboxed())('listProjectSessions', () => {
     expect((await listProjectSessions(main, root)).map(e => e.path)).toEqual([]);
   });
 
+  it('keeps listing a session in its own folder after it moved to another repo with /cd', async () => {
+    const other = join(base, 'other');
+    await mkdir(other);
+    git(other, 'init', '-q', '-b', 'main');
+    const path = await save(main, 'moved');
+    const place = (await repoPlace(other))!;
+    const [header, ...rest] = (await readFile(path, 'utf8')).split('\n');
+    const moved = { ...JSON.parse(header), cwd: other, repo: place.repo, rel: place.rel };
+    await writeFile(path, [JSON.stringify(moved), ...rest].join('\n'));
+    expect((await listProjectSessions(main, root)).map(e => e.path)).toEqual([path]);
+    expect((await listProjectSessions(other, root)).map(e => e.path)).toEqual([path]);
+    expect(await listProjectSessions(join(base, 'app-one'), root)).toEqual([]);
+  });
+
   it('leaves a folder outside a git repo listing just its own history dir', async () => {
     const plain = join(base, 'plain');
     await mkdir(plain, { recursive: true });

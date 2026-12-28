@@ -97,5 +97,14 @@ describe('resumeCommand', () => {
         dirOfProjects,
       ),
     ).toBe('reika --resume 8d90ed');
+    // After a /cd out of that repo, only the folder it moved to is sure to list it.
+    expect(
+      resumeCommand(
+        '/history/projects/app-one/2026-12-01T00-00-00-000Z-8d90ed.jsonl',
+        { launch: '/repo/app', current: '/repo/other' },
+        'reika',
+        dirOfProjects,
+      ),
+    ).toBe('reika --resume 8d90ed  (in /repo/other)');
   });
 });
