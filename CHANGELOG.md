@@ -202,7 +202,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `finish_reason` and no `[DONE]`, no longer reads as a finished one. Reika asks for it again once and
   says so, once that server has ended a reply properly this session. A server that sends neither on
   healthy replies is not asked again — that would cost two replies for every one — and the reply is
-  kept with a warning that it may be cut off (#1409).
+  kept with a one-time warning that it may be cut off. If the second try stops short too, its text is
+  kept with the same warning (#1409).
 - After a compaction, the recap still says how a long command ended (`exit 1`, `killed`). Before, a
   command past about 200 characters lost its exit status, so a failed run read like one that worked
   (#1396).

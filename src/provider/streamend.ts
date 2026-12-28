@@ -17,7 +17,19 @@ export function sendsStreamEnd(endpoint: { baseURL: string; model: string }): bo
   return seen.has(endpointKey(endpoint));
 }
 
+const warned = new Set<string>();
+
+// True the first time an endpoint is asked about. A server that never sends a finish signal ends
+// every healthy reply the same way, so the "may be cut off" line is worth reading only once.
+export function firstUnterminatedReply(endpoint: { baseURL: string; model: string }): boolean {
+  const key = endpointKey(endpoint);
+  if (warned.has(key)) return false;
+  warned.add(key);
+  return true;
+}
+
 // Tests only.
 export function resetStreamEnd(): void {
   seen.clear();
+  warned.clear();
 }

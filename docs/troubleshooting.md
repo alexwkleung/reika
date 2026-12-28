@@ -70,7 +70,9 @@ error to show for it: the reply stops after its last chunk, with no `finish_reas
 `data: [DONE]`. Reika treats that as the connection dropping and asks once, once that server has
 ended a reply properly (with either of those) at least once this session. A server that sends neither
 on healthy replies is not asked again — asking would cost two replies for every one — and says
-`Reply ended with no finish signal — it may be cut off.` instead.
+`Reply ended with no finish signal — it may be cut off.` instead, once per server and model. If the
+second try stops short too, Reika keeps its text with that same line, unless it was part-way through
+a tool call, which ends the turn.
 
 ### Tool calls appear as text, or the model says it will act and doesn't
 

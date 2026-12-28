@@ -61,8 +61,8 @@ export type ModelResponse = {
   // returned them (issue #134). Absent otherwise — an absent array means "not measured", never
   // "the model was certain". Only the debug drift instrumentation reads it.
   sampled?: SampledToken[];
-  // The stream ended with no finish_reason and no `[DONE]` on an endpoint that has never sent
-  // either, so it may be cut off: the loop keeps the reply and says so rather than asking again.
+  // The stream ended with no finish_reason and no `[DONE]` and the reply was kept anyway, so it may
+  // be cut off: the endpoint has never sent either, or it did this again on the retry.
   streamUnterminated?: boolean;
 };
 
@@ -116,6 +116,8 @@ export async function callModel(opts: {
   // The reply's opening, sent as a final assistant message for the engine to continue (#806). Set
   // only by the compaction note round, on local hosts; see agent/compactionreport.ts.
   assistantPrefill?: string;
+  // The loop's retry of a reply that was lost: if this one ends short too, keep its text.
+  keepShortReply?: boolean;
   // Override the freeze-on-serialize default below. The speculative KV warm (agent/warm.ts)
   // passes false: only the turn's real call may stamp `rendered` bytes — a warm serializes the
   // same frozen bytes read-only, so a throwaway request can never mutate shared history.
@@ -397,7 +399,10 @@ export async function callModel(opts: {
         // loop asks again. On one that never has, asking again would ask for every reply twice:
         // the reply is kept, and the loop warns that it may be cut off.
         if (e instanceof StreamEndedShortError) {
-          if (sendsStreamEnd({ baseURL: opts.config.baseURL, model: opts.config.model })) throw e;
+          // Ending short twice in a row is more likely how this server ends plain text than two
+          // cuts, so the retry's text is kept. Never a tool call: a half one could still run.
+          const keep = opts.keepShortReply && contentParts.length > 0 && callsByIndex.size === 0;
+          if (!keep && sendsStreamEnd(opts.config)) throw e;
           unterminated = true;
           break;
         }

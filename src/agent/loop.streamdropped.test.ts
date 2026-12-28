@@ -230,10 +230,30 @@ describe('a stream closed cleanly mid-reply', () => {
     expect(noticeLead(t.notices[0])).toBe('The server ended the stream early');
   });
 
-  it('gives up after one retry, saying the stream ended without a finish signal', async () => {
+  it('keeps the text and warns when the retry ends short too', async () => {
     const t = await turn([called('probe'), short({ content: 'one' }), short({ content: 'two' })], {
       tools: [probe],
     });
+    expect(t.error).toBeUndefined();
+    expect(t.bodies).toHaveLength(3);
+    expect(t.history.at(-1)).toMatchObject({ role: 'assistant', content: 'two' });
+    expect(t.notices).toHaveLength(1);
+    expect(noticeLead(t.warns.at(-1)!)).toBe('Reply ended with no finish signal');
+  });
+
+  it('gives up when the retry ends short inside a tool call, without running it', async () => {
+    let runs = 0;
+    const counted: Tool = {
+      ...probe,
+      run: async () => {
+        runs++;
+        return { summary: 'probed' };
+      },
+    };
+    const t = await turn([called('probe'), short(call('probe')), short(call('probe'))], {
+      tools: [counted],
+    });
+    expect(runs).toBe(1);
     expect(t.bodies).toHaveLength(3);
     expect(t.error?.message).toContain('ended the stream part-way through the reply');
     expect(t.notices).toHaveLength(1);
@@ -247,5 +267,15 @@ describe('a stream closed cleanly mid-reply', () => {
     expect(t.notices).toHaveLength(0);
     expect(t.warns).toHaveLength(1);
     expect(noticeLead(t.warns[0])).toBe('Reply ended with no finish signal');
+  });
+
+  it('warns once, not every round, on an endpoint that never sends either', async () => {
+    const t = await turn(
+      [short(call('probe')), short(call('probe')), short({ content: 'the answer' })],
+      { tools: [probe] },
+    );
+    expect(t.error).toBeUndefined();
+    expect(t.bodies).toHaveLength(3);
+    expect(t.warns).toHaveLength(1);
   });
 });

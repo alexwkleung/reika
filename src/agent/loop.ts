@@ -27,6 +27,7 @@ import { callModel } from '../provider/client.js';
 import type { ModelResponse } from '../provider/client.js';
 import { latchesFor } from '../provider/latches.js';
 import { StreamDroppedError, StreamEndedShortError } from '../provider/streamdropped.js';
+import { firstUnterminatedReply, sendsStreamEnd } from '../provider/streamend.js';
 import { observeNoteSlot, reasoningCharsBehindNote } from './noteslotmonitor.js';
 import {
   PARALLEL_FRAME,
@@ -3235,6 +3236,13 @@ async function runTurnRounds(opts: {
           } catch (err) {
             if (opts.signal?.aborted) throw err;
             const plain = await send(suffix, appended);
+            // A lost connection says nothing about the prefill (#1409).
+            if (err instanceof StreamDroppedError) {
+              debugLog(
+                `[reika:debug] round=${i} compaction-report prefilled reply dropped err=${String(err)}\n`,
+              );
+              return plain;
+            }
             noteLatches.assistantPrefill = true;
             debugLog(
               `[reika:debug] round=${i} compaction-report prefill rejected, latched err=${String(err)}\n`,
@@ -3636,7 +3644,7 @@ async function runTurnRounds(opts: {
       }
       return cut;
     };
-    const requestReply = (): Promise<ModelResponse> => {
+    const requestReply = (keepShortReply: boolean): Promise<ModelResponse> => {
       // After a carried tail, a reply that opens by copying its marker is thinking written as the
       // reply (#1214): routed to the reasoning handler, so it draws as thinking and the ceiling
       // above counts it. Other rounds pass through untouched.
@@ -3656,6 +3664,7 @@ async function runTurnRounds(opts: {
         onReasoningDelta,
         onOutputDelta: live && (text => live.add(text)),
         stopCallArgs,
+        keepShortReply,
         onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
         onPromptProgress: opts.onPromptProgress,
         onToolCallProgress: opts.onToolCallProgress,
@@ -3745,7 +3754,7 @@ async function runTurnRounds(opts: {
     let rawResponse: ModelResponse;
     for (let retried = false; ; retried = true) {
       try {
-        rawResponse = await requestReply();
+        rawResponse = await requestReply(retried);
         break;
       } catch (e) {
         if (!(e instanceof StreamDroppedError)) throw e;
@@ -3779,17 +3788,19 @@ async function runTurnRounds(opts: {
         }
       }
     }
-    // An endpoint that has never sent a finish_reason or `[DONE]` is not asked again for a stream
-    // that merely ends (client.ts): the reply is kept, and said to be possibly cut off.
+    // A reply kept without a finish signal (client.ts) is said to be possibly cut off: once for an
+    // endpoint that never sends one, every time for one that does.
     if (rawResponse.streamUnterminated) {
       debugLog(
         `[reika:debug] stream-unterminated round=${i} content=${rawResponse.content.length}c\n`,
       );
-      opts.onMessage({
-        role: 'system',
-        tone: 'warn',
-        content: 'Reply ended with no finish signal — it may be cut off.',
-      });
+      if (sendsStreamEnd(opts.config) || firstUnterminatedReply(opts.config)) {
+        opts.onMessage({
+          role: 'system',
+          tone: 'warn',
+          content: 'Reply ended with no finish signal — it may be cut off.',
+        });
+      }
     }
     const response = pendingContinuation ? reclassifyMarkerEcho(rawResponse) : rawResponse;
     if (response !== rawResponse) {
