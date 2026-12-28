@@ -243,7 +243,9 @@ window.
 | `REIKA_MAX_SEARCHES_PER_TURN` | `30`    | Cap `search` calls per user turn (prevents runaway / quota burn)                                                            |
 | `REIKA_MAX_FETCHES_PER_TURN`  | `30`    | Cap `fetch_url` calls per user turn                                                                                         |
 
-- **`REIKA_SEARXNG_URL`** — `fetch_url` is registered either way
+- **`REIKA_SEARXNG_URL`** — `fetch_url` is registered either way. The instance needs two things in its
+  own `settings.yml`: `json` in `search.formats`, and, if the engines block it, a proxy. See
+  [Setting up SearXNG](#setting-up-searxng)
 - **`REIKA_CDP_SEARCH`** — Drives a real Chrome over CDP for `search`; unset means **auto**. Three
   things to know:
   - **When it is on** — On macOS it is used whenever Chrome or Chromium is installed. Elsewhere it
@@ -262,6 +264,37 @@ window.
     closed once the check is solved
 - **`REIKA_CDP_PORT`** — An instance already listening here is reused rather than relaunched
 - **`REIKA_PASTE_FETCH`** — A link the prompt reads as a request for (the prompt is nothing but the link(s), or a read verb opens it, e.g. "summarize https://…"; the verb list is English-only) is fetched without asking; any other link gets a confirm first. `ask` (the default) asks in the TUI and leaves the link alone in headless runs. `apply` (also `1` or `true`) still asks in the TUI but fetches without asking in headless runs. `always` asks about every link, a bare one included (headless leaves them all). `off` never fetches, and any value Reika doesn't recognize, `0` included, counts as `off`, since each pasted link is an outbound request. In the dialog, `Send as typed` leaves the model free to open the link itself; `Send, but don't open the link` refuses its `fetch_url` on that link for the rest of the turn. See [Pasted URLs](skills.md#pasted-urls)
+
+### Setting up SearXNG
+
+Chrome search is the recommended option on a machine with a desktop: it is built in, needs no server,
+and search engines block it far less. On macOS it is already on if Chrome is installed; elsewhere set
+`REIKA_CDP_SEARCH=1`. Use SearXNG on a machine with no desktop, or if you already run an instance. When
+Chrome search is on, it is used instead of SearXNG, so set `REIKA_CDP_SEARCH=0` to use your instance.
+
+Reika asks the instance for JSON, which SearXNG has off by default and refuses with a `403`. Turn it on
+in the instance's `settings.yml` and restart it:
+
+```yaml
+search:
+  formats:
+    - html
+    - json
+```
+
+If the engines answer with CAPTCHAs or rate limits, give SearXNG a proxy in the same file. Several are
+used in turn, and `socks5h://` works too:
+
+```yaml
+outgoing:
+  proxies:
+    all://:
+      - http://user:pass@proxy.example.com:8080
+```
+
+Reika has no proxy setting for this because it would not help: the engines see the address SearXNG
+connects from, not Reika's. All options are in
+[SearXNG's outgoing settings](https://docs.searxng.org/admin/settings/settings_outgoing.html).
 
 ## Skills and prompts
 
