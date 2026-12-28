@@ -53,7 +53,7 @@ export const MODE_DETAILS: Record<Mode, string> = {
   minimal: 'shell only, no repo context',
   vibe: 'plans first, then implements',
   grind: 'slow, checks its own work',
-  chat: 'no file or shell tools',
+  chat: 'reads files, changes nothing',
   shell: 'commands run in your folder',
 };
 

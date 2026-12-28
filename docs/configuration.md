@@ -338,7 +338,7 @@ connects from, not Reika's. All options are in
 - **Tools** — Every tool it finds joins the **agent** tool list as `mcp__<server>__<tool>` and
   becomes a `/<server>:<tool>` slash command; `/mcp` lists them. Agent mode only: Reika can't see
   what an MCP tool does, so plan, chat, minimal and grind never get one: each makes a promise that
-  rests on its tool list (plan can't change files, chat has no filesystem, minimal and grind have a
+  rests on its tool list (plan can't change files, chat can only read, minimal and grind have a
   fixed set of tools)
 - **Approval** — A tool call goes through the approval gate with no danger warnings: under `safe`
   it runs, under `off` it asks, and under `bypass` it runs without asking. Set `"approve": "always"`
@@ -483,7 +483,7 @@ connects from, not Reika's. All options are in
   request about to be sent carries, and behind the trailing note under `REIKA_PREFIX_STABLE` so the
   warm prefix needs no mirror. It says where the window sits BEFORE a shed, which the harness already
   computes and until now showed only to you; the band (60%) is a guess until it is run against a
-  baseline. Plan mode has its own fill ladder on the same number, chat has no file tools, and a
+  baseline. Plan mode has its own fill ladder on the same number, chat has nothing to edit, and a
   subagent has its own report directive, so all three are left out. `0` turns it off
 - **`REIKA_PREFIX_STABLE`** — Cuts per-round prompt re-processing on llama.cpp, especially for
   SWA/hybrid-memory models, which re-process the whole prompt on any change to the part of the prompt the engine has cached. The cost

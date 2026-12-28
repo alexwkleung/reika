@@ -7,6 +7,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- Chat mode can look through your files: `read`, `list`, `grep` and `glob`, still with no edits and no
+  shell. It can also read a long web page or PDF past the first part, where before it was told
+  the rest was out of reach (#1210).
 - `/worktree <name> [prompt]` makes `../<repo>-<name>` on a new branch `<name>` and moves the session
   into it, doing what `/cd` does — with no model call and no approval prompt. The branch starts from the
   remote's default branch after a fetch (the last fetched copy, named as such, when the fetch fails), and a

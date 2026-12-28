@@ -415,7 +415,7 @@ export type ToolContext = {
   fetchedUrls?: Set<string>;
   // Names of every tool in this turn's list. A tool result must not point the model at a tool it
   // does not have (the coupling the prompts keep through `canAsk`/`canSubagent`): fetch_url's
-  // spill locator says "read that path", which in chat mode — fetch_url and search only — is a
+  // spill locator says "read that path", which without `read` in the list is a
   // dead end (#377). Undefined means unknown, and a tool treats unknown as the full agent set.
   toolNames?: ReadonlySet<string>;
   // Dependency package names whose installed type surface has already been injected into a

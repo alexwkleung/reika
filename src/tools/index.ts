@@ -163,9 +163,11 @@ export function grindTools(config?: Config, opts: ToolListOptions = {}): Tool[] 
   return tools;
 }
 
-// Tools available in chat mode — knowledge-only, no filesystem or shell access.
+// Chat mode (#1210): look things up, in the user's files or on the web, and change nothing. `read`
+// also makes a long fetched page reachable past the cap, since fetch_url names its saved copy only
+// to a model that has it (#377). No bash, unlike plan mode: the four tools cover a folder of notes.
 export function chatTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
-  return webTools(config, opts);
+  return [readToolFor(config), listTool, grepTool, globTool, ...webTools(config, opts)];
 }
 
 // The settings `chooseSearchBackend` and `makeSearchProvider` read, rather than all of `Config`:

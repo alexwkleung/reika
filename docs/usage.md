@@ -15,7 +15,7 @@ the mode and model you ended the last one in (see
 | `minimal` | Shell only, with no repo map or project context loaded upfront               | The context window is small and you want as much of it as possible left for the task           |
 | `vibe`    | Plans first, then implements the plan, on every prompt                       | You want to watch a model take a task end to end on its own; not the mode for best quality     |
 | `grind`   | Agent turns run a fixed, careful procedure: define done, test, review        | A harder change where checking the work is worth about 3× the time; a larger window helps      |
-| `chat`    | Plain conversation with a separate history; web tools only                   | A question that doesn't need the repo                                                          |
+| `chat`    | Conversation with a separate history; reads files, no changes                | A question that doesn't need the repo                                                          |
 | `shell`   | Your input runs as a shell command, and the output joins the agent's context | You want to run something yourself and have the model see the result                           |
 
 Each mode also shows a tag in the status bar while it is active.
@@ -186,9 +186,12 @@ being asked, written down for one that might not.
 
 ### Chat
 
-`/chat` is plain conversation with the model. It has no filesystem or shell tools, only `fetch_url`
-and, when a provider is configured, `search` (neither when offline). Its history is kept separate
-from agent mode, so switching back and forth leaves each side's history as it was.
+`/chat` is plain conversation with the model, with a short prompt and no project context loaded. It can
+look things up but not change anything: `read`, `list`, `grep` and `glob` for your files, plus
+`fetch_url` and, when a provider is configured, `search` (neither when offline). There is no shell.
+Ask it about a folder of notes or papers and it finds the files itself; a long web page or PDF it
+fetched can be read past the first part. Its history is kept separate from agent mode, so switching
+back and forth leaves each side's history as it was.
 
 ### Shell
 

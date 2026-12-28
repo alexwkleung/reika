@@ -134,7 +134,7 @@ describe('contextNoticeScope', () => {
     expect(contextNoticeScope({})).toBe(true);
   });
 
-  it('keeps out of plan (its own fill ladder), chat (no file tools), minimal and subagents', () => {
+  it('keeps out of plan (its own fill ladder), chat (nothing to edit), minimal and subagents', () => {
     expect(contextNoticeScope({ promptMode: 'plan' })).toBe(false);
     expect(contextNoticeScope({ promptMode: 'chat' })).toBe(false);
     expect(contextNoticeScope({ promptMode: 'agent', minimalPrompt: true })).toBe(false);

@@ -99,7 +99,7 @@ Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that or
 | `minimal` | Shell only, with no repo map or project context loaded upfront               |
 | `vibe`    | Plans first, then implements the plan, on every prompt                       |
 | `grind`   | Agent turns run a fixed, careful procedure: define done, test, review        |
-| `chat`    | Plain conversation with a separate history; web tools only                   |
+| `chat`    | Conversation with a separate history; reads files, no changes                |
 | `shell`   | Your input runs as a shell command, and the output joins the agent's context |
 
 `reika -p "<prompt>"` runs a single turn headless and prints the reply, for scripts and other harnesses. See [docs/usage.md](docs/usage.md) for modes in detail, headless flags, and every slash command.

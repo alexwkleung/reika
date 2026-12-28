@@ -73,13 +73,6 @@ describe('a pasted link to a PDF', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('names no path in chat, which cannot open one', async () => {
-    textLayer('x'.repeat(20_000));
-    const [block] = (await expandPastedUrls(PROMPT, { ...opts, canOpenFiles: false })).blocks;
-    expect(block).not.toContain('saved to');
-    expect(block).toContain('call fetch_url for the full text');
-  });
-
   it('extracts nothing once the line is cancelled', async () => {
     const stop = new AbortController();
     fetchMock.mockImplementation(async () => {

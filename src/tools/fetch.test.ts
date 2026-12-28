@@ -530,7 +530,7 @@ describe('fetch_url tool — spill (#139)', () => {
     });
   });
 
-  // #377: chat mode has fetch_url and search only. A locator handed to it names tools it does not
+  // #377: a list of fetch_url and search only (chat's, before #1210). A locator handed to it names tools it does not
   // have — `read` comes back "Unknown tool", fetching the path "not an http(s) URL" — so the file
   // is still written (the #296 cache runs off it) but the model is never told about it.
   describe('model without a read tool (#377)', () => {

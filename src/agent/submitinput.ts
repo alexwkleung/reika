@@ -113,7 +113,7 @@ export async function buildSubmitInput(
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
     figures: figureReader(opts.config),
     onFigurePage: (name, page) => opts.onStage?.({ kind: 'describe-page', name, page }),
-    canRead: opts.mode !== 'chat' && opts.mode !== 'minimal',
+    canRead: opts.mode !== 'minimal',
   });
   opts.signal?.throwIfAborted();
   notices.push(...expansion.receipts.map(content => ({ content, tone: 'info' as const })));
@@ -127,7 +127,6 @@ export async function buildSubmitInput(
     cwd: opts.cwd,
     sandbox: opts.config.sandbox,
     ocrLangs: opts.config.ocrLangs,
-    canOpenFiles: opts.mode !== 'chat',
   });
   notices.push(
     ...urls.notices.map(n => ({

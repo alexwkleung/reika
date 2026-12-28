@@ -128,7 +128,7 @@ command spellings.
 Two things are deliberate:
 
 - **Agent mode only.** Reika can't see inside an MCP tool, so it can't prove the tool doesn't write
-  files. Plan mode (which must not change the repo), chat (no filesystem or shell) and minimal and grind
+  files. Plan mode (which must not change the repo), chat (which can only read) and minimal and grind
   (a fixed set of tools) therefore never get one.
 - **Stdio only.** Remote HTTP/SSE servers are a different trust and auth question and are not supported.
 
