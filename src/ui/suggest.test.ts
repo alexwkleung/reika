@@ -177,6 +177,17 @@ describe('argument hints', () => {
     { name: 'stats', description: 'shadowed', argumentHint: '<shadowed>' },
   ];
 
+  it('shows the arguments still to come after each space', () => {
+    const hints = { ...commandHints(skills), 'gh:search': '{"q": …, "n": …}' };
+    expect(argumentHint('/worktree 1418', hints)).toBeNull();
+    expect(argumentHint('/worktree 1418 ', hints)).toBe('[prompt]');
+    expect(argumentHint('/worktree 1418 w', hints)).toBeNull();
+    expect(argumentHint('/worktree 1418 work ', hints)).toBeNull();
+    expect(argumentHint('/worktree 1418  ', hints)).toBeNull();
+    expect(argumentHint('/cd src ', hints)).toBeNull();
+    expect(argumentHint('/gh:search x ', hints)).toBeNull();
+  });
+
   it('shows only between the space and the first argument character', () => {
     expect(argumentHint('/model', commandHints(skills))).toBeNull();
     expect(argumentHint('/model ', commandHints(skills))).toBe('[name]');
