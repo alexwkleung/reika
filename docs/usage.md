@@ -251,10 +251,9 @@ reika search "cargo audit advisory"        # numbered title, URL and snippet for
 reika fetch https://doc.rust-lang.org/std/ # the page's readable text, and nothing else
 ```
 
-Results go to stdout and everything else — notices, the bot check, what was fetched — goes to
-stderr, so `reika search … > results.txt` is safe. `--json` prints the same thing for a script:
-`{ "query", "results": [{ "title", "url", "snippet" }] }` for a search, `{ "url", "content" }` for a
-page.
+Results go to stdout and everything else — notices, errors, the bot check — goes to stderr, so
+`reika search … > results.txt` is safe. `--json` prints the same thing for a script: `{ "query",
+"results": [{ "title", "url", "snippet" }] }` for a search, `{ "url", "content" }` for a page.
 
 | Exit status | Meaning                                                                                                                                     |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -273,17 +272,21 @@ unattended run: the window still opens on the check, and the command fails with 
 One solve persists for that profile, so the next run is served.
 
 **A private address needs `--allow-private`.** `reika fetch http://localhost:3000/` is refused by
-default, and so is any redirect onto a private or loopback address: a typed URL is a person's
-request, but an agent's `reika fetch` can as easily carry its prompt, a search result or its own
-invention. `--allow-private` says a human meant it.
+default, and so is a public name that resolves to a private or loopback address, or a redirect onto
+one: a typed URL is a person's request, but an agent's `reika fetch` can as easily carry its prompt,
+a search result or its own invention. `--allow-private` says a human meant it.
+
+**A page is printed whole, up to 5MB.** Past that you get its start only, with a note on stderr.
 
 **What it doesn't do.** It isn't `fetch_url`: no saved copy of the page, no per-turn budget, no
 untrusted-content header, no PDF text and no OCR — a PDF is refused with its type named. Both
-commands pick a search provider and apply the host rules exactly as the tools do, so `REIKA_SEARXNG_URL`
-and `REIKA_CDP_SEARCH` decide what runs (and a SearXNG instance shadowed by Chrome is named on
-stderr). For the same reason a one-shot `reika search` drives the same Chrome as a session, which
-opens with the command and closes when it exits — back-to-back calls each start it again. The profile
-is on disk, so the cookies and the solved checks survive.
+commands pick a search provider and apply the host rules exactly as the tools do, so
+`REIKA_SEARXNG_URL` and `REIKA_CDP_SEARCH` decide what runs (and a SearXNG instance shadowed by
+Chrome is named on stderr). For the same reason a one-shot `reika search` drives the same Chrome as
+a session, which opens with the command and closes when it exits — back-to-back calls each start it
+again. It stays open if it was already running, or while a bot check is unsolved
+([#1457](https://github.com/alexwkleung/reika/issues/1457)). The profile is on disk, so the cookies
+and the solved checks survive.
 
 Neither command is a way around the sandbox: `reika` is not one of the commands a model's shell keeps
 the network for, so a sandboxed `bash` call running either one is denied the network. Both also ask for

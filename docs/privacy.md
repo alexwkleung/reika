@@ -85,7 +85,8 @@ it runs without asking. To be asked before every command, set `REIKA_AUTO_APPROV
     reach GitHub, GitLab or Hugging Face with your credentials without asking.
   - Two loopback ports are closed even to sandboxed commands: `reika web`'s and the search browser's.
   - `reika search` and `reika fetch` gain a sandboxed command nothing: `reika` is not one of the
-    commands that keep the network, so a model's `bash` call running either is denied it.
+    commands that keep the network, so a model's `bash` call running either is denied it. Both are
+    flagged as risky, like `curl`, so the call asks you first and has the network once you approve it.
   - It does not restrict reads, so a sandboxed command can read `~/.ssh` like any file you can.
   - See [Tools](tools.md#approvals).
 - **A fetch that looks like it is sending data out** asks you first. That is a URL carrying data
