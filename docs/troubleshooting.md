@@ -65,6 +65,13 @@ If the connection drops part-way through a reply, Reika asks for that reply agai
 the second try fails too, the turn ends with the reason. Finished steps and file edits are kept, so
 once you are back online you can send `continue`.
 
+A server or proxy that closes the stream cleanly part-way through a reply is the same case with no
+error to show for it: the reply stops after its last chunk, with no `finish_reason` and no
+`data: [DONE]`. Reika treats that as the connection dropping and asks once, once that server has
+ended a reply properly (with either of those) at least once this session. A server that sends neither
+on healthy replies is not asked again — asking would cost two replies for every one — and says
+`Reply ended with no finish signal — it may be cut off.` instead.
+
 ### Tool calls appear as text, or the model says it will act and doesn't
 
 The server is probably not using the model's own tool-calling template. On llama.cpp, start it with

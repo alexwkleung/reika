@@ -15,7 +15,8 @@ import { isOffline } from '../tools/_net.js';
 import { debugLog } from '../debug.js';
 import type { AgedStats, CapStats } from './toolcall.js';
 import { trackCallProgress } from './callprogress.js';
-import { StreamDroppedError } from './streamdropped.js';
+import { StreamDroppedError, StreamEndedShortError } from './streamdropped.js';
+import { sendsStreamEnd } from './streamend.js';
 import { trackStreamStall } from './streamstall.js';
 import { cacheControlFor, promptCacheKeyFor } from './cachehints.js';
 import { chatTemplateKwargsFor, isLocalEngine } from './templatekwargs.js';
@@ -60,6 +61,9 @@ export type ModelResponse = {
   // returned them (issue #134). Absent otherwise — an absent array means "not measured", never
   // "the model was certain". Only the debug drift instrumentation reads it.
   sampled?: SampledToken[];
+  // The stream ended with no finish_reason and no `[DONE]` on an endpoint that has never sent
+  // either, so it may be cut off: the loop keeps the reply and says so rather than asking again.
+  streamUnterminated?: boolean;
 };
 
 // Tests only. The degrade latches live per endpoint in latches.ts; this name predates them.
@@ -241,6 +245,7 @@ export async function callModel(opts: {
   // True once a single chunk has been consumed. Gates the logprobs degrade below: retrying after
   // any content streamed would duplicate it (same rule transport.ts applies to its own retries).
   let received = false;
+  let unterminated = false;
 
   const consume = async (req: ChatCompletionRequest): Promise<void> => {
     startedAt = Date.now();
@@ -387,6 +392,15 @@ export async function callModel(opts: {
         await consume(req);
         break;
       } catch (e) {
+        // A clean close with neither a finish_reason nor a `[DONE]`. On an endpoint that has sent
+        // one before, the reply was cut off, so it is raised like a dropped connection and the
+        // loop asks again. On one that never has, asking again would ask for every reply twice:
+        // the reply is kept, and the loop warns that it may be cut off.
+        if (e instanceof StreamEndedShortError) {
+          if (sendsStreamEnd({ baseURL: opts.config.baseURL, model: opts.config.model })) throw e;
+          unterminated = true;
+          break;
+        }
         // The finish reason had arrived, so the reply is whole and only the usage chunk was lost.
         if (e instanceof StreamDroppedError && finishReason) break;
         if (received || opts.signal?.aborted) throw e;
@@ -558,6 +572,7 @@ export async function callModel(opts: {
     ...(engineTimings ? { engineTimings } : {}),
     ...(enginePrompt ? { enginePrompt } : {}),
     ...(sampled.length > 0 ? { sampled } : {}),
+    ...(unterminated ? { streamUnterminated: true } : {}),
   };
 }
 

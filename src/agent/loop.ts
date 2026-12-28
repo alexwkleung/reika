@@ -26,7 +26,7 @@ import type { NativeImage } from './attachments.js';
 import { callModel } from '../provider/client.js';
 import type { ModelResponse } from '../provider/client.js';
 import { latchesFor } from '../provider/latches.js';
-import { StreamDroppedError } from '../provider/streamdropped.js';
+import { StreamDroppedError, StreamEndedShortError } from '../provider/streamdropped.js';
 import { observeNoteSlot, reasoningCharsBehindNote } from './noteslotmonitor.js';
 import {
   PARALLEL_FRAME,
@@ -3761,7 +3761,10 @@ async function runTurnRounds(opts: {
         opts.onMessage({
           role: 'system',
           tone: 'warn',
-          content: 'Connection dropped mid-reply — asking again.',
+          content:
+            e instanceof StreamEndedShortError
+              ? 'The server ended the stream early — asking again.'
+              : 'Connection dropped mid-reply — asking again.',
         });
         roundReasoning = '';
         spinCheckedAt = 0;
@@ -3775,6 +3778,18 @@ async function runTurnRounds(opts: {
           break;
         }
       }
+    }
+    // An endpoint that has never sent a finish_reason or `[DONE]` is not asked again for a stream
+    // that merely ends (client.ts): the reply is kept, and said to be possibly cut off.
+    if (rawResponse.streamUnterminated) {
+      debugLog(
+        `[reika:debug] stream-unterminated round=${i} content=${rawResponse.content.length}c\n`,
+      );
+      opts.onMessage({
+        role: 'system',
+        tone: 'warn',
+        content: 'Reply ended with no finish signal — it may be cut off.',
+      });
     }
     const response = pendingContinuation ? reclassifyMarkerEcho(rawResponse) : rawResponse;
     if (response !== rawResponse) {
