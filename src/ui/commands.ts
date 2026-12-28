@@ -14,6 +14,11 @@ export const COMMANDS: CommandSpec[] = [
   { name: 'new', desc: 'reset conversation, tokens, mode' },
   { name: 'clear', desc: 'alias of /new' },
   { name: 'cd', args: '<path>', desc: 'change cwd (re-indexes repo map)' },
+  {
+    name: 'worktree',
+    args: '<name> [prompt]',
+    desc: 'make a worktree beside the repo on branch <name>, move the session there, then send the prompt if there is one',
+  },
   { name: 'shell', desc: 'enter shell mode (raw bash, no model)' },
   {
     name: 'chat',

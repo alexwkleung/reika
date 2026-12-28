@@ -15,6 +15,7 @@ import {
   isMinimalPrompt,
   modePromptOf,
   modeSide,
+  modeTakesPrompt,
   resolveModeCommand,
   turnMode,
   turnPromptMode,
@@ -31,6 +32,8 @@ import {
   shellShortcutRefusal,
 } from './display/shellline.js';
 import { resolveReplyCommand, unknownCommandText } from './agent/replycommands.js';
+import { matchSkill } from './skills/skillmatch.js';
+import { makeWorktree, parseWorktreeArgs, worktreePromptOf } from './agent/worktree.js';
 import { copyReceipt, pickCopyText } from './agent/copycommand.js';
 import { writeClipboardText } from './ui/clipboard.js';
 import {
@@ -1448,6 +1451,10 @@ export function createController(opts: {
       await controller.changeDirectory(args, echo);
       return;
     }
+    if (name === 'worktree') {
+      await runWorktree(args, raw, echo, front);
+      return;
+    }
     if (name === 'resume') {
       const list = await controller.resumeList(args);
       if ('reply' in list) {
@@ -1591,8 +1598,11 @@ export function createController(opts: {
   ): Promise<SubmitAnswers | 'abort'> => {
     // A shell command, not a prompt: a link or a skill's words in it are its arguments.
     if (isShellShortcut(line, snapshot.mode)) return {};
-    // `/plan <text>` (#1437) is asked about its text, in the mode it will run in, before it switches.
-    const { prompt, mode } = modePromptOf(line) ?? { prompt: line, mode: snapshot.mode };
+    // `/plan <text>` (#1437) and `/worktree <name> <prompt>` (#1425) are asked about their text,
+    // in the mode it will run in, before the switch or the worktree is made.
+    const modeLine = modePromptOf(line);
+    const prompt = modeLine?.prompt ?? worktreePromptOf(line) ?? line;
+    const mode = modeLine?.mode ?? snapshot.mode;
     const skill =
       carried.skill !== undefined ? carried.skill : await decideSkillRoute(prompt, mode, front);
     if (skill === 'abort') return 'abort';
@@ -1647,6 +1657,126 @@ export function createController(opts: {
       },
       front.turn,
     );
+  };
+
+  // `/worktree <name> [prompt]` (#1425): a worktree beside the repo on a new branch, and the
+  // session moved into it, with no model call and no approval prompt — the user typed it. The git
+  // half is agent/worktree.ts; the rest is what `/cd` does, then the prompt if there was one.
+  const runWorktree = async (
+    args: string,
+    raw: string,
+    echo: Message,
+    front: CommandFrontEnd,
+  ): Promise<void> => {
+    const parsed = parseWorktreeArgs(args);
+    if ('error' in parsed) {
+      append(echo, { role: 'system', content: parsed.error });
+      return;
+    }
+    const s = session;
+    if (!s) return;
+    const { name } = parsed;
+    // Shell mode has no model to send a prompt to, so the text is reported below, not run.
+    const prompt = modeTakesPrompt(snapshot.mode) ? parsed.prompt : '';
+    const unsent = parsed.prompt !== '' && prompt === '';
+    const old = s.bundle.cwd;
+    // With a prompt the typed line is that turn's own bubble, so it is not echoed here too —
+    // `/plan <text>`'s rule (#1437). Without one the echo is the only row the command leaves.
+    // Any path that sends no prompt puts it back (`echoIfSending`), or the line would vanish.
+    const early: Message[] = prompt ? [] : [echo];
+    const echoIfSending = (): Message[] => (prompt ? [echo] : []);
+    set({
+      status: 'busy',
+      messages: [
+        ...snapshot.messages,
+        ...early,
+        { role: 'system', content: `Making worktree ${name}…` },
+      ],
+    });
+    const running = new AbortController();
+    aborter = running;
+    const done = (): void => {
+      if (aborter === running) aborter = null;
+      set({ status: 'idle' });
+    };
+    const outcome = await makeWorktree(old, name, running.signal);
+    if (outcome.kind === 'stop') {
+      // git's own error is in the lines: stay put, and send no prompt.
+      append(
+        ...echoIfSending(),
+        ...outcome.lines.map(content => ({ role: 'system' as const, content })),
+      );
+      done();
+      return;
+    }
+    append(...outcome.lines.map(content => ({ role: 'system' as const, content })), {
+      role: 'system',
+      content: `Re-indexing ${outcome.path}…`,
+    });
+    try {
+      const bundle = await bootstrap(outcome.path, s.bundle.repoMapBudget);
+      if (running.signal.aborted) {
+        append(...echoIfSending(), {
+          role: 'system',
+          content: `Cancelled. The worktree is at ${outcome.path}, and the session stayed in ${old}.`,
+        });
+        done();
+        return;
+      }
+      s.updateBundle(() => bundle);
+    } catch (e) {
+      // Made, but not moved into: say where it is, so nothing is silently left behind.
+      append(...echoIfSending(), {
+        role: 'system',
+        tone: 'warn',
+        content: `The worktree is at ${outcome.path}, but the session could not move there: ${(e as Error).message}`,
+      });
+      done();
+      return;
+    }
+    append(
+      { role: 'system', content: `cwd is now ${outcome.path}` },
+      // The receipt ends with the exact way back.
+      { role: 'system', content: outcome.back },
+    );
+    // Another project's branch, maybe another PR.
+    if (opts.pollPr) void checkPr();
+    done();
+    if (unsent) {
+      append({
+        role: 'system',
+        tone: 'warn',
+        content: `Shell mode has no model, so the text after ${name} was not run. Type it at the shell prompt.`,
+      });
+    }
+    if (!prompt) return;
+    // The skill was accepted against the old checkout's copy. One the new checkout would not match
+    // is not applied, and sending the prompt without it is not what the user agreed to.
+    const accepted = front.promptAnswers?.skill;
+    if (accepted && matchSkill(prompt, s.bundle.skills)?.skill.name !== accepted) {
+      append(echo, {
+        role: 'system',
+        tone: 'warn',
+        content: `Skill /${accepted} does not apply in the new worktree (${outcome.path}) — a project skill that was never committed is not there. The prompt was not sent.`,
+      });
+      return;
+    }
+    // Looked up after the move, so a skill is the new checkout's copy: a project skill that was
+    // never committed is not there, and says so rather than going to the model as text.
+    if (prompt.startsWith('/')) {
+      const { name: cmd } = parseCommand(prompt);
+      const known =
+        COMMANDS.some(c => c.name === cmd) || s.bundle.skills.some(skill => skill.name === cmd);
+      if (!known) {
+        append(echo, {
+          role: 'system',
+          tone: 'warn',
+          content: `No skill /${cmd} in the new worktree (${outcome.path}) — a project skill that was never committed is not there. The prompt was not sent.`,
+        });
+        return;
+      }
+    }
+    await submitModePrompt(prompt, raw, front);
   };
 
   // Consecutive repeats are one entry, as in a shell. Bounded by count and by size, since one line

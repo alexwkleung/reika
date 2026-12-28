@@ -7,6 +7,15 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- `/worktree <name> [prompt]` makes `../<repo>-<name>` on a new branch `<name>` and moves the session
+  into it, doing what `/cd` does — with no model call and no approval prompt. The branch starts from the
+  remote's default branch after a fetch (the last fetched copy, named as such, when the fetch fails), and a
+  slash in the name stays in the branch and becomes a dash in the folder. A prompt after the name is
+  sent from the new checkout, and may be a skill command (`/worktree 1418 /issue 1418`); a worktree that
+  already has that branch is switched to, and a branch or folder alone is refused with what is in the
+  way. The receipt names the base and its commit, says what stayed in the old checkout, and ends with
+  the `/cd` back. Ctrl-c cancels it and removes what was half made. In shell mode the prompt is not
+  sent, and a submodule, bare repository or separate git dir is refused (#1425).
 - `reika search "<query>"` prints web search results and `reika fetch <url>` prints a page's readable
   text, both with no model and no turn to pay for: for scripts and for other agents that have a shell
   but no web tool. They pick the provider and apply the host rules the tools do, `--json` is for
