@@ -53,7 +53,7 @@ export function contextNoticeEnabled(): boolean {
 
 // Which turns the line belongs to: agent turns, grind's included. Plan mode already gets a fill
 // ladder of its own (`planpressure.ts`, same `planFill` number) and would otherwise read two
-// thresholds for one quantity; chat has no file tools; minimal is the fixed work surface with
+// thresholds for one quantity; chat has no edit for the line to ask for; minimal is the fixed work surface with
 // nothing to read narrowly; and a subagent is a report round with its own directive
 // (`SUBAGENT_REPORT_DIRECTIVE`). Grind reads more and runs longer than any other turn shape, which is
 // the case the line was written for — withholding it there was the background-tool exclusion applied

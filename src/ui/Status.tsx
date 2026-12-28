@@ -152,8 +152,8 @@ export function statusChips({
   // ctrl-c's exit asks for a second press, which says so.
   const chips: Chip[] = [];
   if (modeTag) chips.push(inGroup('state', [{ text: modeTag, color: modeColor(modeTag) }]));
-  // The approval chip only means something where a tool can ask: chat mode's tools (fetch,
-  // search) never request approval and shell mode never runs the model, so in both the chip
+  // The approval chip only means something where a tool can ask: chat mode's tools (file
+  // reads, fetch, search) ask for no ordinary approval and shell mode never runs the model, so in both the chip
   // would promise a gate that nothing goes through (#373).
   if (autoApprove && modeTag !== 'chat' && modeTag !== 'shell') {
     chips.push(

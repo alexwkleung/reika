@@ -23,7 +23,7 @@ export const COMMANDS: CommandSpec[] = [
   {
     name: 'chat',
     args: '[prompt]',
-    desc: 'enter chat mode (no filesystem/shell tools; isolated context)',
+    desc: 'enter chat mode (reads files and the web, changes nothing; isolated context)',
   },
   {
     name: 'plan',

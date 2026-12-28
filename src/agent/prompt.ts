@@ -51,10 +51,12 @@ export function buildSystemPrompt(opts: {
   // Whether this turn's read describes image files (tools/read.ts `imageReadTool`, REIKA_VISION_MODEL).
   canReadImages?: boolean;
   canReadPdfFigures?: boolean;
+  // Whether `read` is in this turn's tool list. Only the chat prompt asks (#1210).
+  canReadFiles?: boolean;
 }): string {
   const mode = opts.mode ?? 'agent';
   if (mode === 'chat') {
-    return buildChatPrompt(opts.bundle);
+    return buildChatPrompt(opts.bundle, opts);
   }
   if (mode === 'plan') {
     return buildPlanPrompt(opts.bundle, opts);
@@ -506,10 +508,28 @@ export function reikaSelfLine(docsDir: string | null = DOCS_DIR): string {
   return `You are running inside reika ${VERSION}. Only if the user asks about reika itself: ${where.join(', ')}.`;
 }
 
-function buildChatPrompt(_bundle: ContextBundle): string {
+// No repo map, project summary or AGENTS.md even with the file tools (#1210): most chats are not
+// about the folder, and list/glob find what one is about.
+function buildChatPrompt(
+  bundle: ContextBundle,
+  gates: { canReadFiles?: boolean; canReadImages?: boolean; canReadPdfFigures?: boolean },
+): string {
+  const web =
+    'If web-search tools are available, use them only when the answer requires current information or external documentation.';
+  const intro = 'You are a helpful assistant running in a terminal chat. Be concise and direct.';
+  if (!gates.canReadFiles) {
+    return [
+      intro,
+      `You do not have access to the user's filesystem or shell in this mode. ${web}`,
+    ].join('\n\n');
+  }
   return [
-    'You are a helpful assistant running in a terminal chat. Be concise and direct.',
-    "You do not have access to the user's filesystem or shell in this mode. If web-search tools are available, use them only when the answer requires current information or external documentation.",
+    intro,
+    "You can look at the user's files with read, list, grep and glob, but you cannot change files or run commands in this mode. Use these tools when the question is about their files, and answer from what you read rather than guessing. Most questions need no file.",
+    web,
+    ...(gates.canReadImages ? [READ_IMAGES_RULE] : []),
+    ...(gates.canReadPdfFigures ? [READ_PDFS_RULE] : []),
+    `Working directory: ${bundle.cwd}`,
   ].join('\n\n');
 }
 

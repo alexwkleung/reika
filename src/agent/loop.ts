@@ -1003,6 +1003,7 @@ export function promptGates(
   | 'canEditByPosition'
   | 'canReadImages'
   | 'canReadPdfFigures'
+  | 'canReadFiles'
 > {
   const has = (name: string): boolean => tools.some(t => t.name === name);
   const sandboxed = sandbox && has('bash') && sandboxExecAvailable();
@@ -1022,6 +1023,7 @@ export function promptGates(
     ),
     canReadImages: tools.includes(imageReadTool) || tools.includes(pdfFigureReadTool),
     canReadPdfFigures: tools.includes(pdfFigureReadTool),
+    canReadFiles: has('read'),
   };
 }
 

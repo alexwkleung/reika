@@ -86,7 +86,7 @@ export function modeSide(mode: Mode): 'agent' | 'chat' {
 export const MODE_BANNERS: Record<Mode, string> = {
   agent: 'Agent mode — reads, edits and runs commands.',
   shell: 'Shell mode — commands run in your folder. /agent to return.',
-  chat: 'Chat mode — no file or shell tools, its own history. /agent to return.',
+  chat: 'Chat mode — reads files and the web, changes nothing, its own history. /agent to return.',
   plan: 'Plan mode — read-only, ends in a plan. Send another message to refine it, or /implement (agent, minimal or grind) to run it.',
   vibe: 'Vibe mode — plans first, then implements the plan automatically. Approvals apply as usual. /agent to return.',
   minimal:

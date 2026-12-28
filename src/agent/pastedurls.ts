@@ -251,8 +251,6 @@ export async function expandPastedUrls(
     cwd: string;
     sandbox?: boolean;
     ocrLangs?: string[];
-    // False in chat, which has no tool to open a saved file with, so no path is named (#377).
-    canOpenFiles?: boolean;
   },
 ): Promise<PastedUrlExpansion> {
   if (opts.mode === 'off') return EMPTY;
@@ -324,7 +322,6 @@ export async function expandPastedUrls(
         sandbox: opts.sandbox,
         ocrLangs: opts.ocrLangs,
         signal: opts.signal,
-        ...(opts.canOpenFiles === false ? { toolNames: new Set<string>() } : {}),
       });
       if (saved.payload === undefined) {
         notices.push({ text: saved.summary, tone: 'warn' });

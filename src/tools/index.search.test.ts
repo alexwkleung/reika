@@ -123,6 +123,7 @@ describe('searchPrecedenceNotice', () => {
 // #392: no route out at startup → neither web tool in the list. A tool the model can see is a
 // tool it will call, and every call would fail.
 describe('tool lists — offline', () => {
+  const CHAT_FILE_TOOLS = ['read', 'list', 'grep', 'glob'];
   const names = (tools: { name: string }[]) => tools.map(t => t.name);
 
   it('drops search and fetch_url from the agent list, keeping everything else', () => {
@@ -135,16 +136,16 @@ describe('tool lists — offline', () => {
     expect(offline).toEqual(online.filter(n => n !== 'search' && n !== 'fetch_url'));
   });
 
-  it('leaves chat mode with no tools at all', () => {
+  it('leaves chat mode its file tools', () => {
     const cfg = config({ searxngUrl: 'http://localhost:8888' });
-    expect(names(chatTools(cfg))).toEqual(['fetch_url', 'search']);
-    expect(chatTools(cfg, { offline: true })).toEqual([]);
+    expect(names(chatTools(cfg))).toEqual([...CHAT_FILE_TOOLS, 'fetch_url', 'search']);
+    expect(names(chatTools(cfg, { offline: true }))).toEqual(CHAT_FILE_TOOLS);
   });
 
   it('changes nothing when online', () => {
     const cfg = config({});
     expect(names(defaultTools(cfg, { offline: false }))).toEqual(names(defaultTools(cfg)));
-    expect(names(chatTools(cfg, {}))).toEqual(['fetch_url']);
+    expect(names(chatTools(cfg, {}))).toEqual([...CHAT_FILE_TOOLS, 'fetch_url']);
   });
 });
 

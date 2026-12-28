@@ -83,8 +83,8 @@ function savedSummary(url: string, total: number, cached: boolean, path?: string
 
 // Whether the model can follow a spill locator. The footer names `read` (and `grep`; bash works
 // too), and every tool list that has any of them has `read` — plan mode has read+grep, agent mode
-// all three — so `read` alone is the key. Chat mode has none of them (fetch_url and search only,
-// `chatTools`), and a locator handed to it is a dead end: `read` comes back "Unknown tool", and
+// all three, chat mode read+grep since #1210 — so `read` alone is the key. To a list without it a
+// locator is a dead end: `read` comes back "Unknown tool", and
 // fetching the path comes back "not an http(s) URL" (#377). Unknown (no list passed — a test, or
 // a caller outside the loop) is treated as the agent set, so the default result is unchanged.
 function canFollowLocator(ctx: ToolContext): boolean {
