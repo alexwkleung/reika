@@ -5,7 +5,7 @@ import type { Tool, ToolContext, ToolResult } from '../types.js';
 import { WEB_USER_AGENT } from '../version.js';
 import { declineSummary } from '../approval.js';
 import { exfiltrationRisk, normalizeUrl } from './_exfil.js';
-import { classifyPrivateUrl, publicOnlyDispatcher } from './_hosts.js';
+import { classifyPrivateUrl, PRIVATE_ADDRESS_CODE, publicOnlyDispatcher } from './_hosts.js';
 import { errorCode, offlineCode, rootMessage } from './_net.js';
 import {
   buildCappedFooter,
@@ -336,7 +336,8 @@ function isPdfMagic(bytes: Uint8Array): boolean {
 
 export type UrlExtraction =
   // `pdf` only when the caller set `keepPdf`: the raw bytes, and `content` is empty.
-  | { ok: true; content: string; extractedChars: number; pdf?: Uint8Array }
+  // `bodyCut`: the page ran past MAX_BODY_BYTES, so `content` covers its start only.
+  | { ok: true; content: string; extractedChars: number; pdf?: Uint8Array; bodyCut?: boolean }
   // `reached` distinguishes "the server answered, with an error status" (reached: true — a 4xx/5xx,
   // a definitively bad URL) from "the request never got a response" (reached: false — DNS failure,
   // refused connection, timeout, or no internet at all). The two are indistinguishable in `error`
@@ -346,7 +347,17 @@ export type UrlExtraction =
   // dug out of undici's `cause` chain. It is what separates "this host" from "no network" for the
   // tool's offline latch. `status` is the HTTP status when the server answered with one, which is
   // what lets a grounder tell a 404 from a 403 without parsing `error`.
-  | { ok: false; reached: boolean; error: string; code?: string; status?: number };
+  // `refused`: the host policy or the response's content type turned this URL away, so the same
+  // URL cannot work however often it is asked. `reika fetch` (#1427) exits on it differently from
+  // an ordinary failure.
+  | {
+      ok: false;
+      reached: boolean;
+      error: string;
+      code?: string;
+      status?: number;
+      refused?: boolean;
+    };
 
 export type ExtractOptions = {
   // Allow addresses that only resolve on this machine or this LAN (loopback, RFC1918, link-local).
@@ -356,7 +367,8 @@ export type ExtractOptions = {
   // not an injection, and refusing it would break an ordinary workflow to stop nothing. Also skips
   // the connect-time DNS pin (`publicOnlyDispatcher`), for the same reason.
   allowPrivate?: boolean;
-  // Return the extraction uncut. Only the fetch_url tool sets it, to hold the page for spilling;
+  // Return the extraction uncut. Set by the fetch_url tool, to hold the page for spilling, and by
+  // `reika fetch`, whose stdout is a file as often as a screen;
   // the grounders keep the default cap (they re-slice to their own smaller limits anyway) so a
   // grounding check never writes a file whose locator nobody sees. Peak memory is the same either
   // way — the full extraction is in memory before the cap is applied.
@@ -409,6 +421,7 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
             ok: false,
             reached: false,
             error: `blocked by host policy: ${blocked}${where}`,
+            refused: true,
           };
         }
       }
@@ -435,6 +448,7 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
             ok: false,
             reached: true,
             error: `redirected to a non-http(s) URL (${current})`,
+            refused: true,
           };
         }
         continue;
@@ -474,6 +488,7 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
           ok: false,
           reached: true,
           error: `not a text page (content-type ${type.split(';')[0]}) — nothing to extract`,
+          refused: true,
         };
       }
       const { text: body, cut } = await readBodyCapped(res);
@@ -496,7 +511,12 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
           ? content.slice(0, MAX_PAYLOAD_BYTES) +
             `\n…(truncated, ${content.length - MAX_PAYLOAD_BYTES} more chars)`
           : content;
-      return { ok: true, content: trimmed, extractedChars: content.length };
+      return {
+        ok: true,
+        content: trimmed,
+        extractedChars: content.length,
+        ...(cut ? { bodyCut: true } : {}),
+      };
     }
     return { ok: false, reached: true, error: `too many redirects (${MAX_REDIRECTS})` };
   } catch (e) {
@@ -504,7 +524,13 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
     // on `cause`. The outer text tells a model nothing — "fetch failed" reads as "try again" —
     // so the message and code come from the root of the chain.
     const code = errorCode(e);
-    return { ok: false, reached: false, error: rootMessage(e), ...(code ? { code } : {}) };
+    return {
+      ok: false,
+      reached: false,
+      error: rootMessage(e),
+      ...(code ? { code } : {}),
+      ...(code === PRIVATE_ADDRESS_CODE ? { refused: true } : {}),
+    };
   } finally {
     clearTimeout(timer);
     opts.signal?.removeEventListener('abort', stop);

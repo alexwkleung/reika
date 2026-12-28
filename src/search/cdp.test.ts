@@ -392,6 +392,29 @@ describe('CdpSearchProvider', () => {
       expect(s.closed).toBe(2);
     });
 
+    // `reika search --no-wait` (#1427): the check is raised for a later run, and this one fails at
+    // once with the blocked error rather than waiting out the two minutes.
+    it('raises the window and fails at once when it is not to wait', async () => {
+      const s = spy();
+      const states: string[] = [];
+      const provider = new CdpSearchProvider(hostReturning(challengePage, s), {
+        challengeWaitMs: 60_000,
+        challengePollMs: 60_000,
+        engines: [DUCKDUCKGO],
+        waitForChallenge: false,
+      });
+      const started = Date.now();
+      await expect(
+        provider.search('q', { onChallenge: (st, engine) => states.push(`${st}:${engine}`) }),
+      ).rejects.toThrow(/bot check/);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(s.shown).toBe(1);
+      // `pending`, not `raised`: nothing is waiting on the solve, so it is left for the user.
+      expect(states).toEqual(['pending:duckduckgo']);
+      // Held open, like a timed-out check: closing it would take the challenge away.
+      expect(s.closed).toBe(1);
+    });
+
     it('keeps polling through a probe that fails mid-navigation', async () => {
       const s = spy();
       const provider = cdp(

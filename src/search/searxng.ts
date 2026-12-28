@@ -49,6 +49,7 @@ export class SearxngProvider implements SearchProvider {
         throw new SearchUnavailableError(
           `SearXNG at ${this.baseUrl} could not be reached (${detail})`,
           `SearXNG at ${this.baseUrl} did not answer (${detail}). Check that the instance is running and reachable, or set REIKA_CDP_SEARCH=1 (with Chrome installed) to search through Chrome instead.`,
+          { unreachable: true },
         );
       }
       if (!res.ok) {

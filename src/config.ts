@@ -91,6 +91,17 @@ export function setAtLaunch(name: string): boolean {
   return launchEnvKeys.has(name);
 }
 
+// The search settings alone. `reika search` (#1427) runs with no model, so `loadConfig` — which
+// requires REIKA_MODEL — cannot be what reads them. Same keys the session's config reads, so the
+// command picks the provider and the browser port by the same rule the tools do.
+export function searchSettings(): Pick<Config, 'searxngUrl' | 'cdpSearch' | 'cdpPort'> {
+  return {
+    searxngUrl: emptyToUndefined(process.env.REIKA_SEARXNG_URL),
+    cdpSearch: parseCdpSearch(process.env.REIKA_CDP_SEARCH),
+    cdpPort: parseIntOrUndef(process.env.REIKA_CDP_PORT),
+  };
+}
+
 export function loadConfig(): Config {
   // REIKA_MODEL is a comma-separated list of models served by the default base URL.
   // The first is the active default; any extras become switchable auto-profiles (see
@@ -171,9 +182,7 @@ export function loadConfig(): Config {
     pdfVisionPages: limit('REIKA_PDF_VISION_PAGES', PDF_VISION_PAGES, 0),
     visionWithOcr: process.env.REIKA_VISION_OCR !== '0',
     vision,
-    searxngUrl: emptyToUndefined(process.env.REIKA_SEARXNG_URL),
-    cdpSearch: parseCdpSearch(process.env.REIKA_CDP_SEARCH),
-    cdpPort: parseIntOrUndef(process.env.REIKA_CDP_PORT),
+    ...searchSettings(),
     profiles,
     ...parseModeModels(process.env.REIKA_MODE_MODELS, profiles, models),
     projectEnvNotice: projectEnvNotice(ignoredProjectEnvKeys),

@@ -36,6 +36,18 @@ const IDLE_SHUTDOWN_MS = 10 * 60_000;
 // Long enough for a tab another session just opened to leave `about:blank` (#920).
 const BROWSER_CLOSE_SETTLE_MS = 1000;
 
+// Tabs this process has open, by the address that closes each one. Per process rather than per host,
+// because an interrupt has no host in hand.
+const ownTabCloseUrls = new Set<string>();
+
+// For a one-shot command stopped by a signal (#1427): nobody is coming back for its tabs, and an
+// open one keeps the browser from closing.
+export async function closeOwnTabs(): Promise<void> {
+  const urls = [...ownTabCloseUrls];
+  ownTabCloseUrls.clear();
+  await Promise.allSettled(urls.map(url => fetch(url, { signal: AbortSignal.timeout(1500) })));
+}
+
 export type ChromeOptions = {
   port?: number;
   binary?: string;
@@ -87,6 +99,8 @@ export class ChromeHost implements BrowserHost {
       browser.close();
     }
     if (!targetId) throw new Error('CDP returned a tab with no target id');
+    const closeUrl = `http://127.0.0.1:${this.port}/json/close/${targetId}`;
+    ownTabCloseUrls.add(closeUrl);
     const list = (await (await fetch(`http://127.0.0.1:${this.port}/json/list`)).json()) as {
       id?: string;
       webSocketDebuggerUrl?: string;
@@ -95,7 +109,6 @@ export class ChromeHost implements BrowserHost {
     if (!tab?.webSocketDebuggerUrl || !tab.id)
       throw new Error('CDP returned a tab with no debugger URL');
     const session = await openSession(tab.webSocketDebuggerUrl);
-    const port = this.port;
     const touch = () => this.touch();
     const activate = () => this.activate();
     // The window should already be minimized from creation; this covers a Chrome that predates
@@ -134,10 +147,11 @@ export class ChromeHost implements BrowserHost {
         session.close();
         // Best-effort: a leaked tab costs memory but must never fail a search that already answered.
         try {
-          await fetch(`http://127.0.0.1:${port}/json/close/${tab.id}`);
+          await fetch(closeUrl);
         } catch {
           /* ignore */
         }
+        ownTabCloseUrls.delete(closeUrl);
       },
     };
   }

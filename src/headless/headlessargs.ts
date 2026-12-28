@@ -34,6 +34,8 @@ export const USAGE = `usage: reika                  start the interactive TUI in
                                reika web -h for more)
        reika debug [<id>]      follow a running session's debug log from a second terminal
                                (reika debug -h for more)
+       reika search "<query>"  web search results as text, with no model (reika search -h for more)
+       reika fetch <url>       a page's readable text, with no model (reika fetch -h for more)
 
 ${RESUME_USAGE}; with no id, pick from a list
 ${LAUNCH_FLAGS_USAGE}

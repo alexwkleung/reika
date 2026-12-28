@@ -66,6 +66,51 @@ if (process.argv[2] === 'debug') {
   await exitAfterDrain(code);
 }
 
+// `reika search` and `reika fetch` (#1427): the web with no model. Checked before headless for the
+// same reason as `web`, and answer without a config, a model or a terminal.
+if (process.argv[2] === 'search' || process.argv[2] === 'fetch') {
+  const { EXIT, FETCH_USAGE, SEARCH_USAGE, parseWebCliArgs } = await import('./webcli/args.js');
+  let args;
+  try {
+    args = parseWebCliArgs(process.argv.slice(2))!;
+  } catch (e) {
+    process.stderr.write(`reika: ${(e as Error).message}\n`);
+    process.exit(2);
+  }
+  if (args.help) {
+    process.stdout.write(`${args.command === 'search' ? SEARCH_USAGE : FETCH_USAGE}\n`);
+    await exitAfterDrain(0);
+  }
+  // `reika fetch <url> | head` closes the pipe early.
+  process.stdout.on('error', () => process.exit(0));
+  const { runFetch, runSearch } = await import('./webcli/command.js');
+  const { terminalSafeWriter } = await import('./ui/termtext.js');
+  const io = {
+    stdout: terminalSafeWriter(process.stdout),
+    stderr: terminalSafeWriter(process.stderr),
+  };
+  if (args.command === 'search') {
+    // Default signal death skips the exit hook that closes Chrome, and that hook leaves a browser
+    // with an open tab alone, so this run's tabs go first. A second signal exits at once.
+    const { closeOwnTabs } = await import('./search/_chrome.js');
+    let stopping = false;
+    const stop = (code: number) => () => {
+      if (stopping) process.exit(code);
+      stopping = true;
+      void closeOwnTabs().finally(() => process.exit(code));
+    };
+    process.on('SIGINT', stop(130));
+    process.on('SIGTERM', stop(143));
+  }
+  const code = await (args.command === 'search' ? runSearch(args, io) : runFetch(args, io)).catch(
+    (e: Error) => {
+      io.stderr(`reika: ${e.message}\n`);
+      return EXIT.failed;
+    },
+  );
+  await exitAfterDrain(code);
+}
+
 // `reika web` (#584) is checked before headless, since its argv would read as a stray positional to the
 // headless parser. Lazily imported like the others, and Ink-free.
 let web = null;
@@ -146,7 +191,8 @@ if (headless?.help) {
 
 applyLaunchFlags(launch, process.env);
 if (headless) {
-  const { runHeadless, terminalSafeWriter } = await import('./headless/headless.js');
+  const { runHeadless } = await import('./headless/headless.js');
+  const { terminalSafeWriter } = await import('./ui/termtext.js');
   const code = await runHeadless(headless, {
     stdout: terminalSafeWriter(process.stdout),
     stderr: terminalSafeWriter(process.stderr),

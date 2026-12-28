@@ -240,6 +240,58 @@ cache or prefill time gets a line without them. A subagent's rounds are indented
 It only reads the log, so it can't slow down or change the session, and ctrl-c stops the watching, not
 the session. A log written to `REIKA_DEBUG_FILE` isn't listed.
 
+## Web search and pages without the model
+
+Two commands do what the `search` and `fetch_url` tools do, with no model, no turn and no
+`REIKA_MODEL` needed. They're for scripts, other harnesses, and for checking that search works or
+clearing a bot check without spending a turn on it.
+
+```sh
+reika search "cargo audit advisory"        # numbered title, URL and snippet for each result
+reika fetch https://doc.rust-lang.org/std/ # the page's readable text, and nothing else
+```
+
+Results go to stdout and everything else — notices, errors, the bot check — goes to stderr, so
+`reika search … > results.txt` is safe. `--json` prints the same thing for a script: `{ "query",
+"results": [{ "title", "url", "snippet" }] }` for a search, `{ "url", "content" }` for a page.
+
+| Exit status | Meaning                                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`         | the results, or the page's text                                                                                                             |
+| `1`         | nothing there: the engine answered and nothing matched, or the page has no readable text                                                    |
+| `2`         | bad arguments                                                                                                                               |
+| `3`         | blocked or refused: a bot check nobody cleared, no browser, every engine refused; a page that isn't text (a PDF, say), or a private address |
+| `4`         | the search or the fetch itself failed: network down, SearXNG not answering, an HTTP error, no search provider configured                    |
+
+A refused search is never exit `1`: a script that retries with a reworded query against a bot check
+would retry against a wall ([#236](https://github.com/alexwkleung/reika/issues/236)).
+
+**Bot checks work as they do in a session.** The browser window opens on the check, the search waits
+up to two minutes for someone to solve it, and then the same search finishes. `--no-wait` is for an
+unattended run: the window still opens on the check, and the command fails with exit `3` at once.
+One solve persists for that profile, so the next run is served.
+
+**A private address needs `--allow-private`.** `reika fetch http://localhost:3000/` is refused by
+default, and so is a public name that resolves to a private or loopback address, or a redirect onto
+one: a typed URL is a person's request, but an agent's `reika fetch` can as easily carry its prompt,
+a search result or its own invention. `--allow-private` says a human meant it.
+
+**A page is printed whole, up to 5MB.** Past that you get its start only, with a note on stderr.
+
+**What it doesn't do.** It isn't `fetch_url`: no saved copy of the page, no per-turn budget, no
+untrusted-content header, no PDF text and no OCR — a PDF is refused with its type named. Both
+commands pick a search provider and apply the host rules exactly as the tools do, so
+`REIKA_SEARXNG_URL` and `REIKA_CDP_SEARCH` decide what runs (and a SearXNG instance shadowed by
+Chrome is named on stderr). For the same reason a one-shot `reika search` drives the same Chrome as
+a session, which opens with the command and closes when it exits — back-to-back calls each start it
+again. It stays open if it was already running, or while a bot check is unsolved
+([#1457](https://github.com/alexwkleung/reika/issues/1457)). The profile is on disk, so the cookies
+and the solved checks survive.
+
+Neither command is a way around the sandbox: `reika` is not one of the commands a model's shell keeps
+the network for, so a sandboxed `bash` call running either one is denied the network. Both also ask for
+approval first, as `curl` does, and an approved one runs outside the sandbox.
+
 ## Launch flags
 
 Shortcuts for settings you'd pick per launch. These work with `reika`, `reika -p` and `reika web`

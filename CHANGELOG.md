@@ -7,6 +7,12 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- `reika search "<query>"` prints web search results and `reika fetch <url>` prints a page's readable
+  text, both with no model and no turn to pay for: for scripts and for other agents that have a shell
+  but no web tool. They pick the provider and apply the host rules the tools do, `--json` is for
+  scripts, and a refused search exits with its own code so it never reads as an empty one. A bot check
+  still opens the window and waits; `--no-wait` fails at once for an unattended run, and a private
+  address needs `--allow-private` (#1456).
 - `reika -c` (`--continue`) reopens the project's latest session, `reika --resume` picks one from a list,
   and `reika --resume <id>` reopens an exact one. Exiting prints that command as the last line. `reika web`
   takes `-c` and `--resume <id>` too (#1443).

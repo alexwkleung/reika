@@ -649,6 +649,8 @@ const VERB_PATTERNS: Array<{ re: RegExp; label: string }> = [
   // @.env`) and brings back content it then acts on. Piping that straight to a shell is worse and
   // stays flagged separately below; the fetch itself is still the user's call.
   { re: /^(?:curl|wget)(?![\w./-])/, label: 'Network request (curl/wget)' },
+  // The same egress through reika's own commands (#1427), which have no approval gate of their own.
+  { re: /^reika\s+(?:search|fetch)(?![\w./-])/, label: 'Network request (reika search/fetch)' },
   // Kill-by-name matches on a pattern, not a PID, so the blast radius is every process whose name
   // happens to match — the user's editor, dev server, or database, not just the agent's own run.
   { re: /^(?:pkill|killall)(?![\w./-])/, label: 'Kill processes by name (pkill/killall)' },

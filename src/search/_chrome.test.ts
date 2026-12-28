@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sandboxProfile } from '../tools/_sandbox.js';
-import { buildBrowserCloseScript, ChromeHost } from './_chrome.js';
+import { buildBrowserCloseScript, ChromeHost, closeOwnTabs } from './_chrome.js';
 
 const spawnedDetached = vi.hoisted(() => vi.fn(() => ({ unref() {} })));
 vi.mock('node:child_process', async importOriginal => ({
@@ -182,5 +182,50 @@ describe('buildBrowserCloseScript', () => {
     await expect(
       run(process.execPath, ['-e', buildBrowserCloseScript(1, 20)]),
     ).resolves.toBeDefined();
+  });
+});
+
+describe('closeOwnTabs', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('closes the tabs this process still has open, and not one already closed', async () => {
+    let tabs = 0;
+    const requested: string[] = [];
+    vi.stubGlobal(
+      'WebSocket',
+      class extends EventTarget {
+        constructor() {
+          super();
+          queueMicrotask(() => this.dispatchEvent(new Event('open')));
+        }
+        send(raw: string) {
+          const { id, method } = JSON.parse(raw) as { id: number; method: string };
+          const result = method === 'Target.createTarget' ? { targetId: `tab-${++tabs}` } : {};
+          const data = JSON.stringify({ id, result });
+          queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data })));
+        }
+        close() {}
+      },
+    );
+    vi.stubGlobal('fetch', async (url: string) => {
+      const path = new URL(url).pathname;
+      requested.push(path);
+      const webSocketDebuggerUrl = 'ws://127.0.0.1/x';
+      return new Response(
+        JSON.stringify(
+          path === '/json/list'
+            ? ['tab-1', 'tab-2', 'someone-else'].map(id => ({ id, webSocketDebuggerUrl }))
+            : { webSocketDebuggerUrl },
+        ),
+      );
+    });
+    const host = new ChromeHost();
+    await (await host.newTab()).close();
+    await host.newTab();
+    requested.length = 0;
+    await closeOwnTabs();
+    expect(requested).toEqual(['/json/close/tab-2']);
+    await closeOwnTabs();
+    expect(requested).toHaveLength(1);
   });
 });
