@@ -257,7 +257,9 @@ window.
     binary exists. Then it starts a separate instance in the background on its own profile at
     `~/.config/reika/chrome`. It is never focused on macOS and never headless (a fresh headless
     profile is what gets challenged), and it is reused across searches and shuts down after 10 idle
-    minutes
+    minutes. A tab left open on a bot check outlives the run that raised it: it is recorded in
+    `reika-search.json` beside that profile, reused by the next run that meets the same check, and
+    closed once the check is solved
 - **`REIKA_CDP_PORT`** — An instance already listening here is reused rather than relaunched
 - **`REIKA_PASTE_FETCH`** — A link the prompt reads as a request for (the prompt is nothing but the link(s), or a read verb opens it, e.g. "summarize https://…"; the verb list is English-only) is fetched without asking; any other link gets a confirm first. `ask` (the default) asks in the TUI and leaves the link alone in headless runs. `apply` (also `1` or `true`) still asks in the TUI but fetches without asking in headless runs. `always` asks about every link, a bare one included (headless leaves them all). `off` never fetches, and any value Reika doesn't recognize, `0` included, counts as `off`, since each pasted link is an outbound request. In the dialog, `Send as typed` leaves the model free to open the link itself; `Send, but don't open the link` refuses its `fetch_url` on that link for the rest of the turn. See [Pasted URLs](skills.md#pasted-urls)
 
