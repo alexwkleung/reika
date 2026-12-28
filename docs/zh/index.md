@@ -102,9 +102,9 @@ docs:
 
 > 本页是[英文页面](../index.md)的简体中文译文。英文为准，译文可能滞后。
 
-<!-- translated-from: 3565c4c -->
+<!-- translated-from: 509746e -->
 
-目前仅首页、[模型](models.md)、[平台](platforms.md)和[架构](architecture.md)有中文译文。标注“（英文）”的链接会进入英文页面；语言菜单会切换到已有的对应译页，其他页面则回到所选语言的首页。
+目前首页、[模型](models.md)、[平台](platforms.md)、[架构](architecture.md)、[贡献者](contributors.md)和[支持项目](support.md)有中文译文。标注“（英文）”的链接会进入英文页面；语言菜单会切换到已有的对应译页，其他页面则回到所选语言的首页。
 
 <DemoToggle
   terminal-label="终端"

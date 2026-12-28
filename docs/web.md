@@ -95,8 +95,12 @@ and `reika web -c` opens on the project's latest session.
 The page can do whatever the agent can, so the server is locked down to this machine and this
 link:
 
-- It listens on `127.0.0.1` only, and refuses any request whose `Host` or `Origin` is not that
-  address, which stops another site or a DNS-rebinding trick from reaching it.
+- It listens on `127.0.0.1` only, and refuses any request whose `Host` is not `127.0.0.1:<port>` or
+  `localhost:<port>`, or whose `Origin`, when present, does not match one of those, which stops
+  another site or a DNS-rebinding trick from reaching it. The one exception is the top-level page
+  load `--window`'s private redirect file makes, which the browser labels cross-site; the page does
+  nothing without the one-time code in its fragment, and frames and every other request keep the
+  strict rule.
 - The link carries a one-time code in the part of the URL a browser never sends (after the `#`). A
   tab trades it for a token that only that tab keeps (in session storage), and every later request
   carries the token. There are no cookies.

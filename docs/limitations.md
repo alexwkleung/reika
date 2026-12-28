@@ -44,7 +44,8 @@ What helps, in rough order:
    ([#1136](https://github.com/alexwkleung/reika/issues/1136)). To stay in agent mode,
    `REIKA_TRIGGERED_PLAN=1` (experimental, off by default; see
    [Configuration](configuration.md#loop-breaking-and-context-management)) asks for that plan
-   partway through instead, once the context starts trimming before any change. In our runs
+   partway through instead: after six distinct files are read with no change once the context is at
+   least half way to compaction, or at the first trim, whichever comes first. In our runs
    inkling-2-mini then made a change in 6 of 6 runs against 2 of 3 without it, never stopped at
    the first pause, and twice got past the first step
    ([runs](https://github.com/alexwkleung/reika/pull/1141#issuecomment-7326141894)). It doesn't

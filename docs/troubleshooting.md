@@ -27,8 +27,9 @@ To test a local server without Reika, run `curl <your base URL>/models`.
 ### `Ignored … from ./.env`
 
 A project's `.env` belongs to whatever repo you opened, so Reika doesn't take endpoints, keys,
-approvals, sandbox or MCP settings from it. Move the named keys to your shell or
-`~/.config/reika/.env`. [Configuration](configuration.md) has the full list.
+approvals, sandbox, MCP, search or other settings that widen what Reika may do from it. Move the named
+keys to your shell or `~/.config/reika/.env`. [Configuration](configuration.md#configuration) has the
+full list.
 
 ### `No context window known for …`
 
@@ -55,11 +56,12 @@ context trim costs](context.md#what-happens-as-the-window-fills).
 A hosted provider that answers with a rate limit is waited out, with a countdown on the busy line.
 
 A hosted provider can also stop sending part-way through a reply, then send the rest at once. After a
-second of that the busy line reads `Waiting 3s for the API`, counting up until more arrives. After
-15 seconds with nothing arriving, not even a keep-alive, it changes to
-`Connection may be lost — no data for 45s`, or `Offline — no data for 45s` when the machine has no
-network interface up. Reika cannot tell a slow API from a dead connection, so it only relabels the
-wait and never stops on silence alone.
+second of quiet the busy line starts counting how long it has waited with `Waiting 1s for the API`
+(`Waiting 3s…` as it carries on) until more arrives. Once 15 seconds pass with nothing arriving, not
+even a keep-alive, it changes to `Connection may be lost — no data for 15s`, counting up
+(`…no data for 45s`), or `Offline — no data for 15s` when the machine has no network interface up.
+Reika cannot tell a slow API from a dead connection, so it only relabels the wait and never stops on
+silence alone.
 
 If the connection drops part-way through a reply, Reika asks for that reply again once and says so. If
 the second try fails too, the turn ends with the reason. Finished steps and file edits are kept, so
@@ -83,6 +85,7 @@ reliable. See [Tool calling](architecture.md#tool-calling).
 ### `read paused — make the edit with what you have, or call ask_user and say what is missing`
 
 The model kept reading the same thing without making progress, so Reika paused reading for a few rounds.
+With `ask_user` turned off (`REIKA_ASK=0`) the line ends "or say what is missing" instead.
 You don't need to do anything: it lifts by itself, or as soon as an edit to an existing file lands. If
 it keeps happening, the task is probably too big for the window. [Limitations](limitations.md#a-small-model-on-a-big-task)
 lists what helps, starting with plan mode and smaller tasks.
@@ -177,7 +180,7 @@ when colors come out wrong over ssh.
 Start Reika with `REIKA_DEBUG=1 reika` and reproduce the problem. The log is at
 `~/.config/reika/logs/latest.log`, and
 [`reika debug`](usage.md#watching-a-session) reads it to you in plain words. `/save` writes the conversation to `~/.config/reika/history/`, with
-secrets it recognizes redacted.
+secrets it recognizes redacted (`/save --raw` keeps them).
 
 In an issue, include `reika --version`, the model and its quant, the server or provider, and the
 context window. Read both files before attaching them: they quote your prompts, file paths and

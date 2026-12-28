@@ -100,11 +100,12 @@ it runs without asking. To be asked before every command, set `REIKA_AUTO_APPROV
   remotes. It does not cover search queries, MCP calls, or a network call made from inside a
   script.
 - **A project's `.env` can't redirect any of this.** A `.env` in the project you open is read for
-  `REIKA_*` keys only. It is never read for the sandbox, approvals, MCP servers, the web toggles,
-  which model a mode uses, the browser Reika runs, the debug and spill-stats file paths, or any URL
-  or API key. Those come from your shell or `~/.config/reika/.env` alone, and Reika warns when a
-  project `.env` tries to set one. Other settings there do apply, such as turning on debug logs. See
-  [Configuration](configuration.md).
+  `REIKA_*` keys only. It is never read for the sandbox or its extra write paths, approvals, MCP
+  servers, pasted-link fetching, URL grounding, the search and CDP settings, skill auto-routing, the
+  PDF vision page cap, which model a mode uses, the browser Reika runs, the debug and spill-stats file
+  paths, or any URL or API key. Those come from your shell or `~/.config/reika/.env` alone, and Reika
+  warns when a project `.env` tries to set one. Other settings there do apply, such as turning on
+  debug logs or the per-turn search and fetch caps. See [Configuration](configuration.md).
 - **A repository's content can still steer the model.** Its `AGENTS.md` and skills are loaded, and
   any file the model reads may contain instructions. The approval prompts, the sandbox and the fetch
   check are what stand in the way.
@@ -113,8 +114,7 @@ it runs without asking. To be asked before every command, set `REIKA_AUTO_APPROV
 
 ## What Reika keeps on disk
 
-Everything lives under `~/.config/reika/` unless noted. Reika never uploads these files. Two ways
-their contents can still reach your model server: `/resume` sends a saved session back as the
+Everything Reika writes lives under `~/.config/reika/` unless noted. Reika never uploads these files. It also reads the files you put there yourself — `AGENTS.md`, skills, `.env` — and never creates them. Any of them can still reach your model server in two ways: `/resume` sends a saved session back as the
 conversation it continues, and the model can read any of them, as it can any file you can.
 
 Turning a setting off stops new writes. It does not delete what is already there.
@@ -133,6 +133,7 @@ Turning a setting off stops new writes. It does not delete what is already there
 | `spill-stats.jsonl`                                               | Sizes of over-long tool results, only with `REIKA_SPILL_STATS=1`. Sizes and tool names, never content                                                                                                                                                                                                                                                                                        | Leave it unset                                                                     |
 | Wherever you point `REIKA_DEBUG_FILE` or `REIKA_SPILL_STATS_FILE` | The same content as `logs/` or `spill-stats.jsonl`, appended across sessions and never pruned                                                                                                                                                                                                                                                                                                | Leave them unset                                                                   |
 | Your browser, tab session storage                                 | `reika web` only: the sign-in token, and the message you had not sent when the tab was reloaded or hidden, with any large text pasted into it. Gone when the tab closes                                                                                                                                                                                                                      | Clear the input box, or close the tab                                              |
+| Your browser, local storage                                       | `reika web` only: whether the History pane is pinned (`reika.history.pinned`), which outlives the tab                                                                                                                                                                                                                                                                                        | Delete the site's browser data                                                     |
 | System temp dir, `reika-<id>/`                                    | Tool output too long to show the model in full, every page `fetch_url` reads over 2KB, and every PDF it downloads with the text extracted from it (for any scanned PDF, one in your project included, page images while system OCR or the vision model reads them, deleted straight after), so the model can read the rest from a file. Removed at exit, or at the next launch after a crash | `REIKA_SPILL=0`                                                                    |
 | System temp dir, `reika-tsc-*.tsbuildinfo`                        | tsc's incremental cache for the post-edit typecheck, one per project, so the next check is fast. Kept across sessions until the OS clears temp                                                                                                                                                                                                                                               | `REIKA_TYPECHECK=0`                                                                |
 | System temp dir, `reika-window-*/`                                | The sign-in page `reika web --window` opens. Removed once used. A leftover from a run that was killed is removed by the next `--window` launch, once it is an hour old                                                                                                                                                                                                                       | Don't use `--window`                                                               |
