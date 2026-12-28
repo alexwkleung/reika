@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { globTool } from '../tools/glob.js';
 import { grepTool } from '../tools/grep.js';
+import { runningSandboxed } from '../tools/_sandbox.js';
 import type { ToolContext } from '../types.js';
 import { buildFileIndex } from './files.js';
 import { loadGitignore, scopeGitignore } from './gitignore.js';
@@ -36,7 +37,7 @@ describe('scopeGitignore', () => {
   });
 });
 
-// Laid out by hand rather than by `git worktree add`, which the sandbox refuses.
+// Laid out by hand, so no git process is needed. The sandbox still refuses to create a `.git`.
 async function registerWorktree(gitDir: string, name: string, path: string): Promise<void> {
   const entry = join(gitDir, 'worktrees', name);
   await mkdir(entry, { recursive: true });
@@ -47,7 +48,7 @@ async function registerWorktree(gitDir: string, name: string, path: string): Pro
   await writeFile(join(path, '.git'), `gitdir: ${entry}\n`, 'utf8');
 }
 
-describe('loadGitignore with worktrees inside the project', () => {
+describe.skipIf(runningSandboxed())('loadGitignore with worktrees inside the project', () => {
   const git = () => join(cwd, '.git');
 
   beforeEach(async () => {
@@ -117,17 +118,20 @@ describe('loadGitignore with worktrees inside the project', () => {
 });
 
 describe('loadGitignore', () => {
-  it('reads info/exclude from the shared git dir in a worktree', async () => {
-    const common = join(cwd, 'main/.git');
-    const wt = join(cwd, 'wt');
-    await mkdir(join(common, 'worktrees/wt'), { recursive: true });
-    await mkdir(join(common, 'info'));
-    await mkdir(wt);
-    await writeFile(join(common, 'info/exclude'), 'local.ts\n', 'utf8');
-    await writeFile(join(common, 'worktrees/wt/commondir'), '../..\n', 'utf8');
-    await writeFile(join(wt, '.git'), `gitdir: ${join(common, 'worktrees/wt')}\n`, 'utf8');
-    expect((await loadGitignore(wt)).ignores('local.ts')).toBe(true);
-  });
+  it.skipIf(runningSandboxed())(
+    'reads info/exclude from the shared git dir in a worktree',
+    async () => {
+      const common = join(cwd, 'main/.git');
+      const wt = join(cwd, 'wt');
+      await mkdir(join(common, 'worktrees/wt'), { recursive: true });
+      await mkdir(join(common, 'info'));
+      await mkdir(wt);
+      await writeFile(join(common, 'info/exclude'), 'local.ts\n', 'utf8');
+      await writeFile(join(common, 'worktrees/wt/commondir'), '../..\n', 'utf8');
+      await writeFile(join(wt, '.git'), `gitdir: ${join(common, 'worktrees/wt')}\n`, 'utf8');
+      expect((await loadGitignore(wt)).ignores('local.ts')).toBe(true);
+    },
+  );
 
   it('applies a nested .gitignore only inside its own directory', async () => {
     await mkdir(join(cwd, 'pkg', 'deep'), { recursive: true });
