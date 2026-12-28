@@ -61,6 +61,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   (_Watering_, _Deadheading_, _Harvesting_), the perfumery bench's finishing steps (_Tincturing_,
   _Sublimating_, _Decanting_), and a few plain ones (_Pondering_, _Tinkering_, _Untangling_) so a
   long turn does not sound continuously in bloom.
+- The busy line's rotating verbs grew by twenty-nine more: the tea corner (_Brewing_, _Proofing_,
+  _Glazing_, _Chewing_, _Snacking_), fruit in the cherry house style (_Blueberrifying_,
+  _Strawberrifying_, _Raspberrifying_, _Peaching_), the leaves and flowers (_Matchaing_, _Oolonging_,
+  _Jasmining_), a pair of dreamers (_Daydreaming_, _Dreaming_), and a few oddballs (_Plushying_,
+  _Inferencing_, _Hugging_, _Drawing_). The web page rotates the same words at the same pace (#1471).
 - Dockerfile and PowerShell code blocks are highlighted, and diffs are now highlighted for C, C++, C#,
   Java, Kotlin, Swift, PHP, Lua, SQL, R, Perl, GraphQL, XML, SVG, Less, INI, zsh, PowerShell,
   Dockerfiles and Makefiles, in the terminal and on the web page (#1432).
