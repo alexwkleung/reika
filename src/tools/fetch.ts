@@ -346,7 +346,17 @@ export type UrlExtraction =
   // dug out of undici's `cause` chain. It is what separates "this host" from "no network" for the
   // tool's offline latch. `status` is the HTTP status when the server answered with one, which is
   // what lets a grounder tell a 404 from a 403 without parsing `error`.
-  | { ok: false; reached: boolean; error: string; code?: string; status?: number };
+  // `refused`: the host policy or the response's content type turned this URL away, so the same
+  // URL cannot work however often it is asked. `reika fetch` (#1427) exits on it differently from
+  // an ordinary failure.
+  | {
+      ok: false;
+      reached: boolean;
+      error: string;
+      code?: string;
+      status?: number;
+      refused?: boolean;
+    };
 
 export type ExtractOptions = {
   // Allow addresses that only resolve on this machine or this LAN (loopback, RFC1918, link-local).
@@ -409,6 +419,7 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
             ok: false,
             reached: false,
             error: `blocked by host policy: ${blocked}${where}`,
+            refused: true,
           };
         }
       }
@@ -435,6 +446,7 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
             ok: false,
             reached: true,
             error: `redirected to a non-http(s) URL (${current})`,
+            refused: true,
           };
         }
         continue;
@@ -474,6 +486,7 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
           ok: false,
           reached: true,
           error: `not a text page (content-type ${type.split(';')[0]}) — nothing to extract`,
+          refused: true,
         };
       }
       const { text: body, cut } = await readBodyCapped(res);

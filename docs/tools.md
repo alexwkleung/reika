@@ -84,6 +84,11 @@ A search lists the addresses it returned under its row, one per line, the same l
 chooses from. A long address keeps its host and is cut short with `…`; in `reika web` the full
 address and title are in the tooltip.
 
+Both have a model-free counterpart on the command line: `reika search "<query>"` and
+`reika fetch <url>` run the same provider choice and host policy for a script or another agent, and
+are the quickest way to see whether search works or to clear a bot check without a turn (see
+[usage](usage.md#web-search-and-pages-without-the-model)).
+
 Offline, neither web tool registers: if no interface has a routable address at startup, `search` and
 `fetch_url` are left out for the session (a scrollback line says so; restart once you are back online).
 If the network drops mid-session, the first `fetch_url` that finds no route pauses both tools for the

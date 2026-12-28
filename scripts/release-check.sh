@@ -90,6 +90,9 @@ EOF
 step "one headless turn against a mock server"
 node "$repo/scripts/release-smoke.mjs" "$bin" "$work/cwd" "$home" || fail "the installed binary did not complete a turn"
 
+step "reika search and reika fetch, with no model"
+node "$repo/scripts/release-web.mjs" "$bin" "$work/cwd" "$home" || fail "the installed binary's web commands failed"
+
 step "ok"
 sha="$(shasum -a 256 "$tgz" | cut -d' ' -f1)"
 echo "sha256:  $sha"

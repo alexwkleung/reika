@@ -34,6 +34,9 @@ export type CdpProviderOptions = {
   challengeWaitMs?: number;
   challengePollMs?: number;
   engines?: readonly SearchEngine[];
+  // false: raise a check's window and fail at once instead of waiting for someone to solve it.
+  // `reika search --no-wait` (#1427) is for unattended runs, where nobody is at the desk to wait.
+  waitForChallenge?: boolean;
 };
 
 // `empty`: the engine itself said nothing matched, as against a page that yielded no links.
@@ -43,6 +46,7 @@ export class CdpSearchProvider implements SearchProvider {
   private readonly waitMs: number;
   private readonly pollMs: number;
   private readonly engines: readonly SearchEngine[];
+  private readonly waitForChallenge: boolean;
   // One challenge at a time. Parallel searches in a turn are all refused together, and the solve
   // is profile-wide: the first to hit it raises its own tab and waits, the rest wait on the same
   // promise and then simply reload — a second raised window would compete for the user's one solve.
@@ -59,6 +63,7 @@ export class CdpSearchProvider implements SearchProvider {
     this.waitMs = opts.challengeWaitMs ?? CHALLENGE_WAIT_MS;
     this.pollMs = opts.challengePollMs ?? CHALLENGE_POLL_MS;
     this.engines = opts.engines ?? ENGINE_ORDER;
+    this.waitForChallenge = opts.waitForChallenge ?? true;
   }
 
   async search(query: string, opts: SearchOptions = {}): Promise<SearchResult[]> {
@@ -224,6 +229,16 @@ export class CdpSearchProvider implements SearchProvider {
     opts: SearchOptions,
   ): Promise<void> {
     await tab.show();
+    if (!this.waitForChallenge) {
+      // Raised and left where the user will find it, as on a timeout: one solve persists for the
+      // profile, so a later run is served. `pending`, not `raised` — nothing is waiting on it.
+      debugLog(`[cdp] ${engine.name} bot check: window raised, not waited on`);
+      opts.onChallenge?.('pending', engine.name);
+      throw new SearchUnavailableError(
+        `the ${engine.name} search page served a bot check instead of results`,
+        'The search browser was challenged and this run does not wait for the check. Its window is open on the challenge — complete the check once (it persists for that profile), then run the command again.',
+      );
+    }
     opts.onChallenge?.('raised');
     debugLog(`[cdp] ${engine.name} bot check: window raised, waiting for the user`);
     const deadline = Date.now() + this.waitMs;

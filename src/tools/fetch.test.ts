@@ -182,6 +182,9 @@ describe('extractUrl — host policy', () => {
       ok: false,
       reached: false,
       error: expect.stringContaining('blocked by host policy'),
+      // Marked as a refusal (`reika fetch` exits on it apart from a failed request): the same URL
+      // cannot work however often it is asked.
+      refused: true,
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -603,7 +606,11 @@ describe('extractUrl — response hardening (#544)', () => {
     const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
     fetchMock.mockResolvedValueOnce(mockRedirect(302, 'data:text/html,<p>hi</p>'));
     const result = await extractUrl('https://example.com/a', { allowPrivate: true });
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('non-http(s)') });
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('non-http(s)'),
+      refused: true,
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -619,6 +626,7 @@ describe('extractUrl — response hardening (#544)', () => {
       ok: false,
       reached: true,
       error: expect.stringContaining('application/pdf'),
+      refused: true,
     });
     expect(cancel).toHaveBeenCalled();
   });

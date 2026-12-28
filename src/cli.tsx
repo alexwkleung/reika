@@ -66,6 +66,37 @@ if (process.argv[2] === 'debug') {
   await exitAfterDrain(code);
 }
 
+// `reika search` and `reika fetch` (#1427): the web with no model. Checked before headless for the
+// same reason as `web`, and answer without a config, a model or a terminal.
+if (process.argv[2] === 'search' || process.argv[2] === 'fetch') {
+  const { FETCH_USAGE, SEARCH_USAGE, parseWebCliArgs } = await import('./webcli/args.js');
+  let args;
+  try {
+    args = parseWebCliArgs(process.argv.slice(2))!;
+  } catch (e) {
+    process.stderr.write(`reika: ${(e as Error).message}\n`);
+    process.exit(2);
+  }
+  if (args.help) {
+    process.stdout.write(`${args.command === 'search' ? SEARCH_USAGE : FETCH_USAGE}\n`);
+    await exitAfterDrain(0);
+  }
+  // `reika fetch <url> | head` closes the pipe early.
+  process.stdout.on('error', () => process.exit(0));
+  const { runFetch, runSearch } = await import('./webcli/command.js');
+  const io = {
+    stdout: (text: string) => void process.stdout.write(text),
+    stderr: (text: string) => void process.stderr.write(text),
+  };
+  const code = await (args.command === 'search' ? runSearch(args, io) : runFetch(args, io)).catch(
+    (e: Error) => {
+      process.stderr.write(`reika: ${e.message}\n`);
+      return 1;
+    },
+  );
+  await exitAfterDrain(code);
+}
+
 // `reika web` (#584) is checked before headless, since its argv would read as a stray positional to the
 // headless parser. Lazily imported like the others, and Ink-free.
 let web = null;
