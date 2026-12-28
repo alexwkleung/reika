@@ -195,7 +195,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   window by hand no longer stalls or fails the next search (#1460, #1461).
 - A prompt that waits on something before it is sent (an image being described, a link or PDF being
   read) stays on screen as a `sending ›` row above the spinner, and on the web page, instead of
-  vanishing until the wait is over.
+  vanishing until the wait is over (#1478).
 - Repeated `reika search --no-wait` runs no longer pile up browser windows on a bot check, and no
   longer keep Chrome running after it: the tab raised on a check is recorded beside the browser's
   profile, so the next run reuses it instead of raising another, closes it once the check is solved,
