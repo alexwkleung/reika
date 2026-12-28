@@ -20,12 +20,14 @@ function hostByEngine(
   values: Partial<Record<SearchEngine['name'], unknown | unknown[]>>,
   s?: Spy,
 ): BrowserHost {
+  let tabs = 0;
   const queues = new Map<string, unknown[]>();
   for (const [name, v] of Object.entries(values)) queues.set(name, Array.isArray(v) ? [...v] : [v]);
   return {
     async newTab(): Promise<TabHandle> {
       let engine = '';
       return {
+        targetId: `tab-${++tabs}`,
         async navigate(url: string) {
           s?.navigated.push(url);
           engine = url.includes('duckduckgo') ? 'duckduckgo' : 'brave';
@@ -45,6 +47,7 @@ function hostByEngine(
         async close() {
           if (s) s.closed++;
         },
+        async detach() {},
       };
     },
   };
@@ -471,6 +474,7 @@ describe('CdpSearchProvider', () => {
         async newTab(): Promise<TabHandle> {
           let probes = 0;
           return {
+            targetId: 'concurrent',
             async navigate(url: string) {
               s.navigated.push(url);
             },
@@ -488,6 +492,7 @@ describe('CdpSearchProvider', () => {
             async close() {
               s.closed++;
             },
+            async detach() {},
           };
         },
       };
@@ -497,6 +502,176 @@ describe('CdpSearchProvider', () => {
       expect(b).toHaveLength(1);
       expect(s.shown).toBe(1);
     });
+  });
+});
+
+// #1457: a run that exits leaves its challenge tab behind, and the next run — a cron job every ten
+// minutes is the case that hurts — has to find it rather than raise a second window on the same
+// check. The host owns the state file; what these tests pin is what the provider asks of it.
+describe('a challenge tab an earlier run left open', () => {
+  type Leftover = { targetId: string; engine: string; pages: unknown[] };
+  function hostWith(
+    leftovers: Leftover[],
+    fresh: unknown,
+    s: Spy,
+  ): BrowserHost & { opened: () => number; forgotten: string[]; detached: number } {
+    const forgotten: string[] = [];
+    const state = {
+      tabs: 0,
+      detached: 0,
+      live: leftovers.map(l => ({ ...l, pages: [...l.pages] })),
+    };
+    const handle = (id: string, pages: unknown[]): TabHandle => ({
+      targetId: id,
+      async navigate(url: string) {
+        s.navigated.push(url);
+      },
+      async evaluate() {
+        const v = pages.length > 1 ? pages.shift() : pages[0];
+        if (v instanceof Error) throw v;
+        return v;
+      },
+      async show() {
+        s.shown++;
+      },
+      async hide() {
+        s.hidden++;
+      },
+      async close() {
+        s.closed++;
+      },
+      async detach() {
+        state.detached++;
+      },
+    });
+    return {
+      opened: () => state.tabs,
+      forgotten,
+      get detached() {
+        return state.detached;
+      },
+      async newTab(): Promise<TabHandle> {
+        state.tabs++;
+        return handle(`new-${state.tabs}`, [fresh]);
+      },
+      async parkedTabs() {
+        return state.live.map(l => ({ engine: l.engine, tab: handle(l.targetId, l.pages) }));
+      },
+      async noteParkedTab() {},
+      async forgetParkedTab(tab: TabHandle) {
+        forgotten.push(tab.targetId);
+      },
+    };
+  }
+
+  it('reuses the tab still showing the check instead of raising another window', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old', engine: 'duckduckgo', pages: [challengePage] }],
+      challengePage,
+      s,
+    );
+    await expect(unsolved(host).search('q')).rejects.toThrow(/bot check/);
+    // The first pass opens its own tab to find out the engine is walled; the raised check is the
+    // leftover's, so only that one window exists (two tabs, one window, not two windows).
+    expect(host.opened()).toBe(1);
+    expect(s.shown).toBe(1);
+    // Still unsolved, so the leftover stays open for the user — and recorded under this run, not
+    // forgotten: only the first pass's own tab is closed.
+    expect(host.forgotten).not.toContain('old');
+    expect(s.closed).toBe(1);
+  });
+
+  it('closes the leftover once its check has been solved, and raises no window', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old', engine: 'duckduckgo', pages: [page(solved)] }],
+      page(results(8)),
+      s,
+    );
+    await expect(cdp(host).search('q')).resolves.toHaveLength(8);
+    // The leftover goes first — it is the one that keeps Chrome from closing.
+    expect(host.forgotten[0]).toBe('old');
+    expect(s.closed).toBeGreaterThanOrEqual(1);
+    expect(s.shown).toBe(0);
+  });
+
+  it('reuses a solved leftover as the tab that answers, rather than opening a fresh one', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old', engine: 'duckduckgo', pages: [challengePage, page(solved)] }],
+      challengePage,
+      s,
+    );
+    const out = await cdp(host).search('q');
+    expect(out.map(r => r.url)).toEqual(['https://docs.example/a']);
+    // One tab, the first pass's own: the raise ran in the leftover, and it answered.
+    expect(host.opened()).toBe(1);
+    expect(s.shown).toBe(0);
+  });
+
+  it('leaves a leftover on another engine alone, and does not reuse it', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old', engine: 'brave', pages: [challengePage] }],
+      page(results(8)),
+      s,
+    );
+    await cdp(host).search('q');
+    expect(host.forgotten).not.toContain('old');
+    expect(s.closed).toBe(1);
+    expect(host.detached).toBeGreaterThan(0);
+    expect(s.navigated[0]).toContain('duckduckgo');
+  });
+
+  it('raises a window as before when there is no leftover to reuse', async () => {
+    const s = spy();
+    const host = hostWith([], challengePage, s);
+    await expect(unsolved(host).search('q')).rejects.toThrow(/bot check/);
+    // Both passes open their own tab, as before: nothing is left over to share.
+    expect(host.opened()).toBe(2);
+    expect(s.shown).toBe(1);
+  });
+
+  // The record the exiting run leaves behind when it had to give up on a check: the next run reads
+  // it back rather than starting from nothing.
+  it('records the tab it left open so the next run can find it', async () => {
+    const s = spy();
+    const noted: string[] = [];
+    const base = hostReturning(challengePage, s);
+    const host: BrowserHost = {
+      ...base,
+      async noteParkedTab(tab, engine) {
+        noted.push(`${tab.targetId}:${engine}`);
+      },
+    };
+    await expect(unsolved(host).search('q')).rejects.toThrow(/bot check/);
+    expect(noted).toEqual(['tab-2:duckduckgo']);
+  });
+});
+
+describe('a page that failed to load (#1457)', () => {
+  it('fails the search instead of reading the error page as a bot check', async () => {
+    const s = spy();
+    const host = hostReturning(page(results(8)), s);
+    const base = host.newTab.bind(host);
+    const failing: BrowserHost = {
+      async newTab() {
+        const tab = await base();
+        return {
+          ...tab,
+          async navigate() {
+            throw new Error('the search page did not load (net::ERR_INTERNET_DISCONNECTED)');
+          },
+        };
+      },
+    };
+    const err = await cdp(failing)
+      .search('q')
+      .catch((e: unknown) => e);
+    expect((err as Error).message).toMatch(/did not load/);
+    expect(err).not.toBeInstanceOf(SearchUnavailableError);
+    expect(s.shown).toBe(0);
   });
 });
 

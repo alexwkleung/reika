@@ -149,6 +149,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Repeated `reika search --no-wait` runs no longer pile up browser windows on a bot check, and no
+  longer keep Chrome running after it: the tab raised on a check is recorded beside the browser's
+  profile, so the next run reuses it instead of raising another, closes it once the check is solved,
+  and closes the Chrome a run that is already gone launched. A tab another live run is waiting on,
+  and a Chrome the user started, are left alone. A page that failed to load is now a failed search
+  (exit 4) rather than a bot check — which is also what a machine with no route out used to read as
+  — and a signal while Chrome is starting still closes it (#1457).
 - Pressing ctrl-c while the model had several tool calls waiting no longer breaks the rest of the
   session on a strict OpenAI-compatible API. The calls that had not started were left without a result,
   which such an API rejects with a 400 on every later prompt. Each one now says it was not run

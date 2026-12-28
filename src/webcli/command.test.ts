@@ -203,6 +203,7 @@ function fakeHost(pages: string[], seen: { shown: number; hidden: number }): Bro
   return {
     async newTab(): Promise<TabHandle> {
       return {
+        targetId: 'tab',
         async navigate() {},
         async evaluate() {
           return queue.length > 1 ? queue.shift() : queue[0];
@@ -214,6 +215,7 @@ function fakeHost(pages: string[], seen: { shown: number; hidden: number }): Bro
           seen.hidden++;
         },
         async close() {},
+        async detach() {},
       };
     },
   };
