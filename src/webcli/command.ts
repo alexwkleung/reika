@@ -66,7 +66,7 @@ export async function runSearch(args: SearchCliArgs, io: WebCliIo): Promise<numb
         else {
           parked = engine ?? 'a search engine';
           io.stderr(
-            `The search engine ${parked} is asking for a bot check, and this run did not wait for it. Complete it in the browser window that just opened, and later runs can use it again.\n`,
+            `The search engine ${parked} is asking for a bot check, and this run did not wait for it. Complete it in the search browser's window, and later runs can use it again.\n`,
           );
         }
       },

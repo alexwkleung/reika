@@ -196,20 +196,27 @@ describe('buildBrowserCloseScript', () => {
   });
 
   it('waits for a browser that is not listening yet, then closes it', async () => {
-    const server = createServer((_req, res) => {
-      res.end(JSON.stringify([]));
+    let port = 0;
+    let closeAsked = false;
+    const server = createServer((req, res) => {
+      const version = { webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/b` };
+      res.end(JSON.stringify(req.url === '/json/version' ? version : []));
+    });
+    // The script's WebSocket arriving at the browser target is the close being asked for.
+    server.on('upgrade', (req, socket) => {
+      closeAsked = req.url === '/devtools/browser/b';
+      socket.destroy();
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const { port } = server.address() as AddressInfo;
+    port = (server.address() as AddressInfo).port;
     server.close();
-    const started = Date.now();
     // Nothing listening until the script is already running: the first fetches refuse.
     setTimeout(() => {
       void server.listen(port, '127.0.0.1');
     }, 300);
     await run(process.execPath, ['-e', buildBrowserCloseScript(port, 20, 3000)]);
     server.close();
-    expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+    expect(closeAsked).toBe(true);
   });
 });
 
@@ -314,6 +321,20 @@ describe('the tab a run leaves open on a bot check (#1457)', () => {
     expect(readSearchState(dir).parked).toHaveLength(2);
   });
 
+  it('leaves a tab it let go of open when a signal stops the run', async () => {
+    const dir = profileWith({ parked: [{ targetId: 'kept', engine: 'brave', pid: deadPid() }] });
+    stubBrowserWithTargets(['kept']);
+    const [{ tab }] = await new ChromeHost({ profileDir: dir }).parkedTabs();
+    await tab.detach();
+    const requested: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      requested.push(url);
+      return new Response('{}');
+    });
+    await closeOwnTabs();
+    expect(requested.filter(url => url.endsWith('/kept'))).toEqual([]);
+  });
+
   it('drops the record of a tab that is no longer there', async () => {
     const dir = profileWith({ parked: [{ targetId: 'gone', engine: 'brave', pid: deadPid() }] });
     stubBrowserWithTargets(['about:blank']);
@@ -363,16 +384,28 @@ describe('a browser left behind by a run that is gone (#1457)', () => {
   const addedExitListeners = () =>
     process.listeners('exit').filter(listener => !exitListenersBefore.includes(listener));
 
-  // A browser already up on the port: this run reattaches to it rather than launching.
-  function stubBrowserUp() {
-    vi.stubGlobal('fetch', async (url: string) => {
-      const path = new URL(url).pathname;
-      return new Response(path === '/json/list' ? '[]' : '{}');
-    });
+  // A browser already up on the port: this run reattaches to it rather than launching. The socket
+  // never opens, so newTab stops right after the claim is decided.
+  function stubBrowserUp(id = 'ours') {
+    const version = JSON.stringify({ webSocketDebuggerUrl: `ws://x/devtools/browser/${id}` });
+    vi.stubGlobal(
+      'fetch',
+      async (url: string) =>
+        new Response(new URL(url).pathname === '/json/version' ? version : '[]'),
+    );
+    vi.stubGlobal(
+      'WebSocket',
+      class extends EventTarget {
+        constructor() {
+          super();
+          queueMicrotask(() => this.dispatchEvent(new Event('error')));
+        }
+      },
+    );
   }
 
   it('closes a browser a dead reika launched, which it only reattached to', async () => {
-    const dir = profileWith({ launchedBy: deadPid(), parked: [] });
+    const dir = profileWith({ launchedBy: deadPid(), browserId: 'ours', parked: [] });
     stubBrowserUp();
     await new ChromeHost({ profileDir: dir }).newTab().catch(() => undefined);
     expect(addedExitListeners()).toHaveLength(1);
@@ -380,7 +413,8 @@ describe('a browser left behind by a run that is gone (#1457)', () => {
   });
 
   it("leaves the user's own Chrome alone, and another live reika's", async () => {
-    for (const state of [{ parked: [] }, { launchedBy: process.pid, parked: [] }]) {
+    const live = { launchedBy: process.pid, browserId: 'ours', parked: [] };
+    for (const state of [{ parked: [] }, live]) {
       const dir = profileWith(state);
       stubBrowserUp();
       await new ChromeHost({ profileDir: dir }).newTab().catch(() => undefined);
@@ -389,20 +423,29 @@ describe('a browser left behind by a run that is gone (#1457)', () => {
     }
   });
 
-  it('claims the launch before the browser is up, so a signal mid-launch still closes it', async () => {
+  // The exit script closes Chrome without clearing the claim, so a stale one is the ordinary state.
+  it("does not take the user's own Chrome for one an earlier run launched", async () => {
+    const dir = profileWith({ launchedBy: deadPid(), browserId: 'ours', parked: [] });
+    stubBrowserUp('the-users');
+    await new ChromeHost({ profileDir: dir }).newTab().catch(() => undefined);
+    expect(addedExitListeners()).toEqual([]);
+  });
+
+  it('arms the close before the browser is up, and records which browser it launched', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'reika-search-'));
-    let up = false;
     vi.stubGlobal('fetch', async () => {
-      if (!up) throw new Error('connection refused');
-      return new Response('{}');
+      throw new Error('connection refused');
     });
+    let armedAtSpawn = 0;
     spawnedDetached.mockImplementationOnce(() => {
-      up = true;
+      armedAtSpawn = addedExitListeners().length;
+      stubBrowserUp('launched');
       return { unref() {} };
     });
     await new ChromeHost({ profileDir: dir, binary: '/bin/chrome' })
       .newTab()
       .catch(() => undefined);
-    expect(readSearchState(dir).launchedBy).toBe(process.pid);
+    expect(armedAtSpawn).toBe(1);
+    expect(readSearchState(dir)).toMatchObject({ launchedBy: process.pid, browserId: 'launched' });
   });
 });

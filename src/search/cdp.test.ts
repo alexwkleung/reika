@@ -567,7 +567,7 @@ describe('a challenge tab an earlier run left open', () => {
   it('reuses the tab still showing the check instead of raising another window', async () => {
     const s = spy();
     const host = hostWith(
-      [{ targetId: 'old', engine: 'duckduckgo', pages: [challengePage] }],
+      [{ targetId: 'old-1', engine: 'duckduckgo', pages: [challengePage] }],
       challengePage,
       s,
     );
@@ -578,20 +578,20 @@ describe('a challenge tab an earlier run left open', () => {
     expect(s.shown).toBe(1);
     // Still unsolved, so the leftover stays open for the user — and recorded under this run, not
     // forgotten: only the first pass's own tab is closed.
-    expect(host.forgotten).not.toContain('old');
+    expect(host.forgotten).not.toContain('old-1');
     expect(s.closed).toBe(1);
   });
 
   it('closes the leftover once its check has been solved, and raises no window', async () => {
     const s = spy();
     const host = hostWith(
-      [{ targetId: 'old', engine: 'duckduckgo', pages: [page(solved)] }],
+      [{ targetId: 'old-2', engine: 'duckduckgo', pages: [page(solved)] }],
       page(results(8)),
       s,
     );
     await expect(cdp(host).search('q')).resolves.toHaveLength(8);
     // The leftover goes first — it is the one that keeps Chrome from closing.
-    expect(host.forgotten[0]).toBe('old');
+    expect(host.forgotten[0]).toBe('old-2');
     expect(s.closed).toBeGreaterThanOrEqual(1);
     expect(s.shown).toBe(0);
   });
@@ -599,7 +599,7 @@ describe('a challenge tab an earlier run left open', () => {
   it('reuses a solved leftover as the tab that answers, rather than opening a fresh one', async () => {
     const s = spy();
     const host = hostWith(
-      [{ targetId: 'old', engine: 'duckduckgo', pages: [challengePage, page(solved)] }],
+      [{ targetId: 'old-3', engine: 'duckduckgo', pages: [challengePage, page(solved)] }],
       challengePage,
       s,
     );
@@ -613,12 +613,12 @@ describe('a challenge tab an earlier run left open', () => {
   it('leaves a leftover on another engine alone, and does not reuse it', async () => {
     const s = spy();
     const host = hostWith(
-      [{ targetId: 'old', engine: 'brave', pages: [challengePage] }],
+      [{ targetId: 'old-4', engine: 'brave', pages: [challengePage] }],
       page(results(8)),
       s,
     );
     await cdp(host).search('q');
-    expect(host.forgotten).not.toContain('old');
+    expect(host.forgotten).not.toContain('old-4');
     expect(s.closed).toBe(1);
     expect(host.detached).toBeGreaterThan(0);
     expect(s.navigated[0]).toContain('duckduckgo');
@@ -647,6 +647,43 @@ describe('a challenge tab an earlier run left open', () => {
     };
     await expect(unsolved(host).search('q')).rejects.toThrow(/bot check/);
     expect(noted).toEqual(['tab-2:duckduckgo']);
+  });
+
+  it('neither reloads nor raises a leftover still on its check when nobody waits', async () => {
+    const s = spy();
+    const states: string[] = [];
+    const host = hostWith(
+      [{ targetId: 'old-nowait', engine: 'duckduckgo', pages: [challengePage] }],
+      challengePage,
+      s,
+    );
+    const provider = new CdpSearchProvider(host, {
+      ...fast,
+      engines: [DUCKDUCKGO],
+      waitForChallenge: false,
+    });
+    await expect(
+      provider.search('q', { onChallenge: state => states.push(state) }),
+    ).rejects.toThrow(/bot check/);
+    expect(states).toEqual(['pending']);
+    // The one navigation is the first pass's own tab.
+    expect(s.navigated).toHaveLength(1);
+    expect(s.shown).toBe(0);
+    expect(host.forgotten).not.toContain('old-nowait');
+  });
+
+  it('gives a leftover to one of two parallel searches, and closes it under neither', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old-shared', engine: 'duckduckgo', pages: [challengePage] }],
+      challengePage,
+      s,
+    );
+    const provider = unsolved(host);
+    await Promise.allSettled([provider.search('a'), provider.search('b')]);
+    // A tab per first pass, and one more for the search that did not get the leftover.
+    expect(host.opened()).toBe(3);
+    expect(host.forgotten).not.toContain('old-shared');
   });
 });
 

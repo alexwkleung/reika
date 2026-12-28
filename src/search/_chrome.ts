@@ -38,11 +38,13 @@ export interface BrowserHost {
 
 // What reika knows about the browser it shares through a profile dir, written beside the profile
 // itself: Chrome takes the profile, this file is reika's (#1457).
-// `launchedBy` is the pid of the reika that launched this browser and so owns closing it (#920);
-// absent when the browser on the port was the user's own. `parked` are the tabs left open on a bot
+// `launchedBy` is the pid of the reika that launched a browser and so owns closing it (#920), and
+// `browserId` is which browser that was: the exit script cannot clear the claim, so a later Chrome
+// on the same port, the user's own included, would otherwise pass for it. `parked` are the tabs left open on a bot
 // check, by the run that raised them (`pid`), so a later run can reuse rather than raise another.
 export type SearchState = {
   launchedBy?: number;
+  browserId?: string;
   parked: { targetId: string; engine: string; pid: number }[];
 };
 
@@ -55,6 +57,7 @@ export function readSearchState(profileDir: string): SearchState {
     ) as Partial<SearchState>;
     return {
       launchedBy: Number.isInteger(raw.launchedBy) ? raw.launchedBy : undefined,
+      browserId: typeof raw.browserId === 'string' ? raw.browserId : undefined,
       parked: Array.isArray(raw.parked)
         ? raw.parked.filter(
             (p): p is { targetId: string; engine: string; pid: number } =>
@@ -194,11 +197,16 @@ export class ChromeHost implements BrowserHost {
       const tab = await this.attachTab(record.targetId);
       if (tab) out.push({ tab, engine: record.engine });
     }
-    const gone = state.parked.filter(
-      r => !pidAlive(r.pid) && !out.some(p => p.tab.targetId === r.targetId),
+    const gone = new Set(
+      state.parked
+        .filter(r => !pidAlive(r.pid) && !out.some(p => p.tab.targetId === r.targetId))
+        .map(r => r.targetId),
     );
-    if (gone.length)
-      this.writeState({ ...state, parked: state.parked.filter(r => !gone.includes(r)) });
+    if (gone.size) {
+      // Read again: a parallel search may have recorded its own tab while these were attached.
+      const now = this.state();
+      this.writeState({ ...now, parked: now.parked.filter(r => !gone.has(r.targetId)) });
+    }
     return out;
   }
 
@@ -287,6 +295,8 @@ export class ChromeHost implements BrowserHost {
       },
       async detach() {
         session.close();
+        // Not ours to close any more, on a signal either.
+        ownTabCloseUrls.delete(closeUrl);
       },
     };
     return { tab, session };
@@ -296,7 +306,7 @@ export class ChromeHost implements BrowserHost {
   // second one against the same profile dir fails outright (Chrome holds a lock on it).
   private async ensure(): Promise<void> {
     if (await this.alive()) {
-      this.adoptLaunch();
+      await this.adoptLaunch();
       return;
     }
     // Concurrent searches in one turn must not race two launches at the same profile.
@@ -309,14 +319,23 @@ export class ChromeHost implements BrowserHost {
   }
 
   // A browser this run reattached to is closed at this run's exit only when a reika launched it and
-  // is gone — otherwise it may be the user's own Chrome, which #920 keeps hands off. The state file
-  // is what tells the two apart; without it, a reattached browser is left alone as before.
-  private adoptLaunch(): void {
+  // is gone — otherwise it may be the user's own Chrome, which #920 keeps hands off. The recorded
+  // browser id is what tells the two apart; without a match, a reattached browser is left alone.
+  private async adoptLaunch(): Promise<void> {
+    const claim = this.state();
+    if (claim.launchedBy === undefined || !claim.browserId || pidAlive(claim.launchedBy)) return;
+    if ((await this.browserId()) !== claim.browserId) return;
     const state = this.state();
-    if (state.launchedBy === undefined || pidAlive(state.launchedBy)) return;
+    if (state.launchedBy !== claim.launchedBy) return;
     debugLog(`[cdp] taking over the browser pid ${state.launchedBy} launched`);
     this.writeState({ ...state, launchedBy: process.pid });
     this.armExitClose();
+  }
+
+  // Chrome names each launch with a fresh id, at the end of its debugger address.
+  private async browserId(): Promise<string | undefined> {
+    const url = await this.browserWsUrl().catch(() => undefined);
+    return url?.split('/').pop() || undefined;
   }
 
   private armExitClose(): void {
@@ -364,10 +383,8 @@ export class ChromeHost implements BrowserHost {
     const hidden = platform() === 'darwin' && !this.binary;
     // Armed before the spawn, so a signal while Chrome is starting does not leave it running
     // (#1457): the close script waits for the port rather than giving up on a browser that is not
-    // listening yet. `launchedBy` is the same claim in the state file, for a later run that
-    // reattaches after this one died without getting to its exit hook.
+    // listening yet.
     this.armExitClose();
-    this.writeState({ ...this.state(), launchedBy: process.pid });
     if (hidden) {
       spawn(
         '/usr/bin/open',
@@ -381,6 +398,9 @@ export class ChromeHost implements BrowserHost {
     while (Date.now() < deadline) {
       if (await this.alive()) {
         debugLog(`[cdp] browser ready on port ${this.port}`);
+        // The same claim on disk, for a later run that reattaches once this one is gone.
+        const browserId = await this.browserId();
+        this.writeState({ ...this.state(), launchedBy: process.pid, browserId });
         // Searches open their own windows, and the startup one would surface beside the first bot
         // check's tab. macOS only: elsewhere closing the last window quits Chrome.
         if (hidden) await this.closeStartupWindow();
@@ -473,6 +493,7 @@ export class ChromeHost implements BrowserHost {
     const state = this.state();
     if (state.launchedBy !== undefined) {
       delete state.launchedBy;
+      delete state.browserId;
       this.writeState(state);
     }
     debugLog('[cdp] browser shut down after idle timeout');
