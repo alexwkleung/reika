@@ -12,6 +12,7 @@ import {
   buildBrowserCloseScript,
   ChromeHost,
   closeOwnTabs,
+  openSession,
   readSearchState,
   STATE_FILE,
 } from './_chrome.js';
@@ -218,6 +219,33 @@ describe('buildBrowserCloseScript', () => {
     server.close();
     expect(closeAsked).toBe(true);
   });
+});
+
+describe('openSession', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Node's WebSocket drops a send on a closed socket silently, so without the close event each call
+  // waits out the 20s timeout (#1460).
+  it('fails calls at once when the socket closes, those in flight and those after', async () => {
+    const socket = new EventTarget();
+    vi.stubGlobal(
+      'WebSocket',
+      class extends EventTarget {
+        constructor() {
+          super();
+          socket.addEventListener('close', () => this.dispatchEvent(new Event('close')));
+          queueMicrotask(() => this.dispatchEvent(new Event('open')));
+        }
+        send() {}
+        close() {}
+      },
+    );
+    const session = await openSession('ws://x/y');
+    const inFlight = session.call('Runtime.evaluate');
+    socket.dispatchEvent(new Event('close'));
+    await expect(inFlight).rejects.toThrow(/closed/);
+    await expect(session.call('Page.enable')).rejects.toThrow(/closed/);
+  }, 2_000);
 });
 
 describe('closeOwnTabs', () => {
