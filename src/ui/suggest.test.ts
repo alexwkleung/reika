@@ -181,6 +181,7 @@ describe('argument hints', () => {
     expect(argumentHint('/model', commandHints(skills))).toBeNull();
     expect(argumentHint('/model ', commandHints(skills))).toBe('[name]');
     expect(argumentHint('/model q', commandHints(skills))).toBeNull();
+    expect(argumentHint('/worktree ', commandHints(skills))).toBe('<name> [prompt]');
     expect(argumentHint('/model  ', commandHints(skills))).toBeNull();
     expect(argumentHint('fix /model ', commandHints(skills))).toBeNull();
   });
@@ -202,8 +203,9 @@ describe('argument hints', () => {
     expect(accept('/mod')[1]).toBe('/model');
   });
 
-  it('writes every built-in hint as <required> or [optional]', () => {
-    for (const { args } of COMMANDS) if (args) expect(args).toMatch(/^(<[^<>]+>|\[[^[\]]+\])$/);
+  it('writes every built-in hint as <required> then [optional] arguments', () => {
+    const hint = /^(?=\S)(<[^<>]+>)?( ?\[[^[\]]+\])?$/;
+    for (const { args } of COMMANDS) if (args) expect(args).toMatch(hint);
   });
 
   // A JSON hint has no bracket to say that the command needs one (#1439): the entry carries it.
