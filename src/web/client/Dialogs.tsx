@@ -640,11 +640,14 @@ function ConfirmDialog({
             onPick={() => pick(i)}
           />
         ))}
-        <Quiet
-          label={d.sendsNothing ? 'Cancel' : 'Don’t send'}
-          disabled={a.disabled}
-          onClick={dontSend}
-        />
+        {/* The on/off dialogs number their own Cancel row; a second one beside it says nothing. */}
+        {d.options.includes('Cancel') ? null : (
+          <Quiet
+            label={d.sendsNothing ? 'Cancel' : 'Don’t send'}
+            disabled={a.disabled}
+            onClick={dontSend}
+          />
+        )}
       </div>
     </Frame>
   );
