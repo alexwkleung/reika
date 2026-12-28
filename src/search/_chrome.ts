@@ -681,7 +681,16 @@ export async function openSession(wsUrl: string): Promise<CdpSession> {
     });
   });
   let nextId = 0;
-  const pending = new Map<number, (value: unknown) => void>();
+  type Call = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+  const pending = new Map<number, Call>();
+  // A closed socket drops a send without an error, so a tab the user closed would otherwise hold
+  // every call for the full timeout (#1460).
+  let closed = false;
+  ws.addEventListener('close', () => {
+    closed = true;
+    for (const call of [...pending.values()]) call.reject(new Error('CDP connection closed'));
+    pending.clear();
+  });
   ws.addEventListener('message', event => {
     let msg: { id?: number };
     try {
@@ -690,12 +699,13 @@ export async function openSession(wsUrl: string): Promise<CdpSession> {
       return;
     }
     if (typeof msg.id === 'number') {
-      pending.get(msg.id)?.(msg);
+      pending.get(msg.id)?.resolve(msg);
       pending.delete(msg.id);
     }
   });
   return {
     call(method, params = {}) {
+      if (closed) return Promise.reject(new Error(`CDP ${method} failed: connection closed`));
       const id = ++nextId;
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -703,9 +713,15 @@ export async function openSession(wsUrl: string): Promise<CdpSession> {
           reject(new Error(`CDP ${method} timed out`));
         }, CALL_TIMEOUT_MS);
         timer.unref?.();
-        pending.set(id, value => {
-          clearTimeout(timer);
-          resolve(value);
+        pending.set(id, {
+          resolve: value => {
+            clearTimeout(timer);
+            resolve(value);
+          },
+          reject: error => {
+            clearTimeout(timer);
+            reject(error);
+          },
         });
         ws.send(JSON.stringify({ id, method, params }));
       });

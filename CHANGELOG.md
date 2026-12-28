@@ -152,7 +152,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A bot check that timed out on a search no longer piles up browser windows within one session: the
   tab the session left raised on a check is reused by the next search that meets the same check
   rather than raised again beside it, and is closed once the check is solved, so Chrome can reach
-  its idle shutdown. A tab a parallel search is still waiting on is left alone (#1460, #1461).
+  its idle shutdown. A tab a parallel search is still waiting on is left alone, and closing the
+  window by hand no longer stalls or fails the next search (#1460, #1461).
 - Repeated `reika search --no-wait` runs no longer pile up browser windows on a bot check, and no
   longer keep Chrome running after it: the tab raised on a check is recorded beside the browser's
   profile, so the next run reuses it instead of raising another, closes it once the check is solved,

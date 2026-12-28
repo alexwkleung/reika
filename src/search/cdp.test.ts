@@ -806,6 +806,104 @@ describe('a check tab this session left open (#1460)', () => {
     expect(tabs[1].navigated).toHaveLength(1);
     expect(tabs.slice(2).every(t => t.closed)).toBe(true);
   });
+
+  it('does not close a tab a parallel search took up while the sweep was probing it', async () => {
+    let probes = 0;
+    let sweeping = false;
+    let finishProbe = (_page: string) => {};
+    let parallel: Promise<unknown> | undefined;
+    const { host, tabs } = sessionHost(tab => {
+      if (tab === 2 && sweeping && ++probes === 1)
+        return new Promise(resolve => {
+          finishProbe = resolve;
+        });
+      // The second search is past its own sweep here, on its first pass over the engines.
+      if (tab === 3 && !sweeping) {
+        sweeping = true;
+        parallel = provider.search('c').catch((e: unknown) => e);
+      }
+      return challengePage;
+    });
+    const provider = new CdpSearchProvider(host, {
+      challengeWaitMs: 60,
+      challengePollMs: 10,
+      engines: [DUCKDUCKGO],
+    });
+    await expect(provider.search('a')).rejects.toThrow(/bot check/);
+    let closedUnderneath: boolean | undefined;
+    const second = provider.search('b', {
+      onChallenge: () => {
+        finishProbe(page(solved));
+        setTimeout(() => {
+          closedUnderneath = tabs[1].closed;
+        }, 20);
+      },
+    });
+    await expect(second).rejects.toThrow(/bot check/);
+    await parallel;
+    expect(probes).toBeGreaterThan(1);
+    expect(closedUnderneath).toBe(false);
+  });
+
+  // DuckDuckGo behind a check while Brave says nothing matched: the check is raised, not waited on.
+  const besideAnEmptyBrave = (tabs: () => TabRecord[]) => (tab: number) =>
+    tabs()[tab - 1].navigated.at(-1)?.includes('duckduckgo')
+      ? challengePage
+      : JSON.stringify({
+          links: [],
+          anchors: 2,
+          bodyText: 'Not many great matches came back for your search',
+        });
+
+  it('keeps one tab when two parallel searches raise the same check', async () => {
+    const { host, tabs } = sessionHost(n => besideAnEmptyBrave(() => tabs)(n));
+    const provider = unsolved(host, [DUCKDUCKGO, BRAVE]);
+    await Promise.all([provider.search('a'), provider.search('b')]);
+    expect(open(tabs)).toHaveLength(1);
+    expect(tabs.filter(t => t.detached)).toHaveLength(0);
+    expect(tabs.reduce((n, t) => n + t.shown, 0)).toBe(1);
+  });
+
+  it('raises no second tab beside the one a parallel search is waiting on', async () => {
+    let braveIsEmpty = false;
+    const { host, tabs } = sessionHost(n =>
+      braveIsEmpty || tabs[n - 1].navigated.at(-1)?.includes('duckduckgo')
+        ? besideAnEmptyBrave(() => tabs)(n)
+        : page(results(1)),
+    );
+    const provider = new CdpSearchProvider(host, {
+      challengeWaitMs: 60,
+      challengePollMs: 10,
+      engines: [DUCKDUCKGO, BRAVE],
+    });
+    let parallel: Promise<unknown> | undefined;
+    await provider.search('a', {
+      onChallenge: () => {
+        braveIsEmpty = true;
+        parallel ??= provider.search('b');
+      },
+    });
+    await expect(parallel).resolves.toEqual([]);
+    expect(tabs.reduce((n, t) => n + t.shown, 0)).toBe(1);
+    expect(tabs.filter(t => !t.closed)).toHaveLength(1);
+  });
+
+  it('opens a fresh tab when the one it would reuse was just closed by the user', async () => {
+    let userClosed = false;
+    const { host, tabs } = sessionHost(
+      tab => (tab === 2 && userClosed ? new Error('CDP connection closed') : challengePage),
+      () => {
+        // The second search has swept the tab by the time it opens its own.
+        if (tabs.length === 3) userClosed = true;
+      },
+    );
+    const provider = unsolved(host);
+    await expect(provider.search('a')).rejects.toThrow(/bot check/);
+    await expect(provider.search('b')).rejects.toThrow(/bot check/);
+    expect(tabs[1].navigated).toHaveLength(1);
+    expect(tabs[3].shown).toBe(1);
+    expect(open(tabs).map(t => t.targetId)).toEqual(['own-4']);
+  });
 });
 
 describe('a page that failed to load (#1457)', () => {
