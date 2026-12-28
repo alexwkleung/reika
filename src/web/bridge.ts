@@ -649,9 +649,11 @@ export function createWebBridge(
       }
       // A `/resume` picker's list no longer says what is open.
       supersedePicker('session');
-      const loaded = await resume(picked);
-      if (loaded) clearUploads();
-      return loaded ? { ok: true } : { ok: false, error: 'the session could not be read' };
+      const outcome = await resume(picked);
+      if (outcome === 'cancelled') return { ok: true };
+      if (outcome === 'failed') return { ok: false, error: 'the session could not be read' };
+      clearUploads();
+      return { ok: true };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     } finally {
@@ -710,16 +712,19 @@ export function createWebBridge(
     onTaken: () => {},
   });
 
-  const resume = async (entry: SessionEntry): Promise<boolean> => {
-    let rows: Message[];
+  // A resume cancelled at the folder question (#1426) leaves the conversation alone and is not a
+  // failure the tab is shown an error for.
+  const resume = async (entry: SessionEntry): Promise<'loaded' | 'cancelled' | 'failed'> => {
+    let rows: Message[] | null;
     try {
       rows = await controller.resumeSession(entry);
     } catch (e) {
       controller.append({ role: 'error', content: `resume failed: ${(e as Error).message}` });
-      return false;
+      return 'failed';
     }
+    if (rows === null) return 'cancelled';
     controller.replace(rows);
-    return true;
+    return 'loaded';
   };
 
   type AnswerMessage = Extract<ClientMessage, { type: 'answer' }>;

@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message, Mode } from '../types.js';
 import { messagesToChatParams } from '../provider/toolcall.js';
+import { repoPlace } from '../context/gitdir.js';
+import { runningSandboxed } from '../tools/_sandbox.js';
 import { serializeJsonl, TRANSCRIPT_VERSION, type TranscriptMeta } from './transcript.js';
 import {
   countRealTurns,
   forAutosave,
+  listProjectSessions,
   listSessions,
   loadSession,
   modelHistoryFromScrollback,
@@ -448,5 +453,116 @@ describe('typedLines', () => {
       { role: 'user', content: 'subagent task', nested: true },
     ];
     expect(typedLines(rows)).toEqual(['build it']);
+  });
+});
+
+// Real git repos and worktrees (#1426), skipped where the sandbox refuses to create a repo.
+describe.skipIf(runningSandboxed())('listProjectSessions', () => {
+  let base: string;
+  let root: string;
+  let main: string;
+  let stamp = 0;
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+
+  const save = async (
+    cwd: string,
+    title: string,
+    opts: { legacy?: boolean } = {},
+  ): Promise<string> => {
+    const dir = projectHistoryDir(cwd, root);
+    const path = join(dir, `s${++stamp}.jsonl`);
+    const place = await repoPlace(cwd);
+    await writeSession(
+      path,
+      { agent: [{ role: 'user', content: title }], chat: [] },
+      {
+        version: TRANSCRIPT_VERSION,
+        savedAt: `2026-09-22T00:00:${String(stamp).padStart(2, '0')}Z`,
+        model: 'm',
+        baseURL: 'http://127.0.0.1:1/v1',
+        cwd,
+        ...(place && !opts.legacy ? { repo: place.repo, rel: place.rel } : {}),
+        messageCount: 1,
+        mode: 'agent',
+      },
+    );
+    return path;
+  };
+
+  beforeEach(async () => {
+    stamp = 0;
+    base = await mkdtemp(join(tmpdir(), 'reika-repo-sessions-'));
+    root = join(base, 'history');
+    main = join(base, 'app');
+    await mkdir(main, { recursive: true });
+    git(main, 'init', '-q', '-b', 'main');
+    await writeFile(join(main, 'README.md'), 'base\n');
+    await mkdir(join(main, 'packages/a'), { recursive: true });
+    await mkdir(join(main, 'packages/b'), { recursive: true });
+    await writeFile(join(main, 'packages/a/a.txt'), 'a\n');
+    await writeFile(join(main, 'packages/b/b.txt'), 'b\n');
+    git(main, 'add', '.');
+    git(main, 'commit', '-q', '-m', 'base');
+    git(main, 'worktree', 'add', '-q', '-b', 'one', join(base, 'app-one'));
+  });
+  afterEach(async () => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('lists a session from any worktree of the repo and says which folder it was in', async () => {
+    const one = join(base, 'app-one');
+    const path = await save(one, 'in worktree one');
+    const fromMain = await listProjectSessions(main, root);
+    expect(fromMain.map(e => e.path)).toEqual([path]);
+    expect(fromMain[0]).toMatchObject({ cwd: one });
+    expect((await listProjectSessions(one, root)).map(e => e.path)).toEqual([path]);
+  });
+
+  it('keeps a deleted worktree’s session listed, while an old header with only that cwd drops out', async () => {
+    const one = join(base, 'app-one');
+    const kept = await save(one, 'recorded repo');
+    const legacy = await save(one, 'only cwd', { legacy: true });
+    expect((await listProjectSessions(main, root)).map(e => e.path).sort()).toEqual(
+      [kept, legacy].sort(),
+    );
+
+    rmSync(one, { recursive: true, force: true });
+    // The old file has no repo in its header and its folder is gone: it is left out rather than
+    // guessed at from the folder's name.
+    expect((await listProjectSessions(main, root)).map(e => e.path)).toEqual([kept]);
+  });
+
+  it('joins one monorepo package across worktrees and keeps two packages apart', async () => {
+    const one = join(base, 'app-one');
+    const a = await save(join(one, 'packages/a'), 'package a');
+    const b = await save(join(main, 'packages/b'), 'package b');
+
+    expect((await listProjectSessions(join(one, 'packages/a'), root)).map(e => e.path)).toEqual([
+      a,
+    ]);
+    expect((await listProjectSessions(join(main, 'packages/a'), root)).map(e => e.path)).toEqual([
+      a,
+    ]);
+    expect((await listProjectSessions(join(main, 'packages/b'), root)).map(e => e.path)).toEqual([
+      b,
+    ]);
+    expect((await listProjectSessions(main, root)).map(e => e.path)).toEqual([]);
+  });
+
+  it('leaves a folder outside a git repo listing just its own history dir', async () => {
+    const plain = join(base, 'plain');
+    await mkdir(plain, { recursive: true });
+    const mine = await save(plain, 'mine');
+    const elsewhere = join(base, 'elsewhere');
+    await mkdir(elsewhere, { recursive: true });
+    await save(elsewhere, 'not mine');
+    await save(main, 'in the repo');
+
+    expect((await listProjectSessions(plain, root)).map(e => e.path)).toEqual([mine]);
   });
 });

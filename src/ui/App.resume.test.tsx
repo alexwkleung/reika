@@ -187,6 +187,36 @@ describe('session auto-save and /resume', () => {
     app.unmount();
   });
 
+  it('asks where to open a session from another folder, and ctrl-c cancels (#1426)', async () => {
+    const other = mkdtempSync(join(tmpdir(), 'reika-resume-other-'));
+    await writeSession(
+      join(projectDir, 'other.jsonl'),
+      { agent: [{ role: 'user', content: 'from elsewhere' }], chat: [] },
+      {
+        version: 1,
+        savedAt: '2026-09-02T00:00:00.000Z',
+        model: 'test-model',
+        baseURL: CONFIG.baseURL,
+        cwd: other,
+        messageCount: 1,
+        mode: 'agent',
+      },
+    );
+    const app = await mountApp();
+    await submit(app, '/resume');
+    await waitFor(() => plain(app.lastFrame()).includes('• Resume'), 'the picker');
+    app.stdin.write('\r');
+    await waitFor(() => plain(app.lastFrame()).includes('Stay in'), 'the folder question');
+    const frame = plain(app.lastFrame());
+    expect(frame).toMatch(/Go to /);
+    expect(frame).toContain(other);
+    app.stdin.write('\x03');
+    await waitFor(() => !plain(app.lastFrame()).includes('Stay in'), 'the question closed');
+    expect(plain(app.lastFrame())).not.toContain('Resumed "from elsewhere"');
+    app.unmount();
+    rmSync(other, { recursive: true, force: true });
+  });
+
   it('opens on the session --continue found, and names it on exit', async () => {
     const first = await mountApp();
     await submit(first, 'fix the parser');

@@ -671,6 +671,23 @@ describe('history drawer', () => {
     expect(await resumeTo(bridge, 'a.jsonl')).toMatchObject({ ok: false, conflict: true });
   });
 
+  it('finds a session by file name when the scope covers several directories (#1426)', async () => {
+    const one = await saved(projectHistoryDir('/repo/one', root), 'a', 'from one');
+    const two = await saved(projectHistoryDir('/repo/two', root), 'b', 'from two');
+    const { controller, bridge } = setup();
+    const listed = [one, two].map((path, i) => ({
+      path,
+      title: i === 0 ? 'from one' : 'from two',
+      savedAt: '2026-09-22T00:00:00.000Z',
+      messageCount: 2,
+    }));
+    vi.spyOn(controller, 'sessionList').mockResolvedValue(listed);
+
+    expect((await list(bridge)).entries.map(e => e.id)).toEqual(['a.jsonl', 'b.jsonl']);
+    expect(await resumeTo(bridge, 'b.jsonl')).toEqual({ ok: true });
+    expect(controller.messages[0]).toMatchObject({ content: 'from two' });
+  });
+
   it('refuses an id the fresh list does not hold, and reads nothing', async () => {
     const path = await saved(project(), 'gone', 'x');
     const { controller, bridge, events } = setup();

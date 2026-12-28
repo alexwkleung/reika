@@ -32,6 +32,7 @@ import type * as Identity from './ui/identity.js';
 import { setAtLaunch } from './config.js';
 import { runningSandboxed } from './tools/_sandbox.js';
 import { helpText } from './agent/replycommands.js';
+import { repoPlace } from './context/gitdir.js';
 
 // The warm's stop at submit is the controller's own since #998; tests read its order beside the
 // front end's hooks.
@@ -1290,7 +1291,7 @@ describe('controller auto-save', () => {
     const path = controller.sessionPath!;
 
     controller.newConversation({ role: 'user', content: '/new', meta: true });
-    controller.replace(await controller.resumeSession({ path }));
+    controller.replace((await controller.resumeSession({ path })) ?? []);
     await settled(controller);
     expect(controller.sessionPath).toBe(path);
     expect(Number((await readFile(`${path}.lock`, 'utf8')).trim())).toBe(process.pid);
@@ -4055,5 +4056,177 @@ describe.skipIf(runningSandboxed())('controller /worktree', () => {
     await controller.runCommand('/worktree 1418', commandFront());
     expect(notes(controller).at(-1)).toMatch(/^\/worktree needs a git repository — /);
     expect(session.bundle.cwd).toBe(root);
+  });
+});
+
+// Repo-wide /resume across worktrees (#1426), against real git repos: the folder question, where a
+// resume opens, the file it continues in, and what the model is told. Skipped under the sandbox.
+describe.skipIf(runningSandboxed())('controller resume across worktrees', () => {
+  let base: string;
+  let history: string;
+  let repo: string;
+  let one: string;
+  const gitAt = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), 'reika-resume-repo-')));
+    history = join(base, 'history');
+    repo = join(base, 'app');
+    one = join(base, 'app-one');
+    await mkdir(repo);
+    gitAt(repo, 'init', '-q', '-b', 'main');
+    gitAt(repo, 'commit', '-q', '--allow-empty', '-m', 'base');
+    gitAt(repo, 'worktree', 'add', '-q', '-b', 'one', one);
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const open = (cwd: string) => {
+    const { controller, session } = controllerIn('agent', { autosave: true }, 'default', history);
+    session!.bundle.cwd = cwd;
+    controller.setStatus('idle');
+    return { controller, session: session! };
+  };
+  const saveSession = async (
+    cwd: string,
+    stem: string,
+    opts: { legacy?: boolean } = {},
+  ): Promise<string> => {
+    const path = join(projectHistoryDir(cwd, history), `${stem}.jsonl`);
+    const sides = {
+      agent: [user('fix the parser'), { role: 'assistant' as const, content: 'done' }],
+      chat: [],
+    };
+    const place = await repoPlace(cwd);
+    await writeSession(path, sides, {
+      ...metaFor(sides.agent, cwd, false),
+      ...(place && !opts.legacy ? { repo: place.repo, rel: place.rel } : {}),
+    });
+    return path;
+  };
+  const confirmOpen = async (controller: ReturnType<typeof open>['controller']): Promise<void> =>
+    vi.waitFor(() => {
+      if (!controller.confirm) throw new Error('no confirm dialog yet');
+    });
+  const lastSent = (session: ReturnType<typeof open>['session']): string =>
+    session.submit.mock.calls.at(-1)![0] as string;
+
+  it('asks about a different folder that exists, with Go to selected, and Go to moves there', async () => {
+    const path = await saveSession(one, 'in-one');
+    const { controller, session } = open(repo);
+    const resuming = controller.resumeSession({ path, title: 'fix the parser' });
+    await confirmOpen(controller);
+    const spec = controller.confirm!;
+    expect(spec.title).toBe('Resume');
+    expect(spec.options).toHaveLength(2);
+    expect(spec.options[0]).toContain(one);
+    expect(spec.options[1]).toContain(repo);
+    expect(spec.options[0]).toMatch(/^Go to /);
+    expect(spec.options[1]).toMatch(/^Stay in /);
+
+    controller.answerConfirm(0);
+    const rows = await resuming;
+    expect(rows).not.toBeNull();
+    expect(session.bundle.cwd).toBe(one);
+    expect(controller.sessionPath).toBe(path);
+    // Opened where it last was: no folder note is owed to the model.
+    await controller.runTurn('carry on', {}, {});
+    expect(lastSent(session)).toBe('carry on');
+  });
+
+  it('Stay keeps the current folder, the session’s own file, and tells the model about the move', async () => {
+    const path = await saveSession(one, 'in-one');
+    const { controller, session } = open(repo);
+    const resuming = controller.resumeSession({ path, title: 'fix the parser' });
+    await confirmOpen(controller);
+    controller.answerConfirm(1);
+    const rows = (await resuming)!;
+    expect(session.bundle.cwd).toBe(repo);
+    expect(controller.sessionPath).toBe(path);
+    expect(rows.some(m => m.role === 'system' && m.content.startsWith('Resumed '))).toBe(true);
+
+    await controller.runTurn('carry on', {}, {});
+    const sent = lastSent(session);
+    expect(sent).toContain('<folder>');
+    expect(sent).toContain(one);
+    expect(sent).toContain(repo);
+    expect(sent).toContain('carry on');
+
+    // Continuing writes the same file, in the other worktree's history directory: no copy here.
+    controller.append(user('and the lexer'));
+    await controller.saveNow();
+    expect(controller.sessionPath).toBe(path);
+    expect((await loadSession(path)).agent.map(m => ('content' in m ? m.content : ''))).toContain(
+      'and the lexer',
+    );
+    expect(await listSessions(projectHistoryDir(repo, history))).toEqual([]);
+  });
+
+  it('ctrl-c at the question cancels the resume and leaves the conversation alone', async () => {
+    const path = await saveSession(one, 'in-one');
+    const { controller } = open(repo);
+    const resuming = controller.resumeSession({ path, title: 'fix the parser' });
+    await confirmOpen(controller);
+    controller.answerConfirm('abort');
+    expect(await resuming).toBeNull();
+    expect(controller.confirm).toBeNull();
+    expect(controller.sessionPath).toBeNull();
+    expect(controller.messages).toEqual([]);
+    expect(existsSync(`${path}.lock`)).toBe(false);
+  });
+
+  it('does not ask for the same folder', async () => {
+    const path = await saveSession(repo, 'here');
+    const { controller, session } = open(repo);
+    const rows = await controller.resumeSession({ path, title: 'fix the parser' });
+    expect(rows).not.toBeNull();
+    expect(controller.confirm).toBeNull();
+    expect(session.bundle.cwd).toBe(repo);
+    expect(controller.sessionPath).toBe(path);
+  });
+
+  it('opens a deleted worktree’s session in the current folder with a line saying it is gone', async () => {
+    const path = await saveSession(one, 'gone');
+    await rm(one, { recursive: true, force: true });
+    const { controller, session } = open(repo);
+    const rows = (await controller.resumeSession({ path, title: 'fix the parser' }))!;
+    expect(controller.confirm).toBeNull();
+    expect(session.bundle.cwd).toBe(repo);
+    expect(controller.sessionPath).toBe(path);
+    expect(rows.some(m => m.role === 'system' && m.content.includes('is gone'))).toBe(true);
+    expect(rows.some(m => m.role === 'system' && m.content.includes(one))).toBe(true);
+
+    await controller.runTurn('carry on', {}, {});
+    const sent = lastSent(session);
+    expect(sent).toContain(one);
+    expect(sent).toContain(repo);
+  });
+
+  it('leaves out an old header whose folder is gone when listing the repo', async () => {
+    const legacy = await saveSession(one, 'legacy', { legacy: true });
+    const kept = await saveSession(one, 'kept');
+    await rm(one, { recursive: true, force: true });
+    const { controller } = open(repo);
+    const list = await controller.resumeList('');
+    expect('entries' in list && list.entries.map(e => e.path)).toEqual([kept]);
+    expect('entries' in list && list.entries.some(e => e.path === legacy)).toBe(false);
+  });
+
+  it('records the repo in the header at each save', async () => {
+    const { controller, session } = open(repo);
+    await controller.changeDirectory(repo, { role: 'user', content: `/cd ${repo}`, meta: true });
+    controller.append(user('hello'));
+    await controller.saveNow();
+    const header = await headerOf(controller.sessionPath!);
+    expect(header).toMatchObject({
+      cwd: session.bundle.cwd,
+      repo: (await repoPlace(repo))!.repo,
+      rel: '',
+    });
   });
 });

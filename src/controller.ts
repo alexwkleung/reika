@@ -73,11 +73,13 @@ import {
   formatUnattendedDeclines,
 } from './approval.js';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { inheritProfile, modeSwitchProfile, resolveProfile } from './config.js';
 import { bootstrap } from './context/bootstrap.js';
 import { budgetWarning, formatBudget } from './context/bundlesize.js';
 import { addFileToIndex } from './context/files.js';
+import { repoPlace, type RepoPlace } from './context/gitdir.js';
 import { debugLog, processSessionStem } from './debug.js';
 import { launchProfiles, persistableMode, type LastState } from './laststate.js';
 import { invokeMcpTool, mcpArgumentHint, parseMcpArgs, type McpCommand } from './mcp/tools.js';
@@ -91,6 +93,9 @@ import {
   modelHistoryFromScrollback,
   newSessionPath,
   projectHistoryDir,
+  listProjectSessions,
+  readSessionHeader,
+  sessionPlaceOf,
   ROOT_HISTORY_DIR,
   saveHeader,
   writeSession,
@@ -122,6 +127,8 @@ import {
   implementModeConfirmSpec,
   pastedUrlAnswer,
   pastedUrlConfirmSpec,
+  resumeFolderConfirmSpec,
+  RESUME_GO,
   skillConfirmSpec,
   TOGGLE_CANCEL,
   TOGGLE_OFF,
@@ -177,6 +184,29 @@ export type ControllerStatus = 'loading' | 'idle' | 'busy' | 'error';
 
 // What `/resume` comes to: sessions to pick from under a heading, or a line saying why not.
 export type ResumeList = { entries: SessionEntry[]; heading: string } | { reply: string };
+
+// What a resume found about the session's last folder (#1426): whether its file is this folder's
+// own (or another worktree's of the same repo), where it was last open, and whether that folder
+// is gone.
+export type ResumeOptions = { keepFile?: boolean; lastCwd?: string; goneFrom?: string };
+
+// Tells the model the folder moved under a resumed conversation (#1426): it is full of paths from
+// the old one, and nothing else in the history says they no longer name the working tree.
+function folderMovedBlock(from: string, to: string): string {
+  return [
+    '<folder>',
+    `This session was saved in ${from} and is now open in ${to}. Earlier messages refer to paths in ${from}; the working folder is now ${to}, and relative paths resolve there.`,
+    '</folder>',
+  ].join('\n');
+}
+
+const isDirectory = async (path: string): Promise<boolean> => {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 // Null as soon as `signal` aborts, whatever step the work is on: the user stops waiting then, and a
 // step that does not take the signal (a link's fetch) ends on its own bound.
@@ -556,10 +586,12 @@ export type Controller = {
     sides: SessionSides,
     from: { title?: string; path: string },
     claim?: SessionClaim | null,
+    opts?: ResumeOptions,
   ): Message[];
   // Reads a saved session and loads it, for every front end. Rejects when the file cannot be read,
-  // with the conversation on screen untouched.
-  resumeSession(from: { title?: string; path: string }): Promise<Message[]>;
+  // with the conversation on screen untouched. Null when the user cancelled at the folder question
+  // (`#1426`), which leaves the conversation as it was.
+  resumeSession(from: { title?: string; path: string }): Promise<Message[] | null>;
   // Both sides' scrollbacks, whichever one is on screen.
   sides(): Record<Side, Message[]>;
   // The side not on screen, and how many prompts it holds: a resumed chat seen from agent mode is
@@ -582,7 +614,8 @@ export type Controller = {
   // chats (#875), and a project with nothing to list falls back to the manual saves.
   resumeList(args: string): Promise<ResumeList>;
   // The web history drawer's list, newest first: unlike `resumeList`, answered while busy, with no
-  // fallback to the root, no chat filter, and the session in progress kept. Empty before boot.
+  // fallback to the root, no chat filter, and the session in progress kept. `project` covers the
+  // whole repo (#1426). Empty before boot.
   sessionList(scope: 'project' | 'root'): Promise<SessionEntry[]>;
   // Runs one prompt through the session as the controller's mode (or `opts.mode`) and hands back
   // what it emitted, or nothing before the session has booted. Busy for each loop turn it runs
@@ -702,6 +735,12 @@ export function createController(opts: {
   // so opening a session and leaving neither copies a /save file into the project nor re-stamps
   // a project session as the newest.
   let saveHold: number | null = null;
+  // Where the session's folder sits in its repo, kept current at boot and on every move (#1426).
+  // Null outside a git repo or before the folder was looked up; the header records it when known.
+  let cwdPlace: { cwd: string; place: RepoPlace | null } | null = null;
+  // Set when a resumed session opened in a different folder than it last ran in (#1426): the next
+  // model message is prefixed with it, since the conversation's paths still name the old folder.
+  let openedElsewhere: { from: string; to: string } | null = null;
   const historyRoot = opts.historyRoot ?? ROOT_HISTORY_DIR;
   const listeners = new Set<() => void>();
   // Whatever is running: a turn, a shell command or an MCP call.
@@ -829,10 +868,16 @@ export function createController(opts: {
       if (path !== sessionLock && path !== resumingPath) releaseSession(path);
     });
   };
-  const claimForResume = (path: string): SessionClaim | null =>
-    dirname(path) === projectDir() && session?.getSnapshot().config.autosave
-      ? claimSession(path)
-      : null;
+  const claimForResume = (path: string, keepFile: boolean): SessionClaim | null =>
+    keepFile && session?.getSnapshot().config.autosave ? claimSession(path) : null;
+  // Whether a file sits directly in one of the history root's project directories, rather than
+  // being a manual /save at the root (#1426): only a project file continues in place.
+  const inProjectsDir = (path: string): boolean =>
+    dirname(dirname(path)) === join(historyRoot, 'projects');
+  // Where the session's folder sits in its repo, from the boot/move lookup when it is the folder
+  // the header is for. The header is built synchronously, so it cannot look the folder up here.
+  const placeForHeader = (cwd: string): RepoPlace | null =>
+    cwdPlace?.cwd === cwd ? cwdPlace.place : null;
   const saveNow = (): Promise<void> => {
     stopSaveTimer();
     const dir = projectDir();
@@ -907,11 +952,13 @@ export function createController(opts: {
   const transcriptMeta = (s: Session, msgs: Message[], midTurn: boolean): TranscriptMeta => {
     const cfg = s.getSnapshot().config;
     const profile = cfg.profiles[s.profile] ?? cfg.profiles.default;
+    const place = placeForHeader(s.bundle.cwd);
     return buildTranscriptMeta({
       msgs,
       model: profile.model,
       baseURL: profile.baseURL,
       cwd: s.bundle.cwd,
+      ...(place ? { repo: place.repo, rel: place.rel } : {}),
       mode: snapshot.mode,
       midTurn,
       status: {
@@ -1061,6 +1108,7 @@ export function createController(opts: {
         canAsk: !cfg.unattended,
       });
       attachSession(s, started.own);
+      cwdPlace = { cwd: s.bundle.cwd, place: await repoPlace(s.bundle.cwd) };
       modelPinned = started.named;
       input.onSession?.(s, { profile: started.profile, own: started.own });
       // Startup only: a later /model switch reports its own window in /stats.
@@ -1114,7 +1162,15 @@ export function createController(opts: {
     if (!s || !cfg || stopped) return [];
     let notices = turn.notices ?? [];
     const activeMode = turn.mode ?? snapshot.mode;
-    return s.submit(text, {
+    // A resumed session that opened somewhere else tells the model so with its next message
+    // (#1426). Prefixed to the user's text, as shell-mode runs are: their message has no request
+    // of its own beside the conversation it continues.
+    let input = text;
+    if (openedElsewhere) {
+      input = `${folderMovedBlock(openedElsewhere.from, openedElsewhere.to)}\n\n${input}`;
+      openedElsewhere = null;
+    }
+    return s.submit(input, {
       mode: activeMode,
       // What this turn is recorded as on its prompt, which is not always what it runs as.
       recordAs: turnMode(snapshot.mode, activeMode),
@@ -1724,6 +1780,8 @@ export function createController(opts: {
         return;
       }
       s.updateBundle(() => bundle);
+      cwdPlace = { cwd: bundle.cwd, place: await repoPlace(bundle.cwd) };
+      openedElsewhere = null;
     } catch (e) {
       // Made, but not moved into: say where it is, so nothing is silently left behind.
       append(...echoIfSending(), {
@@ -2139,6 +2197,7 @@ export function createController(opts: {
       conversation++;
       stashed = {};
       heldShellRuns = [];
+      openedElsewhere = null;
       startedAt = Date.now();
       // A new conversation gets a new file.
       stopSaveTimer();
@@ -2171,22 +2230,79 @@ export function createController(opts: {
     },
     resumeSession: async from => {
       // Claimed before the read (#1444): claimed after it, an owner that saved its last turn and
-      // exited in between would leave this process holding the file with that turn missing.
-      const claim = claimForResume(from.path);
+      // exited in between would leave this process holding the file with that turn missing. A
+      // file in this folder's own history dir is the common case and is known synchronously.
+      const localFile = dirname(from.path) === projectDir();
+      let claim = localFile ? claimForResume(from.path, true) : null;
+      const giveBack = (): void => {
+        if (claim?.kind === 'held' && sessionLock !== from.path) releaseSession(from.path);
+      };
+      // Set before the first await: `handBack` on a freshly abandoned conversation gives the same
+      // file's marker back unless this resume is already known to be reading it (#1444).
       resumingPath = from.path;
       try {
+        const header = await readSessionHeader(from.path);
+        const lastCwd = typeof header?.cwd === 'string' ? header.cwd : undefined;
+        const currentCwd = session?.bundle.cwd;
+        let targetCwd = currentCwd ?? '';
+        let goneFrom: string | undefined;
+        // Only a folder that still exists can be gone to (#1426). A deleted one opens here with a
+        // line saying so, and ctrl-c at the question cancels the resume entirely.
+        if (session && currentCwd && lastCwd && lastCwd !== currentCwd) {
+          if (await isDirectory(lastCwd)) {
+            const choice = await controller.openConfirm(
+              resumeFolderConfirmSpec({ title: from.title, last: lastCwd, current: currentCwd }),
+            );
+            if (choice === 'abort') {
+              giveBack();
+              return null;
+            }
+            if (choice === RESUME_GO) targetCwd = lastCwd;
+          } else {
+            goneFrom = lastCwd;
+          }
+        }
+        const targetPlace = session ? await repoPlace(targetCwd) : null;
+        // A session continues in its own file when it is this folder's, or another worktree's of
+        // the same repo and place in the checkout (#1426); a copy, the root's /save, or another
+        // project starts a new file at its next save.
+        let keepFile =
+          (localFile && targetCwd === currentCwd) ||
+          (targetCwd !== '' && dirname(from.path) === projectHistoryDir(targetCwd, historyRoot));
+        if (!keepFile && targetPlace && inProjectsDir(from.path)) {
+          const filePlace = await sessionPlaceOf(header ?? {});
+          keepFile =
+            filePlace !== null &&
+            filePlace.repo === targetPlace.repo &&
+            filePlace.rel === targetPlace.rel;
+        }
+        if (keepFile && claim === null) claim = claimForResume(from.path, true);
+        // A file this process claimed as the current folder's, whose header sent the resume
+        // elsewhere and did not belong there, starts fresh instead: hand the marker back.
+        if (!keepFile && claim) {
+          giveBack();
+          claim = null;
+        }
         const sides = await loadSession(from.path);
-        // Save whatever this session had before it is replaced.
+        // Save whatever this session had before it is replaced: before any move, so the old
+        // conversation stays in the folder it was written in.
         await controller.saveNow();
-        return controller.loadConversation(sides, from, claim);
+        if (session && currentCwd && targetCwd !== currentCwd) {
+          const bundle = await bootstrap(targetCwd, session.bundle.repoMapBudget);
+          session.updateBundle(() => bundle);
+          cwdPlace = { cwd: bundle.cwd, place: await repoPlace(bundle.cwd) };
+          openedElsewhere = null;
+          if (opts.pollPr) void checkPr();
+        }
+        return controller.loadConversation(sides, from, claim, { keepFile, lastCwd, goneFrom });
       } catch (e) {
-        if (claim?.kind === 'held' && sessionLock !== from.path) releaseSession(from.path);
+        giveBack();
         throw e;
       } finally {
         resumingPath = null;
       }
     },
-    loadConversation: (sides, from, claim = claimForResume(from.path)) => {
+    loadConversation: (sides, from, claim, resume) => {
       conversation++;
       setLive(emptyLive());
       stashed = {};
@@ -2200,14 +2316,15 @@ export function createController(opts: {
       // Finding a live owner's marker is not a refusal — the history loads in full and the next
       // new turn opens a file of its own, which is better than turning the user away from a
       // session that is all there. With auto-save off nothing is written, so nothing to guard.
-      const own = dirname(from.path) === projectDir();
-      const copy = claim?.kind === 'copy';
+      const own = resume?.keepFile ?? dirname(from.path) === projectDir();
+      const resolvedClaim = claim === undefined ? claimForResume(from.path, own) : claim;
+      const copy = resolvedClaim?.kind === 'copy';
       sessionPath = own && !copy ? from.path : null;
-      sessionLock = claim?.kind === 'held' ? from.path : null;
+      sessionLock = resolvedClaim?.kind === 'held' ? from.path : null;
       if (sessionPath) logSessionFile(sessionPath);
-      if (claim?.kind === 'copy') {
+      if (resolvedClaim?.kind === 'copy') {
         debugLog(
-          `[reika:debug] session copy-of=${basename(from.path)} held-by=${claim.pid ?? 'unknown'}`,
+          `[reika:debug] session copy-of=${basename(from.path)} held-by=${resolvedClaim.pid ?? 'unknown'}`,
         );
       }
       saveHold = countRealTurns(sides.agent) + countRealTurns(sides.chat);
@@ -2236,7 +2353,22 @@ export function createController(opts: {
       session?.loadHistory(modelHistoryFromScrollback(active), modelHistoryFromScrollback(other));
       // ↑ reaches what was typed in the session being continued, after this launch's own lines.
       recordHistory(...typedLines(active));
+      const openedIn = session?.bundle.cwd;
+      openedElsewhere =
+        resume?.lastCwd && openedIn && resume.lastCwd !== openedIn
+          ? { from: resume.lastCwd, to: openedIn }
+          : null;
       const otherNote = other.length > 0 ? ` (+ ${other.length} on the ${offScreen} side)` : '';
+      const goneNote: Message[] =
+        resume?.goneFrom && openedIn
+          ? [
+              {
+                role: 'system',
+                tone: 'warn',
+                content: `The folder this session was saved in is gone (${resume.goneFrom}), so it opened in ${openedIn}.`,
+              },
+            ]
+          : [];
       // About this process rather than the conversation, so it is not written into the copy: a
       // copy reopened later would be reading a line that stopped being true when this one exited.
       const copyNote: Message[] = copy
@@ -2256,6 +2388,7 @@ export function createController(opts: {
           role: 'system',
           content: `Resumed "${from.title ?? 'untitled'}" — ${active.length} ${onScreen} messages${otherNote}${switchedTo ? `, switched to ${switchedTo} mode,` : ''} from ${from.path}`,
         },
+        ...goneNote,
         ...copyNote,
         // What the mode change printed: the model it brought, which belongs under the receipt.
         ...snapshot.messages,
@@ -2286,6 +2419,8 @@ export function createController(opts: {
       try {
         const bundle = await bootstrap(cwd, session.bundle.repoMapBudget);
         session.updateBundle(() => bundle);
+        cwdPlace = { cwd: bundle.cwd, place: await repoPlace(bundle.cwd) };
+        openedElsewhere = null;
         append({ role: 'system', content: `cwd is now ${cwd}` });
         // Another project's branch, maybe another PR.
         if (opts.pollPr) void checkPr();
@@ -2339,8 +2474,11 @@ export function createController(opts: {
       let entries: SessionEntry[] = [];
       let heading = 'saved with /save';
       if (target !== 'root') {
-        // The session in progress is not something to resume into.
-        entries = (await listSessions(dir)).filter(e => e.path !== sessionPath);
+        // The session in progress is not something to resume into. The whole repo's sessions are
+        // offered from any worktree (#1426), or just this folder's outside a git repo.
+        entries = (await listProjectSessions(session.bundle.cwd, historyRoot)).filter(
+          e => e.path !== sessionPath,
+        );
         if (chatsOnly) entries = entries.filter(e => e.chat);
         heading = chatsOnly ? 'chats in this project' : 'this project';
       }
@@ -2371,8 +2509,7 @@ export function createController(opts: {
       // for on that news (the web drawer) would read the directory before the write landed.
       await saveChain;
       if (scope === 'root') return session ? listSessions(historyRoot, true) : [];
-      const dir = projectDir();
-      return dir ? listSessions(dir) : [];
+      return session ? listProjectSessions(session.bundle.cwd, historyRoot) : [];
     },
     runTurn,
     submitPrompt: async (text, input, front) => {

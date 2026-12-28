@@ -48,4 +48,29 @@ describe('ResumeSelect', () => {
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) expect(row).toMatch(/\d+ msgs?\b/);
   });
+
+  it('says which folder a session from another worktree was in (#1426)', () => {
+    const one = {
+      path: '/h/a.jsonl',
+      title: 'from one',
+      savedAt: new Date(2026, 8, 22).toISOString(),
+      messageCount: 2,
+      cwd: '/repo/app-one',
+    };
+    const other = render(
+      <ResumeSelect entries={[one]} selectedIndex={0} heading="x" currentCwd="/repo/app" />,
+    );
+    expect(other.lastFrame()).toContain('/repo/app-one');
+    other.unmount();
+
+    const same = render(
+      <ResumeSelect
+        entries={[{ ...one, cwd: '/repo/app' }]}
+        selectedIndex={0}
+        heading="x"
+        currentCwd="/repo/app"
+      />,
+    );
+    expect(same.lastFrame()).not.toContain('/repo/app');
+  });
 });

@@ -1,7 +1,12 @@
 import { basename, dirname } from 'node:path';
 import { scrubPaths } from '../ui/paths.js';
 import type { ResumeRequest } from '../launchflags.js';
-import { listSessions, projectHistoryDir, type SessionEntry } from './sessions.js';
+import {
+  listProjectSessions,
+  listSessions,
+  projectHistoryDir,
+  type SessionEntry,
+} from './sessions.js';
 
 // `--continue` and `--resume` (launchflags.ts): what the request comes to in this project, settled
 // before a front end starts so an unknown id is an error in the shell.
@@ -18,14 +23,15 @@ export function shortSessionId(path: string): string {
   return stemOf(path).split('-').at(-1)!;
 }
 
-// Throws on an id that names no session here, or more than one.
+// Throws on an id that names no session here, or more than one. With no `dir` this reads the
+// whole repo's sessions (#1426), as `/resume` does; `dir` names one directory to list instead.
 export async function resolveLaunchResume(
   request: ResumeRequest,
   cwd: string,
-  dir = projectHistoryDir(cwd),
+  dir?: string,
 ): Promise<LaunchResume> {
   if (request.kind === 'pick') return { kind: 'pick' };
-  const entries = await listSessions(dir);
+  const entries = dir ? await listSessions(dir) : await listProjectSessions(cwd);
   if (request.kind === 'latest') {
     return entries.length > 0
       ? { kind: 'entry', entry: entries[0] }
@@ -49,7 +55,9 @@ export async function resolveLaunchResume(
 }
 
 // The command that reopens a session, or null when nothing was saved. It is looked up by project,
-// so a session begun after a `/cd` says which directory to run it in.
+// so a session begun after a `/cd` says which directory to run it in. A session continued in
+// another worktree's history directory (#1426) is still found by `--resume <id>` from either
+// folder, since the lookup covers the repo; its file stays in the old directory.
 export function resumeCommand(
   sessionPath: string | null,
   dirs: { launch: string; current: string },
@@ -60,7 +68,10 @@ export function resumeCommand(
   const command = `${program} --resume ${shortSessionId(sessionPath)}`;
   const saved = dirname(sessionPath);
   if (saved === dirOf(dirs.launch)) return command;
-  return saved === dirOf(dirs.current)
-    ? `${command}  (in ${scrubPaths(dirs.current, dirs.launch)})`
-    : null;
+  if (saved === dirOf(dirs.current)) {
+    return `${command}  (in ${scrubPaths(dirs.current, dirs.launch)})`;
+  }
+  // os.homedir()/.config/reika/history/projects/<slug>-<hash>: any project dir's session is
+  // reachable from any folder of its repo. Another history root's dirs are not named here.
+  return basename(dirname(saved)) === 'projects' ? command : null;
 }

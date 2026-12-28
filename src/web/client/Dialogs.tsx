@@ -680,7 +680,17 @@ function ModelDialog({ id, d, send }: { id: string; d: Of<'model'>; send: Send }
   );
 }
 
-function SessionDialog({ id, d, send }: { id: string; d: Of<'session'>; send: Send }) {
+function SessionDialog({
+  id,
+  d,
+  send,
+  currentCwd,
+}: {
+  id: string;
+  d: Of<'session'>;
+  send: Send;
+  currentCwd?: string | null;
+}) {
   const a = useAnswer(send);
   useEscape(
     () => void a.answer({ type: 'answer', id, kind: 'session', session: null }),
@@ -699,7 +709,7 @@ function SessionDialog({ id, d, send }: { id: string; d: Of<'session'>; send: Se
             key={e.id}
             n={i + 1}
             label={e.title ?? 'untitled'}
-            detail={sessionMeta(e, now)}
+            detail={sessionMeta(e, now, currentCwd)}
             tag={e.chat ? 'chat' : null}
             disabled={a.disabled}
             autoFocus={i === 0}
@@ -723,6 +733,8 @@ type DialogsProps = {
   send: Send;
   // Images pasted into an answer or a decline reason go up the composer's way (#1247).
   upload?: Upload;
+  // The folder the session is in: a session row from another one says which (#1426).
+  currentCwd?: string | null;
   // A confirm's "Don't send": the input box takes its line back if it was this tab's.
   onDontSend?: () => void;
 };
@@ -735,7 +747,13 @@ export function Dialogs(props: DialogsProps & { held?: boolean }) {
   );
 }
 
-function OpenDialogView({ dialogs, send, upload, onDontSend = () => {} }: DialogsProps) {
+function OpenDialogView({
+  dialogs,
+  send,
+  upload,
+  currentCwd,
+  onDontSend = () => {},
+}: DialogsProps) {
   const first = dialogs[0];
   if (!first) return null;
   const { id, dialog: d } = first;
@@ -750,6 +768,6 @@ function OpenDialogView({ dialogs, send, upload, onDontSend = () => {} }: Dialog
     case 'model':
       return <ModelDialog key={id} id={id} d={d} send={send} />;
     case 'session':
-      return <SessionDialog key={id} id={id} d={d} send={send} />;
+      return <SessionDialog key={id} id={id} d={d} send={send} currentCwd={currentCwd} />;
   }
 }

@@ -164,16 +164,25 @@ export function scrubDialog(dialog: WireDialog, cwd: string): WireDialog {
       // Model names and base URLs, as the TUI's picker shows them.
       return dialog;
     case 'session':
-      return { ...dialog, entries: dialog.entries.map(e => scrubLeaves(e, display)) } as WireDialog;
+      return {
+        ...dialog,
+        entries: dialog.entries.map(e => ({
+          ...(scrubLeaves(e, display) as object),
+          // A bare folder label, scrubbed like the page's own cwd chip (#1426).
+          ...(e.cwd !== undefined ? { cwd: displayCwd(e.cwd) } : {}),
+        })),
+      } as WireDialog;
   }
 }
 
 export function scrubSessionList(list: WireSessionList, cwd: string): WireSessionList {
   return {
     ...list,
-    entries: list.entries.map(e =>
-      e.title === undefined ? e : { ...e, title: scrubDisplay(e.title, cwd) },
-    ),
+    entries: list.entries.map(e => ({
+      ...e,
+      ...(e.title === undefined ? {} : { title: scrubDisplay(e.title, cwd) }),
+      ...(e.cwd === undefined ? {} : { cwd: displayCwd(e.cwd) }),
+    })),
   };
 }
 

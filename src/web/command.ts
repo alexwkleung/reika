@@ -107,18 +107,7 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
     return 1;
   }
 
-  if (io.resume?.kind === 'entry') {
-    try {
-      const { entry } = io.resume;
-      // The launch notices were printed for this launch, so they stay, under the resumed rows.
-      const notices = controller.messages;
-      controller.replace([...(await controller.resumeSession(entry)), ...notices]);
-    } catch (e) {
-      io.stderr(`reika: could not resume: ${(e as Error).message}\n`);
-      await session.mcp.close();
-      return 1;
-    }
-  } else if (io.resume?.kind === 'notice') {
+  if (io.resume?.kind === 'notice') {
     controller.append({
       role: 'system',
       content: io.resume.text,
@@ -285,6 +274,22 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
         );
       }, timings.signInMs);
       signInTimer.unref();
+    }
+  }
+
+  // After the page can connect: resuming a session from another worktree asks which folder on
+  // that page (#1426), and the dialog can only be answered from there. The launch notices were
+  // printed for this launch, so they stay, under the resumed rows.
+  if (io.resume?.kind === 'entry') {
+    try {
+      const { entry } = io.resume;
+      const notices = controller.messages;
+      const resumed = await controller.resumeSession(entry);
+      if (resumed) controller.replace([...resumed, ...notices]);
+    } catch (e) {
+      io.stderr(`reika: could not resume: ${(e as Error).message}\n`);
+      await shutdown(1);
+      return 1;
     }
   }
 

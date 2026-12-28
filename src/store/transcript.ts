@@ -79,6 +79,12 @@ export type TranscriptMeta = {
   model: string;
   baseURL: string;
   cwd: string;
+  // The repo the session ran in (#1426): the shared git dir every worktree of it has, and the
+  // folder's path inside its checkout ('' at the root, `packages/a` below). Absent outside a git
+  // repo, and from transcripts written before #1426; a listing falls back to `cwd` when the folder
+  // still exists, and leaves the session out when it does not.
+  repo?: string;
+  rel?: string;
   messageCount: number;
   // Mode the session was in when it was saved. The per-turn history is derived, not passed:
   // `modes` below is computed from the messages themselves so the two can never disagree.
@@ -116,6 +122,9 @@ export function buildTranscriptMeta(opts: {
   model: string;
   baseURL: string;
   cwd: string;
+  // Where the folder sits in its repo (#1426), when it is in one.
+  repo?: string;
+  rel?: string;
   mode: Mode;
   status: TranscriptStatus;
   midTurn: boolean;
@@ -148,6 +157,7 @@ export function buildTranscriptMeta(opts: {
     model: opts.model,
     baseURL: opts.baseURL,
     cwd: opts.cwd,
+    ...(opts.repo !== undefined ? { repo: opts.repo, rel: opts.rel ?? '' } : {}),
     messageCount: msgs.length,
     mode: opts.mode,
     usage,
