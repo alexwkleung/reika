@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildSubmitInput,
   skillToConfirm,
@@ -185,6 +188,38 @@ describe('buildSubmitInput', () => {
       opts({ config: { ...config, pasteFetch: 'ask' } as Config }),
     );
     expect(unasked.declinedUrls).toBeUndefined();
+  });
+});
+
+describe('an attached image', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is labelled with the reader that ran, and names re-reading only where read exists', async () => {
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ choices: [{ message: { content: 'a red button' } }] }),
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'reika-submit-'));
+    try {
+      await writeFile(join(cwd, 'shot.png'), 'PNGBYTES');
+      const withVision = {
+        ...config,
+        visionModel: 'vis',
+        visionWithOcr: false,
+        baseURL: 'http://localhost:1/v1',
+        apiKey: '',
+      } as Config;
+      const agent = await buildSubmitInput('read ./shot.png', opts({ cwd, config: withVision }));
+      expect(agent.modelText).toContain("a vision model's description");
+      expect(agent.modelText).toContain('Reading it again');
+      const minimal = await buildSubmitInput(
+        'read ./shot.png',
+        opts({ cwd, config: withVision, mode: 'minimal' }),
+      );
+      expect(minimal.modelText).toContain('already read this image');
+      expect(minimal.modelText).not.toContain('Reading it again');
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 });
 

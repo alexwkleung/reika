@@ -107,6 +107,7 @@ export async function buildSubmitInput(
   };
   const expansion = await expandMentions(prompt, opts.cwd, {
     ocr,
+    visionModel: vision,
     sandbox: opts.config.sandbox,
     ocrLangs: opts.config.ocrLangs,
     signal: opts.signal,
