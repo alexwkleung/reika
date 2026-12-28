@@ -63,6 +63,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- When every engine behind a SearXNG instance refuses a search, the notice also says to set a proxy
+  under `outgoing.proxies` in SearXNG's own `settings.yml`, instead of only suggesting Chrome. The docs
+  have a new section on setting up SearXNG (#1463).
 - A mode command takes a prompt: `/plan add a dark mode` switches to plan mode and sends the text as
   the first prompt there, in one line instead of two. The text goes through the same expansions as a
   typed prompt (`@` files, pasted text, images, pasted links), and `/plan <text>` while already in
