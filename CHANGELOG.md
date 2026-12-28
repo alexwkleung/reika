@@ -178,7 +178,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - An image path in your message now reaches the model labelled as already read. Without the label, a
   model asked to `read ./shot.png` could open the file again and wait on a second description. An
-  `Attached …` line under the message now says it was attached, as it does for a pasted image.
+  `Attached …` line under the message now says it was attached, as it does for a pasted image (#1477).
 - On the web page, the on/off dialogs for `/approvals`, `/unattended` and `/anon` are headed by the
   setting's name instead of "Before sending", and no longer show "Don't send" beside their own
   Cancel. Nothing was being sent (#1469).
