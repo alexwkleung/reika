@@ -116,12 +116,49 @@ export const WORKING_WORDS = [
   // Plain English, deliberately a minority, so a long turn does not sound continuously in bloom.
   'Pondering',
   'Musing',
+  'Daydreaming',
+  'Dreaming',
   'Tinkering',
   'Whittling',
   'Noodling',
   'Wrangling',
   'Untangling',
   'Simmering',
+  // The tea corner: steeping was already covered above, so these take the brewer's and the
+  // pastry chef's side of it. Plausible English does most of the work; Coinage lives with the
+  // fruit and leaf kinds below.
+  'Brewing',
+  'Proofing', // dough rising, and a wink at proving something
+  'Rising',
+  'Whisking',
+  'Glazing', // pastries, and the gloss on a leaf
+  'Zesting',
+  'Chewing', // the boba one
+  'Snacking', // off-menu, but the line can afford a snack break
+  // Fruit, following the Cherrying / Cherryifying / Cherryizing house style: a plain -ing and
+  // an -ifying coinage per berry, kept under 17 chars.
+  'Berrying',
+  'Blueberrying',
+  'Blueberrifying',
+  'Strawberrying',
+  'Strawberrifying',
+  'Raspberrifying',
+  'Mangosting',
+  'Lycheeing',
+  'Peaching',
+  'Peachifying',
+  // Leaf and flower names turned into verbs.
+  'Matchaing',
+  'Oolonging',
+  'Jasmining',
+  // The oddballs, kept apart: plush toys and machine learning have no theme, and the
+  // rotation can be strange in small doses.
+  'Plushying',
+  'Plushifying',
+  'Inferencing',
+  'Hugging',
+  'Dearing',
+  'Drawing',
 ] as const;
 // A word holds for this many full shimmer sweeps, so it swaps in the pause after a sweep
 // rather than mid-glow, and a longer word stays up as long as it takes to sweep it.
