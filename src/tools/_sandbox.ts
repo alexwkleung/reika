@@ -55,7 +55,7 @@ export const SANDBOX_PROFILE_ERROR_CODE = 65;
 export const SANDBOX_EXEC_ERROR_PREFIX = 'sandbox-exec:';
 
 // Set on a sandboxed child only, so a test suite can tell it cannot create a git repo here (#1176).
-// Not REIKA_SANDBOX: that is the config, and every child inherits it whether sandboxed or not.
+// The one REIKA_* variable a command gets (`_commandenv.ts`).
 export const SANDBOXED_ENV = 'REIKA_SANDBOXED';
 
 /** Whether this process runs under reika's sandbox, read off the variable reika sets on the child. */

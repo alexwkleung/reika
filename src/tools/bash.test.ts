@@ -925,6 +925,21 @@ describe('bashTool — sandbox composition', { timeout: 20_000 }, () => {
     }
   });
 
+  it.each([{ sandbox: undefined }, { sandbox: false }])(
+    "keeps reika's own API keys out of a command's environment ($sandbox)",
+    async ({ sandbox }) => {
+      process.env.REIKA_BASH_TEST_API_KEY = 'example-key-0123456789';
+      try {
+        const r = await bashTool.run({ command: 'env' }, { cwd: tmpdir(), sandbox });
+        expect(r.payload).toContain('PATH=');
+        expect(r.payload).not.toContain('example-key-0123456789');
+        expect(r.payload).not.toContain('REIKA_BASH_TEST_API_KEY');
+      } finally {
+        delete process.env.REIKA_BASH_TEST_API_KEY;
+      }
+    },
+  );
+
   // The scratchpad workflow — `mktemp -d`, write, `rm -rf` — is the commonest thing a model does
   // outside cwd, and denying temp made python's mkdtemp fall through to cwd and write scratch into
   // the project. Real paths matter here: `/tmp` → `/private/tmp`, `$TMPDIR` → `/private/var/…`.
