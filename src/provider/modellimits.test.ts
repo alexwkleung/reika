@@ -74,6 +74,8 @@ describe('isCatalogEligible', () => {
     expect(isCatalogEligible('http://127.0.0.1:8000')).toBe(false);
     expect(isCatalogEligible('http://localhost:11434/v1')).toBe(false);
     expect(isCatalogEligible('http://192.168.1.20:8080/v1')).toBe(false);
+    expect(isCatalogEligible('http://host.docker.internal:8000/v1')).toBe(false);
+    expect(isCatalogEligible('http://gpu-box:8080/v1')).toBe(false);
     expect(isCatalogEligible('not a url')).toBe(false);
     expect(isCatalogEligible(HOSTED)).toBe(true);
   });

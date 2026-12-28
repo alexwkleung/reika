@@ -64,12 +64,15 @@ describe('chatTemplateKwargsFor', () => {
     expect(chatTemplateKwargsFor('http://100.101.102.103:8080/v1')).toEqual(preserve);
     expect(chatTemplateKwargsFor('http://gpu-box.local:8080/v1')).toEqual(preserve);
     expect(chatTemplateKwargsFor('http://gpu-box:8080/v1')).toEqual(preserve);
+    expect(chatTemplateKwargsFor('http://host.docker.internal:8000/v1')).toEqual(preserve);
+    expect(chatTemplateKwargsFor('http://host.containers.internal:8000/v1')).toEqual(preserve);
   });
 
   it('leaves hosted APIs and unparseable URLs without it', () => {
     expect(chatTemplateKwargsFor('https://api.openai.com/v1')).toBeUndefined();
     expect(chatTemplateKwargsFor('https://openrouter.ai/api/v1')).toBeUndefined();
     expect(chatTemplateKwargsFor('https://8.8.8.8/v1')).toBeUndefined();
+    expect(chatTemplateKwargsFor('https://api.internal.example.com/v1')).toBeUndefined();
     expect(chatTemplateKwargsFor('not a url')).toBeUndefined();
   });
 });

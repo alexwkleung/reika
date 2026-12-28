@@ -152,6 +152,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A model server reached at `host.docker.internal`, or any other `.internal` name, is now treated as a
+  local engine rather than a hosted API, so a Reika running in a container keeps the model's earlier
+  reasoning visible to it, shows prompt progress, and no longer runs subagents in parallel against one
+  local server. The models.dev lookup is skipped for those names and for ones without a dot (#1465).
 - A bot check that timed out on a search no longer piles up browser windows within one session: the
   tab the session left raised on a check is reused by the next search that meets the same check
   rather than raised again beside it, and is closed once the check is solved, so Chrome can reach

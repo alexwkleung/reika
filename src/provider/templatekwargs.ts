@@ -17,7 +17,8 @@ export function chatTemplateKwargsFor(baseURL: string): { preserve_thinking: tru
 }
 
 // A loopback, private or dotless host: an inference engine on the user's own network rather than
-// a hosted API. The note round's assistant prefill (#806) is gated on it too.
+// a hosted API. The note round's assistant prefill (#806) is gated on it too. `.internal` is reserved
+// for private use, and is how a container names its host (`host.docker.internal`, #1465).
 export function isLocalEngine(baseURL: string): boolean {
   let host: string;
   try {
@@ -26,5 +27,6 @@ export function isLocalEngine(baseURL: string): boolean {
     return false;
   }
   if (!host) return false;
+  if (/\.internal\.?$/.test(host)) return true;
   return classifyPrivateHost(host) !== undefined || (!host.includes('.') && !host.includes(':'));
 }
