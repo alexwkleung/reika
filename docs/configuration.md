@@ -267,6 +267,11 @@ window.
 
 ### Setting up SearXNG
 
+Chrome search is the recommended option on a machine with a desktop: it is built in, needs no server,
+and search engines block it far less. On macOS it is already on if Chrome is installed; elsewhere set
+`REIKA_CDP_SEARCH=1`. Use SearXNG on a machine with no desktop, or if you already run an instance. When
+Chrome search is on, it is used instead of SearXNG, so set `REIKA_CDP_SEARCH=0` to use your instance.
+
 Reika asks the instance for JSON, which SearXNG has off by default and refuses with a `403`. Turn it on
 in the instance's `settings.yml` and restart it:
 
