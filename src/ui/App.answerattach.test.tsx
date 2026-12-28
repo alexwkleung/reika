@@ -217,6 +217,28 @@ describe('a pasted image in a typed answer (#1241)', () => {
     app.unmount();
   });
 
+  it('shows the prompt while its image is described, and drops the row on a cancel', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-sending-'));
+    const shot = join(dir, 'shot.png');
+    await writeFile(shot, 'png');
+    CONFIG.visionModel = 'vis';
+    const app = await mountApp();
+    ocr.hang = true;
+    try {
+      await send(app, `@${shot}`);
+      await until(app, 'Describing image with vis', 'the wait label');
+      expect(plain(app.lastFrame())).toContain('sending › @/');
+      await press(app, '\x03', 'Cancelled. The prompt was not sent.', 'the cancel receipt');
+      expect(plain(app.lastFrame())).not.toContain('sending ›');
+      await until(app, 'shot.png', 'the prompt back in the box');
+    } finally {
+      ocr.hang = false;
+      delete CONFIG.visionModel;
+      app.unmount();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('ctrl-c ends a prompt whose image is still being read, and puts it back', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'reika-cancel-'));
     const shot = join(dir, 'shot.png');

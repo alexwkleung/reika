@@ -79,7 +79,7 @@ import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../display/shelll
 import { argumentHint } from '../display/commandhint.js';
 import { acceptSuggestion, type SuggestionState } from './suggest.js';
 import { buildSummary, hasActivity } from './summary.js';
-import { QueuedList, queuedRows } from './QueuedList.js';
+import { QueuedList, queuedRows, SENDING_ROWS, SendingRow } from './QueuedList.js';
 import { createController, type InputFrontEnd, type TurnFrontEnd } from '../controller.js';
 import { useLiveView } from './liveview.js';
 import { type SubmitAnswers } from '../agent/busyqueue.js';
@@ -277,6 +277,7 @@ export function App({
     queue,
     replaying,
     preparing,
+    sending,
     history,
     approval: pending,
     question,
@@ -1297,7 +1298,8 @@ export function App({
   const dialogReservedRows =
     statusExtraRows +
     (planSteps && (mode === 'agent' || mode === 'vibe') ? planProgressRows(planSteps) : 0) +
-    queuedRows(queue.length);
+    queuedRows(queue.length) +
+    (sending === null ? 0 : SENDING_ROWS);
 
   const otherChromeRows = dialogReservedRows + suggestionRows(suggestionState);
   // Hidden under a dialog like the running row, so it never takes rows a dialog budgets for.
@@ -1449,6 +1451,7 @@ export function App({
           {/* Spinner and queue sit *above* any overlay, not between it and the input: the
               overlay drops its bottom border and the input its top one so the two merge into
               one frame, and anything rendered in that gap lands inside the frame. */}
+          {sending === null ? null : <SendingRow text={sending} />}
           {status === 'busy' && pending === null && question === null ? (
             <Working
               // Definite harness actions (typecheck, loop recovery) take priority over the soft spin

@@ -249,6 +249,10 @@ export type ControllerSnapshot = {
   // The status is still idle through the first two, so this is what sends a second line to the
   // queue (#993).
   preparing: boolean;
+  // The line whose expansion the user is waiting on (an image described, a link fetched), as its
+  // bubble will show it; null when nothing is waited on. Live only: a cancel puts the line back in
+  // the box, and the terminal cannot take back a scrollback row.
+  sending: string | null;
   // What is waiting on the user, one of each at most: a tool asking to act, the model asking a
   // question (`ask_user`), and the harness asking before a prompt is sent.
   approval: ApprovalRequest | null;
@@ -685,6 +689,7 @@ export function createController(opts: {
     replaying: false,
     history: [],
     preparing: false,
+    sending: null,
     approval: null,
     question: null,
     confirm: null,
@@ -2545,7 +2550,9 @@ export function createController(opts: {
           pastes: input.pastes,
           // A cancelled expansion can still be finishing a step; its label is no longer true.
           onStage: stage => {
-            if (!expanding.signal.aborted) input.onStage(stage);
+            if (expanding.signal.aborted) return;
+            if (snapshot.sending === null) set({ sending: input.display ?? text });
+            input.onStage(stage);
           },
           signal: expanding.signal,
         });
@@ -2569,6 +2576,7 @@ export function createController(opts: {
           heldShellRuns = [];
         }
       } finally {
+        if (snapshot.sending !== null) set({ sending: null });
         input.onStage(null);
         expander = null;
         submitting = false;

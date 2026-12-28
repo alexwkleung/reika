@@ -232,6 +232,7 @@ describe('createController', () => {
       replaying: false,
       history: [],
       preparing: false,
+      sending: null,
       approval: null,
       question: null,
       confirm: null,
@@ -2466,6 +2467,33 @@ describe('controller.submitPrompt', () => {
     expect(typed.onBuilt).toHaveBeenCalledTimes(1);
     expect(typed.onStage).toHaveBeenLastCalledWith(null);
     expect(controller.messages).toEqual([user('fix the parser')]);
+  });
+
+  it('holds the line as typed while its expansion is waited on, and not for a plain prompt', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-sending-'));
+    const shot = join(dir, 'shot.png');
+    await writeFile(shot, 'png');
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ choices: [{ message: { content: 'a red button' } }] }),
+    );
+    try {
+      const { controller, session } = controllerIn('agent');
+      Object.assign(session!.config, { visionModel: 'vis', visionWithOcr: false });
+      const seen: (string | null)[] = [];
+      const onStage = vi.fn(() => seen.push(controller.getSnapshot().sending));
+      await controller.submitPrompt('hello', input({ onStage }), {});
+      expect(seen).toEqual([null]);
+      await controller.submitPrompt(
+        `see @${shot}`,
+        input({ onStage, display: `/plan see @${shot}` }),
+        {},
+      );
+      expect(seen).toEqual([null, `/plan see @${shot}`, null]);
+      expect(controller.getSnapshot().sending).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('applies a routed skill and prints its receipt under the bubble', async () => {

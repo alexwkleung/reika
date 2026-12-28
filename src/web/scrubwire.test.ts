@@ -224,6 +224,7 @@ const state = (over: Partial<WireState> = {}): WireState =>
     error: null,
     cwd: CWD,
     queue: [],
+    sending: null,
     pr: { number: 7, url: 'https://github.com/octocat/reika/pull/7' },
     ...over,
   }) as WireState;
@@ -231,12 +232,17 @@ const state = (over: Partial<WireState> = {}): WireState =>
 describe('scrubState', () => {
   it('shows the cwd as the TUI does and scrubs the error and queue', () => {
     const out = scrubState(
-      state({ error: `failed: ${HOME}/x`, queue: [{ content: `${CWD}/a.ts`, images: 0 }] }),
+      state({
+        error: `failed: ${HOME}/x`,
+        queue: [{ content: `${CWD}/a.ts`, images: 0 }],
+        sending: `read ${CWD}/a.png`,
+      }),
     );
     expect(out).toMatchObject({
       cwd: '~/proj',
       error: 'failed: ~/x',
       queue: [{ content: 'a.ts' }],
+      sending: 'read a.png',
     });
   });
 
