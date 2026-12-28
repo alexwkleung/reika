@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, unlinkSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -29,6 +30,7 @@ import { MODE_BANNERS } from './agent/modes.js';
 import type * as Bash from './tools/bash.js';
 import type * as Identity from './ui/identity.js';
 import { setAtLaunch } from './config.js';
+import { runningSandboxed } from './tools/_sandbox.js';
 import { helpText } from './agent/replycommands.js';
 
 // The warm's stop at submit is the controller's own since #998; tests read its order beside the
@@ -3431,6 +3433,27 @@ describe('controller.submit', () => {
     });
   });
 
+  describe('the questions a /worktree prompt raises (#1425)', () => {
+    it('asks about the prompt, not the whole line, before the worktree is made', async () => {
+      const { controller, session } = idle('agent', { skillAuto: 'ask' });
+      session!.bundle.skills = [verify];
+      const { front, calls } = inputFront();
+      const ask = asking(CONFIRM_ACCEPT, calls);
+      // No git here: the question is asked before anything runs, so a dismiss ends it there.
+      const dismissed = asking('abort');
+      await controller.submit('/worktree 1418 verify the change', {
+        ...front,
+        ask: dismissed,
+      });
+      expect(dismissed).toHaveBeenCalledTimes(1);
+      expect(controller.messages).toEqual([]);
+      expect(session!.submit).not.toHaveBeenCalled();
+      // Accepted, the skill matches the prompt text after the name.
+      await controller.submit('/worktree 1418 verify the change', { ...front, ask });
+      expect(ask).toHaveBeenCalled();
+    });
+  });
+
   it('takes a mode command whose text starts on the next line (#1437)', async () => {
     const { controller, session } = idle();
     await controller.submit('/plan\nadd a dark mode\nand a toggle', inputFront().front);
@@ -3847,5 +3870,142 @@ describe('controller.submit', () => {
         });
       });
     });
+  });
+});
+
+// `/worktree <name> [prompt]` (#1425) against real git repos. The git half — base choice, every
+// name-taken case — is agent/worktree.test.ts; this is the controller's half: the move, the
+// receipt, and the prompt that follows it. Skipped when a model runs the suite (#1176).
+describe.skipIf(runningSandboxed())('controller /worktree', () => {
+  let root: string;
+  let repo: string;
+  const git = (...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'reika-worktree-ctl-')));
+    repo = join(root, 'app');
+    await mkdir(repo);
+    git('init', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const echo = (content: string): Message => ({ role: 'user', content, meta: true });
+  const commandFront = (overrides: Partial<CommandFrontEnd> = {}) => ({
+    turn: {},
+    pastes: [],
+    exit: vi.fn(),
+    pickModel: vi.fn(),
+    pickSession: vi.fn(),
+    ...overrides,
+  });
+  const inRepo = () => {
+    const { controller, session } = controllerIn('agent');
+    session!.bundle.cwd = repo;
+    controller.setStatus('idle');
+    return { controller, session: session! };
+  };
+  const notes = (controller: ReturnType<typeof controllerIn>['controller']): string[] =>
+    controller.messages.filter(m => m.role === 'system').map(m => m.content);
+
+  it('creates the worktree, moves the session, and ends the receipt with the /cd back', async () => {
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree 1418', commandFront());
+    const path = join(root, 'app-1418');
+    expect(session.bundle.cwd).toBe(path);
+    expect(controller.messages[0]).toEqual(echo('/worktree 1418'));
+    expect(notes(controller)[0]).toBe('Making worktree 1418…');
+    expect(notes(controller).some(t => t.startsWith(`Worktree ${path} — new branch 1418`))).toBe(
+      true,
+    );
+    expect(notes(controller)).toContain(`Re-indexing ${path}…`);
+    expect(notes(controller)).toContain(`cwd is now ${path}`);
+    expect(notes(controller).at(-1)).toBe(`/cd ${repo}`);
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.status).toBe('idle');
+  });
+
+  it('sends the prompt from the new worktree, the typed line as its bubble', async () => {
+    const { controller, session } = inRepo();
+    let cwdAtSubmit = '';
+    session.submit.mockImplementationOnce(async () => {
+      cwdAtSubmit = session.bundle.cwd;
+      return [];
+    });
+    await controller.runCommand('/worktree 1418 work on issue 1418', commandFront());
+    const [sent, opts] = session.submit.mock.calls[0];
+    expect(sent).toBe('work on issue 1418');
+    expect(opts).toMatchObject({ display: '/worktree 1418 work on issue 1418' });
+    expect(cwdAtSubmit).toBe(join(root, 'app-1418'));
+  });
+
+  it('runs a skill command as the prompt, from the new checkout', async () => {
+    await mkdir(join(repo, '.reika', 'skills'), { recursive: true });
+    await writeFile(
+      join(repo, '.reika', 'skills', 'issue.md'),
+      '---\nname: issue\ndescription: Work on an issue\n---\nRun gh issue view.\n',
+    );
+    git('add', '.');
+    git('commit', '-q', '-m', 'skill');
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree 1418 /issue 1418', commandFront());
+    const [sent, opts] = session.submit.mock.calls[0];
+    expect(sent).toBe('Run gh issue view.\n\n1418');
+    expect(opts).toMatchObject({ display: '/worktree 1418 /issue 1418' });
+  });
+
+  it('says so instead of sending /name when only the old checkout has that skill', async () => {
+    await mkdir(join(repo, '.reika', 'skills'), { recursive: true });
+    await writeFile(
+      join(repo, '.reika', 'skills', 'local.md'),
+      '---\nname: local\ndescription: A local skill\n---\nLocal body.\n',
+    );
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree 1418 /local 1418', commandFront());
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.messages.at(-1)).toMatchObject({
+      role: 'system',
+      tone: 'warn',
+      content: expect.stringContaining('No skill /local in the new worktree'),
+    });
+  });
+
+  it('stays put and sends no prompt when git fails', async () => {
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree foo/.bar do the thing', commandFront());
+    expect(session.bundle.cwd).toBe(repo);
+    expect(session.submit).not.toHaveBeenCalled();
+    // The typed line is on record, since no turn's bubble took its place.
+    expect(controller.messages).toContainEqual(echo('/worktree foo/.bar do the thing'));
+    expect(notes(controller).at(-1)).toMatch(/^git worktree add failed — fatal: /);
+    expect(controller.status).toBe('idle');
+  });
+
+  it('switches to an existing worktree and sends the prompt there too', async () => {
+    const { controller, session } = inRepo();
+    git('worktree', 'add', '-q', '-b', 'z', join(root, 'app-z'));
+    await controller.runCommand('/worktree z take it from here', commandFront());
+    expect(session.bundle.cwd).toBe(join(root, 'app-z'));
+    expect(notes(controller).join('\n')).toContain('Switched to the existing worktree');
+    expect(session.submit.mock.calls[0][0]).toBe('take it from here');
+  });
+
+  it('prints usage with no name, and refuses outside a git repository', async () => {
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree', commandFront());
+    expect(controller.messages).toEqual([
+      echo('/worktree'),
+      { role: 'system', content: 'Usage: /worktree <name> [prompt]' },
+    ]);
+    session.bundle.cwd = root;
+    await controller.runCommand('/worktree 1418', commandFront());
+    expect(notes(controller).at(-1)).toMatch(/^\/worktree needs a git repository — /);
+    expect(session.bundle.cwd).toBe(root);
   });
 });

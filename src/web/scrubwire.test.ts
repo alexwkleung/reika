@@ -134,6 +134,19 @@ describe('scrubMessage', () => {
     expect(wire).toEqual({ role: 'user', content: 'hi' });
   });
 
+  it('keeps a worktree receipt’s /cd line usable after scrubbing (#1425)', () => {
+    // The session has moved to ../proj-1418: the old checkout is elsewhere, so the path collapses
+    // to `~/…` (which `/cd` expands) rather than to a path relative to the new folder.
+    const after = `${HOME}/proj-1418`;
+    const wire = scrubMessage({ role: 'system', content: `/cd ${CWD}` }, after);
+    expect(wire).toMatchObject({ content: '/cd ~/proj' });
+    const receipt = scrubMessage(
+      { role: 'system', content: `Worktree ${after} — new branch 1418.` },
+      after,
+    );
+    expect(receipt).toMatchObject({ content: 'Worktree ~/proj-1418 — new branch 1418.' });
+  });
+
   it('sends the prose before planChecks.at alone, with at at its end', () => {
     const prose = `edit ${CWD}/src/a.ts`;
     const wire = scrubMessage(

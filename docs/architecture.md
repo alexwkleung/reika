@@ -6,7 +6,7 @@
 
 **Bootstrap once.** The repo map, file index, project summary, `AGENTS.md` and cwd are built once at
 startup and held stable for the session, which is what lets the engine's prompt-prefix cache survive
-turn after turn. `/cd` is the only thing that re-runs bootstrap.
+turn after turn. `/cd` and `/worktree` are the only things that re-run bootstrap.
 
 **Repo map.** One line per source file, naming the definitions it exports, ranked so the files the rest of
 the repo depends on most are the first to fit inside `REIKA_REPO_MAP_BUDGET`. It is regex-per-language
@@ -34,7 +34,7 @@ OpenAI-compatible HTTP, so local engines and hosted APIs take the same path.
   project root for full coverage.
 - **Nothing re-indexes itself.** The file index, the repo map, `list`, `glob` and `grep` skip
   ignored paths (see [Tools](tools.md#gitignore-is-respected)), but a file changed outside Reika stays
-  invisible until `/cd .` re-indexes.
+  invisible until `/cd .` re-indexes. (A `/worktree <name>` re-indexes the new checkout the same way.)
 
 ## Approvals
 
