@@ -144,6 +144,12 @@ Search needs a provider. On macOS that is Chrome, found automatically; elsewhere
 `REIKA_CDP_SEARCH=1` or `REIKA_SEARXNG_URL`. `/search <query>` says which setting is missing. If Reika
 started with no network, both web tools are off until you restart it.
 
+### SearXNG answers `403`, or every engine was unavailable
+
+Both are fixed in the instance's `settings.yml`, not in Reika: a `403` usually means `json` is missing
+from `search.formats`, and blocked engines need a proxy under `outgoing.proxies`.
+[Setting up SearXNG](configuration.md#setting-up-searxng) has both.
+
 ### A browser window opens and asks for a bot check
 
 The search engine wants to know a person is there. Complete the check in that window, and the search
