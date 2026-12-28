@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { open, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { repoPlace, type RepoPlace } from '../context/gitdir.js';
 import { sessionStem } from '../debug.js';
 import type { Message } from '../types.js';
 import { deriveTitle, serializeJsonl, summarizeModels, type TranscriptMeta } from './transcript.js';
@@ -92,6 +93,12 @@ export type SessionEntry = {
   // The file holds a chat: a counted chat side, or (root only) a /save made in chat mode before
   // /save wrote the count (#882), whose turn count the header does not carry.
   chat?: true;
+  // The folder the session last saved in, and where that folder sat in its repo (#1426). `repo`
+  // and `rel` are absent outside a git repo, and from files written before the header carried
+  // them (a listing derives them from `cwd` when that folder still exists).
+  cwd?: string;
+  repo?: string;
+  rel?: string;
 };
 
 // Newest first. Only the header line is read — a session with its tool payloads can run to
@@ -111,20 +118,108 @@ export async function listSessions(dir: string, root = false): Promise<SessionEn
   for (const name of names) {
     const path = join(dir, name);
     const meta = await readHeader(path);
-    if (!meta || typeof meta.savedAt !== 'string') continue;
-    const chatTurns =
-      typeof meta.chatTurns === 'number' && meta.chatTurns > 0 ? meta.chatTurns : undefined;
-    entries.push({
-      path,
-      ...(typeof meta.title === 'string' ? { title: meta.title } : {}),
-      savedAt: meta.savedAt,
-      messageCount: typeof meta.messageCount === 'number' ? meta.messageCount : 0,
-      ...(typeof meta.model === 'string' ? { model: meta.model } : {}),
-      ...(chatTurns !== undefined ? { chatTurns } : {}),
-      ...(chatTurns !== undefined || (root && meta.mode === 'chat') ? { chat: true as const } : {}),
-    });
+    const entry = meta ? entryFromHeader(path, meta, root) : null;
+    if (entry) entries.push(entry);
   }
+  return sortEntries(entries);
+}
+
+function entryFromHeader(
+  path: string,
+  meta: Record<string, unknown>,
+  root: boolean,
+): SessionEntry | null {
+  if (typeof meta.savedAt !== 'string') return null;
+  const chatTurns =
+    typeof meta.chatTurns === 'number' && meta.chatTurns > 0 ? meta.chatTurns : undefined;
+  return {
+    path,
+    ...(typeof meta.title === 'string' ? { title: meta.title } : {}),
+    savedAt: meta.savedAt,
+    messageCount: typeof meta.messageCount === 'number' ? meta.messageCount : 0,
+    ...(typeof meta.model === 'string' ? { model: meta.model } : {}),
+    ...(chatTurns !== undefined ? { chatTurns } : {}),
+    ...(chatTurns !== undefined || (root && meta.mode === 'chat') ? { chat: true as const } : {}),
+    ...(typeof meta.cwd === 'string' ? { cwd: meta.cwd } : {}),
+    ...(typeof meta.repo === 'string' ? { repo: meta.repo } : {}),
+    ...(typeof meta.rel === 'string' ? { rel: meta.rel } : {}),
+  };
+}
+
+function sortEntries(entries: SessionEntry[]): SessionEntry[] {
   return entries.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+}
+
+// Where a header's session ran (#1426): the repo and path inside its checkout it recorded, or for
+// a file saved before the header carried them, what its `cwd` still names on disk. A folder that
+// is gone gives null rather than a guess from its name.
+export async function sessionPlaceOf(
+  meta: Record<string, unknown>,
+  lookup: (cwd: string) => Promise<RepoPlace | null> = repoPlace,
+): Promise<RepoPlace | null> {
+  if (typeof meta.repo === 'string') {
+    return { repo: meta.repo, rel: typeof meta.rel === 'string' ? meta.rel : '' };
+  }
+  if (typeof meta.cwd !== 'string') return null;
+  return lookup(meta.cwd);
+}
+
+// The project's sessions, widened to the whole repo (#1426): every worktree's sessions are listed
+// from any of them, including worktrees already deleted, since a session keeps the repo it ran in
+// in its header. Outside a git repo this is just the folder's own list, as it always was. Matching
+// is on the repo plus the path inside the checkout, so two monorepo packages stay apart. The
+// folder's own history dir is always listed whole: a session that `/cd`'d to another repo keeps
+// its file here while its header names the other one, and the exit line says to resume it here.
+export async function listProjectSessions(
+  cwd: string,
+  root = ROOT_HISTORY_DIR,
+): Promise<SessionEntry[]> {
+  const place = await repoPlace(cwd);
+  const ownDir = projectHistoryDir(cwd, root);
+  if (!place) return listSessions(ownDir);
+  const projects = join(root, 'projects');
+  let names: string[];
+  try {
+    names = (await readdir(projects, { withFileTypes: true }))
+      .filter(e => e.isDirectory())
+      .map(e => e.name);
+  } catch {
+    return [];
+  }
+  const places = new Map<string, Promise<RepoPlace | null>>();
+  const lookup = (dir: string): Promise<RepoPlace | null> => {
+    let found = places.get(dir);
+    if (!found) {
+      found = repoPlace(dir);
+      places.set(dir, found);
+    }
+    return found;
+  };
+  const entries: SessionEntry[] = [];
+  for (const name of names) {
+    const dir = join(projects, name);
+    let files: string[];
+    try {
+      files = (await readdir(dir)).filter(n => n.endsWith('.jsonl'));
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      const path = join(dir, file);
+      const meta = await readHeader(path);
+      if (!meta) continue;
+      const at = await sessionPlaceOf(meta, lookup);
+      const samePlace = at !== null && at.repo === place.repo && at.rel === place.rel;
+      if (!samePlace && dir !== ownDir) continue;
+      const entry = entryFromHeader(path, meta, false);
+      if (entry) entries.push({ ...entry, ...at });
+    }
+  }
+  return sortEntries(entries);
+}
+
+export async function readSessionHeader(path: string): Promise<Record<string, unknown> | null> {
+  return readHeader(path);
 }
 
 const HEADER_READ_BYTES = 64 * 1024;

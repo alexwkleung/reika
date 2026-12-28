@@ -290,6 +290,12 @@ export function App({
     decodeRate,
     pr,
   } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  // A confirm opened by the controller itself (a resume's folder question, #1426) never went
+  // through `askChoice`'s initial-row reset, so the row the last dialog was left on must not carry
+  // over: closing one parks the cursor back on row 0.
+  useEffect(() => {
+    if (confirm === null) setConfirmSelected(CONFIRM_DECLINE);
+  }, [confirm]);
   // The estimate is drawn only beside the total it was taken against (#925): the real count reaches
   // this component through the snapshot, which Ink commits separately, so the commit that brings it
   // drops the estimate and the chip neither blinks out nor double-counts.
@@ -834,12 +840,17 @@ export function App({
   const loadResumedSession = async (entry: SessionEntry): Promise<void> => {
     // Set before the first await, so the frame lands while the file is still being read.
     setResuming(`Resuming "${entry.title ?? 'untitled'}"`);
-    let resumed: Message[];
+    let resumed: Message[] | null;
     try {
       resumed = await controller.resumeSession(entry);
     } catch (e) {
       setResuming(null);
       controller.append({ role: 'error', content: `resume failed: ${(e as Error).message}` });
+      return;
+    }
+    // Cancelled at the folder question (#1426): the conversation on screen stays as it was.
+    if (resumed === null) {
+      setResuming(null);
       return;
     }
     let size = RESUME_FIRST_SLICE;
@@ -1537,6 +1548,7 @@ export function App({
               entries={resumeSelect.entries}
               selectedIndex={resumeSelected}
               heading={resumeSelect.heading}
+              currentCwd={session?.bundle.cwd}
               reservedRows={dialogReservedRows}
             />
           ) : confirm ? (

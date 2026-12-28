@@ -243,8 +243,13 @@ export type WireUpload = { id: string; chars: number | null };
 // Which upload an `[Image N]` in the text is.
 export type SubmittedImage = { marker: string; id: string };
 
-// What the history drawer lists. No path: `id` is what a `resume` names.
-export type WireSessionEntry = Omit<SessionEntry, 'path'> & { id: string; current?: true };
+// What the history drawer lists. No path: `id` is what a `resume` names. The repo's shared git
+// dir and the path inside the checkout stay on the server (#1426); only the session's folder goes
+// out, scrubbed, so a row from another worktree can say which one.
+export type WireSessionEntry = Omit<SessionEntry, 'path' | 'repo' | 'rel'> & {
+  id: string;
+  current?: true;
+};
 
 // `total` counts every match, of which `entries` holds the newest. `autosave` is false when the
 // project list is empty because nothing is saved, which the drawer says.
@@ -256,7 +261,7 @@ export type WireSessionList = {
 };
 
 export function wireSessionEntry(entry: SessionEntry, current: boolean): WireSessionEntry {
-  const { path, ...rest } = entry;
+  const { path, repo: _repo, rel: _rel, ...rest } = entry;
   return { ...rest, id: sessionId(path), ...(current ? { current: true as const } : {}) };
 }
 
@@ -280,6 +285,8 @@ export type WireDialog =
       accept?: string;
       // The row `n` moves to, when that is not row 0.
       decline?: number;
+      // No prompt waits on the answer: cancelling is "Cancel", not "Don't send".
+      sendsNothing?: true;
       initial: number;
     }
   | { kind: 'model'; targets: ModelTarget[] }
@@ -313,6 +320,7 @@ export function confirmDialog(spec: ConfirmSpec, initial = 0): WireDialog {
     options: [...spec.options],
     ...(spec.accept !== undefined ? { accept: spec.accept } : {}),
     ...(spec.decline !== undefined ? { decline: spec.decline.index } : {}),
+    ...(spec.sendsNothing ? { sendsNothing: true as const } : {}),
     initial,
   };
 }

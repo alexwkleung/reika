@@ -39,6 +39,26 @@ export async function findCommonGitDir(start: string): Promise<string | null> {
   }
 }
 
+// Where a folder sits in its repository (#1426): the shared git dir, which every worktree of a
+// repo has in common, and the folder's path inside its own checkout ('' at its root, `packages/a`
+// below it). A session is listed under this place, so worktrees join while two monorepo packages
+// stay apart. Null outside a git checkout, or when the folder no longer exists.
+export type RepoPlace = { repo: string; rel: string };
+
+export async function repoPlace(start: string): Promise<RepoPlace | null> {
+  const from = resolve(start);
+  for (let dir = from; ; dir = dirname(dir)) {
+    const gitDir = await gitDirAt(dir);
+    if (gitDir) {
+      const common = await commonDirOf(gitDir);
+      // realpath, so a worktree reached through a symlink and the main checkout name one repo.
+      const repo = await realpath(common).catch(() => common);
+      return { repo, rel: relative(dir, from).split(sep).join('/') };
+    }
+    if (dirname(dir) === dir) return null;
+  }
+}
+
 // Worktrees of the repo checked out at `root` that sit inside it, as `/`-separated relative paths.
 // Read from git's own registry, so a submodule (also a `.git` file) is never one of them.
 export async function worktreesInside(root: string): Promise<string[]> {

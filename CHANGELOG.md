@@ -72,6 +72,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- `/resume` and the web page's session list now cover the whole git repo, so a session started in
+  any worktree — including one since deleted — is listed from every other worktree, and a row from
+  another folder says which one. Resuming a session whose last folder still exists asks whether to
+  go there or stay in the current folder (ctrl-c cancels); a deleted folder opens the session in the
+  current one with a line saying so, and the model is told about the move with the next message.
+  Two monorepo packages stay separate lists, and a folder outside a git repo behaves as before
+  (#1467).
 - When every engine behind a SearXNG instance refuses a search, the notice also says to set a proxy
   under `outgoing.proxies` in SearXNG's own `settings.yml`, instead of only suggesting Chrome. The docs
   have a new section on setting up SearXNG (#1463).

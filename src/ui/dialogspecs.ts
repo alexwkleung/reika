@@ -1,6 +1,7 @@
 import { IMPLEMENT_MODES, type ImplementMode } from '../agent/turncommands.js';
 import type { PastedUrlAnswer } from '../agent/pastedurls.js';
 import type { SkillMatch } from '../skills/skillmatch.js';
+import { displayCwd } from './scrub.js';
 
 // The dialogs' rows and specs, apart from the Ink components that draw them: headless asks the
 // same questions on a terminal line (#872) and must not load Ink to do it.
@@ -39,6 +40,8 @@ export type ConfirmSpec = {
   accept?: string;
   // Where `n` lands when row 0 is not itself a "no", and its footer word. Row 0 when absent.
   decline?: { index: number; label: string };
+  // The question holds no prompt, so the page's "Before sending" and "Don't send" would be wrong.
+  sendsNothing?: true;
 };
 
 export function skillConfirmSpec(match: SkillMatch): ConfirmSpec {
@@ -110,5 +113,25 @@ export function toggleConfirmSpec(opts: { title: string; subtitle: string }): Co
     subtitle: opts.subtitle,
     details: [],
     options: ['on', 'off', 'Cancel'],
+  };
+}
+
+// Opening a session saved in another folder (#1426): row 0 goes to where the work was, which is
+// what the session's own history is full of paths for, and row 1 stays in the folder reika is in.
+// Only asked when the last folder still exists; absent or deleted, there is nothing to choose.
+export const RESUME_GO = 0;
+export const RESUME_STAY = 1;
+
+export function resumeFolderConfirmSpec(opts: {
+  title?: string;
+  last: string;
+  current: string;
+}): ConfirmSpec {
+  return {
+    title: 'Resume',
+    subtitle: `${opts.title ? `"${opts.title}"` : 'this session'} was last open in another folder`,
+    details: [],
+    options: [`Go to ${displayCwd(opts.last)}`, `Stay in ${displayCwd(opts.current)}`],
+    sendsNothing: true,
   };
 }

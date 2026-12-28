@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setDisplayRoot } from '../ui/paths.js';
 import { resolveLaunchResume, resumeCommand } from './launchresume.js';
@@ -85,5 +85,26 @@ describe('resumeCommand', () => {
   it('is null when nothing was saved, or the project cannot be named', () => {
     expect(resumeCommand(null, dirs, 'reika', dirOf)).toBeNull();
     expect(resumeCommand(at('/repo/third'), dirs, 'reika', dirOf)).toBeNull();
+  });
+
+  it('names a session continued in another worktree’s history dir (#1426)', () => {
+    const dirOfProjects = (cwd: string) => `/history/projects/${basename(cwd)}`;
+    expect(
+      resumeCommand(
+        '/history/projects/app-one/2026-12-01T00-00-00-000Z-8d90ed.jsonl',
+        { launch: '/repo/app', current: '/repo/app' },
+        'reika',
+        dirOfProjects,
+      ),
+    ).toBe('reika --resume 8d90ed');
+    // After a /cd out of that repo, only the folder it moved to is sure to list it.
+    expect(
+      resumeCommand(
+        '/history/projects/app-one/2026-12-01T00-00-00-000Z-8d90ed.jsonl',
+        { launch: '/repo/app', current: '/repo/other' },
+        'reika',
+        dirOfProjects,
+      ),
+    ).toBe('reika --resume 8d90ed  (in /repo/other)');
   });
 });

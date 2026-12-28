@@ -17,6 +17,7 @@ import {
   writeSession,
   type SessionSides,
 } from '../store/sessions.js';
+import { repoPlace } from '../context/gitdir.js';
 import { claimSession } from '../store/sessionlock.js';
 import { createSession, type SessionEvents } from '../session.js';
 import { buildSubmitInput, skillToConfirm, urlsToConfirm } from '../agent/submitinput.js';
@@ -257,12 +258,15 @@ async function runHeadlessTurn(
   // moment to exit before `process.exit` would kill it outright (#594).
   try {
     const { config, bundle } = session;
+    // Where the folder sits in its repo, for a resume from any worktree (#1426).
+    const place = await repoPlace(bundle.cwd);
     const meta = (midTurn: boolean): TranscriptMeta =>
       buildTranscriptMeta({
         msgs: session.transcript,
         model: config.model,
         baseURL: config.baseURL,
         cwd: bundle.cwd,
+        ...(place ? { repo: place.repo, rel: place.rel } : {}),
         mode,
         status: tracked.status(session),
         midTurn,

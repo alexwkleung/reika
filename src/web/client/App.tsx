@@ -236,6 +236,7 @@ export function App({
             dialogs={s.dialogs}
             send={send}
             upload={upload}
+            currentCwd={s.session?.cwd ?? null}
             onDontSend={() => restoreLine.current()}
             held={hold.held}
           />

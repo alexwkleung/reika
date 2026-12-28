@@ -135,6 +135,9 @@ describe('transcript path scrubbing', () => {
   it('collapses the meta cwd in both formats without emptying it', () => {
     const meta = { ...META, cwd: `${HOME}/Git/proj` };
     expect(renderTxt([], meta)).toContain('# cwd:      ~/Git/proj');
+    const placed = { ...meta, repo: `${HOME}/Git/proj/.git`, rel: 'packages/a' };
+    expect(serializeJsonl([], placed)).not.toContain(HOME);
+    expect(serializeJsonl([], placed, { redact: false })).toContain(placed.repo);
     expect(JSON.parse(serializeJsonl([], meta).split('\n')[0]).cwd).toBe('~/Git/proj');
   });
 

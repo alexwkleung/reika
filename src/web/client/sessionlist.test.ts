@@ -44,6 +44,12 @@ describe('sessionMeta', () => {
     expect(sessionMeta(entry({ model: 'qwen' }), now)).toBe('2h ago · 13 msgs · qwen');
     expect(sessionMeta(entry({ messageCount: 1 }), now)).toBe('2h ago · 1 msg');
   });
+
+  it('says which folder a session from another worktree was in (#1426)', () => {
+    const other = entry({ cwd: '~/Git/app-one' });
+    expect(sessionMeta(other, now, '~/Git/app')).toBe('2h ago · 13 msgs · ~/Git/app-one');
+    expect(sessionMeta(entry({ cwd: '~/Git/app' }), now, '~/Git/app')).toBe('2h ago · 13 msgs');
+  });
 });
 
 describe('sessionTitle', () => {

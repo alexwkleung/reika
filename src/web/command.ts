@@ -85,6 +85,16 @@ function waitUntilNotBusy(controller: ReturnType<typeof createController>): Prom
   });
 }
 
+function settledWithin(work: Promise<void>, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 // A number is a failure before anything listened (boot, or the port): exit with it.
 export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | number> {
   const controller = createController({
@@ -107,18 +117,7 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
     return 1;
   }
 
-  if (io.resume?.kind === 'entry') {
-    try {
-      const { entry } = io.resume;
-      // The launch notices were printed for this launch, so they stay, under the resumed rows.
-      const notices = controller.messages;
-      controller.replace([...(await controller.resumeSession(entry)), ...notices]);
-    } catch (e) {
-      io.stderr(`reika: could not resume: ${(e as Error).message}\n`);
-      await session.mcp.close();
-      return 1;
-    }
-  } else if (io.resume?.kind === 'notice') {
+  if (io.resume?.kind === 'notice') {
     controller.append({
       role: 'system',
       content: io.resume.text,
@@ -133,6 +132,7 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
   // Set once listening; onExit comes from a tab, so only after that.
   let server: Awaited<ReturnType<typeof startWebServer>> | null = null;
   let win: OpenedWindow | null = null;
+  let launchResume: Promise<void> | null = null;
 
   const bridge = createWebBridge(controller, { onExit: () => void shutdown(0) });
 
@@ -185,6 +185,8 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
         const running = controller.status === 'busy';
         controller.stop();
         if (running) await waitUntilNotBusy(controller);
+        // It swaps the conversation, so the save must not run in the middle of it.
+        if (launchResume) await settledWithin(launchResume, ABORT_SETTLE_MS);
         // A failed save must not leave the MCP servers running.
         await controller.saveNow().catch(() => {});
         await session!.mcp.close();
@@ -214,6 +216,16 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
     await session.mcp.close();
     io.stderr(`reika: could not listen on port ${args.port}: ${(e as Error).message}\n`);
     return 1;
+  }
+
+  // Before the link is out, so no tab can send a line into the conversation being replaced, and
+  // not awaited: a session from another worktree asks which folder on the page (#1426), and until
+  // that is answered the terminal must still take ctrl-c and Enter.
+  if (io.resume?.kind === 'entry') {
+    launchResume = bridge.resumeAtLaunch(io.resume.entry).catch((e: unknown) => {
+      io.stderr(`reika: could not resume: ${(e as Error).message}\n`);
+      void shutdown(1);
+    });
   }
 
   const header = `reika web (experimental) — ${session.config.model} in ${session.bundle.cwd}`;
