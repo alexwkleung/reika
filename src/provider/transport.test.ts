@@ -12,7 +12,7 @@ import {
 } from './transport.js';
 import type { ChatCompletionChunk, ChatCompletionRequest, SSEEvent } from './transport.js';
 import { resetStreamDispatcher } from './dispatcher.js';
-import { StreamDroppedError } from './streamdropped.js';
+import { StreamDroppedError, StreamEndedShortError } from './streamdropped.js';
 import { API_USER_AGENT } from '../version.js';
 
 const enc = new TextEncoder();
@@ -194,6 +194,39 @@ describe('a connection lost mid-reply', () => {
         expect(failure.message).toContain('dropped part-way through the reply');
         expect(failure.message).toContain(baseURL);
         expect(requests()).toBe(1);
+      },
+    );
+  });
+});
+
+describe('a stream closed cleanly mid-reply', () => {
+  it('raises a dropped-reply error naming the missing terminator', async () => {
+    await withServer(
+      res => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+        res.end();
+      },
+      async (baseURL, requests) => {
+        const failure = await drain(baseURL).catch(e => e);
+        expect(failure).toBeInstanceOf(StreamEndedShortError);
+        expect(failure).toBeInstanceOf(StreamDroppedError);
+        expect(failure.message).toContain(baseURL);
+        expect(failure.message).toContain('no finish_reason and no [DONE]');
+        expect(requests()).toBe(1);
+      },
+    );
+  });
+
+  it('takes a finish_reason as the end of a stream that sends no [DONE]', async () => {
+    await withServer(
+      res => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write('data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n');
+        res.end();
+      },
+      async baseURL => {
+        expect(await drain(baseURL)).toBe('hi');
       },
     );
   });

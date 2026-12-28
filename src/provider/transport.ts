@@ -3,7 +3,8 @@ import { isStreamTimeout, streamDispatcher, streamTimeoutMessage } from './dispa
 import type { ToolParameters } from '../types.js';
 import { API_USER_AGENT } from '../version.js';
 import { errorCode, rootMessage } from '../tools/_net.js';
-import { StreamDroppedError } from './streamdropped.js';
+import { StreamDroppedError, StreamEndedShortError } from './streamdropped.js';
+import { noteStreamEnd } from './streamend.js';
 import { formatDurationMs } from '../display/format.js';
 
 // llama-server's default since llama.cpp v0.7.0 (ggml-org/llama.cpp#30159); it was 8080 before.
@@ -475,6 +476,9 @@ export async function* streamChatCompletion(opts: {
   const res = await postWithRetry(url, opts.body, opts.apiKey, opts.signal, opts.onRateLimitWait);
   const reader = res.body!.getReader();
   const decoder = createSSEDecoder();
+  const endpoint = { baseURL: opts.baseURL, model: opts.body.model };
+  // Whether the server said the reply was whole: a finish_reason on a chunk, or `data: [DONE]`.
+  let ended = false;
   try {
     for (;;) {
       // A mid-stream silence (the server stalled after some tokens) surfaces here rather than on
@@ -492,17 +496,32 @@ export async function* streamChatCompletion(opts: {
       if (done) break;
       opts.onBytes?.();
       for (const ev of decoder.push(value)) {
-        if (ev.kind === 'done') return;
+        if (ev.kind === 'done') {
+          noteStreamEnd(endpoint);
+          return;
+        }
+        if (ev.chunk.choices?.[0]?.finish_reason) ended = true;
         yield ev.chunk;
       }
     }
     for (const ev of decoder.flush()) {
-      if (ev.kind === 'done') return;
+      if (ev.kind === 'done') {
+        noteStreamEnd(endpoint);
+        return;
+      }
+      if (ev.chunk.choices?.[0]?.finish_reason) ended = true;
       yield ev.chunk;
     }
   } finally {
     reader.releaseLock();
   }
+  // A body that ends with neither a finish_reason nor a `[DONE]` is a clean close, not an error: a
+  // server or proxy that cut the reply off looks identical to one that never sends either.
+  if (ended) {
+    noteStreamEnd(endpoint);
+    return;
+  }
+  throw new StreamEndedShortError(opts.baseURL);
 }
 
 // llama.cpp serves a native `/tokenize` at the server ROOT, not under `/v1` (unlike chat/completions,
