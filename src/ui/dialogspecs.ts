@@ -113,6 +113,7 @@ export function toggleConfirmSpec(opts: { title: string; subtitle: string }): Co
     subtitle: opts.subtitle,
     details: [],
     options: ['on', 'off', 'Cancel'],
+    sendsNothing: true,
   };
 }
 
