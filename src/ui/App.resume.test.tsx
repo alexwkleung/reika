@@ -212,7 +212,21 @@ describe('session auto-save and /resume', () => {
     expect(frame).toContain(other);
     app.stdin.write('\x03');
     await waitFor(() => !plain(app.lastFrame()).includes('Stay in'), 'the question closed');
+    await tick();
+    // Waiting on the user, not working: no frame has the spinner, before the question or after it.
+    const labelled = () => app.frames.some(f => plain(f).includes('Resuming "'));
+    expect(labelled()).toBe(false);
     expect(plain(app.lastFrame())).not.toContain('Resumed "from elsewhere"');
+
+    await submit(app, '/resume');
+    await waitFor(() => plain(app.lastFrame()).includes('• Resume'), 'the picker again');
+    app.stdin.write('\r');
+    await waitFor(() => plain(app.lastFrame()).includes('Stay in'), 'the question again');
+    app.stdin.write('2');
+    await tick();
+    app.stdin.write('\r');
+    await waitFor(() => plain(app.lastFrame()).includes('Resumed "'), 'the resume');
+    expect(labelled()).toBe(true);
     app.unmount();
     rmSync(other, { recursive: true, force: true });
   });

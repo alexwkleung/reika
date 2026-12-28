@@ -78,7 +78,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   go there or stay in the current folder (ctrl-c cancels); a deleted folder opens the session in the
   current one with a line saying so, and the model is told about the move with the next message.
   Two monorepo packages stay separate lists, and a folder outside a git repo behaves as before
-  (#1467).
+  (#1467, #1470).
 - When every engine behind a SearXNG instance refuses a search, the notice also says to set a proxy
   under `outgoing.proxies` in SearXNG's own `settings.yml`, instead of only suggesting Chrome. The docs
   have a new section on setting up SearXNG (#1463).

@@ -590,8 +590,12 @@ export type Controller = {
   ): Message[];
   // Reads a saved session and loads it, for every front end. Rejects when the file cannot be read,
   // with the conversation on screen untouched. Null when the user cancelled at the folder question
-  // (`#1426`), which leaves the conversation as it was.
-  resumeSession(from: { title?: string; path: string }): Promise<Message[] | null>;
+  // (`#1426`), which leaves the conversation as it was. `onLoading` fires once that question is
+  // settled or was never needed: before it the wait is the user's, so a front end draws no spinner.
+  resumeSession(
+    from: { title?: string; path: string },
+    onLoading?: () => void,
+  ): Promise<Message[] | null>;
   // Both sides' scrollbacks, whichever one is on screen.
   sides(): Record<Side, Message[]>;
   // The side not on screen, and how many prompts it holds: a resumed chat seen from agent mode is
@@ -2232,7 +2236,7 @@ export function createController(opts: {
       applyModeModel();
       setLive(emptyLive());
     },
-    resumeSession: async from => {
+    resumeSession: async (from, onLoading) => {
       // Claimed before the read (#1444): claimed after it, an owner that saved its last turn and
       // exited in between would leave this process holding the file with that turn missing. A
       // file in this folder's own history dir is the common case and is known synchronously.
@@ -2268,6 +2272,7 @@ export function createController(opts: {
             goneFrom = lastCwd;
           }
         }
+        onLoading?.();
         const targetPlace = session ? await repoPlace(targetCwd) : null;
         // A session continues in its own file when it is this folder's, or another worktree's of
         // the same repo and place in the checkout (#1426); a copy, the root's /save, or another

@@ -838,21 +838,19 @@ export function App({
   };
 
   const loadResumedSession = async (entry: SessionEntry): Promise<void> => {
-    // Set before the first await, so the frame lands while the file is still being read.
-    setResuming(`Resuming "${entry.title ?? 'untitled'}"`);
     let resumed: Message[] | null;
     try {
-      resumed = await controller.resumeSession(entry);
+      // Up while the file is still being read, but never under the folder question (#1426).
+      resumed = await controller.resumeSession(entry, () =>
+        setResuming(`Resuming "${entry.title ?? 'untitled'}"`),
+      );
     } catch (e) {
       setResuming(null);
       controller.append({ role: 'error', content: `resume failed: ${(e as Error).message}` });
       return;
     }
     // Cancelled at the folder question (#1426): the conversation on screen stays as it was.
-    if (resumed === null) {
-      setResuming(null);
-      return;
-    }
+    if (resumed === null) return;
     let size = RESUME_FIRST_SLICE;
     for (let at = 0; at < resumed.length;) {
       const slice = resumed.slice(at, at + size);
