@@ -22,6 +22,7 @@ function io(over: Partial<WebCliIo> = {}) {
   const ret: WebCliIo = {
     stdout: text => (out.stdout += text),
     stderr: text => (out.stderr += text),
+    offline: () => false,
     ...over,
   };
   return { io: ret, out };
@@ -136,6 +137,23 @@ describe('reika search', () => {
     expect(out.stderr).toContain('search blocked: the duckduckgo page served a bot check');
     expect(out.stderr).toContain('Install Chrome');
     expect(out.stdout).toBe('');
+  });
+
+  it('exits 4, not 3, when the provider could not be reached at all', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('fetch failed')) as typeof fetch;
+    const { io: o, out } = io({
+      config: { cdpSearch: 'off', searxngUrl: 'http://localhost:8888' },
+    });
+    expect(await runSearch(searchArgs(), o)).toBe(EXIT.failed);
+    expect(out.stderr).toContain('search failed: SearXNG at http://localhost:8888');
+  });
+
+  it('exits 4 with no network, without asking the provider', async () => {
+    const search = vi.fn(async () => RESULTS);
+    const { io: o, out } = io({ provider: providerOf({ search }), offline: () => true });
+    expect(await runSearch(searchArgs(), o)).toBe(EXIT.failed);
+    expect(out.stderr).toContain('no network connection');
+    expect(search).not.toHaveBeenCalled();
   });
 
   it('exits 4 when the search itself fails', async () => {
@@ -295,11 +313,58 @@ describe('reika fetch', () => {
     expect(JSON.parse(out.stdout)).toEqual({ url: 'https://example.com/a', content: '# Title' });
   });
 
-  it('never asks for the PDF, untruncated or spilling extras of fetch_url', async () => {
+  it('asks for the whole page, and never for a PDF', async () => {
     const extract = vi.fn(async () => page('text'));
     const { io: o } = io({ extract });
     await runFetch(fetchArgs(), o);
-    expect(extract).toHaveBeenCalledWith('https://example.com/a', { allowPrivate: false });
+    expect(extract).toHaveBeenCalledWith('https://example.com/a', {
+      allowPrivate: false,
+      untruncated: true,
+    });
+  });
+
+  it('prints a page past the model-sized cap whole', async () => {
+    const body = 'x'.repeat(200_000);
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(body, { headers: { 'content-type': 'text/plain' } }),
+      ) as unknown as typeof fetch;
+    const { io: o, out } = io();
+    expect(await runFetch(fetchArgs(), o)).toBe(EXIT.ok);
+    expect(out.stdout).toBe(`${body}\n`);
+  });
+
+  it('says on stderr when only the start of the page was read', async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        new Response('x'.repeat(6 * 1024 * 1024), { headers: { 'content-type': 'text/plain' } }),
+      ) as unknown as typeof fetch;
+    const { io: o, out } = io();
+    expect(await runFetch(fetchArgs(), o)).toBe(EXIT.ok);
+    expect(out.stderr).toContain('its start only');
+  });
+
+  it('exits 1 on a page with no readable text, and prints nothing', async () => {
+    const { io: o, out } = io({ extract: async () => page(' \n') });
+    expect(await runFetch(fetchArgs({ json: true }), o)).toBe(EXIT.noResults);
+    expect(out.stdout).toBe('');
+    expect(out.stderr).toContain('no readable text');
+  });
+
+  it('refuses a public name that resolves to a private address, naming the flag', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(
+      new TypeError('fetch failed', {
+        cause: Object.assign(
+          new Error('blocked by host policy: dev.example.com resolves to 127.0.0.1, loopback'),
+          { code: 'EREIKA_PRIVATE_ADDRESS' },
+        ),
+      }),
+    ) as unknown as typeof fetch;
+    const { io: o, out } = io();
+    expect(await runFetch(fetchArgs({ url: 'https://dev.example.com/' }), o)).toBe(EXIT.refused);
+    expect(out.stderr).toContain('--allow-private');
   });
 
   it('exits 4 when the fetch fails', async () => {
@@ -322,7 +387,10 @@ describe('reika fetch', () => {
     expect(
       await runFetch(fetchArgs({ url: 'http://127.0.0.1:8080/', allowPrivate: true }), allowed),
     ).toBe(EXIT.ok);
-    expect(extract).toHaveBeenCalledWith('http://127.0.0.1:8080/', { allowPrivate: true });
+    expect(extract).toHaveBeenCalledWith('http://127.0.0.1:8080/', {
+      allowPrivate: true,
+      untruncated: true,
+    });
     expect(out2.stdout).toBe('local\n');
   });
 

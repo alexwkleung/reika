@@ -26,7 +26,6 @@ import { matchSkill, shouldAutoInject } from '../skills/skillmatch.js';
 import { autoApproves } from '../approval.js';
 import { budgetWarning } from '../context/bundlesize.js';
 import { formatElapsed, toolLabel } from '../display/format.js';
-import { stripTerminalControls } from '../ui/termtext.js';
 import { debugLog, processSessionStem } from '../debug.js';
 import { callMcpTool, findMcpCommand, parseMcpArgs } from '../mcp/tools.js';
 import {
@@ -168,15 +167,6 @@ export function formatRunSummary(run: {
     ...(sessionPath ? [`session ${sessionPath}`] : []),
   ];
   return parts.join(' · ');
-}
-
-// A reply can carry escape sequences a fetched page smuggled into it, and a terminal obeys them. A
-// pipe gets the model's bytes: stdout is the reply, and a consumer decides what to do with it.
-export function terminalSafeWriter(stream: {
-  isTTY?: boolean;
-  write: (text: string) => unknown;
-}): (text: string) => void {
-  return text => void stream.write(stream.isTTY ? stripTerminalControls(text) : text);
 }
 
 export async function runHeadless(args: HeadlessArgs, io: HeadlessIo): Promise<number> {

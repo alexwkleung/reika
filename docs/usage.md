@@ -259,10 +259,10 @@ page.
 | Exit status | Meaning                                                                                                                                     |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `0`         | the results, or the page's text                                                                                                             |
-| `1`         | no results: the engine answered, and nothing matched                                                                                        |
+| `1`         | nothing there: the engine answered and nothing matched, or the page has no readable text                                                    |
 | `2`         | bad arguments                                                                                                                               |
 | `3`         | blocked or refused: a bot check nobody cleared, no browser, every engine refused; a page that isn't text (a PDF, say), or a private address |
-| `4`         | the search or the fetch itself failed: network down, an HTTP error, no search provider configured                                           |
+| `4`         | the search or the fetch itself failed: network down, SearXNG not answering, an HTTP error, no search provider configured                    |
 
 A refused search is never exit `1`: a script that retries with a reworded query against a bot check
 would retry against a wall ([#236](https://github.com/alexwkleung/reika/issues/236)).
@@ -286,8 +286,8 @@ opens with the command and closes when it exits — back-to-back calls each star
 is on disk, so the cookies and the solved checks survive.
 
 Neither command is a way around the sandbox: `reika` is not one of the commands a model's shell keeps
-the network for, so a `reika fetch` run from a sandboxed `bash` call is denied the network like any
-other.
+the network for, so a sandboxed `bash` call running either one is denied the network. Both also ask for
+approval first, as `curl` does, and an approved one runs outside the sandbox.
 
 ## Launch flags
 

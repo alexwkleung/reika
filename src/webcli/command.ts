@@ -2,6 +2,7 @@ import { searchSettings } from '../config.js';
 import type { CdpProviderOptions } from '../search/cdp.js';
 import { SearchUnavailableError, type SearchProvider, type SearchResult } from '../search/types.js';
 import { classifyPrivateUrl } from '../tools/_hosts.js';
+import { isOffline } from '../tools/_net.js';
 import { extractUrl, type ExtractOptions, type UrlExtraction } from '../tools/fetch.js';
 import {
   chooseSearchBackend,
@@ -20,10 +21,11 @@ const MAX_RESULTS = 8;
 export type WebCliIo = {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
-  // Tests: the search settings, the provider and the extractor, instead of the environment, a
-  // browser and the network.
+  // Tests: the search settings, the provider, the route check and the extractor, instead of the
+  // environment, a browser and the network.
   config?: SearchConfig;
   provider?: (cdp: CdpProviderOptions) => SearchProvider | undefined;
+  offline?: () => boolean;
   extract?: (url: string, opts: ExtractOptions) => Promise<UrlExtraction>;
 };
 
@@ -39,6 +41,12 @@ export async function runSearch(args: SearchCliArgs, io: WebCliIo): Promise<numb
       'reika: no search provider is configured. Set REIKA_SEARXNG_URL, or REIKA_CDP_SEARCH=1 with ' +
         'Chrome installed.\n',
     );
+    return EXIT.failed;
+  }
+  // Chrome's own error page has almost no links, which the provider reads as a bot check: a window
+  // raised and a two-minute wait for a check that is not there.
+  if ((io.offline ?? isOffline)()) {
+    io.stderr('reika: search failed: this machine has no network connection\n');
     return EXIT.failed;
   }
   let raw: SearchResult[];
@@ -65,9 +73,9 @@ export async function runSearch(args: SearchCliArgs, io: WebCliIo): Promise<numb
     });
   } catch (e) {
     if (e instanceof SearchUnavailableError) {
-      io.stderr(`reika: search blocked: ${e.message}\n`);
+      io.stderr(`reika: search ${e.unreachable ? 'failed' : 'blocked'}: ${e.message}\n`);
       if (e.remedy) io.stderr(`${e.remedy}\n`);
-      return EXIT.refused;
+      return e.unreachable ? EXIT.failed : EXIT.refused;
     }
     io.stderr(`reika: search failed: ${(e as Error).message}\n`);
     return EXIT.failed;
@@ -125,15 +133,24 @@ export async function runFetch(args: FetchCliArgs, io: WebCliIo): Promise<number
     }
   }
   const extract = io.extract ?? extractUrl;
-  const result = await extract(args.url, { allowPrivate: args.allowPrivate });
+  const result = await extract(args.url, { allowPrivate: args.allowPrivate, untruncated: true });
   if (!result.ok) {
     io.stderr(`reika: fetch ${result.refused ? 'refused' : 'failed'}: ${result.error}\n`);
     if (result.refused && !args.allowPrivate && result.error.startsWith('blocked by host policy')) {
       io.stderr(
-        'The page redirected to an address that only resolves on this machine or your LAN; --allow-private covers those too.\n',
+        'The host, or a redirect from it, leads to an address that only resolves on this machine or your LAN; --allow-private covers those too.\n',
       );
     }
     return result.refused ? EXIT.refused : EXIT.failed;
+  }
+  if (!result.content.trim()) {
+    io.stderr(
+      `reika: no readable text at ${args.url} (the page may be empty, or built by JavaScript)\n`,
+    );
+    return EXIT.noResults;
+  }
+  if (result.bodyCut) {
+    io.stderr('reika: the page is too large to read whole; this is its start only\n');
   }
   if (args.json) {
     io.stdout(`${JSON.stringify({ url: args.url, content: result.content }, null, 2)}\n`);

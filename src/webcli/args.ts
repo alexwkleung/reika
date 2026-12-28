@@ -42,7 +42,7 @@ A bot check opens a browser window and waits up to two minutes for someone to so
 search then finishes.
 
 Exit status: 0 results, 1 no results, 2 bad arguments, 3 blocked (a bot check, no browser, every
-engine refused), 4 the search failed.`;
+engine refused), 4 the search failed (no network, or SearXNG did not answer).`;
 
 export const FETCH_USAGE = `usage: reika fetch <url> [--json] [--allow-private]   a page's text, no model
 
@@ -55,7 +55,7 @@ Prints the page as readable text on stdout and nothing else. Notices go to stder
 binary is refused with its type named; a saved copy, a per-turn budget and a PDF's text are the
 model's fetch_url, not this.
 
-Exit status: 0 page printed, 2 bad arguments, 3 refused (a non-text page, or a private address
+Exit status: 0 page printed, 1 no readable text on the page, 2 bad arguments, 3 refused (a non-text page, or a private address
 without --allow-private), 4 the fetch failed.`;
 
 // Null unless the first word is one of the commands, so every other command line falls through to

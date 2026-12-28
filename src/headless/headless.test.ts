@@ -9,11 +9,11 @@ import {
   createStreamPrinter,
   finalReply,
   formatRunSummary,
-  terminalSafeWriter,
   formatTurnFailure,
 } from './headless.js';
 import { parseCommandLine } from './headlessargs.js';
 import { listSessions, loadSession } from '../store/sessions.js';
+import { terminalSafeWriter } from '../ui/termtext.js';
 import { TRANSCRIPT_VERSION, type TranscriptMeta } from '../store/transcript.js';
 import type { Config, ContextBundle, Message } from '../types.js';
 
