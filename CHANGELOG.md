@@ -143,6 +143,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Pressing ctrl-c while the model had several tool calls waiting no longer breaks the rest of the
+  session on a strict OpenAI-compatible API. The calls that had not started were left without a result,
+  which such an API rejects with a 400 on every later prompt. Each one now says it was not run
+  (#1455).
 - A session saved part-way through a tool call no longer breaks every prompt once resumed. The
   call it stopped at had no result, which a strict OpenAI-compatible API rejects with a 400 every
   time that history is sent. A call with no result is now answered with a placeholder saying the

@@ -665,7 +665,7 @@ function summaryRange(summary: string): [number, number] | null {
   return one ? [Number(one[1]), Number(one[1])] : null;
 }
 
-// Record one tool result against the file it addressed. Failed and declined calls are skipped:
+// Record one tool result against the file it addressed. Failed, declined and never-run calls are skipped:
 // naming a file the turn never actually read is the same lie as naming a directory.
 function noteFile(
   files: Map<string, [number, number][]>,
@@ -675,7 +675,7 @@ function noteFile(
   if (!call || !FILE_TOOLS.has(call.name)) return;
   const path = call.args.path;
   if (typeof path !== 'string' || !path) return;
-  if (/^\S+ (failed|declined|timeout)\b/i.test(summary)) return;
+  if (/^\S+ (failed|declined|timeout|not run)\b/i.test(summary)) return;
   const ranges = files.get(path) ?? [];
   const range = summaryRange(summary);
   if (range) ranges.push(range);
