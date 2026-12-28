@@ -67,4 +67,48 @@ describe('redactSecrets', () => {
     const s = 'Building App.app … done in 12.3s';
     expect(redactSecrets(s)).toBe(s);
   });
+
+  it('redacts credential-named variables in .env and `env` output', () => {
+    expect(
+      redactSecrets(
+        [
+          'REIKA_GO_API_KEY=ab_0123456789abcdef',
+          'export GH_TOKEN="0123456789abcdef"',
+          'AWS_SECRET_ACCESS_KEY=abc/DEF+0123456789',
+          'DB_PASSWORD=hunter2hunter2',
+        ].join('\n'),
+      ),
+    ).toBe(
+      [
+        'REIKA_GO_API_KEY=<redacted>',
+        'export GH_TOKEN="<redacted>"',
+        'AWS_SECRET_ACCESS_KEY=<redacted>',
+        'DB_PASSWORD=<redacted>',
+      ].join('\n'),
+    );
+  });
+
+  it('leaves placeholders, references and lookalike names visible', () => {
+    for (const s of [
+      'REIKA_API_KEY=no-key',
+      'OPENAI_API_KEY=your-api-key-here',
+      'API_KEY=$OTHER_KEY_2',
+      'API_KEY=process.env.API_KEY',
+      'REIKA_MAX_TOKENS=1280000000',
+      'const token = readToken(12345678);',
+      'task-sk-list and sk-something-ordinary-in-prose',
+    ])
+      expect(redactSecrets(s)).toBe(s);
+  });
+
+  // Assembled here so no token-shaped string is committed for a secret scanner to find.
+  it('redacts issuer-prefixed tokens and bearer headers anywhere in a line', () => {
+    const body = 'a1B2c3D4e5'.repeat(4);
+    for (const prefix of ['ghp_', 'github_pat_', 'hf_', 'sk-proj-', 'xoxb-'])
+      expect(redactSecrets(`"key": "${prefix}${body}",`)).toBe('"key": "<redacted>",');
+    expect(redactSecrets(`AKIA${'A1B2'.repeat(4)}`)).toBe('<redacted>');
+    expect(redactSecrets('-H "Authorization: Bearer abc.def-123"')).toBe(
+      '-H "Authorization: Bearer <redacted>"',
+    );
+  });
 });

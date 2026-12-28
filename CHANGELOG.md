@@ -161,6 +161,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- Commands run by the model or in shell mode no longer inherit `REIKA_*` variables. `env` used to print
+  your provider API keys into the model's context and the saved session. To pass a command one of these
+  variables, set it on the command itself. API keys and tokens in output (`cat .env`, `GH_TOKEN=…`,
+  `ghp_…`) are now also redacted on screen and in `/save` transcripts; the model still sees those.
 - A model server reached at `host.docker.internal`, or any other `.internal` name, is now treated as a
   local engine rather than a hosted API, so a Reika running in a container keeps the model's earlier
   reasoning visible to it, shows prompt progress, and no longer runs subagents in parallel against one

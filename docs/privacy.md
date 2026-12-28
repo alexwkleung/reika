@@ -75,6 +75,10 @@ it runs without asking. To be asked before every command, set `REIKA_AUTO_APPROV
 - **MCP servers run as their own processes, and what they do is up to them**, including at startup
   (a server started with `npx` reaches the npm registry on its own). Reika gives them a minimal
   environment plus whatever you put in their config entry, never your API keys.
+- **Shell commands don't get Reika's settings.** A command the model or shell mode runs inherits your
+  environment without any `REIKA_*` variable, API keys included, apart from the `REIKA_SANDBOXED`
+  marker. Your other variables, such as `GH_TOKEN`, are passed on, and a command can still read
+  `~/.config/reika/.env` like any file.
 - **What the sandbox does and doesn't do.** It is macOS only (`REIKA_SANDBOX=0` turns it off).
   - Reika flags some commands as risky: installs, pushes, `curl`, `rm -rf`. A flagged command asks
     you first, and runs unsandboxed once you approve it. Every other command runs sandboxed,

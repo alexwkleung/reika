@@ -108,7 +108,7 @@ window.
   creates repos in a temp dir fails under the sandbox. `git worktree add` is the exception, with
   `git worktree move` and `repair`: they prompt, and run outside the sandbox once you approve them (under
   `bypass`, with no prompt, they still fail). A sandboxed command runs with
-  `REIKA_SANDBOXED=1` set, so a suite can skip those tests itself, as Reika's own does. Electron and Chromium can't start their own
+  `REIKA_SANDBOXED=1` set (the only `REIKA_*` variable any command inherits), so a suite can skip those tests itself, as Reika's own does. Electron and Chromium can't start their own
   sandbox inside this one, so a model launching one passes `--no-sandbox` (the GPU still works) and a
   temp `--user-data-dir`; Reika tells it so when a launch fails. Building a DMG writes into the
   mounted image under `/Volumes`, which stays refused unless `REIKA_SANDBOX_WRITE_PATHS` allows it.

@@ -11,7 +11,6 @@ import {
   broadWorkdirNotice,
   isBroadWorkdir,
   networkAllowedFor,
-  SANDBOXED_ENV,
   sandboxArgv,
   sandboxFooter,
   sandboxNotice,
@@ -20,6 +19,7 @@ import {
   isGitMetadataRefusal,
   type SandboxOptions,
 } from './_sandbox.js';
+import { commandEnv } from './_commandenv.js';
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
 import { withNewWorktreeNote } from './_newworktree.js';
@@ -476,12 +476,13 @@ export function execStream(
           cwd: ctx.cwd,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env, [SANDBOXED_ENV]: '1' },
+          env: commandEnv(true),
         })
       : spawn('/bin/sh', ['-c', command], {
           cwd: ctx.cwd,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
+          env: commandEnv(false),
         });
     if (proc.pid != null) liveGroups.add(proc.pid);
     const buffer: string[] = [];
