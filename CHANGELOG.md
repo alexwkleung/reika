@@ -200,6 +200,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- A pasted scanned PDF whose pages are still being read no longer has its cut text called the full
+  text: the note now says the text so far is in the saved `.txt`, and only a finished scan or a PDF
+  with a text layer is called complete. When the `.txt` could not be written, the note names the saved
+  PDF instead of promising the rest through `fetch_url` (#1493).
 - Minimal mode is no longer told to call `fetch_url`, which it does not have, when a pasted link's page
   or PDF text was cut short, or when a pasted scan has pages still to recognize. The notes now say only
   that the text was cut, or how many pages are left, and a scan keeps the path of the text read so far,
