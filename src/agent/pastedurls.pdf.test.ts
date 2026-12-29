@@ -124,6 +124,29 @@ describe('a pasted link to a PDF', () => {
     expect(lacks).not.toContain('fetch_url');
   });
 
+  it.each([true, false])(
+    'names the PDF for a short scan with no saved text (canFetch: %s)',
+    async canFetch => {
+      extractPdfText.mockResolvedValue({ ok: false, reason: 'no-text', detail: 'no text layer' });
+      ocrPdfPages.mockResolvedValue({
+        ok: true,
+        total: 30,
+        from: 0,
+        pages: Array.from({ length: 20 }, () => 'short'),
+        next: 20,
+      });
+      spillSibling.mockResolvedValueOnce(null);
+      const [block] = (await expandPastedUrls(PROMPT, { ...opts, canFetch })).blocks;
+      expect(block).not.toContain('truncated');
+      expect(block).not.toContain('.txt');
+      expect(block).toContain('10 more pages not recognized yet.');
+      expect(block.includes('Call fetch_url')).toBe(canFetch);
+      const path = /saved to (.+?\.pdf); OCR/.exec(block)?.[1];
+      expect(path).toBeDefined();
+      expect(await readFile(path!)).toEqual(PDF);
+    },
+  );
+
   // #1491: a scan still being recognized holds only the pages read so far, and a scan with no
   // `.txt` has only its PDF to point at.
   describe('a pasted scan past the cut', () => {

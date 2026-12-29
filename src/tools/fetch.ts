@@ -1001,7 +1001,8 @@ async function recognizePdfBatch(
     scannedPdfs.set(url, scan);
   }
 
-  const locate = canFollowLocator(ctx) && scan.text !== null;
+  const locate = canFollowLocator(ctx);
+  const textPath = locate ? scan.text?.path : undefined;
   const note =
     `(Scanned PDF with no text layer: ${span} of ${ocr.total} recognized with OCR, which can ` +
     'misread characters. Layout, figures and drawings are not in it.)\n\n';
@@ -1009,18 +1010,18 @@ async function recognizePdfBatch(
   // A turn without `fetch_url` cannot ask for the next batch, so its footer drops that instruction
   // and keeps the count of pages left and the path of the text so far, which `bash` can read (#1489).
   const footer = done
-    ? locate
-      ? `\n\n(All ${ocr.total} pages recognized. The full text is saved to ${scan.text!.path}.)`
+    ? textPath
+      ? `\n\n(All ${ocr.total} pages recognized. The full text is saved to ${textPath}.)`
       : ''
     : `\n\n(${rest} more page${rest === 1 ? '' : 's'} not recognized yet.${
         ctx.canFetch === false
           ? ''
           : ` Call fetch_url on the same URL again to recognize the next ${Math.min(OCR_PAGE_BATCH, rest)}: it reads the saved PDF and sends no request.`
-      }${locate ? ` Every page recognized so far is in ${scan.text!.path}.` : ''})`;
+      }${textPath ? ` Every page recognized so far is in ${textPath}.` : ''})`;
   const shown = batch.trimEnd().slice(0, MAX_PAYLOAD_BYTES);
-  const where = locate
-    ? `, saved to ${scan.pdf.path}; OCR ${span} of ${ocr.total}; full page saved to ${scan.text!.path}`
-    : `; OCR ${span} of ${ocr.total}`;
+  const pdfLocation = locate ? `, saved to ${scan.pdf.path}` : '';
+  const textLocation = textPath ? `; full page saved to ${textPath}` : '';
+  const where = `${pdfLocation}; OCR ${span} of ${ocr.total}${textLocation}`;
   return {
     summary: `Fetched ${url} (scanned PDF, ${scan.size}${where})`,
     // The footer stays outside the paste's cut: it says how many pages are not recognized yet.
