@@ -165,6 +165,8 @@ import {
   type SubagentChanges,
   buildChangedFilesNote,
   buildCoverageNote,
+  reportSummary,
+  saveReport,
   changedFilesSummary,
   changesFromHistory,
 } from './subagentreport.js';
@@ -5677,18 +5679,21 @@ function makeSpawnSubagent(
       ? claimedChanges(parallel.files)
       : await subagentChanges(before, subHistory);
     const refused = parallel?.files.refused() ?? [];
+    const payload =
+      (result || '(no output)') +
+      (coverage ? `\n\n${coverage}` : '') +
+      (parallel ? `\n\n${PARALLEL_NOTE}` : '') +
+      (refused.length > 0 ? `\n\n${buildRefusedEditsNote(refused)}` : '') +
+      (changed ? `\n\n${buildChangedFilesNote(changed)}` : '');
+    const savedTo = await saveReport(
+      payload,
+      parent.tools.map(t => t.name),
+    );
     return {
       summary:
-        (usedDifferentModel
-          ? `Subagent (${subConfig.model}) completed (${result.length} chars)`
-          : `Subagent completed (${result.length} chars)`) +
+        reportSummary(result.length, usedDifferentModel ? subConfig.model : undefined, savedTo) +
         (changed ? changedFilesSummary(changed) : ''),
-      payload:
-        (result || '(no output)') +
-        (coverage ? `\n\n${coverage}` : '') +
-        (parallel ? `\n\n${PARALLEL_NOTE}` : '') +
-        (refused.length > 0 ? `\n\n${buildRefusedEditsNote(refused)}` : '') +
-        (changed ? `\n\n${buildChangedFilesNote(changed)}` : ''),
+      payload,
       ...(changed
         ? {
             subagentFiles: changed.files.map(({ path, added, removed }) => ({

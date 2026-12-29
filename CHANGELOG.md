@@ -101,6 +101,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A subagent's report over 2KB is also saved to a temp file for the session, and its result line names
+  the path. The main agent can page the full report after its own copy was cut to fit the context
+  window, instead of running the subagent again. `REIKA_SPILL=0` turns it off (#1503).
 - A reply that writes `<br>` now breaks the line, in a table cell too, and `<b>`/`<strong>`,
   `<i>`/`<em>`, `<s>`/`<del>` and `<code>` draw as bold, italic, struck and inline code — in the
   terminal and on the web page alike. Every other tag is left as the text it was (#1495).

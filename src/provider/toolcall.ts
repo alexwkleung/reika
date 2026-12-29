@@ -1124,17 +1124,23 @@ function shallowestIndent(contents: string[]): number {
 // directive (#344) puts the chain first and "Not covered" last, so a cut tail loses the list of
 // gaps, not the findings. Whole lines, so a cut never lands mid-reference.
 const REPORT_HEAD_CHARS = 2400;
-// The subagent tool's summary shapes (`tools/subagent.ts` via makeSpawnSubagent): "Subagent
-// completed (N chars)" and "Subagent (model) completed (N chars)". A budget refusal is also
+// The subagent tool's summary shapes (`reportSummary`, agent/subagentreport.ts): "Subagent
+// completed (N chars)" and "Subagent (model) completed (N chars)", either with "; full report saved
+// to <path>" after the count when the report was spilled (#1149). A budget refusal is also
 // "Subagent …" but carries a short notice, not a report — it falls under the crumb floor anyway.
-const SUBAGENT_SUMMARY_RE = /^Subagent(?: \([^)]*\))? completed \(/;
+const SUBAGENT_SUMMARY_RE =
+  /^Subagent(?: \([^)]*\))? completed \((?:\d+ chars; full report saved to (\S+)\))?/;
 
 function reportHead(payload: string, summary: string): string | null {
-  if (!SUBAGENT_SUMMARY_RE.test(summary)) return null;
+  const shape = SUBAGENT_SUMMARY_RE.exec(summary);
+  if (!shape) return null;
   if (payload.length <= REPORT_HEAD_CHARS) return payload;
   const cut = payload.lastIndexOf('\n', REPORT_HEAD_CHARS);
   const head = payload.slice(0, cut > REPORT_HEAD_CHARS / 2 ? cut : REPORT_HEAD_CHARS).trimEnd();
-  return `${head}\n(… report continues — ${payload.length - head.length} chars aged out; the head above is the chain, the cut part was what the subagent did not cover.)`;
+  const rest = shape[1]
+    ? `read ${shape[1]} for the rest instead of running the subagent again.`
+    : 'the cut part can hold findings as well as what the subagent did not cover.';
+  return `${head}\n(… report continues — ${payload.length - head.length} chars aged out; ${rest})`;
 }
 
 // What an aged bash result keeps beyond `Ran: cmd (exit N, …)`: the spill locator, and for a run

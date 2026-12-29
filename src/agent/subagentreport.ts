@@ -1,4 +1,5 @@
 import type { ChangedFile, Config, Message } from '../types.js';
+import { spillResult } from '../tools/_spill.js';
 
 // Subagent bounded return (#340). A subagent's end product is a report, exactly as plan mode's is a
 // plan, and it needs the same closure signal: without one, a subagent under aging re-reads what it
@@ -64,6 +65,26 @@ export const SUBAGENT_HOLD_NOTE =
   '(reika: held — the subagent you dispatched this round covers exploration, and its report ' +
   'arrives with this round. Use the report; hand it anything the report leaves open rather than ' +
   'reading it here.)';
+
+// A report at or under the serializer's floor (SMALL_PAYLOAD_FLOOR_CHARS) is always delivered whole.
+const REPORT_SPILL_MIN_CHARS = 2048;
+
+// The whole report, saved so the parent can page what a later cut hides (#1149). Both cuts happen at
+// serialization (the window cap hides the middle, aging keeps the head), so the tool cannot know
+// which part will go and saves all of it. `toolNames` are the parent's: with no `read`, a path is a
+// dead end (#377). Null keeps the ordinary result.
+export async function saveReport(payload: string, toolNames: string[]): Promise<string | null> {
+  if (payload.length <= REPORT_SPILL_MIN_CHARS || !toolNames.includes('read')) return null;
+  return (await spillResult('subagent', payload))?.path ?? null;
+}
+
+// The path rides the summary because the summary survives both cuts and the compaction recap, and
+// comes before the changed files so the recap's length limit cannot drop it. `reportHead`
+// (provider/toolcall.ts) reads it back from this shape.
+export function reportSummary(chars: number, model?: string, savedTo?: string | null): string {
+  const who = model ? `Subagent (${model})` : 'Subagent';
+  return `${who} completed (${chars} chars${savedTo ? `; full report saved to ${savedTo}` : ''})`;
+}
 
 // Path-like tokens in free text: at least one directory separator and an extension, bare or in
 // backticks, allowed to end a sentence. The parent writes the task as prose ("In src/tools/bash.ts
