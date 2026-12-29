@@ -205,6 +205,31 @@ describe('buildSubmitInput', () => {
     expect(out.modelText).toBe(prompt);
     expect(out.notices).toEqual([]);
   });
+
+  // #1489: minimal mode runs without `fetch_url`, so the cut pasted page names no tool to call.
+  it('names fetch_url in a cut pasted page only for a mode that has the tool', async () => {
+    vi.stubGlobal(
+      'fetch',
+      async () => new Response('y'.repeat(20_000), { headers: { 'content-type': 'text/plain' } }),
+    );
+    try {
+      const paste = { ...config, pasteFetch: 'ask' } as Config;
+      const prompt = 'read https://example.com/long';
+      const agent = await buildSubmitInput(prompt, opts({ config: paste }));
+      expect(agent.modelText).toContain('…(truncated — call fetch_url for the full page)');
+      const minimal = await buildSubmitInput(
+        prompt,
+        opts({ config: paste, mode: 'minimal', skills: [] }),
+      );
+      expect(minimal.modelText).toContain('…(truncated)');
+      expect(minimal.modelText).not.toContain('fetch_url');
+      const offline = await buildSubmitInput(prompt, opts({ config: paste, offline: true }));
+      expect(offline.modelText).toContain('…(truncated)');
+      expect(offline.modelText).not.toContain('fetch_url');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('an attached image', () => {

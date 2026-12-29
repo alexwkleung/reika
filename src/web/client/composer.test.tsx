@@ -77,6 +77,7 @@ const catalog: WireCatalog = {
 };
 
 type MountOpts = {
+  onBloom?: () => void;
   reply?: SendResult;
   completions?: (text: string) => WireCompletion;
   session?: Partial<WireState>;
@@ -117,6 +118,7 @@ async function mount(opts: MountOpts = {}) {
           waiting={over.waiting ?? opts.waiting ?? false}
           locked={over.locked ?? opts.locked ?? false}
           restoreLine={opts.restoreLine}
+          onBloom={opts.onBloom}
         />,
       ),
     );
@@ -173,6 +175,21 @@ async function mount(opts: MountOpts = {}) {
 }
 
 describe('Composer', () => {
+  it('keeps /reika to the page, and in the box while a turn runs', async () => {
+    const onBloom = vi.fn();
+    const m = await mount({ onBloom, session: { status: 'busy' } });
+    await m.type('/reika');
+    await m.press('Enter');
+    expect(onBloom).not.toHaveBeenCalled();
+    expect(m.box().value).toBe('/reika');
+    await m.render({ session: { status: 'idle' } });
+    await m.press('Enter');
+    expect(onBloom).toHaveBeenCalledTimes(1);
+    expect(m.box().value).toBe('');
+    expect(m.sent).toEqual([]);
+    await m.unmount();
+  });
+
   it('tells the server once when the box becomes a prompt (#998)', async () => {
     const m = await mount();
     await m.type('/mo');

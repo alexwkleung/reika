@@ -86,3 +86,10 @@ export const palette = {
   // than the agent tag's soft magenta at the other end of that line.
   prMerged: '#b48cf0',
 };
+
+// The brand's orchid ramp, pale bloom to deep plum: the header's bar and the falling petals. Not a
+// slot above, so the page gets no variable for it.
+export const ORCHID_RAMP = [
+  [0xed, 0xc4, 0xe8],
+  [0xa1, 0x3d, 0x93],
+] as const;

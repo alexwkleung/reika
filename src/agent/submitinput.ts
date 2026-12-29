@@ -77,6 +77,8 @@ export type SubmitInputOptions = {
   fetchUrls?: PastedUrlAnswer;
   images?: ImageAttachment[];
   pastes?: PastedText[];
+  // The session started with no route out, so no mode's tool list has `fetch_url` (#392).
+  offline?: boolean;
   onStage?: (stage: SubmitStage) => void;
   // The user cancelled the line. Rejects before the next step, so no link is fetched for it.
   signal?: AbortSignal;
@@ -108,6 +110,11 @@ export async function buildSubmitInput(
     if (vision) opts.onStage?.({ kind: 'describe-image', model: vision });
     return reader(bytes, opts.signal);
   };
+  const figures = figureReader(opts.config);
+  const onFigurePage = (name: string, page: number) =>
+    opts.onStage?.({ kind: 'describe-page', name, page });
+  // Minimal has only the shell and basic has no tools, so no note may point either at one.
+  const hasReadAndFetch = opts.mode !== 'minimal' && opts.mode !== 'basic';
   const expansion = await expandMentions(prompt, opts.cwd, {
     ocr,
     visionModel: vision,
@@ -115,9 +122,9 @@ export async function buildSubmitInput(
     ocrLangs: opts.config.ocrLangs,
     signal: opts.signal,
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
-    figures: figureReader(opts.config),
-    onFigurePage: (name, page) => opts.onStage?.({ kind: 'describe-page', name, page }),
-    canRead: opts.mode !== 'minimal' && opts.mode !== 'basic',
+    figures,
+    onFigurePage,
+    canRead: hasReadAndFetch,
   });
   opts.signal?.throwIfAborted();
   notices.push(...expansion.receipts.map(content => ({ content, tone: 'info' as const })));
@@ -129,6 +136,10 @@ export async function buildSubmitInput(
     incidental: opts.fetchUrls,
     onStart: count => opts.onStage?.({ kind: 'fetch-urls', count }),
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
+    figures,
+    onFigurePage,
+    canRead: hasReadAndFetch,
+    canFetch: hasReadAndFetch && !opts.offline,
     signal: opts.signal,
     cwd: opts.cwd,
     sandbox: opts.config.sandbox,

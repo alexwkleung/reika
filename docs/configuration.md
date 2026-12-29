@@ -209,8 +209,9 @@ window.
   reported as a failure, not replaced by the OCR text
 - **`REIKA_PDF_VISION_PAGES`** — Only with `REIKA_VISION_MODEL` set. `read` describes up to 3 new pages
   at a time until the turn has used this many; pages already described are free. Lower it when a page
-  takes long on your vision model. An `@`-mentioned PDF has its own limit of 3 pages, or this one if it
-  is lower
+  takes long on your vision model. An `@`-mentioned PDF, a pasted link to one and `fetch_url` each
+  have their own limit of 3 pages per fetch, or this one if it is lower: a fetch blocks the submit
+  until those pages are described
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
   first entry. On Linux, BCP-47 tags map to Tesseract traineddata codes (for example `en-US` →
   `eng`, `ja-JP` → `jpn`, `zh-CN`/`zh-Hans` → `chi_sim`, `zh-TW`/`zh-Hant` → `chi_tra`, `ko-KR` →
@@ -576,6 +577,7 @@ connects from, not Reika's. All options are in
 | `REIKA_INPUT_FLOOR`   | `1`     | Experimental. Keeps the input box on the terminal's bottom rows: the live frame fills the screen from startup and never gets shorter than the space it holds. `0` restores the frame that follows its content. |
 | `REIKA_BASIC_GLYPHS`  | auto    | Draws the UI with glyphs a basic console font carries (`●`, `└`, `│`, square borders, an ASCII spinner) in place of the ones it lacks (`⏺`, `↳`, `▎`, rounded borders, braille).                               |
 | `REIKA_WORKING_WORDS` | `1`     | Rotates garden, perfumery and plain verbs on the busy line ("Blooming…", "Steeping…", "Pondering…"); `0` shows "Working". The web page follows it too.                                                         |
+| `REIKA_BLOOM`         | unset   | `1` lets something bloom at startup. It has been known to answer to its name, too.                                                                                                                             |
 | `REIKA_PR_BADGE`      | `1`     | Shows the current branch's pull request in the status bar, looked up with `gh pr view`. `0` turns it off, and Reika then makes no GitHub requests of its own. The web page follows it too.                     |
 
 - **`REIKA_SYNC_OUTPUT`** — Ink paints a frame by erasing and redrawing, in three separate writes
