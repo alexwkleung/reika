@@ -52,10 +52,11 @@ const KINDS = {
   still: { project: '/tmp/tinyfetch', width: 1440, height: 968, keep: 'web.png' },
 };
 
-// iTerm2's stock dark colours, in Meslo LG L at 16pt.
+// iTerm2's stock dark colours, in Meslo LG L at about 16pt. xterm rounds a cell down to whole pixels, so
+// at 16 (9.63px a character) the letters sit too close; 16.61 makes a character 10px exactly.
 const TERMINAL = {
   fontFamily: "'MesloLGL Nerd Font Mono', 'Meslo LG L', Menlo, monospace",
-  fontSize: 16,
+  fontSize: 16.61,
   padding: 20,
   theme: {
     background: '#000000',
