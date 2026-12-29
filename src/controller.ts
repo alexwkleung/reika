@@ -71,6 +71,8 @@ import {
   autoApproves,
   effectiveAutoApprove,
   formatUnattendedDeclines,
+  formatApproval,
+  type ApprovalVia,
 } from './approval.js';
 import { homedir } from 'node:os';
 import { stat } from 'node:fs/promises';
@@ -507,7 +509,8 @@ export type Controller = {
   requestApproval(request: ApprovalRequest): Promise<ApprovalAnswer>;
   // `always` is the "Always (this session)" answer: it also turns the session's auto-approve on.
   // An answer with nothing open is ignored, here and below.
-  answerApproval(answer: ApprovalAnswer, opts?: { always?: boolean }): void;
+  // `via` is the key or route the answer came by, for the debug log only.
+  answerApproval(answer: ApprovalAnswer, opts?: { always?: boolean; via?: ApprovalVia }): void;
   // The mode the gate is running under: the env's when it forces one, else the session's toggle,
   // else the config's default.
   readonly autoApprove: AutoApproveMode;
@@ -709,6 +712,7 @@ export function createController(opts: {
   let shrinkEvents: TranscriptShrinkEvent[] = [];
   let unattendedDeclines: ApprovalRequest[] = [];
   let resolveApproval: ((answer: ApprovalAnswer) => void) | null = null;
+  let approvalOpenedAt = 0;
   let resolveQuestion: ((answer: QuestionAnswer | null) => void) | null = null;
   let resolveConfirm: ((choice: number | 'abort') => void) | null = null;
   // Confirms asked while one is open, shown in turn: a second over the first would orphan the
@@ -1041,9 +1045,19 @@ export function createController(opts: {
     applyModeModel();
   };
 
+  const logApproval = (
+    request: ApprovalRequest,
+    answer: ApprovalAnswer,
+    via: ApprovalVia,
+    asked: { always?: boolean; waitedMs?: number } = {},
+  ): void =>
+    debugLog(
+      `[reika:debug] ${formatApproval({ request, mode: autoApprove(), answer, via, ...asked })}`,
+    );
   const requestApproval = (request: ApprovalRequest): Promise<ApprovalAnswer> => {
     // `bypass` never reaches here: a turn in that mode runs with no gate at all.
     if (autoApproves(autoApprove(), request)) {
+      logApproval(request, true, 'auto');
       set({ approvals: counted(true) });
       return Promise.resolve(true);
     }
@@ -1051,11 +1065,13 @@ export function createController(opts: {
     // declines; the tool's own summary says why.
     if (unattended()) {
       unattendedDeclines.push(request);
+      logApproval(request, false, 'unattended');
       set({ approvals: counted(false) });
       return Promise.resolve(false);
     }
     return new Promise(resolve => {
       resolveApproval = resolve;
+      approvalOpenedAt = Date.now();
       set({ approval: request });
     });
   };
@@ -2048,10 +2064,15 @@ export function createController(opts: {
       return snapshot.confirm;
     },
     requestApproval,
-    answerApproval: (answer, { always = false } = {}) => {
+    answerApproval: (answer, { always = false, via = 'unknown' } = {}) => {
       const resolve = resolveApproval;
       if (!resolve) return;
       resolveApproval = null;
+      if (snapshot.approval) {
+        // Before the toggle below, so the line names the mode the dialog opened under.
+        const waitedMs = Date.now() - approvalOpenedAt;
+        logApproval(snapshot.approval, answer, via, { always, waitedMs });
+      }
       set({
         approval: null,
         approvals: counted(answer === true),

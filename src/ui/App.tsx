@@ -43,7 +43,7 @@ import { Confirm } from './Confirm.js';
 import { Question, questionDialogHeight, type QuestionTyping } from './Question.js';
 import { loadConfig, resolveDefaultMode } from '../config.js';
 import { loadLastState, saveLastState, startMode } from '../laststate.js';
-import { effectiveAutoApprove } from '../approval.js';
+import { effectiveAutoApprove, type ApprovalVia } from '../approval.js';
 import { debugEnabled } from '../debug.js';
 import { noteFrameState } from './framedrops.js';
 import { compactThreshold } from '../agent/compaction.js';
@@ -556,7 +556,7 @@ export function App({
       }
       // Interrupt anything in flight: decline a pending approval, drop an unanswered question,
       // abort a turn.
-      if (hadPending) answerApproval(false);
+      if (hadPending) answerApproval(false, 'ctrl-c');
       if (hadQuestion) {
         // Typing an answer or a note (#651): ctrl-c backs out of the field to the option list
         // instead of dropping the question. The field is live and owns the keyboard, so this is the
@@ -644,15 +644,15 @@ export function App({
           queueMicrotask(() => setApprovalTyping(true));
           return;
         }
-        if (sel === 0) answerApproval(true);
-        else if (sel === 1) answerApproval(false);
-        else answerApproval(true, true);
+        if (sel === 0) answerApproval(true, 'enter');
+        else if (sel === 1) answerApproval(false, 'enter');
+        else answerApproval(true, 'enter', true);
         return;
       }
       if (input === 'y' || input === 'Y') {
-        answerApproval(true);
+        answerApproval(true, 'y');
       } else if (input === 'n' || input === 'N') {
-        answerApproval(false);
+        answerApproval(false, 'n');
       }
       return;
     }
@@ -920,7 +920,7 @@ export function App({
 
   // Answers the open approval. The frame hold and the dialog's close land in one tick, so no
   // frame is drawn between them (#897).
-  const answerApproval = (answer: ApprovalAnswer, always = false): void => {
+  const answerApproval = (answer: ApprovalAnswer, via: ApprovalVia, always = false): void => {
     const req = controller.approval;
     if (!req) return;
     // Only for the call that is running: a subagent's approval names a nested call, and the
@@ -934,7 +934,7 @@ export function App({
         command: answer === true && req.tool === 'bash' ? req.preview : undefined,
       });
     }
-    controller.answerApproval(answer, { always });
+    controller.answerApproval(answer, { always, via });
   };
 
   const requestQuestion = (req: QuestionRequest): Promise<QuestionAnswer | null> => {
@@ -1205,7 +1205,7 @@ export function App({
       setInputValue(preAnswerDraftRef.current);
       setSuggestionState(null);
       setApprovalTyping(false);
-      answerApproval({ feedback: text, ...(expanded ? { expanded } : {}) });
+      answerApproval({ feedback: text, ...(expanded ? { expanded } : {}) }, 'typed');
       return;
     }
     const q = controller.question;

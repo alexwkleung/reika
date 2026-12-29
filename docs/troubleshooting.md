@@ -182,6 +182,11 @@ Start Reika with `REIKA_DEBUG=1 reika` and reproduce the problem. The log is at
 [`reika debug`](usage.md#watching-a-session) reads it to you in plain words. `/save` writes the conversation to `~/.config/reika/history/`, with
 secrets it recognizes redacted (`/save --raw` keeps them).
 
+If a command ran and you don't remember approving it, look for the `approval` lines in the log. Each
+says whether the action was flagged (`warnings=`), and how it was settled: `via=enter` or `via=y` is a
+key pressed at the prompt, with how long the prompt was open, and `via=auto` means it ran without
+asking. `REIKA_AUTO_APPROVE=bypass` has no prompt, so it writes no such lines.
+
 In an issue, include `reika --version`, the model and its quant, the server or provider, and the
 context window. Read both files before attaching them: they quote your prompts, file paths and
 commands, and the debug log is not redacted.
