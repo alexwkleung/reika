@@ -101,6 +101,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- A reply that writes `<br>` now breaks the line, in a table cell too, and `<b>`/`<strong>`,
+  `<i>`/`<em>`, `<s>`/`<del>` and `<code>` draw as bold, italic, struck and inline code — in the
+  terminal and on the web page alike. Every other tag is left as the text it was (#1495).
 - `/worktree` colors the lines that matter: `Worktree created:` and `Switched to worktree:` stand out, and
   a refusal, a failed `git worktree add` or uncommitted changes left in the old checkout show as
   warnings. Before, every line had the same muted color (#1494).
