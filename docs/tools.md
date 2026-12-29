@@ -40,7 +40,8 @@ image with no text in it, or one OCR can't read, is refused with the reason. A P
 layer, from `pdftotext` when it is installed or PDFKit on macOS; a scanned PDF goes through system OCR
 on macOS, 20 pages at a time. Charts and figures are not in that text; with `REIKA_VISION_MODEL` set on
 macOS, `read` adds the vision model's description of the ones on the pages it returned (see
-[Images](architecture.md#images)). See
+[Images](architecture.md#images)). `fetch_url` and a pasted link to a PDF do the same for up to 3
+of the pages the result shows, and a later `read` of the saved PDF continues from there. See
 [Platforms](platforms.md#what-differs-by-platform) for what each needs off macOS.
 
 ## Approvals

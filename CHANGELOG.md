@@ -7,6 +7,13 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- A PDF from a web link now shows its charts and diagrams: with `REIKA_VISION_MODEL` set on macOS,
+  `fetch_url` and a pasted link describe the figures on up to 3 of the pages in the text they return,
+  after that text, and name the pages left out with the `read` call that gets them on the saved PDF. A
+  repeat fetch of the same link describes the pages it has not yet. A hosted vision model sees a
+  fetched PDF only when you chose the link — your prompt asked to read it, or you confirmed the fetch —
+  and a `read` of that saved PDF follows the same rule; otherwise the result says why figures were left
+  out (#1484).
 - Chat mode can look through your files: `read`, `list`, `grep` and `glob`, still with no edits and no
   shell. It can also read a long web page or PDF past the first part, where before it was told
   the rest was out of reach (#1476).

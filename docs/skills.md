@@ -167,7 +167,9 @@ Paste an `http(s)` link into a prompt and Reika can fetch it before the turn sta
 extracted content as a `<url href="…">` block. It works like an `@file` mention, so the model reads
 the page instead of guessing at it. Up to 2 URLs per prompt, truncated to 8k characters each
 (`fetch_url` gets the rest). A link to a PDF gives its text, and the PDF itself is kept in a temp file
-until Reika exits, so you can ask for a copy in your project. Every fetch leaves a scrollback line,
+until Reika exits, so you can ask for a copy in your project. With `REIKA_VISION_MODEL` set on macOS,
+the pages with a figure are described too, up to 3, under the same text; the rest are named with a
+`read` on the saved PDF. Every fetch leaves a scrollback line,
 and a dead link is reported as one rather than silently dropped.
 
 A link is fetched without asking only when it is what the prompt is about: the link on its own, or a
