@@ -207,6 +207,9 @@ describe('buildSubmitInput', () => {
       );
       expect(minimal.modelText).toContain('…(truncated)');
       expect(minimal.modelText).not.toContain('fetch_url');
+      const offline = await buildSubmitInput(prompt, opts({ config: paste, offline: true }));
+      expect(offline.modelText).toContain('…(truncated)');
+      expect(offline.modelText).not.toContain('fetch_url');
     } finally {
       vi.unstubAllGlobals();
     }

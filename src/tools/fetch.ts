@@ -932,7 +932,12 @@ export async function savePdf(
     payload:
       ctx.payloadCut === undefined
         ? raw
-        : cutForPaste(raw, figuresPart, { cut: ctx.payloadCut, textPath: textRef.path }),
+        : // Not `raw`: its footer would count toward the cut and name tools the turn may lack. The
+          // summary the paste is headed by names the file already.
+          cutForPaste(UNTRUSTED_PAGE_HEADER + note + text.trimEnd(), figuresPart, {
+            cut: ctx.payloadCut,
+            textPath: textRef.path,
+          }),
     ...figureFields(figures),
   };
 }
@@ -990,9 +995,8 @@ async function recognizePdfBatch(
     `(Scanned PDF with no text layer: ${span} of ${ocr.total} recognized with OCR, which can ` +
     'misread characters. Layout, figures and drawings are not in it.)\n\n';
   const rest = ocr.total - scan.next;
-  // A turn without `fetch_url` cannot ask for the next batch, so the footer names no tool and no
-  // count — only the pages left and where what was recognized so far is, which `bash` can read
-  // (#1489). The path stays in both: it is the one move either turn has.
+  // A turn without `fetch_url` cannot ask for the next batch, so its footer drops that instruction
+  // and keeps the count of pages left and the path of the text so far, which `bash` can read (#1489).
   const footer = done
     ? locate
       ? `\n\n(All ${ocr.total} pages recognized. The full text is saved to ${scan.text!.path}.)`
@@ -1008,7 +1012,7 @@ async function recognizePdfBatch(
     : `; OCR ${span} of ${ocr.total}`;
   return {
     summary: `Fetched ${url} (scanned PDF, ${scan.size}${where})`,
-    // The footer stays outside the paste's cut: it says how to get the pages not recognized yet.
+    // The footer stays outside the paste's cut: it says how many pages are not recognized yet.
     payload:
       ctx.payloadCut === undefined
         ? UNTRUSTED_PAGE_HEADER + note + shown + footer

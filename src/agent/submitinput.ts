@@ -74,6 +74,8 @@ export type SubmitInputOptions = {
   fetchUrls?: PastedUrlAnswer;
   images?: ImageAttachment[];
   pastes?: PastedText[];
+  // The session started with no route out, so no mode's tool list has `fetch_url` (#392).
+  offline?: boolean;
   onStage?: (stage: SubmitStage) => void;
   // The user cancelled the line. Rejects before the next step, so no link is fetched for it.
   signal?: AbortSignal;
@@ -130,7 +132,7 @@ export async function buildSubmitInput(
     figures,
     onFigurePage,
     canRead: opts.mode !== 'minimal',
-    canFetch: opts.mode !== 'minimal',
+    canFetch: opts.mode !== 'minimal' && !opts.offline,
     signal: opts.signal,
     cwd: opts.cwd,
     sandbox: opts.config.sandbox,

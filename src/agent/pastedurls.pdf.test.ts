@@ -77,6 +77,15 @@ describe('a pasted link to a PDF', () => {
     expect((await readFile(path, 'utf8')).trimEnd()).toHaveLength(20_000);
   });
 
+  it('shows a text just under the cut whole, with no footer about reading the file', async () => {
+    textLayer('x'.repeat(7700));
+    const [block] = (await expandPastedUrls(PROMPT, { ...opts, canFetch: false })).blocks;
+    expect(block).toContain('x'.repeat(7700));
+    expect(block).not.toContain('truncated');
+    expect(block).not.toContain('offset/limit');
+    expect(block).toMatch(/full page saved to \S+\.txt/);
+  });
+
   it('is served from the saved copy when the model fetches the link again', async () => {
     textLayer('Width 46.2 mm');
     await expandPastedUrls(PROMPT, opts);
