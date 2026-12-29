@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  BLOOM_LINES,
-  BLOOM_ROWS,
-  BLOOM_SECONDS,
-  BLOOM_STYLES,
-  createBloom,
-  pickOther,
-  type BloomFrame,
-} from './petals.js';
+import { BLOOM_LINES, BLOOM_STYLES, BLOOM_TIMES, pickOther } from '../display/bloom.js';
+import { BLOOM_ROWS, createBloom, type BloomFrame } from './petals.js';
 
 function seeded(seed: number): () => number {
   let s = seed;
@@ -31,7 +24,7 @@ describe.each(BLOOM_STYLES)('bloom: %s', style => {
         flower: '✿',
         random: seeded(7),
       });
-      for (let t = 0; t <= BLOOM_SECONDS; t += 0.05) {
+      for (let t = 0; t <= BLOOM_TIMES.over; t += 0.05) {
         const frame = at(t);
         expect(frame).toHaveLength(rows);
         expect(frame.every(row => row.length === width)).toBe(true);
@@ -50,7 +43,7 @@ describe.each(BLOOM_STYLES)('bloom: %s', style => {
         random: seeded(seed),
       });
       expect(text(at(4.9))[BLOOM_ROWS - 2].trimEnd()).toBe('✿ small models');
-      expect(text(at(BLOOM_SECONDS)).join('').trim()).toBe('');
+      expect(text(at(BLOOM_TIMES.over)).join('').trim()).toBe('');
     }
   });
 });

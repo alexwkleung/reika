@@ -3,22 +3,20 @@ import { Box, Text, useInput } from 'ink';
 import chalk from 'chalk';
 import {
   BLOOM_LINES,
-  BLOOM_SECONDS,
   BLOOM_STYLES,
-  createBloom,
+  BLOOM_TIMES,
+  GRASS_RAMP,
+  mixRgb,
   pickOther,
-  type BloomCell,
   type BloomStyle,
-} from './petals.js';
+} from '../display/bloom.js';
+import { ORCHID_RAMP } from '../display/palette.js';
+import { createBloom, type BloomCell } from './petals.js';
 import { isFocusKeypress } from './focus.js';
 import { glyphs } from './glyphs.js';
-import { RAMP_END, RAMP_START } from './Splash.js';
 import { theme, themeChalk } from './theme.js';
 
 const FRAME_MS = 60;
-// Muted sage, so the orchid petals stay the brightest thing on screen. Scenery, not a theme slot.
-const GRASS_LIGHT = [0x8f, 0xb5, 0x8a];
-const GRASS_DEEP = [0x4f, 0x7a, 0x55];
 
 let lastStyle: BloomStyle | undefined;
 let lastLine: string | undefined;
@@ -27,9 +25,7 @@ function paint({ ch, tone, shade }: BloomCell): string {
   if (tone === 'text') return themeChalk(theme.tool)(ch);
   // 16 colors downsample every one of these to white (see theme.ts).
   if (chalk.level < 2) return themeChalk(tone === 'grass' ? theme.success : theme.accent)(ch);
-  const [from, to] = tone === 'grass' ? [GRASS_LIGHT, GRASS_DEEP] : [RAMP_START, RAMP_END];
-  const [r, g, b] = from.map((c, k) => Math.round(c + (to[k] - c) * shade));
-  return chalk.rgb(r, g, b)(ch);
+  return chalk.rgb(...mixRgb(tone === 'grass' ? GRASS_RAMP : ORCHID_RAMP, shade))(ch);
 }
 
 export function Bloom({
@@ -53,7 +49,7 @@ export function Bloom({
   useEffect(() => {
     const timer = setInterval(() => {
       const t = (performance.now() - began) / 1000;
-      if (t >= BLOOM_SECONDS) onDone();
+      if (t >= BLOOM_TIMES.over) onDone();
       else setSeconds(t);
     }, FRAME_MS);
     return () => clearInterval(timer);
