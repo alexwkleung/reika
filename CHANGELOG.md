@@ -203,7 +203,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - `pnpm run` and `pnpm exec` no longer hang for over a minute in a checkout without `node_modules`, such
   as a new worktree. pnpm installs what is missing first, and in the macOS sandbox, with no network, it
   retried every download. It now fails at once, and the model is told to run the install as its own
-  command, which asks you first and then has the network (#PRNUM).
+  command, which asks you first and then has the network (#1498).
 - A pasted scanned PDF whose pages are still being read no longer has its cut text called the full
   text: the note now says the text so far is in the saved `.txt`, and only a finished scan or a PDF
   with a text layer is called complete. When the `.txt` could not be written, the note names the saved
