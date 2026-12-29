@@ -17,6 +17,7 @@ import {
   type DOMElement,
 } from 'ink';
 import { Bloom } from './Bloom.js';
+import { isBloomLine } from '../display/bloom.js';
 import { BLOOM_MIN_ROWS, BLOOM_ROWS } from './petals.js';
 import { wantsBasicGlyphs } from './glyphs.js';
 import { inputFloorEnabled, installBottomFloor } from './bottomfloor.js';
@@ -1244,7 +1245,7 @@ export function App({
     }
     // Ahead of the controller, which would record it as input history. Left out of COMMANDS and
     // /help on purpose. Mid-turn it stays in the box: the busy spinner owns those rows.
-    if (input.trim() === '/reika') {
+    if (isBloomLine(input)) {
       if (controller.status !== 'idle') return;
       setInputValue('');
       setSuggestionState(null);

@@ -1,0 +1,123 @@
+// The easter egg's words, timing and motion, shared by the TUI (ui/Bloom.tsx) and the page
+// (web/client/Bloom.tsx). Positions are in columns and rows but fractional: the TUI rounds them to
+// a cell, the page scales them to pixels.
+
+export const BLOOM_STYLES = ['drift', 'gust', 'settle'] as const;
+export type BloomStyle = (typeof BLOOM_STYLES)[number];
+
+export const BLOOM_LINES = [
+  "every token counts. these ones didn't.",
+  'small models, big gardens',
+  'nothing was added to your context',
+  'still prefilling. enjoy the view.',
+  'go outside. the flowers there are higher resolution.',
+  'quantized to one petal',
+  'beautiful flower, 0 tool calls',
+  'the garden fits in the window',
+  'try api once, go local forever',
+  'your weights, your garden',
+  'no api keys were harmed in this bloom',
+  'free as in flowers',
+  // The rest borrow the busy line's verbs (workingwords.ts).
+  'Photosynthesizing… runs on sunlight, not credits',
+  'Composting old tool output',
+  'Watering the kv cache',
+  'Deadheading the context window',
+  'Enfleurage is real. Majesticating is not.',
+  'Reikaing, Reikaifying, Reikaizing. pick one.',
+  'Snacking… back in a moment',
+  'Daydreaming at 12 tok/s',
+  'Steeping… good tea and good tokens take time',
+];
+
+// A line that is this and nothing else is the front end's own: it is never sent or recorded.
+export const isBloomLine = (line: string): boolean => line.trim() === '/reika';
+
+// Seconds: the last petal lands, its line is out in full, everything starts to go, nothing is left.
+export const BLOOM_TIMES = { landed: 2.7, typed: 3.3, leaving: 5, over: 5.5 } as const;
+
+// Muted sage, so the orchid petals stay the brightest thing on screen. Scenery, not a theme slot.
+export const GRASS_RAMP: readonly [Rgb, Rgb] = [
+  [0x8f, 0xb5, 0x8a],
+  [0x4f, 0x7a, 0x55],
+];
+
+export type Rgb = readonly [number, number, number];
+
+export function mixRgb([from, to]: readonly [Rgb, Rgb], t: number): Rgb {
+  const at = (k: 0 | 1 | 2) => Math.round(from[k] + (to[k] - from[k]) * t);
+  return [at(0), at(1), at(2)];
+}
+
+// `nearness` (0 to 1) is how close a petal reads: nearer ones are bigger and faster.
+export type FallingPetal = { x: number; y: number; nearness: number; phase: number };
+export type Fall = { petals: FallingPetal[]; last: { x: number; y: number } | null };
+
+export function createFall(opts: {
+  width: number;
+  rows: number;
+  style: BloomStyle;
+  random?: () => number;
+}): (t: number) => Fall {
+  const { width, rows, style, random = Math.random } = opts;
+  const ground = rows - 1;
+  const density = { drift: 0.4, gust: 0.7, settle: 0.6 }[style];
+  const petals = Array.from({ length: Math.round(width * density) }, () => {
+    const nearness = random();
+    return {
+      nearness,
+      born: random() * (style === 'settle' ? 1.6 : 2) - 0.3,
+      // Wind blows left, toward the corner the last petal lands in, so a gust also comes from
+      // past the right edge.
+      x: random() * width * (style === 'gust' ? 1.5 : 1),
+      speed: (4 + nearness * 4) * (rows / 8),
+      sway: 1 + random() * 2,
+      phase: random() * Math.PI * 2,
+    };
+  });
+  const swayAt = (p: (typeof petals)[number], age: number) => Math.sin(age * 3 + p.phase) * p.sway;
+
+  const petalAt = (p: (typeof petals)[number], t: number): { x: number; y: number } => {
+    const age = t - p.born;
+    const y = age * p.speed;
+    if (style === 'settle' && y >= ground) {
+      const fallTime = ground / p.speed;
+      // A breeze clears the ground for the line.
+      const blown = Math.max(0, t - Math.max(2, p.born + fallTime) - (p.x % 7) * 0.03);
+      return { x: p.x + swayAt(p, fallTime) - blown * blown * 160, y: ground - blown * 4 };
+    }
+    const wind = style === 'gust' ? age * 22 + age * age * 8 : 0;
+    return { x: p.x + swayAt(p, age) - wind, y };
+  };
+
+  // The petal that ends as the line's own. It enters with the crowd and sways like it; only its
+  // sideways drift is steered, so nothing marks it out until it lands.
+  const lastAt = (t: number): { x: number; y: number } | null => {
+    const born = 0.5;
+    const k = Math.min(1, (t - born) / (BLOOM_TIMES.landed - born));
+    if (k < 0) return null;
+    const from = Math.min(width * 0.75, style === 'gust' ? 55 : 30);
+    const glide = from * (1 - k * k * (3 - 2 * k));
+    const sway = Math.sin(k * 7) * 2.5 * (1 - k);
+    return { x: Math.max(0, glide + sway), y: k * rows - 1 };
+  };
+
+  return t => ({
+    petals: petals
+      .filter(p => t >= p.born)
+      .map(p => ({ ...petalAt(p, t), nearness: p.nearness, phase: p.phase })),
+    last: lastAt(t),
+  });
+}
+
+// Which way the grass leans at a column: below 0 is left, about ±1 in still air.
+export function grassLean(style: BloomStyle, t: number, x: number): number {
+  const breeze = style === 'gust' ? t < 2.6 : style === 'settle' && t > 2 && t < 2.8;
+  return Math.sin(t * 2.2 - x * 0.25) - (breeze ? 0.9 : 0);
+}
+
+// Random, but never the same one twice in a row.
+export function pickOther<T>(items: readonly T[], last: T | undefined, random = Math.random): T {
+  const pool = items.length > 1 ? items.filter(item => item !== last) : items;
+  return pool[Math.floor(random() * pool.length)]!;
+}

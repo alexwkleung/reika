@@ -15,6 +15,7 @@ import {
   type WireCatalog,
   type WireState,
 } from '../protocol.js';
+import { isBloomLine } from '../../display/bloom.js';
 import { isLargePaste, type PastedText } from '../../display/pastes.js';
 import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../../display/shellline.js';
 import { argumentHint } from '../../display/commandhint.js';
@@ -144,6 +145,7 @@ export function Composer({
   locked,
   restoreLine,
   onKey,
+  onBloom,
 }: {
   send: Send;
   // Absent: images are refused with a line saying so, as before uploads existed.
@@ -159,6 +161,8 @@ export function Composer({
   restoreLine?: MutableRefObject<() => void>;
   // Each key typed in the box, so a dialog opening mid-word can wait (usetypinghold.ts).
   onKey?: (key: string) => void;
+  // The easter egg (display/bloom.ts): the page's own, so it is never submitted.
+  onBloom?: () => void;
 }) {
   const mode = session?.mode ?? 'agent';
   // A line being prepared stops like a turn: its image may be with a vision model, which has no
@@ -321,6 +325,16 @@ export function Composer({
   const sending = useRef(false);
   const submit = async (value: string): Promise<void> => {
     if (sending.current || locked) return;
+    if (onBloom && isBloomLine(value)) {
+      // Left in the box mid-turn, as the TUI leaves it.
+      if (switchBlocked(session, waiting)) return;
+      closeCompletion();
+      setError(null);
+      setRecall(notRecalling);
+      setText('');
+      onBloom();
+      return;
+    }
     if (attached.stillReading()) {
       setError('An image is still being read.');
       return;

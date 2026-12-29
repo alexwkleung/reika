@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { PROTOCOL_VERSION } from '../protocol.js';
 import { runningCommand } from './livecommand.js';
+import { Bloom } from './Bloom.js';
 import { Composer, type Send, type Upload } from './Composer.js';
 import { connectionNotice, type Connection } from './connection.js';
 import { Dialogs } from './Dialogs.js';
@@ -174,6 +175,13 @@ export function App({
   }, [title]);
   const restoreLine = useRef<() => void>(() => {});
   const hold = useTypingHold(s.dialogs[0]?.id ?? null);
+  const [blooming, setBlooming] = useState(false);
+  const endBloom = useCallback(() => setBlooming(false), []);
+  const quiet = s.session?.status === 'idle' && !s.session.preparing && s.dialogs.length === 0;
+  // A turn or a dialog ends it, or it would start over when that closed.
+  useEffect(() => {
+    if (!quiet) setBlooming(false);
+  }, [quiet]);
   return (
     <div className="app">
       <TooltipLayer />
@@ -213,6 +221,7 @@ export function App({
       </main>
       <div className="app-controls">
         <div className="app-column">
+          {blooming && quiet ? <Bloom onDone={endBloom} /> : null}
           {/* In the controls, so it sits centred over the input box rather than at the window edge. */}
           {following ? null : (
             <button type="button" className="app-jump" onClick={jump}>
@@ -250,6 +259,7 @@ export function App({
             locked={s.versionMismatch !== null}
             restoreLine={restoreLine}
             onKey={hold.onKey}
+            onBloom={() => setBlooming(true)}
           />
           <StatusLine
             session={s.session}
