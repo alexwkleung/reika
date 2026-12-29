@@ -117,7 +117,7 @@ export async function buildSubmitInput(
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
     figures: figureReader(opts.config),
     onFigurePage: (name, page) => opts.onStage?.({ kind: 'describe-page', name, page }),
-    canRead: opts.mode !== 'minimal',
+    canRead: opts.mode !== 'minimal' && opts.mode !== 'basic',
   });
   opts.signal?.throwIfAborted();
   notices.push(...expansion.receipts.map(content => ({ content, tone: 'info' as const })));

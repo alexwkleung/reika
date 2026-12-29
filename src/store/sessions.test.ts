@@ -102,6 +102,23 @@ describe('writeSession / loadSession', () => {
     ]);
   });
 
+  it('titles a basic session from its own side after a bare /chat left rows on the chat side', async () => {
+    const path = join(dir, 'basic-after-chat.jsonl');
+    await writeSession(
+      path,
+      {
+        agent: [],
+        chat: [
+          { role: 'user', content: '/chat', meta: true },
+          { role: 'system', content: 'Chat mode' },
+        ],
+        basic: [{ role: 'user', content: 'write a haiku', mode: 'basic' }],
+      },
+      meta('2026-09-22T10:00:00Z'),
+    );
+    expect(await listSessions(dir)).toMatchObject([{ title: 'write a haiku', basic: true }]);
+  });
+
   it('reads a /save made in basic mode as the basic side, marker or not', async () => {
     const path = join(dir, 'basic-save.jsonl');
     const msgs: Message[] = [

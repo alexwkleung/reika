@@ -67,14 +67,14 @@ export function ResumeSelect({
           const selected = start + i === selectedIndex;
           const when = whens[start + i];
           const label = e.title ?? '(untitled)';
-          // The model is what tells apart two sessions opened with the same prompt; `chat` marks a
-          // session holding a chat (#875), which otherwise reads like any other. A session from
+          // The model is what tells apart two sessions opened with the same prompt; `chat` and
+          // `basic` mark a session holding one (#875), which otherwise reads like any other. A session from
           // another folder says which one (#1426), since `/resume` lists the whole repo.
           const where =
             e.cwd && displayCwd(e.cwd) !== displayCwd(currentCwd ?? '')
               ? ` · ${displayCwd(e.cwd)}`
               : '';
-          const tail = `  ${e.messageCount} ${e.messageCount === 1 ? 'msg' : 'msgs'}${e.chat ? ' · chat' : ''}${e.model ? ` · ${e.model}` : ''}${where}`;
+          const tail = `  ${e.messageCount} ${e.messageCount === 1 ? 'msg' : 'msgs'}${e.chat ? ' · chat' : ''}${e.basic ? ' · basic' : ''}${e.model ? ` · ${e.model}` : ''}${where}`;
           const budget = Math.max(10, maxDisplay - stringWidth(when) - stringWidth(tail) - 2);
           // One Text with nested runs: on wrap Ink drops the char at a sibling boundary.
           return (

@@ -55,13 +55,15 @@ export function serializeSession(sides: SessionSides, meta: TranscriptMeta): str
   const body = serializeJsonl(sides.agent, count, { redact: false });
   const extras = ISOLATED_SIDES.filter(side => sides[side].length > 0);
   if (extras.length === 0) return body;
-  // The header's title is derived from the agent side; a session spent in chat or basic takes that
-  // side's. `modes` covers the agent side only, so each isolated side is counted here (#875):
-  // without it a chat-only file read as an empty timeline, and a listing could not tell it held a
-  // chat. `modelRuns` has the same limit, so each side's go beside it, numbered from its own turn 1.
+  // The header's title is derived from the agent side; a session spent in chat or basic takes the
+  // first one those sides give (a bare `/chat` leaves rows but no title). `modes` covers the agent
+  // side only, so each isolated side is counted here (#875): without it a chat-only file read as an
+  // empty timeline, and a listing could not tell it held a chat. `modelRuns` has the same limit, so
+  // each side's go beside it, numbered from its own turn 1.
   const nl = body.indexOf('\n');
   const header = JSON.parse(body.slice(0, nl)) as { title?: string };
-  const sideTitle = header.title === undefined ? deriveTitle(sides[extras[0]]) : undefined;
+  const sideTitle =
+    header.title ?? extras.map(side => deriveTitle(sides[side])).find(t => t !== undefined);
   const chatTurns = countRealTurns(sides.chat);
   const basicTurns = countRealTurns(sides.basic);
   const chatModelRuns = sides.chat.length > 0 ? summarizeModels(sides.chat) : [];

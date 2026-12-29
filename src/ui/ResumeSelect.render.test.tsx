@@ -49,6 +49,16 @@ describe('ResumeSelect', () => {
     for (const row of rows) expect(row).toMatch(/\d+ msgs?\b/);
   });
 
+  it('marks a session holding a chat or a basic conversation', () => {
+    const tagged: SessionEntry[] = [
+      { ...entries[2]!, title: 'one', basic: true },
+      { ...entries[3]!, title: 'two', chat: true, basic: true },
+    ];
+    const { lastFrame } = render(<ResumeSelect entries={tagged} selectedIndex={0} heading="x" />);
+    expect(lastFrame()).toContain('2 msgs · basic');
+    expect(lastFrame()).toContain('3 msgs · chat · basic');
+  });
+
   it('says which folder a session from another worktree was in (#1426)', () => {
     const one = {
       path: '/h/a.jsonl',

@@ -227,12 +227,14 @@ describe('an attached image', () => {
       const agent = await buildSubmitInput('read ./shot.png', opts({ cwd, config: withVision }));
       expect(agent.modelText).toContain("a vision model's description");
       expect(agent.modelText).toContain('Reading it again');
-      const minimal = await buildSubmitInput(
-        'read ./shot.png',
-        opts({ cwd, config: withVision, mode: 'minimal' }),
-      );
-      expect(minimal.modelText).toContain('already read this image');
-      expect(minimal.modelText).not.toContain('Reading it again');
+      for (const mode of ['minimal', 'basic'] as const) {
+        const out = await buildSubmitInput(
+          'read ./shot.png',
+          opts({ cwd, config: withVision, mode }),
+        );
+        expect(out.modelText).toContain('already read this image');
+        expect(out.modelText).not.toContain('Reading it again');
+      }
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

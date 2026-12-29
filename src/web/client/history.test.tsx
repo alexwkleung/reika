@@ -62,6 +62,7 @@ const listOf = (over: Partial<WireSessionList> = {}): WireSessionList => ({
       savedAt: new Date().toISOString(),
       messageCount: 6,
       chat: true,
+      basic: true,
     },
   ],
   total: 2,
@@ -146,7 +147,8 @@ describe('History as a drawer', () => {
     expect(current.textContent).not.toContain('current');
     expect(other.disabled).toBe(false);
     expect(other.textContent).toContain('which db');
-    expect(other.textContent).toContain('chat');
+    const tags = [...other.querySelectorAll('.history-tag')].map(t => t.textContent);
+    expect(tags).toEqual(['chat', 'basic']);
     expect(other.textContent).toContain('6 msgs');
   });
 
