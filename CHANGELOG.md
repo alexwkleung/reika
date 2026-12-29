@@ -104,6 +104,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A reply that writes `<br>` now breaks the line, in a table cell too, and `<b>`/`<strong>`,
   `<i>`/`<em>`, `<s>`/`<del>` and `<code>` draw as bold, italic, struck and inline code — in the
   terminal and on the web page alike. Every other tag is left as the text it was (#1495).
+- `/worktree` colors the lines that matter: `Worktree created:` and `Switched to worktree:` stand out, and
+  a refusal, a failed `git worktree add` or uncommitted changes left in the old checkout show as
+  warnings. Before, every line had the same muted color (#1494).
 - `/resume` and the web page's session list now cover the whole git repo, so a session started in
   any worktree — including one since deleted — is listed from every other worktree, and a row from
   another folder says which one. Resuming a session whose last folder still exists asks whether to
@@ -200,6 +203,14 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `pnpm run` and `pnpm exec` no longer hang for over a minute in a checkout without `node_modules`, such
+  as a new worktree. pnpm installs what is missing first, and in the macOS sandbox, with no network, it
+  retried every download. It now fails at once, and the model is told to run the install as its own
+  command, which asks you first and then has the network (#1498).
+- A pasted scanned PDF whose pages are still being read no longer has its cut text called the full
+  text: the note now says the text so far is in the saved `.txt`, and only a finished scan or a PDF
+  with a text layer is called complete. When the `.txt` could not be written, the note names the saved
+  PDF instead of promising the rest through `fetch_url` (#1493).
 - Minimal mode is no longer told to call `fetch_url`, which it does not have, when a pasted link's page
   or PDF text was cut short, or when a pasted scan has pages still to recognize. The notes now say only
   that the text was cut, or how many pages are left, and a scan keeps the path of the text read so far,

@@ -226,7 +226,7 @@ describe('figures in a PDF fetched from a pasted link', () => {
     const [block] = (await expandPastedUrls(`read ${URL_A}`, { mode: 'ask', cwd: '/tmp', figures }))
       .blocks;
     expect(block.length).toBeLessThan(10_000);
-    expect(block).toMatch(/…\(truncated — the full text is in \S+\.txt\)/);
+    expect(block).toMatch(/…\(truncated — the text so far is in \S+\.txt\)/);
     expect(block).toContain('10 more pages not recognized yet. Call fetch_url on the same URL');
     const pdf = /saved to (\S+\.pdf)/.exec(block)![1];
     const read = await readTool.run({ path: pdf }, { cwd: '/tmp', figures });
