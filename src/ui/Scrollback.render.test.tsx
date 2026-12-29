@@ -2312,6 +2312,17 @@ describe('Scrollback tool rows after an output block', () => {
     expect(rowAbove(ls, '↳ src/a.ts')).toBe('');
   });
 
+  it('gaps a read next to one that shows what the vision model said', () => {
+    const chart: Message = {
+      role: 'tool',
+      callId: 'v1',
+      summary: 'Read chart.png: image (image/png, 35270 bytes), described by the vision model',
+      visionNotes: [{ text: 'Bar chart of latency by month.' }],
+    };
+    expect(rowAbove(lines([chart, read('r1', 'src/a.ts')]), '↳ src/a.ts')).toBe('');
+    expect(rowAbove(lines([read('r1', 'src/a.ts'), chart]), '↳ Read chart.png')).toBe('');
+  });
+
   it('gaps sequential edits', () => {
     const ls = lines([edit, { ...edit, callId: 'e2', summary: 'Edited src/d.ts (+1 -1)' }]);
     expect(rowAbove(ls, '↳ Edited src/d.ts')).toBe('');
