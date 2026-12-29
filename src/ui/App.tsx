@@ -16,6 +16,9 @@ import {
   useStdout,
   type DOMElement,
 } from 'ink';
+import { Bloom } from './Bloom.js';
+import { BLOOM_MIN_ROWS, BLOOM_ROWS } from './petals.js';
+import { wantsBasicGlyphs } from './glyphs.js';
 import { inputFloorEnabled, installBottomFloor } from './bottomfloor.js';
 import { Splash } from './Splash.js';
 import { liveRegionRows, pendingToolGap, Scrollback } from './Scrollback.js';
@@ -347,6 +350,9 @@ export function App({
   // the note on the label below), and without this the picker just vanished and the app sat on a
   // stale frame until it landed.
   const [resuming, setResuming] = useState<string | null>(null);
+  // The petals (petals.ts): live rows only, never a message, so nothing is saved or sent.
+  const [blooming, setBlooming] = useState(false);
+  const endBloom = useCallback(() => setBlooming(false), []);
   // Held for the whole resume, slices included: a submit or a mode switch between two slices would
   // land its rows in the middle of the resumed scrollback, or swap it for the other side's.
   const resumingRef = useRef(false);
@@ -459,7 +465,11 @@ export function App({
       },
     });
     void booted.then(async s => {
-      if (!s || !launchResume) return;
+      if (!s) return;
+      if (!launchResume) {
+        if (process.env.REIKA_BLOOM === '1' && !wantsBasicGlyphs()) setBlooming(true);
+        return;
+      }
       if (launchResume.kind === 'entry') return resumeSession(launchResume.entry);
       // Every session here, chats included: at the shell nobody is thinking of the saved mode.
       const list =
@@ -1232,6 +1242,15 @@ export function App({
       }
       return;
     }
+    // Ahead of the controller, which would record it as input history. Left out of COMMANDS and
+    // /help on purpose. Mid-turn it stays in the box: the busy spinner owns those rows.
+    if (input.trim() === '/reika') {
+      if (controller.status !== 'idle') return;
+      setInputValue('');
+      setSuggestionState(null);
+      setBlooming(true);
+      return;
+    }
     await controller.submit(input, inputFrontEnd(), carried);
   };
 
@@ -1310,6 +1329,25 @@ export function App({
   const subagentPanelRows = subagentPanel
     ? subagentProgressRows(subagentPanel.length, liveRegionRows(otherChromeRows), subagentPanelGap)
     : 0;
+
+  const bloomRows = Math.min(BLOOM_ROWS, liveRegionRows(otherChromeRows));
+  const bloomShown =
+    blooming &&
+    status === 'idle' &&
+    bloomRows >= BLOOM_MIN_ROWS &&
+    !(
+      confirm ||
+      modelSelect ||
+      resumeSelect ||
+      sending !== null ||
+      pasting ||
+      expanding ||
+      resuming
+    );
+  // Anything that takes its place ends it, or it would start over when that closed.
+  useEffect(() => {
+    if (blooming && status !== 'loading' && !bloomShown) setBlooming(false);
+  }, [blooming, status, bloomShown]);
 
   const holdActive =
     dialogHold !== null &&
@@ -1445,6 +1483,8 @@ export function App({
           {/* An answered approval's held rows (see dialogHold): the slack sits under the live
               stream, so the spinner, checklist and input stay put while output fills it. */}
           {heldRows !== undefined || inputFloor ? <Box ref={holdSpacerRef} flexGrow={1} /> : null}
+          {/* Under the slack, so at startup it falls through rows that were blank anyway. */}
+          {bloomShown ? <Bloom width={statusWidth} rows={bloomRows} onDone={endBloom} /> : null}
           {planSteps && (mode === 'agent' || mode === 'vibe') ? (
             <PlanProgress steps={planSteps} />
           ) : null}
