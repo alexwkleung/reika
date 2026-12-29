@@ -18,7 +18,7 @@ export type FetchCliArgs = {
   help: boolean;
 };
 
-export type WebCliArgs = SearchCliArgs | FetchCliArgs;
+export type SearchFetchCliArgs = SearchCliArgs | FetchCliArgs;
 
 // Shared by both commands. `noResults` and `refused` are apart because a search that was turned
 // away must never read as one that found nothing (#236): a script reworded and retried against a
@@ -60,7 +60,7 @@ without --allow-private), 4 the fetch failed.`;
 
 // Null unless the first word is one of the commands, so every other command line falls through to
 // the TUI and headless parsers. Throws on what it does not know, as parseCommandLine does.
-export function parseWebCliArgs(argv: string[]): WebCliArgs | null {
+export function parseSearchFetchCliArgs(argv: string[]): SearchFetchCliArgs | null {
   if (argv[0] === 'search') return parseSearchArgs(argv.slice(1));
   if (argv[0] === 'fetch') return parseFetchArgs(argv.slice(1));
   return null;

@@ -69,10 +69,11 @@ if (process.argv[2] === 'debug') {
 // `reika search` and `reika fetch` (#1427): the web with no model. Checked before headless for the
 // same reason as `web`, and answer without a config, a model or a terminal.
 if (process.argv[2] === 'search' || process.argv[2] === 'fetch') {
-  const { EXIT, FETCH_USAGE, SEARCH_USAGE, parseWebCliArgs } = await import('./webcli/args.js');
+  const { EXIT, FETCH_USAGE, SEARCH_USAGE, parseSearchFetchCliArgs } =
+    await import('./searchfetchcli/args.js');
   let args;
   try {
-    args = parseWebCliArgs(process.argv.slice(2))!;
+    args = parseSearchFetchCliArgs(process.argv.slice(2))!;
   } catch (e) {
     process.stderr.write(`reika: ${(e as Error).message}\n`);
     process.exit(2);
@@ -83,7 +84,7 @@ if (process.argv[2] === 'search' || process.argv[2] === 'fetch') {
   }
   // `reika fetch <url> | head` closes the pipe early.
   process.stdout.on('error', () => process.exit(0));
-  const { runFetch, runSearch } = await import('./webcli/command.js');
+  const { runFetch, runSearch } = await import('./searchfetchcli/command.js');
   const { terminalSafeWriter } = await import('./ui/termtext.js');
   const io = {
     stdout: terminalSafeWriter(process.stdout),
