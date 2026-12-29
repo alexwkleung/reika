@@ -101,6 +101,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Changed
 
+- `/worktree` colors the lines that matter: `Worktree created:` and `Switched to worktree:` stand out, and
+  a refusal, a failed `git worktree add` or uncommitted changes left in the old checkout show as
+  warnings. Before, every line had the same muted color (#1494).
 - `/resume` and the web page's session list now cover the whole git repo, so a session started in
   any worktree — including one since deleted — is listed from every other worktree, and a row from
   another folder says which one. Resuming a session whose last folder still exists asks whether to
