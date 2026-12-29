@@ -109,6 +109,11 @@ describe('renderInlineMarkdown', () => {
   it('leaves plain text unchanged', () => {
     expect(renderInlineMarkdown('just plain text')).toBe('just plain text');
   });
+
+  it('stays one row across a <br>', () => {
+    const out = stripAnsi(renderInlineMarkdown('Edit `a.ts`<br>then <b>run<br />test</b>'));
+    expect(out).toBe('Edit a.ts then run test');
+  });
 });
 
 describe('renderMarkdown lists', () => {
@@ -280,6 +285,11 @@ describe('renderMarkdown HTML formatting tags', () => {
     expect(rows).toContain('│ two │   │');
   });
 
+  it('keeps <br> as text inside <code>', () => {
+    expect(stripAnsi(renderMarkdown('use <code><br></code> here', 80))).toBe('use <br> here');
+    expect(stripAnsi(renderMarkdown('<code>a<br>b</code>', 80))).toBe('a<br>b');
+  });
+
   it('keeps an unclosed tag, and a stray closer, as literal text', () => {
     expect(stripAnsi(renderMarkdown('see <b>the loo', 80))).toBe('see <b>the loo');
     expect(stripAnsi(renderMarkdown('one</b> two', 80))).toBe('one</b> two');
@@ -293,6 +303,8 @@ describe('renderMarkdown HTML formatting tags', () => {
       '<script>alert(1)</script>',
       'hi <img onerror=alert(1)> there',
       '<b onclick="x">y</b>',
+      'x <constructor>kept</constructor> y',
+      'wrap it in <Code>text</Code>',
     ]) {
       expect(stripAnsi(renderMarkdown(md, 80))).toBe(md);
     }

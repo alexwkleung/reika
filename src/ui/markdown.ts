@@ -409,11 +409,13 @@ function sanitizeMarkdownSource(content: string): string {
 // spans return to the wrapping Ink <Text> color afterwards instead of resetting to the default.
 export function renderInlineMarkdown(text: string): string {
   try {
-    return renderInline(Lexer.lexInline(text), {
+    const line = renderInline(Lexer.lexInline(text), {
       width: Infinity,
       listDepth: 0,
       reasoning: false,
     });
+    // A break (`<br>`) is a space here: planProgressRows budgets one row per step.
+    return line.replace(/ *\n */g, ' ');
   } catch {
     return text;
   }

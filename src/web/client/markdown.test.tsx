@@ -124,6 +124,12 @@ describe('Markdown: HTML formatting tags', () => {
     expect(md('| a |\n|---|\n| one<br>two |')).toContain('<td>one<br/>two</td>');
   });
 
+  it('keeps <br> as text inside <code>', () => {
+    expect(md('use <code>a<br>b</code>')).toContain(
+      '<code class="md-inline-code">a&lt;br&gt;b</code>',
+    );
+  });
+
   it('keeps an unclosed tag, and a stray closer, as literal text', () => {
     expect(md('see <b>the loo')).toContain('<p>see &lt;b&gt;the loo</p>');
     expect(md('one</b> two')).toContain('<p>one&lt;/b&gt; two</p>');
@@ -143,9 +149,11 @@ describe('Markdown: HTML formatting tags', () => {
       '<script>alert(1)</script>',
       'hi <img src=x onerror=alert(1)> there',
       '<b onclick="x">y</b>',
+      'x <constructor>kept</constructor> y',
+      'wrap it in <Code>text</Code>',
     ]) {
       const html = md(text);
-      expect(html).not.toMatch(/<(?:Box|name|script|img|b)\b/);
+      expect(html).not.toMatch(/<(?:Box|name|script|img|b|constructor|code)\b/);
       expect(html).toContain(escaped(text));
     }
   });
@@ -164,5 +172,10 @@ describe('safeHref and InlineMarkdown', () => {
   it('renders one line with code spans and no blocks', () => {
     const html = renderToStaticMarkup(<InlineMarkdown text="Edit `a.ts` **now**" />);
     expect(html).toBe('Edit <code class="md-inline-code">a.ts</code> <strong>now</strong>');
+  });
+
+  it('draws a <br> as a space', () => {
+    const html = renderToStaticMarkup(<InlineMarkdown text="Edit it<br>then <b>run<br>test</b>" />);
+    expect(html).toBe('Edit it then <strong>run test</strong>');
   });
 });

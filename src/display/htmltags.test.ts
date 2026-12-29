@@ -45,6 +45,10 @@ describe('htmlTag', () => {
       '<b class="x">',
       '<!-- note -->',
       '<b/>',
+      '<constructor>',
+      '<Code>',
+      '</Strong>',
+      '<Br />',
     ]) {
       expect(htmlTag(tag)).toBeNull();
     }
@@ -64,6 +68,12 @@ describe('groupHtmlTags', () => {
 
   it('breaks the line at <br>, which needs no closer', () => {
     expect(group('one<br>two<br/>three')).toBe('one\ntwo\nthree');
+  });
+
+  it('keeps <br> literal inside a code span, however deep, and only there', () => {
+    expect(group('<code><br></code>')).toBe('code(<br>)');
+    expect(group('<code><b>a<br>b</b></code><br>c')).toBe('code(strong(a<br>b))\nc');
+    expect(group('<code>a<br>b')).toBe('<code>a\nb');
   });
 
   it('leaves a tag still streaming literal, with the text after it', () => {

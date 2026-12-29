@@ -5,20 +5,22 @@
 
 export type HtmlFormat = 'strong' | 'em' | 'del' | 'code';
 
-const FORMAT_TAGS: Record<string, HtmlFormat> = {
-  b: 'strong',
-  strong: 'strong',
-  i: 'em',
-  em: 'em',
-  s: 'del',
-  del: 'del',
-  code: 'code',
-};
+// A Map, so `<constructor>` is not looked up on Object.prototype.
+const FORMAT_TAGS = new Map<string, HtmlFormat>([
+  ['b', 'strong'],
+  ['strong', 'strong'],
+  ['i', 'em'],
+  ['em', 'em'],
+  ['s', 'del'],
+  ['del', 'del'],
+  ['code', 'code'],
+]);
 
-const BR_TAG = /^<br\s*\/?>$/i;
+// All lowercase or all uppercase: `<Code>` and `<Strong>` are components a reply is naming.
+const BR_TAG = /^<(?:br|BR)\s*\/?>$/;
 // Bare tags only: `<b onclick="…">` is text about a tag, and a page carries no attribute over
 // either way (client/security.test.ts).
-const PAIRED_TAG = /^<(\/?)([a-z][a-z0-9]*)\s*>$/i;
+const PAIRED_TAG = /^<(\/?)([a-z]+|[A-Z]+)\s*>$/;
 
 export type HtmlTag = { kind: 'br' } | { kind: 'open' | 'close'; format: HtmlFormat };
 
@@ -26,7 +28,7 @@ export function htmlTag(text: string): HtmlTag | null {
   if (BR_TAG.test(text)) return { kind: 'br' };
   const tag = PAIRED_TAG.exec(text);
   if (!tag) return null;
-  const format = FORMAT_TAGS[tag[2]!.toLowerCase()];
+  const format = FORMAT_TAGS.get(tag[2]!.toLowerCase());
   return format ? { kind: tag[1] ? 'close' : 'open', format } : null;
 }
 
@@ -36,8 +38,17 @@ export function htmlTag(text: string): HtmlTag | null {
 // the literal text they are drawn as today.
 export type HtmlNode<T> =
   | { kind: 'item'; item: T }
-  | { kind: 'br' }
+  | { kind: 'br'; item: T }
   | { kind: 'format'; format: HtmlFormat; children: HtmlNode<T>[] };
+
+// A `<br>` in a code span is text, as it is between backticks: `<code><br></code>` names the tag.
+function literalBreaks<T>(nodes: HtmlNode<T>[]): HtmlNode<T>[] {
+  return nodes.map(node => {
+    if (node.kind === 'br') return { kind: 'item', item: node.item };
+    if (node.kind === 'format') return { ...node, children: literalBreaks(node.children) };
+    return node;
+  });
+}
 
 // `htmlText` returns the raw text of an inline html token, null for every other token.
 export function groupHtmlTags<T>(items: T[], htmlText: (item: T) => string | null): HtmlNode<T>[] {
@@ -58,7 +69,7 @@ export function groupHtmlTags<T>(items: T[], htmlText: (item: T) => string | nul
       return;
     }
     if (tag.kind === 'br') {
-      here().push({ kind: 'br' });
+      here().push({ kind: 'br', item });
       return;
     }
     if (tag.kind === 'open') {
@@ -73,7 +84,8 @@ export function groupHtmlTags<T>(items: T[], htmlText: (item: T) => string | nul
     }
     while (open.length > match + 1) unclose(open.at(-1)!);
     const span = open.pop()!;
-    here().push({ kind: 'format', format: span.format, children: span.nodes });
+    const children = span.format === 'code' ? literalBreaks(span.nodes) : span.nodes;
+    here().push({ kind: 'format', format: span.format, children });
   });
   while (open.length > 0) unclose(open.at(-1)!);
   return root;
