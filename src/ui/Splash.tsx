@@ -14,8 +14,8 @@ import { contentWidth } from './layout.js';
 const BAR = '▐';
 // The filled florette (✿, U+273F) leads the name — reika (レイカ) means "beautiful flower".
 const MARK = glyphs.brand;
-const RAMP_START = [0xed, 0xc4, 0xe8];
-const RAMP_END = [0xa1, 0x3d, 0x93];
+export const RAMP_START = [0xed, 0xc4, 0xe8];
+export const RAMP_END = [0xa1, 0x3d, 0x93];
 const NAME = 'Reika';
 
 /** `n` evenly spaced stops along the ramp, start and end inclusive. */

@@ -85,6 +85,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - The debug log has a line for each approval: whether the action was flagged, the key or route that
   answered it (`via=enter`, or `via=auto` when it ran without asking), and how long the prompt was open
   (#1482).
+- Something small now blooms if you know what to call it (#1486).
 
 ### Changed
 
