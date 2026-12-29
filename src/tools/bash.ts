@@ -389,7 +389,14 @@ type StopReason = 'ceiling' | 'idle' | 'abort';
 
 export type ExecContext = Pick<
   ToolContext,
-  'cwd' | 'onProgress' | 'bashTimeoutMs' | 'bashIdleMs' | 'signal' | 'toolNames'
+  | 'cwd'
+  | 'onProgress'
+  | 'bashTimeoutMs'
+  | 'bashIdleMs'
+  | 'signal'
+  | 'toolNames'
+  | 'requestApproval'
+  | 'unattended'
 >;
 
 // The cwds whose sandbox receipt has been shown. The confinement is a property of the session, so
@@ -476,7 +483,7 @@ export function execStream(
           cwd: ctx.cwd,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: commandEnv(true),
+          env: commandEnv({ network: sandbox?.network ?? false }),
         })
       : spawn('/bin/sh', ['-c', command], {
           cwd: ctx.cwd,
@@ -596,6 +603,7 @@ export function execStream(
           ? sandboxFooter(command, code, rawOutput, {
               ...sandbox,
               toolNames: ctx.toolNames,
+              canApprove: ctx.requestApproval !== undefined && !ctx.unattended,
               refusedWrite,
             })
           : '');

@@ -1335,6 +1335,31 @@ const GIT_REPO_REFUSAL_NOTE =
  * that trains the model to blame the sandbox for a genuine failure. `ps` in an argument (`docker
  * ps`, `grep ps`) is the same mistake on the other note.
  */
+// pnpm wraps its error over several lines and npm calls it a permissions problem, so neither says the
+// network was denied. Read on the text alone: `pnpm run typecheck 2>&1 | head` exits 0 (#1497).
+const PNPM_DOWNLOAD_DENIED_RE =
+  /^\s*(?:Error: )?\[?ERR_PNPM_\w*FETCH\w*[\s\S]*?(?:Operation not permitted|\bEPERM\b)/m;
+const NPM_DOWNLOAD_DENIED_RE =
+  /^npm (?:error|ERR!) code EPERM\s[\s\S]*?^npm (?:error|ERR!) FetchError: request to \S+ failed/m;
+
+function installDeniedNote(output: string, canApprove: boolean): string {
+  const install = PNPM_DOWNLOAD_DENIED_RE.test(output)
+    ? 'pnpm install --frozen-lockfile'
+    : NPM_DOWNLOAD_DENIED_RE.test(output)
+      ? 'npm install'
+      : '';
+  if (!install) return '';
+  const what =
+    'Packages are missing here and could not be downloaded, because this command had no network. ';
+  return canApprove
+    ? what +
+        `Run \`${install}\` as its own bash call: it asks the user first, then runs outside the ` +
+        'sandbox with the network. Then run this command again.'
+    : what +
+        'No install can download them in this session, and `--offline` fails here too. Ask the user ' +
+        `to run \`${install}\` in this folder.`;
+}
+
 export function sandboxFooter(
   command: string,
   code: number | null,
@@ -1342,6 +1367,8 @@ export function sandboxFooter(
   opts: {
     network: boolean;
     toolNames?: ReadonlySet<string>;
+    // Whether a flagged command would reach a user who can approve it.
+    canApprove?: boolean;
     // The refused-write line found in a wider scan than `output` (the run's tail, past the payload
     // head); computed from `output` when absent.
     refusedWrite?: string | null;
@@ -1381,7 +1408,10 @@ export function sandboxFooter(
   const causeKnown =
     verdict.blockedBy !== undefined ||
     (verdict.substitution === true && namesNetVerb(stripHeredocs(command).trim()));
-  if (
+  const installNote = opts.network ? '' : installDeniedNote(output, opts.canApprove ?? false);
+  if (installNote) {
+    lines.push(installNote);
+  } else if (
     (failed && !opts.network && (NET_DENIAL_RE.test(output) || curlDenied)) ||
     (deniedSilently && causeKnown)
   ) {
