@@ -8,7 +8,8 @@ import type { VisionNote } from '../types.js';
 // the preview stops being the glance that tells a misreading from a reading.
 export const VISION_HEAD_CHARS = 240;
 // Across all of them: a read that returns pages described earlier in the session can carry any
-// number of them, so the block needs a ceiling of its own.
+// number of them, so the block needs a ceiling of its own. The descriptions drawn fit inside it;
+// the `…(N more described)` line, when there is one, is drawn on top of that.
 export const VISION_HEAD_TOTAL_CHARS = 600;
 // What a cut preview ends in.
 export const VISION_CUT = '…';
@@ -60,8 +61,11 @@ export function visionHead(notes: VisionNote[]): VisionHead {
 // space has to be in the later part of the window, or a long run with one space far behind it
 // (`foo /a/b/c/…)` would keep almost none of the text.
 function cutLine(text: string, cap: number): string {
-  const head = text.slice(0, cap);
+  // The marker is inside the budget, so a cut line is at most `cap` chars and the running total
+  // stays under VISION_HEAD_TOTAL_CHARS rather than a couple of chars over it.
+  const room = cap - VISION_CUT.length;
+  const head = text.slice(0, room);
   const space = head.lastIndexOf(' ');
-  const kept = space > cap * 0.6 ? head.slice(0, space) : head;
+  const kept = space > room * 0.6 ? head.slice(0, space) : head;
   return `${kept.replace(/[\s,;:.]+$/, '')}${VISION_CUT}`;
 }

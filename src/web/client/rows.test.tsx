@@ -260,6 +260,8 @@ describe('tool rows', () => {
     expect(cut).toContain('…');
     expect(cut).toContain('<details');
     expect(cut).toContain('full text');
+    // The collapsed hint swaps for a way back out, since open the preview is hidden by the sheet.
+    expect(cut).toContain('vision-close-hint');
     expect(text(cut)).toContain('Page 10: A diagram.');
     expect(text(cut)).toContain(long.trim());
   });

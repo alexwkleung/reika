@@ -202,7 +202,10 @@ function VisionNotes({ notes }: { notes: NonNullable<Of<'tool'>['visionNotes']> 
     <details className="tool-block vision">
       <summary>
         {preview}
-        <span className="vision-toggle">full text</span>
+        {/* Swapped by the stylesheet on [open], where the preview would sit above the very notes it
+            cut short, `…(N more described)` counting what is listed right under it. */}
+        <span className="vision-toggle vision-open-hint">full text</span>
+        <span className="vision-toggle vision-close-hint">show less</span>
       </summary>
       {/* The whole description, labelled as the preview labels it: `Page 9: …`. */}
       {notes.map((n, i) => (

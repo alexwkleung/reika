@@ -38,7 +38,7 @@ describe('visionHead', () => {
     expect(head.truncated).toBe(true);
     const [line] = head.text.split('\n');
     expect(line!.endsWith(VISION_CUT)).toBe(true);
-    expect(line!.length).toBeLessThanOrEqual(VISION_HEAD_CHARS + 1);
+    expect(line!.length).toBeLessThanOrEqual(VISION_HEAD_CHARS);
     expect(line).toMatch(/latency…$/);
   });
 
@@ -62,7 +62,7 @@ describe('visionHead', () => {
     expect(shown).toBeLessThan(notes.length);
     expect(lines.at(-1)).toBe(`…(${notes.length - shown} more described)`);
     const body = lines.slice(0, -1).join('\n');
-    expect(body.length).toBeLessThanOrEqual(VISION_HEAD_TOTAL_CHARS + 2);
+    expect(body.length).toBeLessThanOrEqual(VISION_HEAD_TOTAL_CHARS);
   });
 
   it('claims nothing when there is no description to show', () => {

@@ -461,8 +461,17 @@
   color: var(--reika-secondary);
   text-decoration: underline dotted;
 }
-.vision[open] .vision-toggle {
+/* Open, the notes below say what the preview only started to: the cut preview would sit above the
+   whole descriptions, with `…(N more described)` counting the ones listed right under it. */
+.vision-close-hint {
   display: none;
+}
+.vision[open] .vision-head,
+.vision[open] .vision-open-hint {
+  display: none;
+}
+.vision[open] .vision-close-hint {
+  display: block;
 }
 .vision-note {
   margin-top: 0.3em;
