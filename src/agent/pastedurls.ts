@@ -27,7 +27,7 @@ const MAX_PASTED_URLS = 2;
 
 // Tighter than the tool's 64KB payload cap. This content lands in the *user message*, which the
 // fit-to-window payload cap in toolcall.ts doesn't truncate, so an unbounded page could crowd out
-// the task on a small window. The model can call `fetch_url` for the rest.
+// the task on a small window. A turn with `fetch_url` can call it for the rest.
 const MAX_PASTED_URL_CHARS = 8000;
 
 // ---- Shape gate (#448): is the URL what the prompt is about? ----------------------------------
@@ -249,6 +249,10 @@ export async function expandPastedUrls(
     onFigurePage?: (name: string, page: number) => void;
     // Whether the turn has `read`: minimal mode does not. Unset counts as yes.
     canRead?: boolean;
+    // Whether the turn has `fetch_url`: minimal mode does not. Unset counts as yes. The notes that
+    // name the tool — the cut page here, a PDF's text cut and a scan's pages still unrecognized —
+    // drop the sentence without it (#1489).
+    canFetch?: boolean;
     signal?: AbortSignal;
     cwd: string;
     sandbox?: boolean;
@@ -336,6 +340,7 @@ export async function expandPastedUrls(
         chosenByUser: allowPrivate,
         payloadCut: MAX_PASTED_URL_CHARS,
         attached: { canRead: opts.canRead !== false },
+        canFetch: opts.canFetch !== false,
       });
       if (saved.payload === undefined) {
         notices.push({ text: saved.summary, tone: 'warn' });
@@ -351,7 +356,9 @@ export async function expandPastedUrls(
     const truncated = res.content.length > MAX_PASTED_URL_CHARS;
     blocks.push(
       `<url href="${url}">\n${content || '(no extractable content)'}${
-        truncated ? '\n…(truncated — call fetch_url for the full page)' : ''
+        truncated
+          ? `\n…(truncated${opts.canFetch === false ? '' : ' — call fetch_url for the full page'})`
+          : ''
       }\n</url>`,
     );
     fetched.push(url);

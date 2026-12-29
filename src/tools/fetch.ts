@@ -777,6 +777,10 @@ export type PdfSaveContext = {
   payloadCut?: number;
   // Set by the paste path, which runs before the turn: whether the turn it feeds has `read`.
   attached?: { canRead: boolean };
+  // Set by the paste path too: whether that turn has `fetch_url` (#1489). The truncation and scan
+  // notes name the tool otherwise, and a model told to call a tool it does not have loses a round.
+  // Unset counts as yes — the tool's own path is the other caller, and it has the tool by definition.
+  canFetch?: boolean;
 };
 
 type FigurePart = {
@@ -831,10 +835,23 @@ async function pdfFigurePart(
 }
 
 // The paste's cut, with the descriptions (or a scan's footer) after it: inside it they would be the
-// first thing dropped.
-function cutForPaste(raw: string, after: string, cut: number, textPath?: string): string {
-  const rest = textPath ? `the full text is in ${textPath}` : 'call fetch_url for the full text';
-  return raw.slice(0, cut) + (raw.length > cut ? `\n…(truncated — ${rest})` : '') + after;
+// first thing dropped. A turn without `fetch_url` is told only that the text was cut (#1489): a
+// saved text file is named either way, since there `bash` can read the rest.
+function cutForPaste(
+  raw: string,
+  after: string,
+  { cut, textPath, canFetch }: { cut: number; textPath?: string; canFetch?: boolean },
+): string {
+  const rest = textPath
+    ? `the full text is in ${textPath}`
+    : canFetch === false
+      ? ''
+      : 'call fetch_url for the full text';
+  return (
+    raw.slice(0, cut) +
+    (raw.length > cut ? `\n…(truncated${rest ? ` — ${rest}` : ''})` : '') +
+    after
+  );
 }
 
 // A PDF is kept as a file and its text extracted beside it (#1201), so the model reads a `.txt` like
@@ -899,7 +916,7 @@ export async function savePdf(
       payload:
         ctx.payloadCut === undefined
           ? raw + figuresPart
-          : cutForPaste(raw, figuresPart, ctx.payloadCut),
+          : cutForPaste(raw, figuresPart, { cut: ctx.payloadCut, canFetch: ctx.canFetch }),
       ...figureFields(figures),
     };
   }
@@ -915,7 +932,7 @@ export async function savePdf(
     payload:
       ctx.payloadCut === undefined
         ? raw
-        : cutForPaste(raw, figuresPart, ctx.payloadCut, textRef.path),
+        : cutForPaste(raw, figuresPart, { cut: ctx.payloadCut, textPath: textRef.path }),
     ...figureFields(figures),
   };
 }
@@ -973,14 +990,18 @@ async function recognizePdfBatch(
     `(Scanned PDF with no text layer: ${span} of ${ocr.total} recognized with OCR, which can ` +
     'misread characters. Layout, figures and drawings are not in it.)\n\n';
   const rest = ocr.total - scan.next;
+  // A turn without `fetch_url` cannot ask for the next batch, so the footer names no tool and no
+  // count — only the pages left and where what was recognized so far is, which `bash` can read
+  // (#1489). The path stays in both: it is the one move either turn has.
   const footer = done
     ? locate
       ? `\n\n(All ${ocr.total} pages recognized. The full text is saved to ${scan.text!.path}.)`
       : ''
-    : `\n\n(${rest} more page${rest === 1 ? '' : 's'} not recognized yet. Call fetch_url on the same URL ` +
-      `again to recognize the next ${Math.min(OCR_PAGE_BATCH, rest)}: it reads the saved PDF and sends no request.` +
-      (locate ? ` Every page recognized so far is in ${scan.text!.path}.` : '') +
-      ')';
+    : `\n\n(${rest} more page${rest === 1 ? '' : 's'} not recognized yet.${
+        ctx.canFetch === false
+          ? ''
+          : ` Call fetch_url on the same URL again to recognize the next ${Math.min(OCR_PAGE_BATCH, rest)}: it reads the saved PDF and sends no request.`
+      }${locate ? ` Every page recognized so far is in ${scan.text!.path}.` : ''})`;
   const shown = batch.trimEnd().slice(0, MAX_PAYLOAD_BYTES);
   const where = locate
     ? `, saved to ${scan.pdf.path}; OCR ${span} of ${ocr.total}; full page saved to ${scan.text!.path}`
@@ -991,11 +1012,10 @@ async function recognizePdfBatch(
     payload:
       ctx.payloadCut === undefined
         ? UNTRUSTED_PAGE_HEADER + note + shown + footer
-        : cutForPaste(
-            UNTRUSTED_PAGE_HEADER + note + shown,
-            footer,
-            ctx.payloadCut,
-            scan.text?.path,
-          ),
+        : cutForPaste(UNTRUSTED_PAGE_HEADER + note + shown, footer, {
+            cut: ctx.payloadCut,
+            textPath: scan.text?.path,
+            canFetch: ctx.canFetch,
+          }),
   };
 }

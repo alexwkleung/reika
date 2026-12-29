@@ -4,13 +4,24 @@ import { fetchUrlTool, resetSavedPages } from '../tools/fetch.js';
 import { resetSpillDir, spillDir } from '../tools/_spill.js';
 import type * as PdfTextModule from '../tools/_pdftext.js';
 import type { PdfText } from '../tools/_pdftext.js';
+import type * as SpillModule from '../tools/_spill.js';
 import { expandPastedUrls } from './pastedurls.js';
 
 const extractPdfText = vi.hoisted(() => vi.fn<() => Promise<PdfText>>());
+const ocrPdfPages = vi.hoisted(() => vi.fn<(typeof PdfTextModule)['ocrPdfPages']>());
 vi.mock('../tools/_pdftext.js', async importOriginal => ({
   ...(await importOriginal<typeof PdfTextModule>()),
   extractPdfText,
+  ocrPdfPages,
 }));
+
+// The sidecar `.txt` failing to land is what puts the paste's cut on its "call fetch_url" wording.
+const spillSibling = vi.hoisted(() => vi.fn<(typeof SpillModule)['spillSibling']>());
+vi.mock('../tools/_spill.js', async importOriginal => {
+  const actual = await importOriginal<typeof SpillModule>();
+  spillSibling.mockImplementation(actual.spillSibling);
+  return { ...actual, spillSibling };
+});
 
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
 const URL_ = 'https://example.com/drawings/part.pdf';
@@ -28,6 +39,7 @@ beforeEach(() => {
   resetSpillDir();
   resetSavedPages();
   extractPdfText.mockReset();
+  ocrPdfPages.mockReset();
   fetchMock.mockReset();
   fetchMock.mockImplementation(
     async () =>
@@ -71,6 +83,35 @@ describe('a pasted link to a PDF', () => {
     const again = await fetchUrlTool.run({ url: URL_ }, { cwd: '/tmp' });
     expect(again.payload).toContain('Width 46.2 mm');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  // #1489: with no text file to point at and no `fetch_url` in the turn, the cut names nothing.
+  it('drops the fetch_url wording for a cut text with no file to point at, in a turn without it', async () => {
+    textLayer('x'.repeat(20_000));
+    spillSibling.mockResolvedValueOnce(null);
+    const [has] = (await expandPastedUrls(PROMPT, opts)).blocks;
+    expect(has).toContain('…(truncated — call fetch_url for the full text)');
+    spillSibling.mockResolvedValueOnce(null);
+    const [lacks] = (await expandPastedUrls(PROMPT, { ...opts, canFetch: false })).blocks;
+    expect(lacks).toContain('…(truncated)');
+    expect(lacks).not.toContain('fetch_url');
+  });
+
+  it('names no fetch_url for a scan in a turn without it, and keeps the path of the text so far', async () => {
+    extractPdfText.mockResolvedValue({ ok: false, reason: 'no-text', detail: 'no text layer' });
+    ocrPdfPages.mockResolvedValue({
+      ok: true,
+      total: 30,
+      from: 0,
+      pages: Array.from({ length: 20 }, () => 'scanned text'),
+      next: 20,
+    });
+    const [named] = (await expandPastedUrls(PROMPT, opts)).blocks;
+    expect(named).toContain('10 more pages not recognized yet. Call fetch_url on the same URL');
+    const [lacks] = (await expandPastedUrls(PROMPT, { ...opts, canFetch: false })).blocks;
+    expect(lacks).toContain('10 more pages not recognized yet.');
+    expect(lacks).toMatch(/Every page recognized so far is in \S+\.txt\./);
+    expect(lacks).not.toContain('fetch_url');
   });
 
   it('extracts nothing once the line is cancelled', async () => {

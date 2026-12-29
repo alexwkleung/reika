@@ -130,6 +130,7 @@ export async function buildSubmitInput(
     figures,
     onFigurePage,
     canRead: opts.mode !== 'minimal',
+    canFetch: opts.mode !== 'minimal',
     signal: opts.signal,
     cwd: opts.cwd,
     sandbox: opts.config.sandbox,
