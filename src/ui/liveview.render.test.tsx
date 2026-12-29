@@ -102,7 +102,7 @@ function liveController() {
     bundle: { cwd: '/repo/app', skills: [], fileIndex: [] },
     config: cfg,
     shrink: { sheds: 0, folds: 0 },
-    lists: { agent: [], plan: [], chat: [], minimal: [], grind: [] },
+    lists: { agent: [], plan: [], chat: [], basic: [], minimal: [], grind: [] },
     getSnapshot: () => ({ config: cfg }),
     subscribe: () => () => {},
     submit: (_text: string, o: SubmitOptions) =>

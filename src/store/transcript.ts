@@ -101,6 +101,8 @@ export type TranscriptMeta = {
   // chat apart (#875). Auto-save counts the chat segment; a chat-mode /save counts its scrollback
   // (#882).
   chatTurns?: number;
+  // Real turns in the basic side, on the same terms (#1474).
+  basicTurns?: number;
 };
 
 // What a front end tracks between saves to fill the usage block: the status line's own operands.

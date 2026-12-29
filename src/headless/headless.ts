@@ -277,7 +277,7 @@ async function runHeadlessTurn(
       autosave = createHeadlessAutosave(
         newSessionPath(projectHistoryDir(bundle.cwd), new Date(), processSessionStem()),
         () => session.transcript,
-        mode === 'chat' ? 'chat' : 'agent',
+        mode === 'chat' ? 'chat' : mode === 'basic' ? 'basic' : 'agent',
         meta,
         message => io.stderr(`reika: auto-save failed: ${message}\n`),
       );
@@ -485,7 +485,7 @@ export function createHeadlessAutosave(
       claimSession(path);
     }
     written = true;
-    const sides: SessionSides = { agent: [], chat: [], [side]: [...msgs] };
+    const sides: SessionSides = { agent: [], chat: [], basic: [], [side]: [...msgs] };
     const header = meta(midTurn);
     chain = chain
       .then(() => writeSession(path, sides, header))

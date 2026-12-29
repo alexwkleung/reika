@@ -31,7 +31,7 @@ It gets used and tested on both small local models and large hosted ones. In tes
 - **Context discipline.** Old tool output collapses to one-line summaries, the engine's prompt cache is kept valid, and before older turns are folded away the model writes down what it found.
 - **Loop breaking.** Repeated reads and runaway reasoning are caught and answered in escalating steps, ending in an honest stop instead of a 30-minute spiral.
 - **Checks on the model's work.** Edits to unread files go back for a read first, TypeScript edits are typechecked, and plan progress is tracked from what actually happened.
-- **A mode for the job.** Agent mode does the work by default; plan, grind, minimal and chat are there when a task calls for them (see [Modes](#modes)).
+- **A mode for the job.** Agent mode does the work by default; plan, grind, minimal, chat and basic are there when a task calls for them (see [Modes](#modes)).
 - **Safe by default.** Dangerous commands still prompt, and on macOS shell commands run in a kernel sandbox. No telemetry.
 - **Extensible.** Stdio MCP servers add tools, and Markdown skills become slash commands, with `/issue` and `/review` built in.
 - **Built for slow local engines.** It waits out long prefills, handles models without a native tool-call template, and shows decode speed, context fill and cache hits in the status bar.
@@ -100,6 +100,7 @@ Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that or
 | `vibe`    | Plans first, then implements the plan, on every prompt                       |
 | `grind`   | Agent turns run a fixed, careful procedure: define done, test, review        |
 | `chat`    | Conversation with a separate history; reads files, no changes                |
+| `basic`   | Plain conversation: no tools at all, and a separate history                  |
 | `shell`   | Your input runs as a shell command, and the output joins the agent's context |
 
 `reika -p "<prompt>"` runs a single turn headless and prints the reply, for scripts and other harnesses. See [docs/usage.md](docs/usage.md) for modes in detail, headless flags, and every slash command.

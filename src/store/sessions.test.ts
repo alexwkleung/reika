@@ -61,18 +61,79 @@ describe('writeSession / loadSession', () => {
       { role: 'assistant', content: 'done' },
     ];
     const chat: Message[] = [{ role: 'user', content: 'what is a monad' }];
-    await writeSession(path, { agent, chat }, meta('2026-09-22T10:00:00Z', 2));
+    await writeSession(path, { agent, chat, basic: [] }, meta('2026-09-22T10:00:00Z', 2));
 
-    expect(await loadSession(path)).toEqual({ agent, chat });
+    expect(await loadSession(path)).toEqual({ agent, chat, basic: [] });
     // The rename leaves no temp file behind.
     expect(await readdir(join(dir, 'p'))).toEqual([path.split('/').pop()]);
+  });
+
+  it('round-trips a basic conversation on its own side, beside chat (#1474)', async () => {
+    const path = join(dir, 'basic.jsonl');
+    const agent: Message[] = [{ role: 'user', content: 'fix the bug', mode: 'agent' }];
+    const chat: Message[] = [{ role: 'user', content: 'what is a monad', mode: 'chat' }];
+    const basic: Message[] = [
+      { role: 'user', content: 'write a haiku', mode: 'basic' },
+      { role: 'assistant', content: 'green leaves…' },
+    ];
+    await writeSession(path, { agent, chat, basic }, meta('2026-09-22T10:00:00Z', 4));
+    expect(await loadSession(path)).toEqual({ agent, chat, basic });
+    expect(await listSessions(dir)).toMatchObject([
+      { messageCount: 4, chatTurns: 1, basicTurns: 1, chat: true, basic: true },
+    ]);
+  });
+
+  it('titles a basic-only session from its own side, as chat does', async () => {
+    const path = join(dir, 'basic-only.jsonl');
+    await writeSession(
+      path,
+      {
+        agent: [],
+        chat: [],
+        basic: [
+          { role: 'user', content: 'tell me a story', mode: 'basic' },
+          { role: 'assistant', content: 'once upon a time' },
+        ],
+      },
+      meta('2026-09-22T10:00:00Z'),
+    );
+    expect(await listSessions(dir)).toMatchObject([
+      { title: 'tell me a story', messageCount: 2, basicTurns: 1, basic: true },
+    ]);
+  });
+
+  it('titles a basic session from its own side after a bare /chat left rows on the chat side', async () => {
+    const path = join(dir, 'basic-after-chat.jsonl');
+    await writeSession(
+      path,
+      {
+        agent: [],
+        chat: [
+          { role: 'user', content: '/chat', meta: true },
+          { role: 'system', content: 'Chat mode' },
+        ],
+        basic: [{ role: 'user', content: 'write a haiku', mode: 'basic' }],
+      },
+      meta('2026-09-22T10:00:00Z'),
+    );
+    expect(await listSessions(dir)).toMatchObject([{ title: 'write a haiku', basic: true }]);
+  });
+
+  it('reads a /save made in basic mode as the basic side, marker or not', async () => {
+    const path = join(dir, 'basic-save.jsonl');
+    const msgs: Message[] = [
+      { role: 'user', content: 'tell me a story', mode: 'basic' },
+      { role: 'assistant', content: 'once upon a time' },
+    ];
+    await writeFile(path, serializeJsonl(msgs, meta('2026-09-22T10:00:00Z', 2, 'basic')));
+    expect(await loadSession(path)).toEqual({ agent: [], chat: [], basic: msgs });
   });
 
   it('titles a session spent in chat from the chat side, counting both sides', async () => {
     const path = join(dir, 'chat.jsonl');
     await writeSession(
       path,
-      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }] },
+      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }], basic: [] },
       meta('2026-09-22T10:00:00Z'),
     );
     expect(await listSessions(dir)).toMatchObject([
@@ -92,6 +153,7 @@ describe('writeSession / loadSession', () => {
           { role: 'assistant', content: 'a monoid in…' },
           { role: 'user', content: 'and a functor', mode: 'chat' },
         ],
+        basic: [],
       },
       meta('2026-09-22T10:00:00Z'),
     );
@@ -118,6 +180,7 @@ describe('writeSession / loadSession', () => {
           { role: 'user', content: 'what is a monad', mode: 'chat', model: 'qwen3.8-27b' },
           { role: 'user', content: 'and a functor', mode: 'chat', model: 'kimi-k3' },
         ],
+        basic: [],
       },
       meta('2026-09-22T10:00:00Z'),
     );
@@ -134,7 +197,7 @@ describe('writeSession / loadSession', () => {
     const path = join(dir, 'agent.jsonl');
     await writeSession(
       path,
-      { agent: [{ role: 'user', content: 'fix the bug' }], chat: [] },
+      { agent: [{ role: 'user', content: 'fix the bug' }], chat: [], basic: [] },
       meta('2026-09-22T10:00:00Z'),
     );
     expect((await readFile(path, 'utf8')).split('\n')[0]).not.toContain('chatTurns');
@@ -146,7 +209,7 @@ describe('writeSession / loadSession', () => {
     const path = join(dir, 'manual.jsonl');
     const msgs: Message[] = [{ role: 'user', content: 'hi' }];
     await writeFile(path, serializeJsonl(msgs, meta('2026-09-22T10:00:00Z', 1)));
-    expect(await loadSession(path)).toEqual({ agent: msgs, chat: [] });
+    expect(await loadSession(path)).toEqual({ agent: msgs, chat: [], basic: [] });
   });
 
   it('reads a /save made in chat mode as the chat side, marker or not (#880)', async () => {
@@ -158,7 +221,7 @@ describe('writeSession / loadSession', () => {
     ];
     const path = join(dir, 'chat-save.jsonl');
     await writeFile(path, serializeJsonl(msgs, meta('2026-09-22T10:00:00Z', 2, 'chat')));
-    expect(await loadSession(path)).toEqual({ agent: [], chat: msgs });
+    expect(await loadSession(path)).toEqual({ agent: [], chat: msgs, basic: [] });
   });
 
   it('keeps an unmarked agent-only auto-save on the agent side when its header says chat', async () => {
@@ -169,23 +232,27 @@ describe('writeSession / loadSession', () => {
       { role: 'assistant', content: 'done' },
     ];
     const path = join(dir, 'shift-tab.jsonl');
-    await writeSession(path, { agent, chat: [] }, meta('2026-09-22T10:00:00Z', 2, 'chat'));
-    expect(await loadSession(path)).toEqual({ agent, chat: [] });
+    await writeSession(
+      path,
+      { agent, chat: [], basic: [] },
+      meta('2026-09-22T10:00:00Z', 2, 'chat'),
+    );
+    expect(await loadSession(path)).toEqual({ agent, chat: [], basic: [] });
   });
 
   it('keeps an unmarked file whose prompts carry no mode on the agent side', async () => {
     const msgs: Message[] = [{ role: 'user', content: 'fix the bug' }];
     const path = join(dir, 'old.jsonl');
     await writeFile(path, serializeJsonl(msgs, meta('2026-09-22T10:00:00Z', 1, 'chat')));
-    expect(await loadSession(path)).toEqual({ agent: msgs, chat: [] });
+    expect(await loadSession(path)).toEqual({ agent: msgs, chat: [], basic: [] });
   });
 
   it('splits on the marker even when the header says chat, since that is just the save-time mode', async () => {
     const agent: Message[] = [{ role: 'user', content: 'fix the bug' }];
     const chat: Message[] = [{ role: 'user', content: 'what is a monad' }];
     const path = join(dir, 'mixed.jsonl');
-    await writeSession(path, { agent, chat }, meta('2026-09-22T10:00:00Z', 2, 'chat'));
-    expect(await loadSession(path)).toEqual({ agent, chat });
+    await writeSession(path, { agent, chat, basic: [] }, meta('2026-09-22T10:00:00Z', 2, 'chat'));
+    expect(await loadSession(path)).toEqual({ agent, chat, basic: [] });
   });
 });
 
@@ -195,12 +262,12 @@ describe('listSessions', () => {
     const newer = join(dir, 'b.jsonl');
     await writeSession(
       older,
-      { agent: [{ role: 'user', content: 'first' }], chat: [] },
+      { agent: [{ role: 'user', content: 'first' }], chat: [], basic: [] },
       meta('2026-09-20T00:00:00Z', 1),
     );
     await writeSession(
       newer,
-      { agent: [{ role: 'user', content: 'second' }], chat: [] },
+      { agent: [{ role: 'user', content: 'second' }], chat: [], basic: [] },
       meta('2026-09-21T00:00:00Z', 1),
     );
     await writeFile(join(dir, 'junk.jsonl'), 'not json\n');
@@ -228,7 +295,7 @@ describe('listSessions', () => {
   it('marks a counted chat as a chat in any dir', async () => {
     await writeSession(
       join(dir, 'c.jsonl'),
-      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }] },
+      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }], basic: [] },
       meta('2026-09-22T10:00:00Z'),
     );
     expect(await listSessions(dir)).toMatchObject([{ chatTurns: 1, chat: true }]);
@@ -238,7 +305,7 @@ describe('listSessions', () => {
     const path = join(dir, 'busy.jsonl');
     await writeSession(
       path,
-      { agent: [{ role: 'user', content: 'first' }], chat: [] },
+      { agent: [{ role: 'user', content: 'first' }], chat: [], basic: [] },
       meta('2026-09-20T00:00:00Z', 1),
     );
     await writeFile(`${path}.lock`, `${process.pid}\n`);
@@ -392,6 +459,17 @@ describe('saveHeader', () => {
     });
   });
 
+  it('counts the basic turns of a basic-mode /save (#1474)', () => {
+    const basic: Message[] = [
+      { role: 'user', content: 'write a haiku', mode: 'basic' },
+      { role: 'assistant', content: 'green leaves…' },
+      { role: 'system', content: 'a notice' },
+    ];
+    const header = saveHeader(meta('2026-09-22T10:00:00Z', 3, 'basic'), basic);
+    expect(header).toMatchObject({ basicTurns: 1 });
+    expect(header).not.toHaveProperty('chatTurns');
+  });
+
   it('leaves the count out outside chat mode and when nothing was asked', () => {
     expect(saveHeader(meta('2026-09-22T10:00:00Z', 3, 'agent'), chat)).not.toHaveProperty(
       'chatTurns',
@@ -479,7 +557,7 @@ describe.skipIf(runningSandboxed())('listProjectSessions', () => {
     const place = await repoPlace(cwd);
     await writeSession(
       path,
-      { agent: [{ role: 'user', content: title }], chat: [] },
+      { agent: [{ role: 'user', content: title }], chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: `2026-09-22T00:00:${String(stamp).padStart(2, '0')}Z`,

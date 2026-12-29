@@ -31,7 +31,7 @@ window.
 | `REIKA_API_KEY`      | `no-key`                   | Cloud API key (any non-empty for local)                                                                                                                                                     |
 | `REIKA_PROFILES`     | _unset_                    | Comma-separated names of extra profiles, each defined by `REIKA_<NAME>_MODEL` / `_BASE_URL` / `_API_KEY` (plus optional `_MAX_TOKENS` / `_CONTEXT_WINDOW` / `_MIN_GEN_TOKENS` / `_VISION`). |
 | `REIKA_MODE_MODELS`  | _unset_                    | Model each mode runs on, as `<mode>=<model\|profile>` pairs: `plan=kimi,grind=qwen3-coder`.                                                                                                 |
-| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, or `chat` (shell isn't a launchable default).                                                                      |
+| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, `chat` or `basic` (shell isn't a launchable default).                                                              |
 
 - **`REIKA_MODEL`** — First is the default; switch with `/model <name>`
 - **`REIKA_PROFILES`** — For a model behind a different endpoint or key. `REIKA_<NAME>_MODEL` takes
@@ -706,7 +706,7 @@ REIKA_MODE_MODELS=plan=kimi,chat=qwen3.5-9b
 
 Each value is anything `/model <name>` accepts: a named profile, or one of `REIKA_MODEL`'s models
 (which uses the profile that serves it). The modes are `agent`, `plan`, `vibe`, `minimal`,
-`grind` and `chat`; `shell` runs no model, so it takes no entry.
+`grind`, `chat` and `basic`; `shell` runs no model, so it takes no entry.
 
 What it does, in order:
 
@@ -740,7 +740,7 @@ session.`). The precedence is:
 3. **The last session** — `state.json`.
 4. **`.env` files** — `REIKA_DEFAULT_MODE` / `REIKA_MODEL` there are the defaults the saved state overrides.
 
-Only the launchable modes are remembered (agent, plan, vibe, minimal, grind, chat); ending in
+Only the launchable modes are remembered (agent, plan, vibe, minimal, grind, chat, basic); ending in
 shell keeps the last mode on record. A mode's own model is never saved as a profile: it is
 read from `REIKA_MODE_MODELS` again on every launch, so removing an entry puts the session back on
 its own model rather than leaving it stuck on that mode's. A saved profile the config no longer has

@@ -1046,6 +1046,9 @@ export function buildRoundZeroPrefix(opts: {
   minimalPrompt?: boolean;
   // Grind mode (#556): the same reason as minimal — a different prompt on an agent turn.
   grindPrompt?: boolean;
+  // Basic mode (#1474): the same reason again — one line of prompt and an empty tool list on an
+  // agent turn.
+  basicPrompt?: boolean;
   // Same gate as runTurn's `allowRefine` (#46): false for vibe's plan phase. The warm prefix must
   // match round 0 to the line, and the refine line rides exactly this composition (flag-off regime)
   // — one side gating and the other deriving would be a guaranteed cache miss.
@@ -1065,6 +1068,7 @@ export function buildRoundZeroPrefix(opts: {
     mode: opts.promptMode,
     minimal: opts.minimalPrompt,
     grind: opts.grindPrompt,
+    basic: opts.basicPrompt,
     ...promptGates(
       opts.tools,
       opts.sandbox,
@@ -1828,6 +1832,8 @@ async function runTurnRounds(opts: {
   // Grind mode (#556): an agent turn with the grind procedure prompt and grindTools(). Same shape
   // as minimalPrompt, for the same reason.
   grindPrompt?: boolean;
+  // Basic mode (#1474): an agent turn with a one-line prompt and no tools at all. Same shape again.
+  basicPrompt?: boolean;
   // Plan refinement (#46) is for plan-mode FOLLOW-UPS: the turn revises the plan the previous turn
   // wrote. False for vibe's plan phase — vibe chains its own implementation turn off the same
   // prompt, so the next vibe prompt is a NEW task whose plan merely happens to sit right after the
@@ -1881,6 +1887,7 @@ async function runTurnRounds(opts: {
     mode: opts.promptMode,
     minimal: opts.minimalPrompt,
     grind: opts.grindPrompt,
+    basic: opts.basicPrompt,
     ...promptGates(
       opts.tools,
       opts.config.sandbox,
@@ -2773,9 +2780,11 @@ async function runTurnRounds(opts: {
       if (
         triggeredPlanEnabled() &&
         (opts.promptMode ?? 'agent') === 'agent' &&
-        // Minimal and grind run a fixed procedure of their own; a subagent ends in a report.
+        // Minimal and grind run a fixed procedure of their own; a subagent ends in a report, and
+        // basic has no tools to read or plan with (#1474).
         !opts.minimalPrompt &&
         !opts.grindPrompt &&
+        !opts.basicPrompt &&
         !opts.reportAtCap &&
         !triggeredPlanTried &&
         !opts.signal?.aborted

@@ -477,13 +477,29 @@ describe('the transcript', () => {
 });
 
 describe('the other side of the conversation', () => {
-  const offScreen = { side: 'chat' as const, turns: 2 };
+  const offScreen = [{ side: 'chat' as const, turns: 2 }];
   const draw = (messages: WireMessage[]) =>
     text(renderToStaticMarkup(<Transcript messages={messages} idle offScreen={offScreen} />));
 
   it('says where the conversation is when this side holds no prompt', () => {
     expect(draw([])).toContain('This conversation is in chat mode. Switch to chat to see it');
     expect(draw([{ role: 'system', content: 'Agent mode' }])).toContain('in chat mode');
+  });
+
+  it('names every off-screen side that holds prompts', () => {
+    const both = text(
+      renderToStaticMarkup(
+        <Transcript
+          messages={[]}
+          idle
+          offScreen={[
+            { side: 'chat', turns: 1 },
+            { side: 'basic', turns: 2 },
+          ]}
+        />,
+      ),
+    );
+    expect(both).toContain('This conversation is in chat or basic mode');
   });
 
   it('says nothing once this side has a prompt, or when the other side is empty', () => {

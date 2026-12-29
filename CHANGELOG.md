@@ -7,6 +7,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- Basic mode (`/basic`, and in the Shift+Tab cycle between chat and shell): plain conversation with no
+  tools at all — no tool definitions in the request — a fixed one-line system prompt, and a history of
+  its own, separate from chat's as well as from agent's. `@`-mentions, pasted images and large pastes
+  still expand; a pasted link is left as typed rather than fetched, since the mode makes no web
+  request (#1474).
 - A PDF from a web link now shows its charts and diagrams: with `REIKA_VISION_MODEL` set on macOS,
   `fetch_url` and a pasted link describe the figures on up to 3 of the pages in the text they return,
   after that text, and name the pages left out with the `read` call that gets them on the saved PDF. A

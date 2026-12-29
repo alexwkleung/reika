@@ -610,10 +610,11 @@ describe('--continue and --resume', () => {
       loadConfig: () => ({ ...config, projectEnvNotice: 'kept notice' }) as Config,
     });
     await vi.waitFor(() =>
-      expect(t.session().loadHistory).toHaveBeenCalledWith(
-        [{ role: 'user', content: 'fix the parser' }],
-        [],
-      ),
+      expect(t.session().loadHistory).toHaveBeenCalledWith({
+        agent: [{ role: 'user', content: 'fix the parser' }],
+        chat: [],
+        basic: [],
+      }),
     );
     const events = await new Promise<string>((resolve, reject) => {
       const req = request(

@@ -42,8 +42,9 @@ describe('skillToConfirm', () => {
     expect(skillToConfirm('verify the change', { ...ctx, mode: 'plan' })).not.toBeNull();
   });
 
-  it('does not ask in chat or shell, for a slash command, or with routing off', () => {
+  it('does not ask in chat, basic or shell, for a slash command, or with routing off', () => {
     expect(skillToConfirm('verify the change', { ...ctx, mode: 'chat' })).toBeNull();
+    expect(skillToConfirm('verify the change', { ...ctx, mode: 'basic' })).toBeNull();
     expect(skillToConfirm('verify the change', { ...ctx, mode: 'shell' })).toBeNull();
     expect(skillToConfirm('/verify the change', ctx)).toBeNull();
     expect(skillToConfirm('verify the change', { ...ctx, skillAuto: 'off' })).toBeNull();
@@ -75,8 +76,13 @@ describe('urlsToConfirm', () => {
     ).toEqual(['https://example.com/docs']);
   });
 
-  it('does not ask in shell mode, for a slash command, or with fetching off', () => {
+  it('does not ask in shell mode or basic mode, for a slash command, or with fetching off', () => {
     expect(urlsToConfirm(incidental, { ...ctx, mode: 'shell' })).toBeNull();
+    // Basic makes no web request (#1474): a pasted link stays as the user typed it.
+    expect(urlsToConfirm(incidental, { ...ctx, mode: 'basic' })).toBeNull();
+    expect(
+      urlsToConfirm('https://example.com/docs', { ...ctx, mode: 'basic', pasteFetch: 'always' }),
+    ).toBeNull();
     expect(urlsToConfirm(`/review ${incidental}`, ctx)).toBeNull();
     expect(urlsToConfirm(incidental, { ...ctx, pasteFetch: 'off' })).toBeNull();
   });
@@ -190,6 +196,16 @@ describe('buildSubmitInput', () => {
     expect(unasked.declinedUrls).toBeUndefined();
   });
 
+  it('leaves a pasted link as typed in basic mode, which makes no web request (#1474)', async () => {
+    const prompt = 'read https://example.com/docs and summarize it';
+    const out = await buildSubmitInput(
+      prompt,
+      opts({ mode: 'basic', config: { ...config, pasteFetch: 'always' } as Config }),
+    );
+    expect(out.modelText).toBe(prompt);
+    expect(out.notices).toEqual([]);
+  });
+
   // #1489: minimal mode runs without `fetch_url`, so the cut pasted page names no tool to call.
   it('names fetch_url in a cut pasted page only for a mode that has the tool', async () => {
     vi.stubGlobal(
@@ -236,12 +252,14 @@ describe('an attached image', () => {
       const agent = await buildSubmitInput('read ./shot.png', opts({ cwd, config: withVision }));
       expect(agent.modelText).toContain("a vision model's description");
       expect(agent.modelText).toContain('Reading it again');
-      const minimal = await buildSubmitInput(
-        'read ./shot.png',
-        opts({ cwd, config: withVision, mode: 'minimal' }),
-      );
-      expect(minimal.modelText).toContain('already read this image');
-      expect(minimal.modelText).not.toContain('Reading it again');
+      for (const mode of ['minimal', 'basic'] as const) {
+        const out = await buildSubmitInput(
+          'read ./shot.png',
+          opts({ cwd, config: withVision, mode }),
+        );
+        expect(out.modelText).toContain('already read this image');
+        expect(out.modelText).not.toContain('Reading it again');
+      }
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

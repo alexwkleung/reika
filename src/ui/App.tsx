@@ -784,7 +784,7 @@ export function App({
     // raises is answerable at once.
     if (key.return) lastTypedAtRef.current = 0;
     else if (!key.escape && !isFocusKeypress(input)) lastTypedAtRef.current = Date.now();
-    // Shift+Tab cycles agent → plan → minimal → vibe → grind → chat → shell. Only while idle — mode picks the
+    // Shift+Tab cycles agent → plan → minimal → vibe → grind → chat → basic → shell. Only while idle — mode picks the
     // in-flight turn's tools and prompt, the same reason /plan et al. refuse while busy; a
     // keystroke shouldn't spam that refusal into scrollback, so it just no-ops.
     if (key.tab && key.shift) {

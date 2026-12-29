@@ -259,10 +259,12 @@ describe('/search prompt and refusals', () => {
     expect(buildSearchPrompt('  spaced query  ')).toContain('Search the web for: spaced query\n');
   });
 
-  it('refuses in the two modes whose tool lists carry no web tools', () => {
-    // Shell has no model turn at all; minimal is bash-only (tools/index.ts minimalTools).
+  it('refuses in the modes whose tool lists carry no web tools', () => {
+    // Shell has no model turn at all; minimal is bash-only (tools/index.ts minimalTools) and
+    // basic has no tools at all (#1474).
     expect(searchModeRefusal('shell')).toMatch(/shell mode/);
     expect(searchModeRefusal('minimal')).toMatch(/minimal mode/);
+    expect(searchModeRefusal('basic')).toMatch(/basic mode/);
     // Every mode that does carry the pair passes, including vibe, whose submit is an agent turn.
     for (const mode of ['agent', 'plan', 'vibe', 'chat', 'grind'] as const) {
       expect(searchModeRefusal(mode)).toBeUndefined();

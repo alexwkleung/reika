@@ -9,13 +9,14 @@ import {
 } from './modes.js';
 
 describe('nextMode — Shift+Tab cycling', () => {
-  it('cycles agent → plan → minimal → vibe → grind → chat → shell → agent', () => {
+  it('cycles agent → plan → minimal → vibe → grind → chat → basic → shell → agent', () => {
     expect(nextMode('agent')).toBe('plan');
     expect(nextMode('plan')).toBe('minimal');
     expect(nextMode('minimal')).toBe('vibe');
     expect(nextMode('vibe')).toBe('grind');
     expect(nextMode('grind')).toBe('chat');
-    expect(nextMode('chat')).toBe('shell');
+    expect(nextMode('chat')).toBe('basic');
+    expect(nextMode('basic')).toBe('shell');
     expect(nextMode('shell')).toBe('agent');
   });
 
@@ -49,10 +50,37 @@ describe('turnMode — what a turn is recorded as', () => {
 });
 
 describe('modeSide', () => {
-  it('gives chat a side of its own and every other mode the shared one', () => {
+  it('gives chat and basic a side of their own and every other mode the shared one', () => {
     expect(modeSide('chat')).toBe('chat');
-    for (const mode of MODE_CYCLE.filter(m => m !== 'chat')) {
+    expect(modeSide('basic')).toBe('basic');
+    for (const mode of MODE_CYCLE.filter(m => m !== 'chat' && m !== 'basic')) {
       expect(modeSide(mode)).toBe('agent');
+    }
+  });
+});
+
+describe('basic mode routing', () => {
+  it('runs as an agent turn with its own tool list and prompt flag', async () => {
+    const { turnPromptMode, turnTools, isBasicPrompt } = await import('./modes.js');
+    expect(turnPromptMode('basic')).toBe('agent');
+    expect(isBasicPrompt('basic')).toBe(true);
+    expect(isBasicPrompt('agent')).toBe(false);
+    const lists = { agent: 'A', plan: 'P', chat: 'C', basic: 'B', minimal: 'M', grind: 'G' };
+    expect(turnTools('basic', lists)).toBe('B');
+    expect(turnTools('chat', lists)).toBe('C');
+  });
+
+  it('is a launch mode, persisted like the other work modes', async () => {
+    const { resolveDefaultMode } = await import('../config.js');
+    const { persistableMode } = await import('../laststate.js');
+    const prior = process.env.REIKA_DEFAULT_MODE;
+    process.env.REIKA_DEFAULT_MODE = 'basic';
+    try {
+      expect(resolveDefaultMode()).toBe('basic');
+      expect(persistableMode('basic')).toBe('basic');
+    } finally {
+      if (prior === undefined) delete process.env.REIKA_DEFAULT_MODE;
+      else process.env.REIKA_DEFAULT_MODE = prior;
     }
   });
 });

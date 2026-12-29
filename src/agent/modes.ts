@@ -6,11 +6,21 @@ import { parseCommand } from './turncommands.js';
 // the current mode and carries a switch out.
 
 // Shift+Tab cycling order: the model-driven modes first (agent → plan → minimal → vibe → grind),
-// then the isolated ones (chat → shell), wrapping back to agent. Minimal sits right after plan
-// (#400): the three single-turn modes are adjacent, and vibe — the plan→implement chain — follows.
-// Grind (#556) closes the group: it is the slowest mode, so a stray Shift+Tab from agent should not
-// land on it first.
-export const MODE_CYCLE: Mode[] = ['agent', 'plan', 'minimal', 'vibe', 'grind', 'chat', 'shell'];
+// then the isolated ones (chat → basic → shell), wrapping back to agent. Minimal sits right after
+// plan (#400): the three single-turn modes are adjacent, and vibe — the plan→implement chain —
+// follows. Grind (#556) closes the group: it is the slowest mode, so a stray Shift+Tab from agent
+// should not land on it first. Basic (#1474) sits beside chat: both keep a history of their own,
+// and it is the quietest of them.
+export const MODE_CYCLE: Mode[] = [
+  'agent',
+  'plan',
+  'minimal',
+  'vibe',
+  'grind',
+  'chat',
+  'basic',
+  'shell',
+];
 
 export function nextMode(current: Mode): Mode {
   return MODE_CYCLE[(MODE_CYCLE.indexOf(current) + 1) % MODE_CYCLE.length];
@@ -34,9 +44,10 @@ export function turnMode(current: Mode, active: Mode): Mode {
 // submits with an explicit 'agent' override, the same way /implement does.
 export function turnTools<T>(
   mode: Mode,
-  lists: { agent: T; plan: T; chat: T; minimal: T; grind: T },
+  lists: { agent: T; plan: T; chat: T; basic: T; minimal: T; grind: T },
 ): T {
   if (mode === 'chat') return lists.chat;
+  if (mode === 'basic') return lists.basic;
   if (mode === 'plan' || mode === 'vibe') return lists.plan;
   if (mode === 'minimal') return lists.minimal;
   if (mode === 'grind') return lists.grind;
@@ -64,6 +75,14 @@ export function isGrindPrompt(mode: Mode): boolean {
   return mode === 'grind';
 }
 
+// Whether a mode's turn uses the basic (#1474) system prompt: one line, and no tools at all. Same
+// shape as minimal and grind — an 'agent' turn with a different prompt and an empty tool list, so
+// everything the loop does for a conversation (compaction, aging, the empty-reply recovery) keeps
+// running unchanged.
+export function isBasicPrompt(mode: Mode): boolean {
+  return mode === 'basic';
+}
+
 // Whether this turn may refine the plan above (#46). Vibe never refines: vibe's plan phase is a NEW
 // task — it chains its own implementation off the same prompt, so a revision framing would carry
 // the previous chain's steps into it. Keyed on the RECORDED mode because, as far as the loop is
@@ -73,10 +92,10 @@ export function turnRefines(mode: Mode): boolean {
   return mode !== 'vibe';
 }
 
-// Chat keeps a history of its own; every other mode shares the agent side's, which is how a plan
-// carries into its implementation.
-export function modeSide(mode: Mode): 'agent' | 'chat' {
-  return mode === 'chat' ? 'chat' : 'agent';
+// Chat and basic each keep a history of their own; every other mode shares the agent side's, which
+// is how a plan carries into its implementation.
+export function modeSide(mode: Mode): 'agent' | 'chat' | 'basic' {
+  return mode === 'chat' ? 'chat' : mode === 'basic' ? 'basic' : 'agent';
 }
 
 // The line a mode command prints once the switch is made. Unlike the web menu's MODE_DETAILS
@@ -87,6 +106,7 @@ export const MODE_BANNERS: Record<Mode, string> = {
   agent: 'Agent mode — reads, edits and runs commands.',
   shell: 'Shell mode — commands run in your folder. /agent to return.',
   chat: 'Chat mode — reads files and the web, changes nothing, its own history. /agent to return.',
+  basic: 'Basic mode — plain conversation, no tools, its own history. /agent to return.',
   plan: 'Plan mode — read-only, ends in a plan. Send another message to refine it, or /implement (agent, minimal or grind) to run it.',
   vibe: 'Vibe mode — plans first, then implements the plan automatically. Approvals apply as usual. /agent to return.',
   minimal:

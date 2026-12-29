@@ -117,7 +117,9 @@ export function Input({
   const cursorRef = useRef(cursor);
   cursorRef.current = cursor;
 
-  const idlePrompt = mode === 'shell' ? '$ ' : mode === 'chat' ? '? ' : '> ';
+  // `? ` is the conversation modes' (chat and basic, #1474): both talk to the model rather than
+  // work on the folder, so neither gets the work prompt.
+  const idlePrompt = mode === 'shell' ? '$ ' : mode === 'chat' || mode === 'basic' ? '? ' : '> ';
   const promptText = disabled ? '…  ' : idlePrompt;
 
   // Remembered column for vertical (Up/Down) motion, so walking through a short

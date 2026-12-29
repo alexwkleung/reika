@@ -721,7 +721,7 @@ function SessionDialog({
             n={i + 1}
             label={e.title ?? 'untitled'}
             detail={sessionMeta(e, now, currentCwd)}
-            tag={e.chat ? 'chat' : null}
+            tag={[e.chat && 'chat', e.basic && 'basic'].filter(Boolean).join(' · ') || null}
             disabled={a.disabled}
             autoFocus={i === 0}
             onPick={() => pick(i)}

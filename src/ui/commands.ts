@@ -26,6 +26,11 @@ export const COMMANDS: CommandSpec[] = [
     desc: 'enter chat mode (reads files and the web, changes nothing; isolated context)',
   },
   {
+    name: 'basic',
+    args: '[prompt]',
+    desc: 'enter basic mode (plain conversation, no tools; isolated context)',
+  },
+  {
     name: 'plan',
     args: '[prompt]',
     desc: 'enter plan mode (read-only exploration; ends with a written plan — send another message to refine it)',

@@ -12,7 +12,15 @@ export type LastState = { mode?: DefaultMode; profile?: string };
 
 export const LAST_STATE_PATH = join(homedir(), '.config', 'reika', 'state.json');
 
-const DEFAULT_MODES: readonly DefaultMode[] = ['agent', 'plan', 'vibe', 'minimal', 'grind', 'chat'];
+const DEFAULT_MODES: readonly DefaultMode[] = [
+  'agent',
+  'plan',
+  'vibe',
+  'minimal',
+  'grind',
+  'chat',
+  'basic',
+];
 
 // Shell bypasses the model, so it is not a mode a session opens in (see DefaultMode) — switching
 // to it leaves the last mode on record instead.
