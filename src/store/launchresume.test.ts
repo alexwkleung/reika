@@ -16,7 +16,7 @@ const save = async (stem: string, title: string, savedAt: string): Promise<strin
   const path = join(dir, `${stem}.jsonl`);
   await writeSession(
     path,
-    { agent: [{ role: 'user', content: title }], chat: [] },
+    { agent: [{ role: 'user', content: title }], chat: [], basic: [] },
     {
       version: 1,
       savedAt,

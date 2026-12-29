@@ -18,24 +18,27 @@ import type { Config, Mode, PasteFetchMode, SkillAutoMode } from '../types.js';
 // have needed another. A front end owns how a question is asked and where a notice is drawn; what
 // is asked, in what order the text is built, and what each notice says live here.
 
-// The skill to ask about before sending (#425), or null. Chat has no bash for a skill's first step.
+// The skill to ask about before sending (#425), or null. Chat and basic have no tools for a skill's
+// first step, and basic has none at all (#1474).
 export function skillToConfirm(
   prompt: string,
   ctx: { skills: Skill[]; skillAuto: SkillAutoMode; mode: Mode; contextWindow?: number },
 ): SkillMatch | null {
   if (ctx.skillAuto === 'off' || prompt.startsWith('/')) return null;
-  if (ctx.mode === 'shell' || ctx.mode === 'chat') return null;
+  if (ctx.mode === 'shell' || ctx.mode === 'chat' || ctx.mode === 'basic') return null;
   const match = matchSkill(prompt, ctx.skills);
   return match && shouldConfirmInject(match, ctx.contextWindow) ? match : null;
 }
 
 // The links to ask about before fetching (#448), or null: ones the prompt is not about. Under
-// 'always' that is every link, a bare one included (#1307).
+// 'always' that is every link, a bare one included (#1307). Never in basic mode (#1474): the mode
+// has no tools and makes no web request, so a pasted link stays as the user typed it.
 export function urlsToConfirm(
   prompt: string,
   ctx: { pasteFetch: PasteFetchMode; mode: Mode },
 ): string[] | null {
   if (ctx.pasteFetch === 'off' || prompt.startsWith('/') || ctx.mode === 'shell') return null;
+  if (ctx.mode === 'basic') return null;
   const plan = planPastedUrls(prompt);
   if (plan.urls.length === 0) return null;
   if (ctx.pasteFetch === 'always') return plan.urls;
@@ -120,7 +123,9 @@ export async function buildSubmitInput(
   notices.push(...expansion.receipts.map(content => ({ content, tone: 'info' as const })));
   notices.push(...expansion.notices.map(content => ({ content, tone: 'warn' as const })));
   const urls = await expandPastedUrls(prompt, {
-    mode: opts.config.pasteFetch,
+    // Basic mode makes no web request (#1474): the user chose a mode with no tools, so a pasted
+    // link is left as typed, the way REIKA_PASTE_FETCH=off leaves it.
+    mode: opts.mode === 'basic' ? 'off' : opts.config.pasteFetch,
     incidental: opts.fetchUrls,
     onStart: count => opts.onStage?.({ kind: 'fetch-urls', count }),
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),

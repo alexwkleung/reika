@@ -67,7 +67,7 @@ function fakeSession() {
     bundle: { cwd: '/repo/app', skills: [], fileIndex: [] },
     config: cfg,
     shrink: { sheds: 0, folds: 0 },
-    lists: { agent: [], plan: [], chat: [], minimal: [], grind: [] },
+    lists: { agent: [], plan: [], chat: [], basic: [], minimal: [], grind: [] },
     getSnapshot: () => ({ config: cfg }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -465,7 +465,7 @@ describe('pickers', () => {
     const turns = [user('fix the parser'), { role: 'assistant', content: 'done' } as Message];
     await writeSession(
       path,
-      { agent: turns, chat: [] },
+      { agent: turns, chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date().toISOString(),
@@ -504,7 +504,7 @@ describe('pickers', () => {
     const turns = [user('fix the parser'), { role: 'assistant', content: 'done' } as Message];
     await writeSession(
       path,
-      { agent: turns, chat: [] },
+      { agent: turns, chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date().toISOString(),
@@ -564,7 +564,7 @@ describe('pickers', () => {
     const path = newSessionPath(projectHistoryDir('/repo/app', root), new Date(), 'saved');
     await writeSession(
       path,
-      { agent: [user('x')], chat: [] },
+      { agent: [user('x')], chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date().toISOString(),
@@ -599,7 +599,7 @@ describe('history drawer', () => {
     const turns = [user(prompt), { role: 'assistant', content: 'done' } as Message];
     await writeSession(
       path,
-      { agent: turns, chat: [] },
+      { agent: turns, chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date(Date.now() - ago).toISOString(),

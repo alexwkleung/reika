@@ -677,10 +677,13 @@ describe('createSession', () => {
       const s = await createSession({ cwd: '/repo', config: CONFIG });
       const active: Message[] = [{ role: 'user', content: 'resumed agent' }];
       const other: Message[] = [{ role: 'user', content: 'resumed chat' }];
-      s.loadHistory(active, other);
+      const basic: Message[] = [{ role: 'user', content: 'resumed basic' }];
+      s.loadHistory({ agent: active, chat: other, basic });
       expect(s.history).toBe(active);
       s.switchSide('chat');
       expect(s.history).toBe(other);
+      s.switchSide('basic');
+      expect(s.history).toBe(basic);
     });
 
     it('reset drops the conversation but keeps the model and what it learned', async () => {

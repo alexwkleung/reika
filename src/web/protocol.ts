@@ -29,7 +29,8 @@ import type { Approvals } from '../ui/summary.js';
 // 5: `typing`, the box becoming a prompt, so the server can warm the engine's cache (#998).
 // 6: images: `POST /upload` answers a `WireUpload`, `submit.images` names them, `discard` (#979).
 // 7: the catalog's `hints`, what each slash command takes.
-export const PROTOCOL_VERSION = 7;
+// 8: basic mode (#1474): `offScreen` is a list of the sides holding prompts, not one side.
+export const PROTOCOL_VERSION = 8;
 
 // Spelled out rather than imported from the mode module; a test holds it to MODE_CYCLE.
 export const WIRE_MODES = [
@@ -39,6 +40,7 @@ export const WIRE_MODES = [
   'vibe',
   'grind',
   'chat',
+  'basic',
   'shell',
 ] as const satisfies readonly Mode[];
 
@@ -54,6 +56,7 @@ export const MODE_DETAILS: Record<Mode, string> = {
   vibe: 'plans first, then implements',
   grind: 'slow, checks its own work',
   chat: 'reads files, changes nothing',
+  basic: 'plain talk, no tools',
   shell: 'commands run in your folder',
 };
 
@@ -145,9 +148,10 @@ export type WireState = {
   modelPinned: boolean;
   // The current session's id (its file name), null before its first save and after a `/new`.
   session: string | null;
-  // The other side of this conversation, when it holds prompts: the page says where they are
-  // rather than showing an empty screen as an empty session. Null when that side is empty.
-  offScreen: { side: 'agent' | 'chat'; turns: number } | null;
+  // The other sides of this conversation that hold prompts (chat and basic each keep one, and the
+  // agent side covers every other mode): the page says where they are rather than showing an empty
+  // screen as an empty session. Empty when none.
+  offScreen: { side: 'agent' | 'chat' | 'basic'; turns: number }[];
   // The busy line rotates the TUI's working verbs (REIKA_WORKING_WORDS, default on).
   workingWords: boolean;
   // The PR the checked-out branch is attached to, as the TUI's status bar shows it.
@@ -197,7 +201,7 @@ export function wireState(
     sending: snap.sending,
     modelPinned: controller.modelPinned,
     session: controller.sessionPath === null ? null : sessionId(controller.sessionPath),
-    offScreen: offScreen.turns > 0 ? { ...offScreen } : null,
+    offScreen: offScreen.map(o => ({ ...o })),
     workingWords: cfg?.workingWords === true,
     pr: snap.pr ? { ...snap.pr } : null,
   };

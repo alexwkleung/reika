@@ -44,9 +44,10 @@ describe('Status', () => {
     expect(lastFrame()).not.toMatch(/shed|fold/);
   });
 
-  // The approval chip describes a gate; chat mode's tools never ask and shell mode never runs
-  // the model, so there the chip would be a standing claim about nothing (#373).
-  it.each(['chat', 'shell'])('hides the approval chip in %s mode', modeTag => {
+  // The approval chip describes a gate; chat mode's tools never ask, basic has no tools at all
+  // (#1474) and shell mode never runs the model, so there the chip would be a standing claim
+  // about nothing (#373).
+  it.each(['chat', 'basic', 'shell'])('hides the approval chip in %s mode', modeTag => {
     const { lastFrame } = render(<Status {...BASE} modeTag={modeTag} autoApprove="bypass" />);
     expect(lastFrame()).toContain(modeTag);
     expect(lastFrame()).not.toContain('bypass approvals');
@@ -69,6 +70,7 @@ describe('Status', () => {
     for (const props of [
       { modeTag: 'agent', autoApprove: 'bypass' as const },
       { modeTag: 'chat' },
+      { modeTag: 'basic' },
       { modeTag: 'shell' },
     ]) {
       const { lastFrame } = render(<Status {...BASE} {...props} unattended />);

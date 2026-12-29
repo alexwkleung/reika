@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LaunchResume } from '../store/launchresume.js';
+import type { SessionSides } from '../store/sessions.js';
 import type * as SessionsModule from '../store/sessions.js';
 import type * as ConfigModule from '../config.js';
 import type * as LastStateModule from '../laststate.js';
@@ -191,7 +192,7 @@ describe('session auto-save and /resume', () => {
     const other = mkdtempSync(join(tmpdir(), 'reika-resume-other-'));
     await writeSession(
       join(projectDir, 'other.jsonl'),
-      { agent: [{ role: 'user', content: 'from elsewhere' }], chat: [] },
+      { agent: [{ role: 'user', content: 'from elsewhere' }], chat: [], basic: [] },
       {
         version: 1,
         savedAt: '2026-09-02T00:00:00.000Z',
@@ -331,7 +332,7 @@ describe('session auto-save and /resume', () => {
     }
     await writeSession(
       join(projectHistoryDir(BUNDLE.cwd), 'long.jsonl'),
-      { agent, chat: [] },
+      { agent, chat: [], basic: [] },
       {
         version: 1,
         savedAt: '2026-09-01T00:00:00.000Z',
@@ -371,7 +372,7 @@ describe('session auto-save and /resume', () => {
     app.unmount();
   });
 
-  const saveFixture = (name: string, sides: { agent: Message[]; chat: Message[] }, at: string) =>
+  const saveFixture = (name: string, sides: SessionSides, at: string) =>
     writeSession(join(projectDir, name), sides, {
       version: 1,
       savedAt: at,
@@ -385,12 +386,12 @@ describe('session auto-save and /resume', () => {
   it('lists only chats in chat mode, tagged, and every session under /resume all', async () => {
     await saveFixture(
       'a.jsonl',
-      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [] },
+      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [], basic: [] },
       '2026-09-01T00:00:00.000Z',
     );
     await saveFixture(
       'c.jsonl',
-      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }] },
+      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }], basic: [] },
       '2026-09-02T00:00:00.000Z',
     );
     const app = await mountApp();
@@ -419,6 +420,7 @@ describe('session auto-save and /resume', () => {
           { role: 'user', content: 'what is a monad', mode: 'chat' },
           { role: 'assistant', content: 'a monoid in…' },
         ],
+        basic: [],
       },
       '2026-09-02T00:00:00.000Z',
     );
@@ -454,6 +456,7 @@ describe('session auto-save and /resume', () => {
           { role: 'assistant', content: 'a monoid in…' },
         ],
         chat: [],
+        basic: [],
       },
       {
         version: 1,
@@ -492,6 +495,7 @@ describe('session auto-save and /resume', () => {
           { role: 'assistant', content: 'fixed' },
         ],
         chat: [{ role: 'user', content: 'what is a monad', mode: 'chat' }],
+        basic: [],
       },
       '2026-09-02T00:00:00.000Z',
     );
@@ -516,6 +520,7 @@ describe('session auto-save and /resume', () => {
           { role: 'assistant', content: 'fixed' },
         ],
         chat: [],
+        basic: [],
       },
       '2026-09-02T00:00:00.000Z',
     );
@@ -542,7 +547,7 @@ describe('session auto-save and /resume', () => {
   it('says so in chat mode when the project has sessions but no chats', async () => {
     await saveFixture(
       'a.jsonl',
-      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [] },
+      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [], basic: [] },
       '2026-09-01T00:00:00.000Z',
     );
     const app = await mountApp();
@@ -570,7 +575,7 @@ describe('session auto-save and /resume', () => {
   it('lists chat-mode /save files in chat mode when the project has no chats (#882)', async () => {
     await saveFixture(
       'a.jsonl',
-      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [] },
+      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [], basic: [] },
       '2026-09-01T00:00:00.000Z',
     );
     const header = (savedAt: string, mode: 'agent' | 'chat', chatTurns?: number) => ({
@@ -609,7 +614,7 @@ describe('session auto-save and /resume', () => {
     const manual = join(ROOT, 'manual.jsonl');
     await writeSession(
       manual,
-      { agent: [{ role: 'user', content: 'an old manual save' }], chat: [] },
+      { agent: [{ role: 'user', content: 'an old manual save' }], chat: [], basic: [] },
       {
         version: 1,
         savedAt: '2026-09-01T00:00:00.000Z',

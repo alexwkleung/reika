@@ -21,9 +21,12 @@ describe('shell shortcut', () => {
     expect(shellShortcutCommand('! ! true')).toBe('! true');
   });
 
-  it('refuses chat, an empty command and an attached image', () => {
+  it('refuses chat and basic, an empty command and an attached image', () => {
     expect(isShellShortcut('!ls', 'chat')).toBe(false);
     expect(shellShortcutRefusal('!ls', 'chat', [])).toContain('Chat mode');
+    // Basic mode has no tools at all, so no shell either (#1474).
+    expect(isShellShortcut('!ls', 'basic')).toBe(false);
+    expect(shellShortcutRefusal('!ls', 'basic', [])).toContain('Basic mode');
     expect(shellShortcutRefusal('! ', 'agent', [])).toContain('Type a command');
     const image = [{ marker: '[Image 1]' }];
     expect(shellShortcutRefusal('! open [Image 1]', 'agent', image)).toContain('image');

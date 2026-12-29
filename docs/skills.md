@@ -149,7 +149,8 @@ and ctrl-c drops the submit and leaves the prompt for you to edit.
 but first explain how the recap is built` asks, while `there is an issue with the pr review flow` only
   suggests.
 - It is **refused** when the body would take more than ~15% of the context window, and never offered in
-  chat or shell mode (chat has no `bash` for a skill's first step, and shell runs the line directly).
+  chat, basic or shell mode (chat has no `bash` for a skill's first step, basic has no tools at all, and
+  shell runs the line directly).
   Plan mode asks like the others, and its own prompt keeps the model planning the skill's steps rather
   than carrying them out.
 - A prompt submitted while a turn is running is asked about right then, and the queued entry carries

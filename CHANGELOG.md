@@ -7,6 +7,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- Basic mode (`/basic`, and in the Shift+Tab cycle between chat and shell): plain conversation with no
+  tools at all — no tool definitions in the request — a fixed one-line system prompt, and a history of
+  its own, separate from chat's as well as from agent's. `@`-mentions, pasted images and large pastes
+  still expand; a pasted link is left as typed rather than fetched, since the mode makes no web
+  request (#1474).
 - Chat mode can look through your files: `read`, `list`, `grep` and `glob`, still with no edits and no
   shell. It can also read a long web page or PDF past the first part, where before it was told
   the rest was out of reach (#1476).

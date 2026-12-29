@@ -615,14 +615,23 @@ export type VisionRoute = 'describe' | 'native';
 // What the session is currently doing: which tools and system prompt a turn gets, or (shell)
 // whether a turn reaches the model at all. Lives here rather than in ui/commands.ts because
 // messages carry it (see Message['user'].mode); ui/commands.ts re-exports it.
-export type Mode = 'agent' | 'shell' | 'chat' | 'plan' | 'vibe' | 'minimal' | 'grind';
+export type Mode = 'agent' | 'shell' | 'chat' | 'basic' | 'plan' | 'vibe' | 'minimal' | 'grind';
+
+// Which model-history side a mode lives on (agent/modes.ts `modeSide`): chat and basic each keep a
+// history of their own, and every other mode shares the agent side, which is how a plan carries
+// into its implementation.
+export type Side = 'agent' | 'chat' | 'basic';
 
 // Which mode a session starts in (REIKA_DEFAULT_MODE, or the last session's). Every mode but
 // shell: a launch that types straight into bash with no model in the loop would surprise. Chat
-// is eligible because a user who left on chat reopening on agent reads as a bug. `minimal` is eligible and is the one people are most likely to
+// and basic are eligible because a user who left on chat or basic reopening on agent reads as a
+// bug. `minimal` is eligible and is the one people are most likely to
 // LAUNCH in rather than switch to: its whole point is skipping the upfront context load, and a
 // session that starts in agent mode has already paid for it (#391).
-export type DefaultMode = Extract<Mode, 'agent' | 'plan' | 'vibe' | 'minimal' | 'grind' | 'chat'>;
+export type DefaultMode = Extract<
+  Mode,
+  'agent' | 'plan' | 'vibe' | 'minimal' | 'grind' | 'chat' | 'basic'
+>;
 
 // The modes whose turns reach the model: every mode but shell, which runs the command itself.
 // Per-mode models (REIKA_MODE_MODELS, #616) cover these and only these — a model for shell would be

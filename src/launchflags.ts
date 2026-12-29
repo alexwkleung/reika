@@ -17,8 +17,8 @@ export type LaunchFlags = {
 export const RESUME_USAGE = `  -c, --continue        reopen this project's latest session
   -r, --resume [id]     reopen that session (the id is printed on exit)`;
 
-export const LAUNCH_FLAGS_USAGE = `  --mode <mode>         agent | plan | vibe | minimal | grind | chat (default: the last session's;
-                        with -p, REIKA_DEFAULT_MODE, else agent)
+export const LAUNCH_FLAGS_USAGE = `  --mode <mode>         agent | plan | vibe | minimal | grind | chat | basic (default: the last
+                        session's; with -p, REIKA_DEFAULT_MODE, else agent)
   --profile <name>      use this profile (outranks REIKA_MODEL and REIKA_MODE_MODELS)
   --yolo, --bypass      run everything without asking (REIKA_AUTO_APPROVE=bypass); the sandbox
                         stays on, so installs and git push still fail
@@ -31,6 +31,7 @@ const MODES: ReadonlySet<string> = new Set<DefaultMode>([
   'minimal',
   'grind',
   'chat',
+  'basic',
 ]);
 
 // How many arguments the flag at `i` took, 0 when it is not a launch flag.

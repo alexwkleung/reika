@@ -42,8 +42,9 @@ describe('skillToConfirm', () => {
     expect(skillToConfirm('verify the change', { ...ctx, mode: 'plan' })).not.toBeNull();
   });
 
-  it('does not ask in chat or shell, for a slash command, or with routing off', () => {
+  it('does not ask in chat, basic or shell, for a slash command, or with routing off', () => {
     expect(skillToConfirm('verify the change', { ...ctx, mode: 'chat' })).toBeNull();
+    expect(skillToConfirm('verify the change', { ...ctx, mode: 'basic' })).toBeNull();
     expect(skillToConfirm('verify the change', { ...ctx, mode: 'shell' })).toBeNull();
     expect(skillToConfirm('/verify the change', ctx)).toBeNull();
     expect(skillToConfirm('verify the change', { ...ctx, skillAuto: 'off' })).toBeNull();
@@ -75,8 +76,13 @@ describe('urlsToConfirm', () => {
     ).toEqual(['https://example.com/docs']);
   });
 
-  it('does not ask in shell mode, for a slash command, or with fetching off', () => {
+  it('does not ask in shell mode or basic mode, for a slash command, or with fetching off', () => {
     expect(urlsToConfirm(incidental, { ...ctx, mode: 'shell' })).toBeNull();
+    // Basic makes no web request (#1474): a pasted link stays as the user typed it.
+    expect(urlsToConfirm(incidental, { ...ctx, mode: 'basic' })).toBeNull();
+    expect(
+      urlsToConfirm('https://example.com/docs', { ...ctx, mode: 'basic', pasteFetch: 'always' }),
+    ).toBeNull();
     expect(urlsToConfirm(`/review ${incidental}`, ctx)).toBeNull();
     expect(urlsToConfirm(incidental, { ...ctx, pasteFetch: 'off' })).toBeNull();
   });
@@ -188,6 +194,16 @@ describe('buildSubmitInput', () => {
       opts({ config: { ...config, pasteFetch: 'ask' } as Config }),
     );
     expect(unasked.declinedUrls).toBeUndefined();
+  });
+
+  it('leaves a pasted link as typed in basic mode, which makes no web request (#1474)', async () => {
+    const prompt = 'read https://example.com/docs and summarize it';
+    const out = await buildSubmitInput(
+      prompt,
+      opts({ mode: 'basic', config: { ...config, pasteFetch: 'always' } as Config }),
+    );
+    expect(out.modelText).toBe(prompt);
+    expect(out.notices).toEqual([]);
   });
 });
 

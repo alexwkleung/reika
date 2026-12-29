@@ -39,7 +39,7 @@ const session = (over: Partial<WireState> = {}): WireState => ({
   stage: null,
   modelPinned: false,
   session: 'b.jsonl',
-  offScreen: null,
+  offScreen: [],
   workingWords: false,
   busySince: null,
   pr: null,
