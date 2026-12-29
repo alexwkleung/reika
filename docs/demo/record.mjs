@@ -5,8 +5,10 @@
 //   node docs/demo/record.mjs terminal   the TUI, in a terminal drawn like the iTerm2 profile below
 //   node docs/demo/record.mjs web        the same task in `reika web`
 //   node docs/demo/record.mjs still      docs/web.png: one turn, with made-up sessions in the pane
-//   node docs/demo/record.mjs banner     the link preview, around the first edit of a terminal turn
-// Each run is a numbered take in /tmp/reika-demo-takes and never touches docs/. Watch the takes, then
+//   node docs/demo/record.mjs banner     the link preview's picture: the first edit of a terminal turn
+//   node docs/demo/record.mjs preview    the link preview, from docs/demo/banner.html; no model needed
+// `preview` writes docs/public/social-preview.png directly, so a change of wording is an edit to that
+// page and one run. Every other run is a numbered take in /tmp/reika-demo-takes and never touches docs/. Watch the takes, then
 // copy the one to keep with the command it prints. Captions say what the model did in that take, so
 // they change with it: README.md, README.zh-CN.md, docs/index.md, docs/zh/index.md.
 //
@@ -34,7 +36,7 @@ import {
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '../..');
@@ -57,8 +59,9 @@ const KINDS = {
     project: '/tmp/reika-demo',
     width: 1122,
     height: 760,
-    keep: 'public/social-preview.png',
+    keep: 'demo/banner-shot.png',
   },
+  preview: { width: 1280, height: 640, keep: 'public/social-preview.png' },
 };
 
 // iTerm2's stock dark colours in Meslo LG L, on the web page's background so the landing's two gifs
@@ -108,7 +111,7 @@ const kind = args.find(a => !a.startsWith('--'));
 const mock = args.includes('--mock');
 const unknown = args.filter(a => a !== kind && a !== '--mock');
 if (!Object.hasOwn(KINDS, kind ?? '') || unknown.length > 0) {
-  console.error('usage: node docs/demo/record.mjs terminal|web|still|banner [--mock]');
+  console.error('usage: node docs/demo/record.mjs terminal|web|still|banner|preview [--mock]');
   process.exit(2);
 }
 const { project, width, height, keep } = KINDS[kind];
@@ -492,27 +495,24 @@ async function takeBanner(chrome) {
     format: 'png',
     clip: { x: 0, y: box.top + box.first * box.row, width, height: rows * box.row, scale: 1 },
   });
-  const logo = readFileSync(join(ROOT, 'docs/assets/reika-dark.svg'), 'utf8');
-  const html = `<style>
-      body { margin: 0; width: 1280px; height: 640px; position: relative; overflow: hidden;
-        background: radial-gradient(720px 260px at 50% 0, #281b27, #141114) }
-      svg { overflow: visible }
-      .logo > svg { width: 233px; height: 89px }
-      .logo { position: absolute; left: 80px; top: 76px }
-      p { position: absolute; right: 80px; top: 89px; margin: 0; text-align: right;
-        font: 23px/31px Helvetica, Arial, sans-serif; color: #cfc3cf }
-      b { color: #efe3ef }
-      main { position: absolute; left: 79px; top: 186px; width: ${width}px; height: 368px;
-        display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
-        background: ${TERMINAL.theme.background}; box-shadow: 0 0 0 1px #3a2f39, 0 18px 50px #0008 }
-      header { flex: none; height: 26px; display: flex; align-items: center; gap: 7px; padding-left: 13px;
-        background: #232023 }
-      i { width: 11px; height: 11px; border-radius: 50%; background: #4a414a }
-      img { display: block; margin: auto 0 }
-    </style><div class="logo">${logo}</div>
-    <p>A coding agent CLI for local and hosted models,<br><b>designed around small local models first.</b></p>
-    <main><header><i></i><i></i><i></i></header><img src="data:image/png;base64,${data}"></main>`;
-  return drawTake(chrome, 1280, 640, html);
+  return saveTake(data);
+}
+
+async function drawPreview(chrome) {
+  await chrome.cdp('Page.navigate', { url: pathToFileURL(join(HERE, 'banner.html')).href });
+  await waitFor(chrome, 'the banner page', `document.readyState === 'complete'`, 10_000);
+  const missing = await chrome.evaluate(
+    `[...document.images].filter(i => !i.naturalWidth).map(i => i.getAttribute('src')).join(', ')`,
+  );
+  if (missing) throw new Error(`docs/demo/banner.html: could not load ${missing}`);
+  const { data } = await chrome.cdp('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(ROOT, 'docs', keep), Buffer.from(data, 'base64'));
+}
+
+function saveTake(data) {
+  const take = `${nextTake('png')}.png`;
+  writeFileSync(take, Buffer.from(data, 'base64'));
+  return [[take, `docs/${keep}`]];
 }
 
 async function drawTake(chrome, w, h, html) {
@@ -526,14 +526,10 @@ async function drawTake(chrome, w, h, html) {
     await document.querySelector('img').decode();
   })()`);
   const { data } = await chrome.cdp('Page.captureScreenshot', { format: 'png' });
-  const take = `${nextTake('png')}.png`;
-  writeFileSync(take, Buffer.from(data, 'base64'));
-  return [[take, `docs/${keep}`]];
+  return saveTake(data);
 }
 
-let failed = false;
-try {
-  mkdirSync(frames);
+async function recordTake() {
   const model = modelName();
   prepareProject();
   prepareHome(model);
@@ -547,6 +543,20 @@ try {
   if (!mock) {
     console.log('To keep this take:');
     console.log(`  ${files.map(([from, to]) => `cp ${from} ${to}`).join(' && ')}`);
+    if (kind === 'banner') console.log('Then: node docs/demo/record.mjs preview');
+  }
+}
+
+let failed = false;
+try {
+  mkdirSync(frames);
+  if (kind === 'preview') {
+    const chrome = await openChrome();
+    await drawPreview(chrome);
+    chrome.close();
+    console.log(`wrote docs/${keep}`);
+  } else {
+    await recordTake();
   }
 } catch (err) {
   failed = true;
