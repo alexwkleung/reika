@@ -5,29 +5,30 @@
 export const BLOOM_STYLES = ['drift', 'gust', 'settle'] as const;
 export type BloomStyle = (typeof BLOOM_STYLES)[number];
 
+// Every line is its own sentence: a capital first letter and a full stop at the end.
 export const BLOOM_LINES = [
-  "every token counts. these ones didn't.",
-  'small models, big gardens',
-  'nothing was added to your context',
-  'still prefilling. enjoy the view.',
-  'go outside. the flowers there are higher resolution.',
-  'quantized to one petal',
-  'beautiful flower, 0 tool calls',
-  'the garden fits in the window',
-  'try api once, go local forever',
-  'your weights, your garden',
-  'no api keys were harmed in this bloom',
-  'free as in flowers',
-  // The rest borrow the busy line's verbs (workingwords.ts).
-  'Photosynthesizing… runs on sunlight, not credits',
-  'Composting old tool output',
-  'Watering the kv cache',
-  'Deadheading the context window',
+  "Every token counts. These ones didn't.",
+  'Small models, big gardens.',
+  'Nothing was added to your context.',
+  'Still prefilling. Enjoy the view.',
+  'Go outside. The flowers there are higher resolution.',
+  'Quantized to one petal.',
+  'Beautiful flower, 0 tool calls.',
+  'The garden fits in the window.',
+  'Try API once, go local forever.',
+  'Your weights, your garden.',
+  'No API keys were harmed in this bloom.',
+  'Free as in flowers.',
+  // The rest borrow the busy line's verbs (workingwords.ts), whose ellipsis carries on lowercase.
+  'Photosynthesizing… runs on sunlight, not credits.',
+  'Composting old tool output.',
+  'Watering the KV cache.',
+  'Deadheading the context window.',
   'Enfleurage is real. Majesticating is not.',
-  'Reikaing, Reikaifying, Reikaizing. pick one.',
-  'Snacking… back in a moment',
-  'Daydreaming at 12 tok/s',
-  'Steeping… good tea and good tokens take time',
+  'Reikaing, Reikaifying, Reikaizing. Pick one.',
+  'Snacking… back in a moment.',
+  'Daydreaming at 12 tok/s.',
+  'Steeping… good tea and good tokens take time.',
 ];
 
 // A line that is this and nothing else is the front end's own: it is never sent or recorded.
