@@ -100,11 +100,21 @@ export type WorktreeBase = {
   note?: string;
 };
 
+// One scrollback row of the receipt. Only the row that carries the news is colored: `info` for where
+// the worktree is, `warn` for a refusal or something left behind.
+export type WorktreeLine = { content: string; tone?: 'info' | 'warn'; emphasis?: 'lead' };
+
+const plain = (content: string): WorktreeLine => ({ content });
+const warn = (content: string): WorktreeLine => ({ content, tone: 'warn' });
+// The text must open with a short label ending in a colon: `noticeLead` tints nothing past 40
+// characters, so a label with the path in it would lose its color on a long one.
+const headline = (content: string): WorktreeLine => ({ content, tone: 'info', emphasis: 'lead' });
+
 export type WorktreeOutcome =
   // Nothing was moved and nothing was made: `lines` says why, git's own error included.
-  | { kind: 'stop'; lines: string[] }
+  | { kind: 'stop'; lines: WorktreeLine[] }
   // The session's folder should move to `path`; `lines` is the receipt, `back` its last line.
-  | { kind: 'ready'; path: string; created: boolean; lines: string[]; back: string };
+  | { kind: 'ready'; path: string; created: boolean; lines: WorktreeLine[]; back: string };
 
 type GitRun = { ok: true; out: string } | { ok: false; error: string };
 
@@ -227,7 +237,7 @@ export async function makeWorktree(
   if (!common.ok) {
     return {
       kind: 'stop',
-      lines: [`/worktree needs a git repository — ${common.error || 'not a repository'}`],
+      lines: [warn(`/worktree needs a git repository — ${common.error || 'not a repository'}`)],
     };
   }
   // git answers relative to the real folder, so a symlinked cwd is resolved first.
@@ -236,7 +246,10 @@ export async function makeWorktree(
   const mainRoot = dirname(gitDir);
   const listed = await listWorktrees(cwd);
   if (listed === null) {
-    return { kind: 'stop', lines: ['/worktree needs a git repository — git worktree list failed'] };
+    return {
+      kind: 'stop',
+      lines: [warn('/worktree needs a git repository — git worktree list failed')],
+    };
   }
   const wantPath = worktreePathFor(mainRoot, name);
   const back = `/cd ${cwd}`;
@@ -249,8 +262,10 @@ export async function makeWorktree(
       return {
         kind: 'stop',
         lines: [
-          `Branch ${name} is listed at ${onBranch.path}, but its folder is gone (${onBranch.prunable}).`,
-          'Run `git worktree prune` to clear it, then try again.',
+          warn(
+            `Branch ${name} is listed at ${onBranch.path}, but its folder is gone (${onBranch.prunable}).`,
+          ),
+          plain('Run `git worktree prune` to clear it, then try again.'),
         ],
       };
     }
@@ -269,8 +284,10 @@ export async function makeWorktree(
     return {
       kind: 'stop',
       lines: [
-        `/worktree cannot tell where to put the folder: this repository's git dir (${gitDir}) is not in its main checkout (a submodule, a bare repository or a separate git dir).`,
-        `Make it with \`git worktree add <path> -b ${name}\`, then \`/cd <path>\`.`,
+        warn(
+          `/worktree cannot tell where to put the folder: this repository's git dir (${gitDir}) is not in its main checkout (a submodule, a bare repository or a separate git dir).`,
+        ),
+        plain(`Make it with \`git worktree add <path> -b ${name}\`, then \`/cd <path>\`.`),
       ],
     };
   }
@@ -282,8 +299,10 @@ export async function makeWorktree(
       return {
         kind: 'stop',
         lines: [
-          `The worktree at ${atPath.path} is marked prunable — its folder is gone (${atPath.prunable}).`,
-          'Run `git worktree prune` to clear it, then try again.',
+          warn(
+            `The worktree at ${atPath.path} is marked prunable — its folder is gone (${atPath.prunable}).`,
+          ),
+          plain('Run `git worktree prune` to clear it, then try again.'),
         ],
       };
     }
@@ -291,22 +310,22 @@ export async function makeWorktree(
     return {
       kind: 'stop',
       lines: [
-        `${atPath.path} is already a worktree, on ${on} — not branch ${name}.`,
-        `Nothing was created. Pick another name, or \`/cd ${atPath.path}\` to move there.`,
+        warn(`${atPath.path} is already a worktree, on ${on} — not branch ${name}.`),
+        plain(`Nothing was created. Pick another name, or \`/cd ${atPath.path}\` to move there.`),
       ],
     };
   }
   if (existsSync(wantPath)) {
     return {
       kind: 'stop',
-      lines: [`${wantPath} already exists and is not a worktree of this repository.`],
+      lines: [warn(`${wantPath} already exists and is not a worktree of this repository.`)],
     };
   }
 
   const base = await pickBase(cwd, signal);
-  if (signal?.aborted) return { kind: 'stop', lines: [CANCELLED] };
+  if (signal?.aborted) return { kind: 'stop', lines: [plain(CANCELLED)] };
   if (base === null) {
-    return { kind: 'stop', lines: ['Could not work out what to start the branch from.'] };
+    return { kind: 'stop', lines: [warn('Could not work out what to start the branch from.')] };
   }
 
   // The branch itself, after the fetch: local first, then on any remote. A remote-only branch is
@@ -316,8 +335,8 @@ export async function makeWorktree(
     return {
       kind: 'stop',
       lines: [
-        `Branch ${name} already exists, and no worktree has it checked out.`,
-        `Attach it with: git worktree add ${wantPath} ${name}`,
+        warn(`Branch ${name} already exists, and no worktree has it checked out.`),
+        plain(`Attach it with: git worktree add ${wantPath} ${name}`),
       ],
     };
   }
@@ -326,8 +345,10 @@ export async function makeWorktree(
     return {
       kind: 'stop',
       lines: [
-        `Branch ${name} exists on ${remote} (as ${remote}/${name}) and there is no local branch.`,
-        `Attach it with: git worktree add ${wantPath} ${name}`,
+        warn(
+          `Branch ${name} exists on ${remote} (as ${remote}/${name}) and there is no local branch.`,
+        ),
+        plain(`Attach it with: git worktree add ${wantPath} ${name}`),
       ],
     };
   }
@@ -340,25 +361,30 @@ export async function makeWorktree(
   );
   if (!added.ok) {
     const left = await undoBranch(mainRoot, name, wantPath, base.startRef);
-    if (signal?.aborted) return { kind: 'stop', lines: left ? ['Cancelled.', left] : [CANCELLED] };
+    if (signal?.aborted)
+      return { kind: 'stop', lines: left ? [plain('Cancelled.'), warn(left)] : [plain(CANCELLED)] };
     return {
       kind: 'stop',
-      lines: [`git worktree add failed — ${added.error}`, ...(left ? [left] : [])],
+      lines: [warn(`git worktree add failed — ${added.error}`), ...(left ? [warn(left)] : [])],
     };
   }
 
-  const lines: string[] = [
-    `Worktree ${wantPath} — new branch ${name} from ${base.label} at ${base.commit}.`,
+  const lines: WorktreeLine[] = [
+    headline(
+      `Worktree created: ${wantPath} — new branch ${name} from ${base.label} at ${base.commit}.`,
+    ),
   ];
-  if (base.note) lines.push(base.note);
+  if (base.note) lines.push(plain(base.note));
   const dirty = await isDirty(cwd);
   if (dirty) {
-    lines.push(`Uncommitted changes stay in the old checkout (${cwd}).`);
+    lines.push(warn(`Uncommitted changes stay in the old checkout (${cwd}).`));
   }
   const lock = await lockfileIn(wantPath);
   if (lock) {
     lines.push(
-      `No node_modules here yet (${lock} is in the new worktree) — nothing was installed; run your install there if you need one.`,
+      plain(
+        `No node_modules here yet (${lock} is in the new worktree) — nothing was installed; run your install there if you need one.`,
+      ),
     );
   }
   return { kind: 'ready', path: wantPath, created: true, lines, back };
@@ -383,12 +409,12 @@ async function undoBranch(
 
 // Switching to a worktree that already has the branch: useful, but it may be behind the default
 // branch, so the receipt says which branch it is and whether anything is uncommitted there.
-async function switched(w: WorktreeEntry): Promise<string[]> {
+async function switched(w: WorktreeEntry): Promise<WorktreeLine[]> {
   const dirty = await isDirty(w.path);
   const state = dirty ? 'with uncommitted changes' : 'clean';
   return [
-    `Switched to the existing worktree ${w.path} — branch ${w.branch ?? '(detached)'}, ${state}.`,
-    'It may be behind the default branch — that checkout was already there.',
+    headline(`Switched to worktree: ${w.path} — branch ${w.branch ?? '(detached)'}, ${state}.`),
+    plain('It may be behind the default branch — that checkout was already there.'),
   ];
 }
 

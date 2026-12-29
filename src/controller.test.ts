@@ -4024,9 +4024,15 @@ describe.skipIf(runningSandboxed())('controller /worktree', () => {
     expect(session.bundle.cwd).toBe(path);
     expect(controller.messages[0]).toEqual(echo('/worktree 1418'));
     expect(notes(controller)[0]).toBe('Making worktree 1418…');
-    expect(notes(controller).some(t => t.startsWith(`Worktree ${path} — new branch 1418`))).toBe(
-      true,
-    );
+    expect(controller.messages).toContainEqual({
+      role: 'system',
+      content: expect.stringMatching(/^Worktree created: /),
+      tone: 'info',
+      emphasis: 'lead',
+    });
+    expect(
+      notes(controller).some(t => t.startsWith(`Worktree created: ${path} — new branch 1418`)),
+    ).toBe(true);
     expect(notes(controller)).toContain(`Re-indexing ${path}…`);
     expect(notes(controller)).toContain(`cwd is now ${path}`);
     expect(notes(controller).at(-1)).toBe(`/cd ${repo}`);
@@ -4143,7 +4149,7 @@ describe.skipIf(runningSandboxed())('controller /worktree', () => {
     git('worktree', 'add', '-q', '-b', 'z', join(root, 'app-z'));
     await controller.runCommand('/worktree z take it from here', commandFront());
     expect(session.bundle.cwd).toBe(join(root, 'app-z'));
-    expect(notes(controller).join('\n')).toContain('Switched to the existing worktree');
+    expect(notes(controller).join('\n')).toContain('Switched to worktree: ');
     expect(session.submit.mock.calls[0][0]).toBe('take it from here');
   });
 
