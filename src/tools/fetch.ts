@@ -775,6 +775,8 @@ export type PdfSaveContext = {
   chosenByUser?: boolean;
   // The paste path shows only this many chars of the payload; the descriptions go after the cut.
   payloadCut?: number;
+  // Set by the paste path, which runs before the turn: whether the turn it feeds has `read`.
+  attached?: { canRead: boolean };
 };
 
 type FigurePart = {
@@ -817,6 +819,7 @@ async function pdfFigurePart(
       onProgress: ctx.onProgress,
       ...(ctx.onFigurePage ? { onPage: ctx.onFigurePage } : {}),
       readPath: pdf.path,
+      ...(ctx.attached ? { attached: ctx.attached } : {}),
     },
   );
   return {
@@ -827,10 +830,11 @@ async function pdfFigurePart(
   };
 }
 
-// The paste's cut, with the descriptions after it: inside it they would be the first thing dropped.
-function cutForPaste(raw: string, figures: string, cut: number, textPath?: string): string {
+// The paste's cut, with the descriptions (or a scan's footer) after it: inside it they would be the
+// first thing dropped.
+function cutForPaste(raw: string, after: string, cut: number, textPath?: string): string {
   const rest = textPath ? `the full text is in ${textPath}` : 'call fetch_url for the full text';
-  return raw.slice(0, cut) + (raw.length > cut ? `\n…(truncated — ${rest})` : '') + figures;
+  return raw.slice(0, cut) + (raw.length > cut ? `\n…(truncated — ${rest})` : '') + after;
 }
 
 // A PDF is kept as a file and its text extracted beside it (#1201), so the model reads a `.txt` like
@@ -845,6 +849,8 @@ export async function savePdf(
   const size = `${Math.round(pdf.byteLength / 1024)}KB`;
   const ref = await spillBytes('fetch', pdf, 'pdf');
   if (!ref) return { summary: `Fetch failed: ${url} (a PDF, and it could not be saved)` };
+  // Before the returns for a scan: a later `read` of one asks the same question.
+  if (ctx.chosenByUser) await markChosenPdf(ref.path);
   const locate = canFollowLocator(ctx);
   const extracted = await extractPdfText(ref.path, { sandbox: ctx.sandbox, signal: ctx.signal });
   if (!extracted.ok && extracted.reason === 'no-text') {
@@ -877,7 +883,6 @@ export async function savePdf(
     hash: createHash('sha1').update(pdf).digest('hex'),
     pages: pageLines(extracted.pages),
   };
-  if (ctx.chosenByUser) await markChosenPdf(ref.path);
   // The text the model is shown decides which pages are described and which are named as left out.
   const textLimit =
     ctx.payloadCut === undefined
@@ -982,6 +987,15 @@ async function recognizePdfBatch(
     : `; OCR ${span} of ${ocr.total}`;
   return {
     summary: `Fetched ${url} (scanned PDF, ${scan.size}${where})`,
-    payload: UNTRUSTED_PAGE_HEADER + note + shown + footer,
+    // The footer stays outside the paste's cut: it says how to get the pages not recognized yet.
+    payload:
+      ctx.payloadCut === undefined
+        ? UNTRUSTED_PAGE_HEADER + note + shown + footer
+        : cutForPaste(
+            UNTRUSTED_PAGE_HEADER + note + shown,
+            footer,
+            ctx.payloadCut,
+            scan.text?.path,
+          ),
   };
 }

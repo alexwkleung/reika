@@ -231,7 +231,12 @@ async function findFigures(
   pdf: { path: string; scan: boolean },
   pages: PdfPage[],
   cache: KnownPages,
-  opts: { sandbox?: boolean; signal?: AbortSignal },
+  opts: {
+    sandbox?: boolean;
+    signal?: AbortSignal;
+    attached?: { canRead: boolean };
+    readPath?: string;
+  },
 ): Promise<string> {
   let unknown = pages.filter(p => !cache.figure.has(p.number));
   // A scan is one picture per page with no character boxes to mask, so only a caption tells.
@@ -251,9 +256,11 @@ async function findFigures(
     if ('failure' in scans) return `pages could not be checked for figures: ${scans.failure}`;
     scans.forEach((scan, j) => cache.figure.set(scan.page, pageHasFigure(scan, batch[j].text)));
   }
-  return past
-    ? `pages from ${past.number} on were not checked for figures — call read with offset=${past.line} to check them`
-    : '';
+  if (!past) return '';
+  const unchecked = `pages from ${past.number} on were not checked for figures`;
+  if (opts.attached?.canRead === false) return unchecked;
+  const on = opts.readPath ? ` on ${opts.readPath}` : '';
+  return `${unchecked} — call read${on} with offset=${past.line} to check them`;
 }
 
 async function describePage(

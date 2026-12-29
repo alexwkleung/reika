@@ -129,6 +129,7 @@ export async function buildSubmitInput(
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
     figures,
     onFigurePage,
+    canRead: opts.mode !== 'minimal',
     signal: opts.signal,
     cwd: opts.cwd,
     sandbox: opts.config.sandbox,

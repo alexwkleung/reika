@@ -9,11 +9,12 @@ import type { PdfText } from '../tools/_pdftext.js';
 const extractPdfText = vi.hoisted(() =>
   vi.fn<(path: string, opts?: { sandbox?: boolean }) => Promise<PdfText>>(),
 );
+const ocrPdfPages = vi.hoisted(() => vi.fn<(typeof PdfTextModule)['ocrPdfPages']>());
 let figurePages = new Set<number>();
 vi.mock('../tools/_pdftext.js', async importOriginal => ({
   ...(await importOriginal<typeof PdfTextModule>()),
   extractPdfText,
-  ocrPdfPages: async () => ({ ok: false, reason: 'unavailable', detail: 'test' }),
+  ocrPdfPages,
   renderPdfPages: async (_path: string, from: number, _n: number, o: { dir: string }) => {
     const file = join(o.dir, `rendered-${from + 1}.png`);
     await writeFile(file, String(from + 1));
@@ -72,6 +73,8 @@ beforeEach(() => {
   resetPdfDocs();
   resetPdfFigures();
   extractPdfText.mockReset();
+  ocrPdfPages.mockReset();
+  ocrPdfPages.mockResolvedValue({ ok: false, reason: 'unavailable', detail: 'test' });
   figurePages = new Set();
   globalThis.fetch = vi.fn(
     async (url: string) =>
@@ -173,5 +176,61 @@ describe('figures in a PDF fetched from a pasted link', () => {
     const tool = await fetchUrlTool.run({ url: URL_B }, { cwd: '/tmp', figures });
     expect(asked).toEqual([]);
     expect(tool.payload).toContain(HOSTED_FETCH_SKIP_NOTE);
+  });
+
+  it('gives each link its own page budget and never calls the coming turn spent', async () => {
+    pdfText(3);
+    figurePages = new Set([1, 2, 3]);
+    const { figures } = reader(2);
+    figures.budget.used = 2; // what an @-mention in the same prompt used
+    const { blocks } = await expandPastedUrls(`read ${URL_A} and ${URL_B}`, {
+      mode: 'ask',
+      cwd: '/tmp',
+      figures,
+    });
+    expect(blocks).toHaveLength(2);
+    for (const block of blocks) {
+      expect(block).toContain('chart on page 2');
+      expect(block).toMatch(/page 3 has a figure that is not described — call read on \S+\.pdf/);
+      expect(block).not.toContain('used up');
+    }
+  });
+
+  it('names the PDF for pages past the figure check, and no read in a turn without it', async () => {
+    pdfText(70);
+    figurePages = new Set([1, 2, 3, 4]);
+    const { figures } = reader();
+    const opts = { mode: 'ask' as const, cwd: '/tmp', figures };
+    const [block] = (await expandPastedUrls(`read ${URL_A}`, opts)).blocks;
+    const pdf = /saved to (\S+\.pdf)/.exec(block)![1];
+    expect(block).toContain(
+      `pages from 61 on were not checked for figures — call read on ${pdf} with offset=601`,
+    );
+    resetPdfFigures();
+    const [minimal] = (await expandPastedUrls(`read ${URL_A}`, { ...opts, canRead: false })).blocks;
+    expect(minimal).toContain('page 4 has a figure that is not described)');
+    expect(minimal).toContain('pages from 61 on were not checked for figures)');
+    expect(minimal).not.toContain('call read');
+  });
+
+  it('cuts a scan at 8k, keeps how to get the rest, and lets a later read describe it', async () => {
+    extractPdfText.mockResolvedValue({ ok: false, reason: 'no-text' });
+    ocrPdfPages.mockResolvedValue({
+      ok: true,
+      from: 0,
+      pages: Array.from({ length: 20 }, () => 'Figure 1: load\n' + 'word '.repeat(600)),
+      total: 30,
+      next: 20,
+    });
+    const { figures, asked } = reader(30, false);
+    const [block] = (await expandPastedUrls(`read ${URL_A}`, { mode: 'ask', cwd: '/tmp', figures }))
+      .blocks;
+    expect(block.length).toBeLessThan(10_000);
+    expect(block).toMatch(/…\(truncated — the full text is in \S+\.txt\)/);
+    expect(block).toContain('10 more pages not recognized yet. Call fetch_url on the same URL');
+    const pdf = /saved to (\S+\.pdf)/.exec(block)![1];
+    const read = await readTool.run({ path: pdf }, { cwd: '/tmp', figures });
+    expect(read.payload).not.toContain(HOSTED_FETCH_SKIP_NOTE);
+    expect(asked).toContain(1);
   });
 });

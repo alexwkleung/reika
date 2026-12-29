@@ -244,9 +244,11 @@ export async function expandPastedUrls(
     onStart?: (count: number) => void;
     // Fired before a PDF's text is extracted: a scan goes through OCR, which takes seconds.
     onPdf?: (name: string) => void;
-    // The vision model behind figures in a fetched PDF (#1483), with the turn's page budget.
+    // The vision model behind figures in a fetched PDF (#1483). Each link gets its own page budget.
     figures?: FigureReader;
     onFigurePage?: (name: string, page: number) => void;
+    // Whether the turn has `read`: minimal mode does not. Unset counts as yes.
+    canRead?: boolean;
     signal?: AbortSignal;
     cwd: string;
     sandbox?: boolean;
@@ -323,7 +325,9 @@ export async function expandPastedUrls(
         sandbox: opts.sandbox,
         ocrLangs: opts.ocrLangs,
         signal: opts.signal,
-        ...(opts.figures ? { figures: opts.figures } : {}),
+        ...(opts.figures
+          ? { figures: { ...opts.figures, budget: { used: 0, max: opts.figures.budget.max } } }
+          : {}),
         ...(opts.onFigurePage
           ? { onFigurePage: (page: number) => opts.onFigurePage!(name, page) }
           : {}),
@@ -331,6 +335,7 @@ export async function expandPastedUrls(
         // model may see its pages. A link only fetched because of headless `apply` is not.
         chosenByUser: allowPrivate,
         payloadCut: MAX_PASTED_URL_CHARS,
+        attached: { canRead: opts.canRead !== false },
       });
       if (saved.payload === undefined) {
         notices.push({ text: saved.summary, tone: 'warn' });
