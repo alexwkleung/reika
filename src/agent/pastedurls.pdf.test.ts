@@ -15,7 +15,8 @@ vi.mock('../tools/_pdftext.js', async importOriginal => ({
   ocrPdfPages,
 }));
 
-// The sidecar `.txt` failing to land is what puts the paste's cut on its "call fetch_url" wording.
+// With no sidecar `.txt`, the paste's cut says "call fetch_url" for a text layer and names the PDF
+// for a scan.
 const spillSibling = vi.hoisted(() => vi.fn<(typeof SpillModule)['spillSibling']>());
 vi.mock('../tools/_spill.js', async importOriginal => {
   const actual = await importOriginal<typeof SpillModule>();
@@ -184,6 +185,25 @@ describe('a pasted link to a PDF', () => {
       const [done] = (await expandPastedUrls(PROMPT, opts)).blocks;
       expect(done).toMatch(/truncated — the full text is in \S+\.txt\)/);
       expect(done).toContain('All 30 pages recognized');
+    });
+
+    it.each([true, false])(
+      'names the PDF for a finished scan with no text file (canFetch %s)',
+      async canFetch => {
+        scanned(null, 30);
+        spillSibling.mockResolvedValueOnce(null);
+        const [done] = (await expandPastedUrls(PROMPT, { ...opts, canFetch })).blocks;
+        const path = /truncated — the PDF is saved to (\S+)\)/.exec(done)![1];
+        expect(await readFile(path)).toEqual(PDF);
+        expect(done).not.toContain('fetch_url');
+      },
+    );
+
+    it('keeps the full-text wording for a finished scan in a turn without fetch_url', async () => {
+      scanned(null, 30);
+      const [done] = (await expandPastedUrls(PROMPT, { ...opts, canFetch: false })).blocks;
+      expect(done).toMatch(/truncated — the full text is in \S+\.txt\)/);
+      expect(done).not.toContain('fetch_url');
     });
   });
 
