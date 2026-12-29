@@ -83,7 +83,8 @@ window.
 | `REIKA_REQUEST_TIMEOUT_MS`  | `0` (wait indefinitely) | How long the model server may send **nothing at all** before the request is aborted, ms.                                                                                                                                                                                                                                                                                                                      |
 
 - **`REIKA_AUTO_APPROVE`** — `--yolo` (or `--bypass`) is `bypass` for one launch, and `--no-sandbox`
-  is `REIKA_SANDBOX=0`; see [Launch flags](usage.md#launch-flags). Leave it unset to keep `/approvals off` available as a session toggle;
+  is `REIKA_SANDBOX=0`; see [Launch flags](usage.md#launch-flags). To run `bypass` on a throwaway copy
+  of the project, see [Running in a container](containers.md). Leave it unset to keep `/approvals off` available as a session toggle;
   an explicit `safe` or `bypass` overrides the toggle
 - **`REIKA_UNATTENDED`** — The model is told nobody was there to approve, so it carries on without
   the step or leaves it for you. Each turn ends with a `Declined while unattended` notice listing

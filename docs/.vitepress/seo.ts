@@ -26,6 +26,8 @@ export const pageDescriptions: Record<string, string> = {
     'Local quantized models and hosted API models Reika has been run against, with notes on what each one handled.',
   'platforms.md':
     'Running Reika on macOS, Linux and Windows (WSL): Node.js requirements, what differs per platform, and running on a weak machine.',
+  'containers.md':
+    'Run Reika unattended inside a Docker container: a tested recipe, reaching a local model server, getting the work back out, and what a container does not protect.',
   'troubleshooting.md':
     'Fixes for common Reika problems by the message you see: server not reachable, no context window, paused reads, sandbox refusals, missing web search, and how to get a debug log.',
   'limitations.md':
