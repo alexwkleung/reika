@@ -242,6 +242,63 @@ describe('renderMarkdown struck and raw HTML text', () => {
   });
 });
 
+// #1492: the formatting tags a reply writes in HTML are drawn as their markdown equivalents.
+describe('renderMarkdown HTML formatting tags', () => {
+  const savedLevel = chalk.level;
+  beforeEach(() => {
+    chalk.level = 3;
+  });
+  afterEach(() => {
+    chalk.level = savedLevel;
+  });
+
+  it('draws each tag as its markdown equivalent', () => {
+    for (const [html, markdown] of [
+      ['<b>word</b>', '**word**'],
+      ['<strong>word</strong>', '**word**'],
+      ['<i>word</i>', '*word*'],
+      ['<em>word</em>', '*word*'],
+      ['<s>word</s>', '~~word~~'],
+      ['<del>word</del>', '~~word~~'],
+      ['<code>word</code>', '`word`'],
+    ]) {
+      expect(renderMarkdown(html!, 80)).toBe(renderMarkdown(markdown!, 80));
+    }
+    expect(renderMarkdown('<b>word</b>', 80)).toBe(chalk.bold('word'));
+  });
+
+  it('breaks the line at <br>, which has no closer to wait for', () => {
+    expect(renderMarkdown('one<br>two<br/>three', 80)).toBe('one\ntwo\nthree');
+  });
+
+  it('breaks the line inside a table cell and sizes the column to its longest line', () => {
+    const rows = stripAnsi(renderMarkdown('| k | v |\n| - | - |\n| one<br>two | 3 |', 60)).split(
+      '\n',
+    );
+    expect(new Set(rows.map(row => row.length)).size).toBe(1);
+    expect(rows).toContain('│ one │ 3 │');
+    expect(rows).toContain('│ two │   │');
+  });
+
+  it('keeps an unclosed tag, and a stray closer, as literal text', () => {
+    expect(stripAnsi(renderMarkdown('see <b>the loo', 80))).toBe('see <b>the loo');
+    expect(stripAnsi(renderMarkdown('one</b> two', 80))).toBe('one</b> two');
+  });
+
+  it('keeps tags that are not markdown equivalents as literal text', () => {
+    // What a reply means by these is the text itself: "wrap it in `<Box>`", "pass `<name>`".
+    for (const md of [
+      'wrap it in <Box>',
+      'pass <name>',
+      '<script>alert(1)</script>',
+      'hi <img onerror=alert(1)> there',
+      '<b onclick="x">y</b>',
+    ]) {
+      expect(stripAnsi(renderMarkdown(md, 80))).toBe(md);
+    }
+  });
+});
+
 describe('renderMarkdown hard line breaks', () => {
   it('breaks the line on two trailing spaces', () => {
     expect(renderMarkdown('first line  \nsecond line')).toBe('first line\nsecond line');

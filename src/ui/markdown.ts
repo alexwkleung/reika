@@ -3,6 +3,7 @@ import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
 import { supportsHyperlink } from './hyperlinks.js';
+import { groupHtmlTags, type HtmlFormat, type HtmlNode } from '../display/htmltags.js';
 import { supplyTableDelimiters } from '../display/livemarkdown.js';
 import { theme, themeChalk } from './theme.js';
 import { highlightCode } from './highlight.js';
@@ -278,7 +279,41 @@ function fitTableWidths(widths: number[], avail: number): number[] | null {
 }
 
 function renderInline(tokens: Token[], ctx: Ctx): string {
-  return tokens.map(token => renderSpan(token as MarkedToken, ctx)).join('');
+  return renderHtmlNodes(groupHtmlTags(tokens, htmlTagText), ctx);
+}
+
+function htmlTagText(token: Token): string | null {
+  return token.type === 'html' ? token.text : null;
+}
+
+// The few formatting tags a reply writes in HTML are drawn as their markdown equivalents (#1492);
+// every other tag (and any that has not closed) falls through to renderSpan as literal text.
+function renderHtmlNodes(nodes: HtmlNode<Token>[], ctx: Ctx): string {
+  return nodes
+    .map(node => {
+      if (node.kind === 'br') return '\n';
+      if (node.kind === 'format') {
+        return paintFormat(node.format, renderHtmlNodes(node.children, ctx), ctx);
+      }
+      return renderSpan(node.item as MarkedToken, ctx);
+    })
+    .join('');
+}
+
+function paintFormat(format: HtmlFormat, body: string, ctx: Ctx): string {
+  switch (format) {
+    case 'strong':
+      return chalk.bold(body);
+    case 'em':
+      return chalk.italic(body);
+    // Muted, not chalk.dim: how far dim fades is the terminal's choice, and can be unreadable.
+    case 'del':
+      return themeChalk(theme.muted).strikethrough(body);
+    case 'code':
+      return themeChalk(ctx.reasoning ? theme.secondary : theme.inlineCode)(
+        body.replace(/\n/g, ' '),
+      );
+  }
 }
 
 function renderSpan(token: MarkedToken, ctx: Ctx): string {
@@ -291,16 +326,13 @@ function renderSpan(token: MarkedToken, ctx: Ctx): string {
     case 'escape':
       return token.text;
     case 'strong':
-      return chalk.bold(renderInline(token.tokens, ctx));
+      return paintFormat('strong', renderInline(token.tokens, ctx), ctx);
     case 'em':
-      return chalk.italic(renderInline(token.tokens, ctx));
-    // Muted, not chalk.dim: how far dim fades is the terminal's choice, and can be unreadable.
+      return paintFormat('em', renderInline(token.tokens, ctx), ctx);
     case 'del':
-      return themeChalk(theme.muted).strikethrough(renderInline(token.tokens, ctx));
+      return paintFormat('del', renderInline(token.tokens, ctx), ctx);
     case 'codespan':
-      return themeChalk(ctx.reasoning ? theme.secondary : theme.inlineCode)(
-        token.text.replace(/\n/g, ' '),
-      );
+      return paintFormat('code', token.text, ctx);
     case 'br':
       return '\n';
     case 'link':

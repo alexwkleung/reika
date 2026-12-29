@@ -102,6 +102,55 @@ describe('Markdown: hostile input', () => {
   });
 });
 
+// #1492: the formatting tags a reply writes in HTML are drawn as their markdown equivalents.
+describe('Markdown: HTML formatting tags', () => {
+  it('draws each tag as its markdown equivalent', () => {
+    for (const [html, markdown] of [
+      ['<b>word</b>', '**word**'],
+      ['<strong>word</strong>', '**word**'],
+      ['<i>word</i>', '*word*'],
+      ['<em>word</em>', '*word*'],
+      ['<s>word</s>', '~~word~~'],
+      ['<del>word</del>', '~~word~~'],
+      ['<code>word</code>', '`word`'],
+    ]) {
+      expect(md(html!)).toBe(md(markdown!));
+    }
+    expect(md('<b>word</b>')).toContain('<strong>word</strong>');
+  });
+
+  it('breaks the line at <br>, in a table cell too', () => {
+    expect(md('one<br>two')).toContain('<p>one<br/>two</p>');
+    expect(md('| a |\n|---|\n| one<br>two |')).toContain('<td>one<br/>two</td>');
+  });
+
+  it('keeps an unclosed tag, and a stray closer, as literal text', () => {
+    expect(md('see <b>the loo')).toContain('<p>see &lt;b&gt;the loo</p>');
+    expect(md('one</b> two')).toContain('<p>one&lt;/b&gt; two</p>');
+  });
+
+  it('keeps tags that are not markdown equivalents as literal text', () => {
+    // What a reply means by these is the text itself: "wrap it in `<Box>`", "pass `<name>`".
+    const escaped = (text: string) =>
+      text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    for (const text of [
+      'wrap it in <Box>',
+      'pass <name>',
+      '<script>alert(1)</script>',
+      'hi <img src=x onerror=alert(1)> there',
+      '<b onclick="x">y</b>',
+    ]) {
+      const html = md(text);
+      expect(html).not.toMatch(/<(?:Box|name|script|img|b)\b/);
+      expect(html).toContain(escaped(text));
+    }
+  });
+});
+
 describe('safeHref and InlineMarkdown', () => {
   it('admits only three schemes', () => {
     expect(safeHref('https://example.com')).toBe('https://example.com');
