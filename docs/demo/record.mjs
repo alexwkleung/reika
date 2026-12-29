@@ -1,9 +1,11 @@
-// Records the README and landing media: docs/demo.gif, docs/demo-web.gif and docs/web.png.
+// Records the README and landing media: docs/demo.gif, docs/demo-web.gif, docs/web.png and the link
+// preview, docs/public/social-preview.png.
 // Needs Chrome, ffmpeg and python3 with numpy, plus ttyd for the terminal (`brew install ttyd ffmpeg`).
 // Start your model server, then run from anywhere:
 //   node docs/demo/record.mjs terminal   the TUI, in a terminal drawn like the iTerm2 profile below
 //   node docs/demo/record.mjs web        the same task in `reika web`
 //   node docs/demo/record.mjs still      docs/web.png: one turn, with made-up sessions in the pane
+//   node docs/demo/record.mjs banner     the link preview, around the first edit of a terminal turn
 // Each run is a numbered take in /tmp/reika-demo-takes and never touches docs/. Watch the takes, then
 // copy the one to keep with the command it prints. Captions say what the model did in that take, so
 // they change with it: README.md, README.zh-CN.md, docs/index.md, docs/zh/index.md.
@@ -44,12 +46,19 @@ const HOLD_MS = 6_000; // recorded past the turn's end, for the cut's hold
 const TURN_TIMEOUT_MS = 30 * 60_000;
 const SPEED = 3;
 const TAKES = '/tmp/reika-demo-takes';
+const MAX_BANNER_ROWS = 12;
 
 // The project paths are short and fixed because the page and the sandbox note show them.
 const KINDS = {
   terminal: { project: '/tmp/reika-demo', width: 1280, height: 760, keep: 'demo.gif' },
   web: { project: '/tmp/reika-demo-web', width: 1280, height: 760, keep: 'demo-web.gif' },
   still: { project: '/tmp/tinyfetch', width: 1440, height: 968, keep: 'web.png' },
+  banner: {
+    project: '/tmp/reika-demo',
+    width: 1122,
+    height: 760,
+    keep: 'public/social-preview.png',
+  },
 };
 
 // iTerm2's stock dark colours in Meslo LG L, on the web page's background so the landing's two gifs
@@ -99,10 +108,19 @@ const kind = args.find(a => !a.startsWith('--'));
 const mock = args.includes('--mock');
 const unknown = args.filter(a => a !== kind && a !== '--mock');
 if (!Object.hasOwn(KINDS, kind ?? '') || unknown.length > 0) {
-  console.error('usage: node docs/demo/record.mjs terminal|web|still [--mock]');
+  console.error('usage: node docs/demo/record.mjs terminal|web|still|banner [--mock]');
   process.exit(2);
 }
 const { project, width, height, keep } = KINDS[kind];
+
+const inTerminal = kind === 'terminal' || kind === 'banner';
+// Link previews are shown small, so the banner's text is larger: 21.6 is a 13px character. Meslo LG S is
+// the same letters with less line spacing, which fits the diff in the banner's window.
+const fontSize = kind === 'banner' ? 21.6 : TERMINAL.fontSize;
+const fontFamily =
+  kind === 'banner'
+    ? TERMINAL.fontFamily.replaceAll('LGL', 'LGS').replace('LG L', 'LG S')
+    : TERMINAL.fontFamily;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const work = mkdtempSync(join(tmpdir(), 'reika-demo-record-'));
@@ -231,7 +249,7 @@ function reikaCommand(...reikaArgs) {
 
 // Returns the page to open.
 async function startFrontEnd(env) {
-  if (kind !== 'terminal') {
+  if (!inTerminal) {
     // The server reads the built page, so a stale dist/web would record an old one.
     if (!process.env.REIKA_DEMO_BIN)
       run('pnpm', ['run', 'build:web'], { cwd: ROOT, stdio: 'ignore' });
@@ -240,8 +258,8 @@ async function startFrontEnd(env) {
     return outputMatch(reika, /http:\/\/127\.0\.0\.1:\d+\/#code=\S+/, 'reika web printed no link');
   }
   const options = {
-    fontFamily: TERMINAL.fontFamily,
-    fontSize: TERMINAL.fontSize,
+    fontFamily,
+    fontSize,
     theme: JSON.stringify(TERMINAL.theme),
     rendererType: 'canvas',
     disableLeaveAlert: true,
@@ -325,11 +343,10 @@ async function openChrome() {
 }
 
 // xterm draws to a canvas, so its text is read from the buffer, scrollback included.
-const VISIBLE_TEXT =
-  kind === 'terminal'
-    ? `(() => { const b = window.term?.buffer.active; if (!b) return '';
+const VISIBLE_TEXT = inTerminal
+  ? `(() => { const b = window.term?.buffer.active; if (!b) return '';
         return Array.from({ length: b.length }, (_, i) => b.getLine(i).translateToString(true)).join('\\n'); })()`
-    : 'document.body.innerText';
+  : 'document.body.innerText';
 
 async function waitFor(chrome, what, expression, ms) {
   const until = Date.now() + ms;
@@ -342,7 +359,7 @@ async function waitFor(chrome, what, expression, ms) {
 
 async function openFrontEnd(chrome, url) {
   await chrome.cdp('Page.navigate', { url });
-  if (kind === 'terminal') {
+  if (inTerminal) {
     await waitFor(chrome, 'the terminal', '!!window.term', 30_000);
     // The body carries the padding, so the terminal's own fit sees the smaller box.
     await chrome.evaluate(`(() => { const s = document.createElement('style');
@@ -351,13 +368,12 @@ async function openFrontEnd(chrome, url) {
         '.terminal{padding:0!important;height:100%!important}.xterm-viewport{overflow:hidden!important}';
       document.head.append(s); window.dispatchEvent(new Event('resize')); })()`);
   }
-  const ready =
-    kind === 'terminal'
-      ? `${VISIBLE_TEXT}.includes('Type / for commands')`
-      : `!!document.querySelector('.status-strip')`;
+  const ready = inTerminal
+    ? `${VISIBLE_TEXT}.includes('Type / for commands')`
+    : `!!document.querySelector('.status-strip')`;
   await waitFor(chrome, 'a session', ready, 60_000);
   await chrome.evaluate(
-    `document.querySelector('${kind === 'terminal' ? '.xterm-helper-textarea' : 'textarea.composer-input'}').focus()`,
+    `document.querySelector('${inTerminal ? '.xterm-helper-textarea' : 'textarea.composer-input'}').focus()`,
   );
   await sleep(1_500);
 }
@@ -439,16 +455,8 @@ async function takeStill(chrome) {
   // Headless Chrome has no window, so the frame `reika web --window` opens in is drawn here.
   const bar = 32;
   const margin = 56;
-  await chrome.resize(width + 2 * margin, height + bar + 2 * margin);
-  await chrome.cdp('Page.navigate', { url: 'about:blank' });
-  await chrome.cdp('Emulation.setDefaultBackgroundColorOverride', {
-    color: { r: 0, g: 0, b: 0, a: 0 },
-  });
-  const dots = ['#ff5f57', '#febc2e', '#28c840']
-    .map(c => `<i style="background:${c}"></i>`)
-    .join('');
-  await chrome.evaluate(`(async () => {
-    document.documentElement.innerHTML = ${JSON.stringify(`<style>
+  const dots = ['#ff5f57', '#febc2e', '#28c840'].map(c => `<i style="background:${c}"></i>`);
+  const html = `<style>
       body { margin: ${margin}px }
       main { width: ${width}px; border-radius: 12px; overflow: hidden; background: #1e1e1e;
         box-shadow: 0 0 0 1px #0009, inset 0 0 0 1px #fff3, 0 18px 40px #0008 }
@@ -457,14 +465,69 @@ async function takeStill(chrome) {
       i { width: 14px; height: 14px; border-radius: 50% }
       span { margin-left: 8px }
       img { display: block }
-    </style><main><header>${dots}<span>reika</span></header><img></main>`)};
-    const img = document.querySelector('img');
-    img.src = 'data:image/png;base64,${data}';
-    await img.decode();
+    </style><main><header>${dots.join('')}<span>reika</span></header>
+    <img src="data:image/png;base64,${data}"></main>`;
+  return drawTake(chrome, width + 2 * margin, height + bar + 2 * margin, html);
+}
+
+async function takeBanner(chrome) {
+  await sendPrompt(chrome);
+  await turnEnds(chrome);
+  const text = (await chrome.evaluate(VISIBLE_TEXT)).split('\n');
+  const edited = text.findIndex(line => line.includes('Edited src/fetch.js at'));
+  // The diff is the numbered rows under the edit; a wrapped row ends it, and reads badly anyway.
+  let end = edited + 2;
+  while (/^\s+\d+\s/.test(text[end] ?? '')) end++;
+  const rows = end - (edited - 1);
+  if (edited < 1 || rows < 5) throw new Error('no edit of src/fetch.js with a diff; take it again');
+  if (rows > MAX_BANNER_ROWS) throw new Error(`the diff is too long (${rows} rows); take it again`);
+  const box = await chrome.evaluate(`(() => {
+    window.term.scrollToLine(${edited - 1});
+    const screen = document.querySelector('.xterm-screen').getBoundingClientRect();
+    const first = ${edited - 1} - window.term.buffer.active.viewportY;
+    return { top: screen.top, row: screen.height / window.term.rows, first };
   })()`);
-  const framed = await chrome.cdp('Page.captureScreenshot', { format: 'png' });
+  await sleep(500);
+  const { data } = await chrome.cdp('Page.captureScreenshot', {
+    format: 'png',
+    clip: { x: 0, y: box.top + box.first * box.row, width, height: rows * box.row, scale: 1 },
+  });
+  const logo = readFileSync(join(ROOT, 'docs/assets/reika-dark.svg'), 'utf8');
+  const html = `<style>
+      body { margin: 0; width: 1280px; height: 640px; position: relative; overflow: hidden;
+        background: radial-gradient(720px 260px at 50% 0, #281b27, #141114) }
+      svg { overflow: visible }
+      .logo > svg { width: 233px; height: 89px }
+      .logo { position: absolute; left: 80px; top: 76px }
+      p { position: absolute; right: 80px; top: 89px; margin: 0; text-align: right;
+        font: 23px/31px Helvetica, Arial, sans-serif; color: #cfc3cf }
+      b { color: #efe3ef }
+      main { position: absolute; left: 79px; top: 186px; width: ${width}px; height: 368px;
+        display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
+        background: ${TERMINAL.theme.background}; box-shadow: 0 0 0 1px #3a2f39, 0 18px 50px #0008 }
+      header { flex: none; height: 26px; display: flex; align-items: center; gap: 7px; padding-left: 13px;
+        background: #232023 }
+      i { width: 11px; height: 11px; border-radius: 50%; background: #4a414a }
+      img { display: block; margin: auto 0 }
+    </style><div class="logo">${logo}</div>
+    <p>A coding agent CLI for local and hosted models,<br><b>designed around small local models first.</b></p>
+    <main><header><i></i><i></i><i></i></header><img src="data:image/png;base64,${data}"></main>`;
+  return drawTake(chrome, 1280, 640, html);
+}
+
+async function drawTake(chrome, w, h, html) {
+  await chrome.resize(w, h);
+  await chrome.cdp('Page.navigate', { url: 'about:blank' });
+  await chrome.cdp('Emulation.setDefaultBackgroundColorOverride', {
+    color: { r: 0, g: 0, b: 0, a: 0 },
+  });
+  await chrome.evaluate(`(async () => {
+    document.documentElement.innerHTML = ${JSON.stringify(html)};
+    await document.querySelector('img').decode();
+  })()`);
+  const { data } = await chrome.cdp('Page.captureScreenshot', { format: 'png' });
   const take = `${nextTake('png')}.png`;
-  writeFileSync(take, Buffer.from(framed.data, 'base64'));
+  writeFileSync(take, Buffer.from(data, 'base64'));
   return [[take, `docs/${keep}`]];
 }
 
@@ -477,7 +540,8 @@ try {
   const url = await startFrontEnd(await reikaEnv(model));
   const chrome = await openChrome();
   await openFrontEnd(chrome, url);
-  const files = kind === 'still' ? await takeStill(chrome) : await recordGif(chrome);
+  const take = { still: takeStill, banner: takeBanner }[kind] ?? recordGif;
+  const files = await take(chrome);
   chrome.close();
   console.log(`\nwrote ${files.map(([from]) => from).join(' and ')}`);
   if (!mock) {
