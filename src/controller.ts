@@ -2569,6 +2569,7 @@ export function createController(opts: {
           fetchUrls: input.answers.fetchUrls,
           images: input.images,
           pastes: input.pastes,
+          offline: s.offline,
           // A cancelled expansion can still be finishing a step; its label is no longer true.
           onStage: stage => {
             if (expanding.signal.aborted) return;
