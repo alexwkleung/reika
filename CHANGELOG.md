@@ -103,7 +103,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - A reply that writes `<br>` now breaks the line, in a table cell too, and `<b>`/`<strong>`,
   `<i>`/`<em>`, `<s>`/`<del>` and `<code>` draw as bold, italic, struck and inline code — in the
-  terminal and on the web page alike. Every other tag is left as the text it was (#1492).
+  terminal and on the web page alike. Every other tag is left as the text it was (#1495).
 - `/resume` and the web page's session list now cover the whole git repo, so a session started in
   any worktree — including one since deleted — is listed from every other worktree, and a row from
   another folder says which one. Resuming a session whose last folder still exists asks whether to
