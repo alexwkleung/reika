@@ -120,6 +120,10 @@ Reika tells the model when it sees this. If the command really needs the network
 `! <command>`, which isn't sandboxed. Localhost and `git`, `gh`, `glab` and `hf` commands that only read
 keep the network.
 
+The same applies in a checkout with no `node_modules`, such as a new worktree: pnpm installs what is
+missing before `pnpm run` or `pnpm exec`, and that install has no network. Let the model run
+`pnpm install --frozen-lockfile` as its own command, which asks you first, or run it yourself.
+
 ### `Operation not permitted`, or `The sandbox refused a write`
 
 The command wrote outside the project, temp and cache directories. If the project needs that path, add
