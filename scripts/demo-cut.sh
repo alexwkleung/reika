@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# Cuts the raw take from docs/demo.tape into docs/demo.gif: the typed prompt at normal speed, the
-# model's turn sped up, then a short hold on the result. docs/demo-web.mjs's take goes through the
-# same cut, so the two gifs match. Also writes <out>-poster.png, the last frame, for the landing.
-#   scripts/demo-cut.sh <turn-end-seconds> [raw.mp4] [speed] [out.gif]
-# Find the turn end by scrubbing the raw take for the "Worked for …" line.
+# Cuts a raw take into a gif: the typed prompt at normal speed, the model's turn sped up, then a
+# short hold on the result. Also writes <out>-poster.png, the last frame, for the landing.
+#   scripts/demo-cut.sh <turn-end-seconds> <raw.mkv> <speed> <out.gif> [typed-seconds]
+# docs/demo/record.mjs runs this and prints the command, for cutting a take again at another speed.
 set -euo pipefail
 
-end=${1:?usage: scripts/demo-cut.sh <turn-end-seconds> [raw.mp4] [speed] [out.gif]}
-raw=${2:-/tmp/reika-demo-raw.mp4}
-speed=${3:-3}
+usage='usage: scripts/demo-cut.sh <turn-end-seconds> <raw.mkv> <speed> <out.gif> [typed-seconds]'
+end=${1:?$usage}
+raw=${2:?$usage}
+speed=${3:?$usage}
+out=${4:?$usage}
+typed=${5:-7}   # seconds of prompt typing kept at normal speed
 here=$(cd "$(dirname "$0")" && pwd)
-out=${4:-$here/../docs/demo.gif}
-typed=7   # seconds of prompt typing kept at normal speed
 hold=5    # seconds held on the final screen
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 IFS=x read -r w h < <(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$raw")
 
-# VHS sometimes captures a frame mid-redraw (a status line cut short); demo-deflicker.py swaps
+# A terminal take can hold a frame caught mid-redraw (a status line cut short); demo-deflicker.py swaps
 # those for the previous frame.
 ffmpeg -v error -y -i "$raw" -filter_complex "\
 [0:v]trim=0:$typed,setpts=PTS-STARTPTS[a];\
