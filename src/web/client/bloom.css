@@ -1,0 +1,56 @@
+/* The easter egg (Bloom.tsx): over the foot of the transcript, against the controls' top edge. The
+   page's colour rises behind it, so its line reads over whatever row it covers. */
+.bloom {
+  position: absolute;
+  left: var(--reika-gutter);
+  right: var(--reika-gutter);
+  bottom: 100%;
+  z-index: 1;
+  height: min(12rem, 38vh);
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(to top, var(--reika-page-bg) 35%, transparent);
+  animation:
+    bloom-in 250ms ease-out,
+    bloom-out var(--bloom-goes) ease-in var(--bloom-leaves) forwards;
+}
+.bloom-air {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.bloom-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 1.5rem;
+  padding-left: 1.5rem;
+  font-size: var(--reika-text-md);
+  color: var(--reika-tool);
+}
+.bloom-mark {
+  position: absolute;
+  left: 0;
+  color: var(--reika-accent);
+}
+.bloom-words {
+  display: inline-block;
+  clip-path: inset(0 100% 0 0);
+  animation: bloom-type var(--bloom-types) linear var(--bloom-lands) forwards;
+}
+@keyframes bloom-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes bloom-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes bloom-type {
+  to {
+    clip-path: inset(0);
+  }
+}

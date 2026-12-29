@@ -9,12 +9,13 @@ import { positionalEditsEnabled } from './_lineref.js';
 import { writeTool } from './write.js';
 import { bashTool, grindBashTool, minimalBashTool, readOnlyBashTool } from './bash.js';
 import { parallelSubagentTool, subagentTool } from './subagent.js';
+import { canRunSubagentsInParallel } from '../agent/parallelsubagents.js';
 import { backgroundTaskEnabled, backgroundTaskTool } from './background.js';
 import { askUserTool } from './ask.js';
 import { fetchUrlTool } from './fetch.js';
 import { createSearchTool } from './search.js';
 import { SearxngProvider } from '../search/searxng.js';
-import { CdpSearchProvider } from '../search/cdp.js';
+import { CdpSearchProvider, type CdpProviderOptions } from '../search/cdp.js';
 import { platform } from 'node:os';
 import { ChromeHost, findChrome } from '../search/_chrome.js';
 import type { SearchProvider } from '../search/types.js';
@@ -24,7 +25,9 @@ import type { SearchProvider } from '../search/types.js';
 // fail. Decided once at startup and held for the session on purpose: the tool list is part of the
 // round-0 prefix, and changing it mid-session throws away the KV cache (#69/#81). The caller
 // prints the reason to the scrollback so a missing `search` is not a mystery.
-export type ToolListOptions = { offline?: boolean };
+// `subagentBaseURL`: where the session's subagents run as it starts. Held for the session too, so a
+// `/model` switch moves whether a round runs in parallel but never the description.
+export type ToolListOptions = { offline?: boolean; subagentBaseURL?: string };
 
 export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
   const tools: Tool[] = [
@@ -35,12 +38,15 @@ export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[
     editToolForSession(),
     writeTool,
     bashTool,
-    process.env.REIKA_PARALLEL_SUBAGENTS === '1' ? parallelSubagentTool : subagentTool,
+    opts.subagentBaseURL !== undefined && canRunSubagentsInParallel(opts.subagentBaseURL)
+      ? parallelSubagentTool
+      : subagentTool,
     ...webTools(config, opts),
   ];
   if (askEnabled()) tools.push(askUserTool);
-  // Agent mode only for now (#1174): plan mode cannot mutate, and grind and minimal are a fixed
-  // work surface whose runs are what is being measured.
+  // Agent mode and grind (#1174): plan mode cannot mutate, and minimal is a fixed work surface whose
+  // runs are what is being measured. Grind is not — its step 5 runs the suite, the slow command this
+  // tool exists for, so it carries the tool exactly as agent mode does.
   if (backgroundTaskEnabled()) tools.push(backgroundTaskTool);
   return tools;
 }
@@ -144,17 +150,38 @@ export function minimalTools(): Tool[] {
 // which prompts on every call under `safe` and is denied the network under `bypass` or unattended
 // — the long unattended grind is exactly where the model would be left guessing. Same gating as
 // agent and plan mode.
+//
+// `background_task` is in on the same argument: step 5 is "run the existing tests", and that is the
+// slow command the tool exists for. Grind is the longest-running turn shape, so blocking a round on
+// a full suite costs it more than it costs agent mode. Gated like agent mode's copy, and the same
+// reasoning extends to REIKA_BACKGROUND_AUTO in `runTurn`, which needs no tool in the list.
 export function grindTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
   const tools: Tool[] = [readToolFor(config), editToolForSession(), grindBashTool];
   if (askEnabled()) tools.push(askUserTool);
   tools.push(...webTools(config, opts));
+  if (backgroundTaskEnabled()) tools.push(backgroundTaskTool);
   return tools;
 }
 
-// Tools available in chat mode — knowledge-only, no filesystem or shell access.
+// Chat mode (#1210): look things up, in the user's files or on the web, and change nothing. `read`
+// also makes a long fetched page reachable past the cap, since fetch_url names its saved copy only
+// to a model that has it (#377). No bash, unlike plan mode: the four tools cover a folder of notes.
 export function chatTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
-  return webTools(config, opts);
+  return [readToolFor(config), listTool, grepTool, globTool, ...webTools(config, opts)];
 }
+
+// Basic mode (#1474): plain conversation, and NOTHING else — not even `ask_user`, whose dialog
+// would be a tool call in a request that has none. The empty list IS the mode: no tool definitions
+// in the request, so no tokens spent on them and no chance of a needless call. What a model can be
+// pointed at is read off this list (`promptGates`), so every agent-prompt clause gated on a tool
+// drops out on its own.
+export function basicTools(): Tool[] {
+  return [];
+}
+
+// The settings `chooseSearchBackend` and `makeSearchProvider` read, rather than all of `Config`:
+// `reika search` (#1427) has no model and so no config, and picks a provider by the same rule.
+export type SearchConfig = Pick<Config, 'searxngUrl' | 'cdpSearch' | 'cdpPort'>;
 
 export type SearchBackend = 'cdp' | 'searxng';
 export type SearchChoice = {
@@ -182,7 +209,7 @@ const systemProbe: SearchProbe = {
 // would pop up and take focus on a search nobody opted into. Detection is an access check on a few
 // fixed paths — nothing launches until the first search.
 export function chooseSearchBackend(
-  config?: Config,
+  config?: SearchConfig,
   probe: SearchProbe = systemProbe,
 ): SearchChoice {
   const mode = config?.cdpSearch ?? 'off';
@@ -198,11 +225,13 @@ export function chooseSearchBackend(
 }
 
 export function makeSearchProvider(
-  config?: Config,
+  config?: SearchConfig,
   probe: SearchProbe = systemProbe,
+  cdp: CdpProviderOptions = {},
 ): SearchProvider | undefined {
   const { backend } = chooseSearchBackend(config, probe);
-  if (backend === 'cdp') return new CdpSearchProvider(new ChromeHost({ port: config?.cdpPort }));
+  if (backend === 'cdp')
+    return new CdpSearchProvider(new ChromeHost({ port: config?.cdpPort }), cdp);
   if (backend === 'searxng' && config?.searxngUrl) return new SearxngProvider(config.searxngUrl);
   return undefined;
 }

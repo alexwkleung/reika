@@ -6,12 +6,14 @@
 
 **Bootstrap once.** The repo map, file index, project summary, `AGENTS.md` and cwd are built once at
 startup and held stable for the session, which is what lets the engine's prompt-prefix cache survive
-turn after turn. `/cd` is the only thing that re-runs bootstrap.
+turn after turn. `/cd` and `/worktree` are the only things that re-run bootstrap.
 
 **Repo map.** One line per source file, naming the definitions it exports, ranked so the files the rest of
 the repo depends on most are the first to fit inside `REIKA_REPO_MAP_BUDGET`. It is regex-per-language
 rather than a parser, and covers TypeScript/JavaScript (exports), Python, Go, Rust, Java/C#, Kotlin,
-Swift, C/C++/Objective-C, Ruby, PHP, Lua and shell.
+Swift, C/C++/Objective-C, Ruby, PHP, Lua, shell, Dart, Scala, Elixir, Zig, OpenSCAD, SQL and
+Terraform. A Vue, Svelte or Astro component is read through its `<script>` blocks, Astro's frontmatter
+included, and named by its file.
 
 **Payload aging.** A tool result carries a `summary` and a `payload`. With a known context window,
 payloads stay in the request until it nears the limit. Then the oldest are shed together in one
@@ -32,7 +34,7 @@ OpenAI-compatible HTTP, so local engines and hosted APIs take the same path.
   project root for full coverage.
 - **Nothing re-indexes itself.** The file index, the repo map, `list`, `glob` and `grep` skip
   ignored paths (see [Tools](tools.md#gitignore-is-respected)), but a file changed outside Reika stays
-  invisible until `/cd .` re-indexes.
+  invisible until `/cd .` re-indexes. (A `/worktree <name>` re-indexes the new checkout the same way.)
 
 ## Approvals
 
@@ -41,22 +43,22 @@ danger pattern (`rm -rf`, `rm -f`, a force push, `git reset --hard` / `checkout 
 package install or uninstall, `npx`, `curl`/`wget`, `pkill`/`killall`, and similar) and any write
 outside the project still prompt. It is yolo mode with a seatbelt, and everything it lets through is
 recoverable from git. `/approvals off` (or `REIKA_AUTO_APPROVE=off`) confirms every action. For no
-prompts at all, `REIKA_AUTO_APPROVE=bypass` (or `yolo`) runs dangerous commands without asking.
+prompts at all, `reika --yolo` (or `REIKA_AUTO_APPROVE=bypass`) runs dangerous commands without asking.
 
 ## Subagents
 
 A subagent buys **context, not speed**: its reads arrive in the parent as one report instead of N
 payloads, at the cost of the server re-prefilling the parent's context when the subagent returns. On a
-hosted endpoint, `REIKA_PARALLEL_SUBAGENTS=1` (experimental, off by default; see
-[Configuration](configuration.md#experimental-flags)) can buy some speed too, by running several
-read-only subagents from one round at the same time.
+hosted endpoint, several subagents from one round also run at the same time, which can buy some speed
+too. They can edit files, one subagent per file, but not run tests or builds.
+`REIKA_PARALLEL_SUBAGENTS=0` turns that off (see [Configuration](configuration.md)).
 
 Quality depends on the model, and three rules keep a weak one useful:
 
 - It always returns something: its last budgeted round is a forced report.
 - The report ends with a note naming any file the task listed that it never read, so the parent can
   hand the remainder to a second subagent rather than reading it.
-- A turn dispatches at most 3 subagent rounds, up to 4 subagents per round. An aged report keeps its
+- A turn dispatches at most 4 subagent rounds, up to 8 subagents per round. An aged report keeps its
   head (the chain of what it did) rather than collapsing to a byte count like an ordinary payload.
 
 ## Terminal
@@ -81,9 +83,15 @@ returned that have a chart, diagram or picture, sends each of those pages to the
 image, and puts the descriptions after the text, labelled by page. One read describes up to 3 new
 pages and names the rest, with the `offset` that gets them. A page is described once per session, and a
 turn describes at most `REIKA_PDF_VISION_PAGES` (30). On a local model a page can take a minute or more.
-`@report.pdf` does the same for the first 3 such pages it attaches. In a scan, only pages with a figure
-caption are described. A PDF that `fetch_url` downloaded is described only when the vision model runs
-on your machine or network.
+`@report.pdf` does the same for the first 3 such pages it attaches, and so does a PDF from a web link:
+`fetch_url`, and a link you pasted. There the descriptions come after the text the result shows, and
+only pages within that text count; pages left out name the saved PDF and the `offset` of a `read`
+on it. A repeat fetch of the same URL is served from the saved text and describes the pages it did
+not before. A hosted vision model sees a fetched PDF's pages only when you chose the link — your
+prompt asked to read it, or you confirmed the fetch in the dialog — and a `read` of the saved PDF
+follows the same rule; a link the model fetched itself, or one only fetched because of headless
+`REIKA_PASTE_FETCH=apply`, goes only to a vision model on your machine or network. In a scan, only
+pages with a figure caption are described.
 
 The same recognizer reads a scanned PDF, whether `fetch_url` downloaded it or it is on your disk
 (macOS only, since the pages are rendered with PDFKit). It takes 20 pages at a time, and `read`

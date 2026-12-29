@@ -161,6 +161,9 @@ textarea,
 
 /* The scroller spans the window, so its scrollbar sits at the window's edge, not the column's. */
 .app-scroll {
+  /* Measured in App.tsx, which sets both inline here; these hold until it has. */
+  --reika-transcript-h: 100dvh;
+  --reika-live-plan-h: 0px;
   flex: 1;
   min-height: 0;
   /* Vertical only: `overflow-y: auto` alone makes x `auto` too, so one row a pixel too wide let

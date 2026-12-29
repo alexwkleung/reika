@@ -60,7 +60,7 @@ export function takeNext(
  * without it a lone first line reads as chopped off rather than folded.
  * Blank lines aren't counted; image attachments surface as an `[image]` hint.
  */
-export function queuedPreview(msg: QueuedMessage): string {
+export function queuedPreview(msg: Pick<QueuedMessage, 'content' | 'images'>): string {
   const [firstLine = '', ...rest] = msg.content.split('\n');
   const more = rest.filter(line => line.trim() !== '').length;
   const fold = more > 0 ? ` (+${more} ${more === 1 ? 'line' : 'lines'})` : '';

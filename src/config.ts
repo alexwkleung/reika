@@ -20,6 +20,7 @@ import { DEFAULT_BASE_URL } from './provider/transport.js';
 import { PDF_VISION_PAGES } from './ocr/select.js';
 import { parseMcpServers } from './mcp/config.js';
 import { parseSandboxWritePaths } from './tools/_sandboxpaths.js';
+import { MAX_SUBAGENTS_PER_ROUND, MAX_SUBAGENTS_PER_TURN } from './agent/subagentreport.js';
 
 // The cwd .env belongs to whatever repo reika was opened in, which may not be the user's. A cloned
 // repo's file must not turn the sandbox or approvals off, start a program (MCP), redirect where
@@ -88,6 +89,17 @@ setMissingEnv(readTextOrEmpty(join(homedir(), '.config', 'reika', '.env')), proc
 
 export function setAtLaunch(name: string): boolean {
   return launchEnvKeys.has(name);
+}
+
+// The search settings alone. `reika search` (#1427) runs with no model, so `loadConfig` — which
+// requires REIKA_MODEL — cannot be what reads them. Same keys the session's config reads, so the
+// command picks the provider and the browser port by the same rule the tools do.
+export function searchSettings(): Pick<Config, 'searxngUrl' | 'cdpSearch' | 'cdpPort'> {
+  return {
+    searxngUrl: emptyToUndefined(process.env.REIKA_SEARXNG_URL),
+    cdpSearch: parseCdpSearch(process.env.REIKA_CDP_SEARCH),
+    cdpPort: parseIntOrUndef(process.env.REIKA_CDP_PORT),
+  };
 }
 
 export function loadConfig(): Config {
@@ -159,16 +171,18 @@ export function loadConfig(): Config {
     subagentBaseURL: emptyToUndefined(process.env.REIKA_SUBAGENT_BASE_URL),
     subagentApiKey: emptyToUndefined(process.env.REIKA_SUBAGENT_API_KEY),
     // Not a backstop: the last round IS the report round (#340), so this stays tight.
-    subagentMaxTurns: limit('REIKA_SUBAGENT_MAX_TURNS', 30, 1),
+    subagentMaxTurns: limit('REIKA_SUBAGENT_MAX_TURNS', 40, 1),
+    // Spawn caps (#1403): calls honoured in one round, rounds of a turn that may dispatch one. A
+    // turn's ceiling on subagent calls is their product (8 × 4 = 32).
+    subagentMaxPerRound: limit('REIKA_SUBAGENT_MAX_PER_ROUND', MAX_SUBAGENTS_PER_ROUND, 1),
+    subagentMaxRounds: limit('REIKA_SUBAGENT_MAX_ROUNDS', MAX_SUBAGENTS_PER_TURN, 1),
     visionModel: emptyToUndefined(process.env.REIKA_VISION_MODEL),
     visionBaseURL,
     visionApiKey: emptyToUndefined(process.env.REIKA_VISION_API_KEY),
     pdfVisionPages: limit('REIKA_PDF_VISION_PAGES', PDF_VISION_PAGES, 0),
     visionWithOcr: process.env.REIKA_VISION_OCR !== '0',
     vision,
-    searxngUrl: emptyToUndefined(process.env.REIKA_SEARXNG_URL),
-    cdpSearch: parseCdpSearch(process.env.REIKA_CDP_SEARCH),
-    cdpPort: parseIntOrUndef(process.env.REIKA_CDP_PORT),
+    ...searchSettings(),
     profiles,
     ...parseModeModels(process.env.REIKA_MODE_MODELS, profiles, models),
     projectEnvNotice: projectEnvNotice(ignoredProjectEnvKeys),
@@ -337,6 +351,7 @@ export const MODEL_MODES: readonly ModelMode[] = [
   'minimal',
   'grind',
   'chat',
+  'basic',
 ];
 
 export function isModelMode(mode: string): mode is ModelMode {
@@ -461,7 +476,7 @@ function parsePasteFetch(raw: string | undefined): PasteFetchMode {
 }
 
 // REIKA_DEFAULT_MODE picks the mode a session starts in: 'agent' (default), 'plan', 'vibe',
-// 'minimal', 'grind', or 'chat'.
+// 'minimal', 'grind', 'chat', or 'basic'.
 // An unrecognized value falls back to 'agent' — fail-open, since a startup warning would have
 // nowhere safe to go (stderr corrupts the Ink frame). REIKA_PLAN_EXPERIMENT=1 is the older,
 // narrower spelling of REIKA_DEFAULT_MODE=plan, kept as an alias; an explicit REIKA_DEFAULT_MODE
@@ -483,6 +498,8 @@ export function resolveDefaultMode(): DefaultMode {
       return 'grind';
     case 'chat':
       return 'chat';
+    case 'basic':
+      return 'basic';
     default:
       return process.env.REIKA_PLAN_EXPERIMENT === '1' ? 'plan' : 'agent';
   }

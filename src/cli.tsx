@@ -2,9 +2,11 @@
 import { sweepDebugLogs } from './debug.js';
 import { exitAfterDrain } from './drainexit.js';
 import { sweepStaleSpills } from './tools/_spill.js';
-import { USAGE, parseHeadlessArgs } from './headless/headlessargs.js';
+import { USAGE, parseCommandLine } from './headless/headlessargs.js';
+import { applyLaunchFlags, type LaunchFlags } from './launchflags.js';
 import { loadWithProductionReact } from './ui/reactbuild.js';
 import { VERSION } from './version.js';
+import { WEB_USAGE, parseWebArgs } from './web/webargs.js';
 
 // Lowercase like the command: ps/top/Activity Monitor otherwise list every session as `node`, and
 // pgrep/pkill match case-sensitively.
@@ -18,6 +20,17 @@ process.title = 'reika';
 void sweepStaleSpills();
 // Debug-log retention (#761), the same shape: per-session logs past their age or size budget.
 void sweepDebugLogs();
+
+// Settled before a front end starts, so an unknown id is a plain error in the shell. Imported after
+// the launch flags are applied: the session store reaches config.ts.
+async function launchResume({ resume }: LaunchFlags) {
+  if (!resume) return undefined;
+  const { resolveLaunchResume } = await import('./store/launchresume.js');
+  return resolveLaunchResume(resume, process.cwd()).catch((e: Error) => {
+    process.stderr.write(`reika: ${e.message}\n`);
+    process.exit(2);
+  });
+}
 
 // `reika debug` (#1343) reads another session's log: no config, no model, no front end.
 if (process.argv[2] === 'debug') {
@@ -53,12 +66,57 @@ if (process.argv[2] === 'debug') {
   await exitAfterDrain(code);
 }
 
+// `reika search` and `reika fetch` (#1427): the web with no model. Checked before headless for the
+// same reason as `web`, and answer without a config, a model or a terminal.
+if (process.argv[2] === 'search' || process.argv[2] === 'fetch') {
+  const { EXIT, FETCH_USAGE, SEARCH_USAGE, parseSearchFetchCliArgs } =
+    await import('./searchfetchcli/args.js');
+  let args;
+  try {
+    args = parseSearchFetchCliArgs(process.argv.slice(2))!;
+  } catch (e) {
+    process.stderr.write(`reika: ${(e as Error).message}\n`);
+    process.exit(2);
+  }
+  if (args.help) {
+    process.stdout.write(`${args.command === 'search' ? SEARCH_USAGE : FETCH_USAGE}\n`);
+    await exitAfterDrain(0);
+  }
+  // `reika fetch <url> | head` closes the pipe early.
+  process.stdout.on('error', () => process.exit(0));
+  const { runFetch, runSearch } = await import('./searchfetchcli/command.js');
+  const { terminalSafeWriter } = await import('./ui/termtext.js');
+  const io = {
+    stdout: terminalSafeWriter(process.stdout),
+    stderr: terminalSafeWriter(process.stderr),
+  };
+  if (args.command === 'search') {
+    // Default signal death skips the exit hook that closes Chrome, and that hook leaves a browser
+    // with an open tab alone, so this run's tabs go first. A second signal exits at once.
+    const { closeOwnTabs } = await import('./search/_chrome.js');
+    let stopping = false;
+    const stop = (code: number) => () => {
+      if (stopping) process.exit(code);
+      stopping = true;
+      void closeOwnTabs().finally(() => process.exit(code));
+    };
+    process.on('SIGINT', stop(130));
+    process.on('SIGTERM', stop(143));
+  }
+  const code = await (args.command === 'search' ? runSearch(args, io) : runFetch(args, io)).catch(
+    (e: Error) => {
+      io.stderr(`reika: ${e.message}\n`);
+      return EXIT.failed;
+    },
+  );
+  await exitAfterDrain(code);
+}
+
 // `reika web` (#584) is checked before headless, since its argv would read as a stray positional to the
 // headless parser. Lazily imported like the others, and Ink-free.
 let web = null;
 if (process.argv[2] === 'web') {
   try {
-    const { parseWebArgs } = await import('./web/command.js');
     web = parseWebArgs(process.argv.slice(2));
   } catch (e) {
     process.stderr.write(`reika: ${(e as Error).message}\n`);
@@ -66,11 +124,13 @@ if (process.argv[2] === 'web') {
   }
 }
 if (web) {
-  const { runWeb, terminalLink, WEB_USAGE } = await import('./web/command.js');
   if (web.help) {
     process.stdout.write(`${WEB_USAGE}\n`);
     process.exit(0);
   }
+  applyLaunchFlags(web, process.env);
+  const resume = await launchResume(web);
+  const { runWeb, terminalLink } = await import('./web/command.js');
   const { loadConfig } = await import('./config.js');
   const { loadLastState, saveLastState } = await import('./laststate.js');
   const run = await runWeb(web, {
@@ -80,6 +140,7 @@ if (web) {
     loadConfig,
     loadLastState,
     saveLastState,
+    resume,
   }).catch((e: Error) => {
     process.stderr.write(`reika: ${e.message}\n`);
     return 1;
@@ -108,13 +169,15 @@ if (web) {
 
 // Both front-ends are imported lazily: the headless path (#52) never loads Ink, and the TUI
 // never loads the headless runner.
-let headless;
+let commandLine;
 try {
-  headless = parseHeadlessArgs(process.argv.slice(2));
+  commandLine = parseCommandLine(process.argv.slice(2));
 } catch (e) {
   process.stderr.write(`reika: ${(e as Error).message}\n`);
   process.exit(2);
 }
+
+const { headless, launch } = commandLine;
 
 // Answered before either front-end loads, so neither needs a model, a config or a terminal — the
 // shape a package manager's install check runs them in.
@@ -127,8 +190,10 @@ if (headless?.help) {
   await exitAfterDrain(0);
 }
 
+applyLaunchFlags(launch, process.env);
 if (headless) {
-  const { runHeadless, terminalSafeWriter } = await import('./headless/headless.js');
+  const { runHeadless } = await import('./headless/headless.js');
+  const { terminalSafeWriter } = await import('./ui/termtext.js');
   const code = await runHeadless(headless, {
     stdout: terminalSafeWriter(process.stdout),
     stderr: terminalSafeWriter(process.stderr),
@@ -149,6 +214,7 @@ if (headless) {
   });
   await exitAfterDrain(code);
 } else {
+  const resume = await launchResume(launch);
   const { startTui } = await loadWithProductionReact(() => import('./ui/tui.js'));
-  startTui();
+  startTui({ profile: launch.profile, resume });
 }

@@ -36,6 +36,7 @@ const ansi16: Partial<Theme> = {
   modeMinimal: 'white',
   modeGrind: 'magenta',
   modeChat: 'cyan',
+  modeBasic: 'blueBright',
   modeShell: 'greenBright',
   prMerged: 'magenta',
   link: 'blueBright',

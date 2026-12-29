@@ -102,7 +102,10 @@ const autosaves: [string, string, string, string, string, string][] = [
 for (const [dir, cwd, savedAt, id, task, reply] of autosaves) {
   const messages = session(task, reply);
   home[`${HISTORY}/projects/${dir}/${stem(savedAt, id)}.jsonl`] = {
-    content: serializeSession({ agent: messages, chat: [] }, meta(savedAt, cwd, messages)),
+    content: serializeSession(
+      { agent: messages, chat: [], basic: [] },
+      meta(savedAt, cwd, messages),
+    ),
     mtime: savedAt,
   };
 }

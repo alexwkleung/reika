@@ -1,12 +1,14 @@
 import { commandTail } from '../../display/commandtail.js';
 import { CommandChip } from './MessageRow.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   backgroundWaitLabel,
   outputUnderRow,
   callProgressLabel,
+  formatElapsed,
   prefillLabel,
   rateLimitLabel,
+  streamStallLabel,
   toolTimer,
   toolVerb,
 } from '../../display/format.js';
@@ -50,6 +52,13 @@ export function busyLabel(live: WireLive): { text: string | null; tone: string }
   // overlap anyway (the wait is before the response, the prefill after it).
   if (live.rateLimitWait > 0) return { text: rateLimitLabel(live.rateLimitWait), tone: 'info' };
   if (prefill) return { text: prefill, tone: 'prefill' };
+  // Ahead of the call being written, whose count has stopped moving.
+  const stalled = streamStallLabel(
+    live.streamStall,
+    live.streamStallNoData,
+    live.streamStallOffline,
+  );
+  if (stalled) return { text: stalled, tone: 'info' };
   // Ahead of the recovery and looping labels: the reasoning they were about has ended.
   const writing = callProgressLabel(live.callProgress);
   if (writing) return { text: writing, tone: live.subagent ? 'subagent' : 'accent' };
@@ -69,34 +78,43 @@ export function BusyLine({
   text,
   tone,
   words,
+  since = null,
+  clockOffset = null,
 }: {
   text: string | null;
   tone: string;
   words: boolean;
+  // When the turn started, on the server's clock, so a reload or a second tab reads the same time.
+  since?: number | null;
+  clockOffset?: number | null;
 }) {
   const pool = text === null && words ? WORKING_WORDS : null;
-  const [frame, setFrame] = useState(0);
-  const [word, setWord] = useState(() => (pool ? Math.floor(Math.random() * pool.length) : 0));
-  const since = useRef(0);
+  // One clock, never restarted: harness labels come and go every round, and the word's hold is
+  // counted across them (as the TUI's Working does).
+  const [clock, setClock] = useState(() => ({
+    tick: 0,
+    word: Math.floor(Math.random() * WORKING_WORDS.length),
+    since: 0,
+  }));
   useEffect(() => {
-    let tick = 0;
-    const id = setInterval(() => {
-      tick++;
-      setFrame(tick % BRAILLE_SPINNER.length);
-      if (!pool) return;
-      setWord(w => {
-        if (tick - since.current < ticksPerWord(pool[w % pool.length]!)) return w;
-        since.current = tick;
-        return nextWordIndex(w, pool.length);
-      });
-    }, TICK_MS);
+    const id = setInterval(
+      () =>
+        setClock(c => {
+          const tick = c.tick + 1;
+          if (pool && tick - c.since >= ticksPerWord(pool[c.word % pool.length]!)) {
+            return { tick, word: nextWordIndex(c.word, pool.length), since: tick };
+          }
+          return { ...c, tick };
+        }),
+      TICK_MS,
+    );
     return () => clearInterval(id);
   }, [pool]);
-  const label = `${text ?? (pool ? pool[word % pool.length]! : 'Working')}…`;
+  const label = `${text ?? (pool ? pool[clock.word % pool.length]! : 'Working')}…`;
   return (
     <div className={`busy busy--${tone}`} role="status">
       <span className="busy-spinner" aria-hidden="true">
-        {BRAILLE_SPINNER[frame]}
+        {BRAILLE_SPINNER[clock.tick % BRAILLE_SPINNER.length]}
       </span>
       <SweepLabel
         // A new working word opens on a fresh sweep. A harness label keeps its sweep while its
@@ -106,6 +124,13 @@ export function BusyLine({
         label={label}
         tone={tone}
       />
+      {/* Outside the glow, as the TUI draws it, and hidden from the status role, which would read
+          it out every second. */}
+      {since !== null ? (
+        <span className="busy-elapsed" aria-hidden="true">
+          {`· ${formatElapsed(Math.floor(pendingElapsedMs(since, serverTime(Date.now(), clockOffset)) / 1000))}`}
+        </span>
+      ) : null}
     </div>
   );
 }

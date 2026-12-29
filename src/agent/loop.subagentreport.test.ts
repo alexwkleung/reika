@@ -597,7 +597,7 @@ describe('subagent bounded return (#340)', () => {
     });
   });
 
-  // #354: the cap counts decisions (rounds), not calls. A four-stage parallel decomposition in one
+  // #354: the cap counts decisions (rounds), not calls. A full-width parallel decomposition in one
   // round is one decision; width within a round is bounded separately.
   describe('parallel spawns (#354)', () => {
     const parallel = (n: number, id: string): ModelResponse => ({
@@ -615,9 +615,11 @@ describe('subagent bounded return (#340)', () => {
       const history: Message[] = [];
       h.scripted.push(parallel(MAX_SUBAGENTS_PER_ROUND, 'p'));
       for (let i = 0; i < MAX_SUBAGENTS_PER_ROUND; i++) h.scripted.push(final(`report ${i}`));
-      // Two more serial decisions are still allowed after it.
-      h.scripted.push(subagentResponse('remainder', 'q'), final('report q'));
-      h.scripted.push(subagentResponse('retry', 'r'), final('report r'));
+      // The rest of the turn's decisions are still allowed after it, then one too many.
+      const serial = MAX_SUBAGENTS_PER_TURN - 1;
+      for (let i = 0; i < serial; i++) {
+        h.scripted.push(subagentResponse(`remainder ${i}`, `q${i}`), final(`report q${i}`));
+      }
       h.scripted.push(subagentResponse('one too many', 'x'), final('done'));
       await runTurn({
         userInput: 'go',
@@ -630,7 +632,7 @@ describe('subagent bounded return (#340)', () => {
       });
       const tools = toolMsgs(history);
       const honoured = tools.filter(t => t.summary.includes('Subagent completed'));
-      expect(honoured).toHaveLength(MAX_SUBAGENTS_PER_ROUND + 2);
+      expect(honoured).toHaveLength(MAX_SUBAGENTS_PER_ROUND + serial);
       expect(tools[tools.length - 1].summary).toContain('budget for this turn exhausted');
     });
 
@@ -652,6 +654,45 @@ describe('subagent bounded return (#340)', () => {
       expect(tools).toHaveLength(MAX_SUBAGENTS_PER_ROUND + 1);
       expect(tools[MAX_SUBAGENTS_PER_ROUND].summary).toContain('width for this round exhausted');
       expect(tools[MAX_SUBAGENTS_PER_ROUND].payload).toContain('Fold this task into a later round');
+    });
+
+    // #1403: both caps are env-overridable — Config carries the numbers, the constants are the
+    // fallback a hand-built Config gets.
+    it('honours a narrower per-round cap and names it in the refusal', async () => {
+      const history: Message[] = [];
+      h.scripted.push(parallel(3, 'p'));
+      for (let i = 0; i < 2; i++) h.scripted.push(final(`report ${i}`));
+      h.scripted.push(final('done'));
+      await runTurn({
+        userInput: 'go',
+        history,
+        bundle: makeBundle(cwd),
+        config: makeConfig({ subagentMaxPerRound: 2 }),
+        tools: [readTool, subagentTool],
+        payloads: new PayloadStore(),
+        onMessage: () => {},
+      });
+      const tools = toolMsgs(history);
+      expect(tools).toHaveLength(3);
+      expect(tools[2].summary).toContain('width for this round exhausted (2)');
+    });
+
+    it('honours a shorter per-turn budget, with width left in the round', async () => {
+      const history: Message[] = [];
+      h.scripted.push(subagentResponse('one', 'a'), final('report a'));
+      h.scripted.push(subagentResponse('two', 'b'), final('done'));
+      await runTurn({
+        userInput: 'go',
+        history,
+        bundle: makeBundle(cwd),
+        config: makeConfig({ subagentMaxRounds: 1 }),
+        tools: [readTool, subagentTool],
+        payloads: new PayloadStore(),
+        onMessage: () => {},
+      });
+      const tools = toolMsgs(history);
+      expect(tools).toHaveLength(2);
+      expect(tools[1].summary).toContain('budget for this turn exhausted (1 rounds)');
     });
   });
 

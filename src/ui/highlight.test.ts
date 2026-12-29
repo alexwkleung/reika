@@ -40,6 +40,15 @@ describe('highlightCode', () => {
     expect(out).not.toBe(code);
   });
 
+  it.each([
+    ['dockerfile', 'FROM node:24'],
+    ['powershell', 'Get-ChildItem -Path $HOME'],
+  ])('colors a %s fence, which the common set leaves out', (language, code) => {
+    const out = highlightCode(code, language);
+    expect(stripAnsi(out)).toBe(code);
+    expect(out).not.toBe(code);
+  });
+
   it('colors a scope by its most specific entry', () => {
     expect(highlightCode('f(x)', 'js')).toContain(TITLE('f')); // title.function.invoke
     expect(highlightCode('class A {}', 'ts')).toContain(CLASS('A')); // title.class

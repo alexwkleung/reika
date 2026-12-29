@@ -14,7 +14,10 @@ where they disagree. A personal "terse replies, no emoji" comes along without di
 build and test rules. `AGENT.md` and then `CLAUDE.md` are accepted as fallback names in either location; only
 the first one found is loaded.
 
-Each file is capped at 12KB (≈3k tokens). An oversized file is replaced by its heading outline plus a
+The files share a size budget that scales with the context window: 5% of the window at four
+characters per token, never under 12KB (≈3k tokens) and never over 40KB (≈10k tokens), so an unknown
+window or a small one keeps the old 12KB limit and a 128k window gets about 25KB. Each file is
+guaranteed at least 12KB of that. An oversized file is replaced by its heading outline plus a
 pointer to read the relevant section, so it can't crowd out a small context window.
 
 ## Skills (reusable prompt templates)
@@ -78,6 +81,7 @@ Plain markdown with optional YAML frontmatter:
 ```md
 ---
 description: Review the current branch end-to-end
+argument-hint: [what to focus on]
 triggers: review the branch, code review, look over my changes
 ---
 
@@ -92,9 +96,18 @@ Review the changes on this branch:
 Without frontmatter, the first non-empty line becomes the autocomplete description and the whole file is
 the prompt body.
 
-Reika reads `description`, `triggers` and `requires`. Frontmatter written for other harnesses
+Reika reads `description`, `argument-hint`, `triggers` and `requires`. `argument-hint` is what to type after
+the command, shown in the suggestions and, dimmed, in the input box once you type a space. Write `<x>` for
+something the skill needs and `[x]` for something optional. Frontmatter written for other harnesses
 (such as `allowed-tools` or `model`) is ignored. A skill never pre-approves a tool: the commands it leads to
 go through the approval prompt and the sandbox like any other.
+
+In some harnesses the model picks a skill from its `description`. Reika's model is not given the list of
+skills, so a skill runs only when you type its command, or when your prompt matches its name or
+`triggers` and it is applied ([below](#plain-english-routing-triggers)). If a skill you brought over has
+only a `description`, add `triggers:` to have it suggested from plain English. To have the model follow
+one partway through a task, name its file in your project's `AGENTS.md` ("after changing UI code, follow
+`.agents/skills/verify/SKILL.md`"). Smaller models may still skip it.
 
 **Invocation:**
 
@@ -130,13 +143,16 @@ and ctrl-c drops the submit and leaves the prompt for you to edit.
 
 - **Applying** prepends the skill body to your prompt, with a scrollback receipt naming which phrases
   matched. **Declining** sends it as typed, with no hint line.
-- **Strong** means the prompt has the shape of a command, not just its keywords: two distinct triggers,
-  or one multi-word phrase opening the prompt (a `please` / `can you` lead is fine). So `review pr 420
+- **Strong** means the prompt has the shape of a command, not just its keywords: two matched trigger
+  words' worth of score (two single-word triggers, or one multi-word phrase), with one of them opening
+  the prompt (a `please` / `can you` lead is fine). So `review pr 420
 but first explain how the recap is built` asks, while `there is an issue with the pr review flow` only
   suggests.
 - It is **refused** when the body would take more than ~15% of the context window, and never offered in
-  chat mode, which has no `bash` for a skill's first step. Plan mode asks like the others, and its own
-  prompt keeps the model planning the skill's steps rather than carrying them out.
+  chat, basic or shell mode (chat has no `bash` for a skill's first step, basic has no tools at all, and
+  shell runs the line directly).
+  Plan mode asks like the others, and its own prompt keeps the model planning the skill's steps rather
+  than carrying them out.
 - A prompt submitted while a turn is running is asked about right then, and the queued entry carries
   your answer to the replay.
 - **Headless has nobody to ask,** so `ask` sends the prompt as typed there. `REIKA_SKILL_AUTO=apply` (or
@@ -152,7 +168,9 @@ Paste an `http(s)` link into a prompt and Reika can fetch it before the turn sta
 extracted content as a `<url href="…">` block. It works like an `@file` mention, so the model reads
 the page instead of guessing at it. Up to 2 URLs per prompt, truncated to 8k characters each
 (`fetch_url` gets the rest). A link to a PDF gives its text, and the PDF itself is kept in a temp file
-until Reika exits, so you can ask for a copy in your project. Every fetch leaves a scrollback line,
+until Reika exits, so you can ask for a copy in your project. With `REIKA_VISION_MODEL` set on macOS,
+the pages with a figure are described too, up to 3, under the same text; the rest are named with a
+`read` on the saved PDF. Every fetch leaves a scrollback line,
 and a dead link is reported as one rather than silently dropped.
 
 A link is fetched without asking only when it is what the prompt is about: the link on its own, or a
@@ -178,8 +196,8 @@ model writes are handled separately by URL grounding (`REIKA_URL_GROUNDING`).
 ### Rules
 
 - Built-in commands always win over skills with the same name, so you can't shadow `/help` or `/exit`
-- Skill names are lowercased filenames; only `[a-z0-9_-]` are accepted, and files with other names are
-  skipped
+- Skill names are lowercased filenames; they must start with a letter or digit and hold only
+  `[a-z0-9_-]`, and files with other names are skipped
 - Skills load at startup and on `/cd`; after editing one mid-session, run `/cd .` to reload
 - Files under `<cwd>/.reika/` (such as `.reika/skills/` and `.reika/handoff/`) appear in `@`
   autocomplete, which is handy for inlining a project-local handoff doc, an in-repo skill file, or any

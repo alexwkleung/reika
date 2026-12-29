@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Controller, InputFrontEnd } from '../controller.js';
 import { sniffKnownImageMime } from '../ocr/vision.js';
 import type { ImageAttachment } from '../agent/attachments.js';
-import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
+import { type SessionEntry } from '../store/sessions.js';
 import type { ApprovalRequest, Message, QuestionRequest } from '../types.js';
 import type { ConfirmSpec } from '../ui/dialogspecs.js';
 import type { ModelTarget } from '../ui/models.js';
@@ -15,6 +15,7 @@ import { scrubDisplay, scrubOutput } from '../ui/scrub.js';
 import {
   createStreamScrubber,
   liveChannelText,
+  scrubCatalog,
   scrubCompletion,
   scrubDialog,
   scrubError,
@@ -79,6 +80,9 @@ export type WebBridge = {
   // server hands a reader, called only once this upload holds the read slot.
   // `signal` is the sender giving up on it: the tab went away, or its chip was removed.
   upload(body: UploadBody, contentType: string, signal?: AbortSignal): Promise<UploadResult>;
+  // `--continue` / `--resume <id>`: refuses submits from the call itself until it settles, as a
+  // tab's resume does. Rejects when the session cannot be read.
+  resumeAtLaunch(entry: SessionEntry): Promise<void>;
   close(): void;
 };
 
@@ -212,7 +216,8 @@ export function createWebBridge(
   });
   let messages = controller.messages;
   let state: WireState = scrubbedState();
-  let catalog: WireCatalog = wireCatalog(controller);
+  const scrubbedCatalog = (): WireCatalog => scrubCatalog(wireCatalog(controller), cwd());
+  let catalog = scrubbedCatalog();
   let history = controller.getSnapshot().history;
   // Pastes from every tab, session-long as the TUI keeps its own: a recalled line's markers must
   // still expand, and a queued line's at replay.
@@ -528,7 +533,7 @@ export function createWebBridge(
           state = nextState;
           commit(seq => stateEvent(seq, nextState));
         }
-        const nextCatalog = wireCatalog(controller);
+        const nextCatalog = scrubbedCatalog();
         if (!sameCatalog(catalog, nextCatalog)) {
           catalog = nextCatalog;
           commit(seq => catalogEvent(seq, nextCatalog));
@@ -647,9 +652,11 @@ export function createWebBridge(
       }
       // A `/resume` picker's list no longer says what is open.
       supersedePicker('session');
-      const loaded = await resume(picked);
-      if (loaded) clearUploads();
-      return loaded ? { ok: true } : { ok: false, error: 'the session could not be read' };
+      const outcome = await resume(picked);
+      if (outcome === 'cancelled') return { ok: true };
+      if (outcome === 'failed') return { ok: false, error: 'the session could not be read' };
+      clearUploads();
+      return { ok: true };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     } finally {
@@ -708,18 +715,19 @@ export function createWebBridge(
     onTaken: () => {},
   });
 
-  const resume = async (entry: SessionEntry): Promise<boolean> => {
-    let sides: SessionSides;
+  // A resume cancelled at the folder question (#1426) leaves the conversation alone and is not a
+  // failure the tab is shown an error for.
+  const resume = async (entry: SessionEntry): Promise<'loaded' | 'cancelled' | 'failed'> => {
+    let rows: Message[] | null;
     try {
-      sides = await loadSession(entry.path);
+      rows = await controller.resumeSession(entry);
     } catch (e) {
       controller.append({ role: 'error', content: `resume failed: ${(e as Error).message}` });
-      return false;
+      return 'failed';
     }
-    // Save whatever this session had before it is replaced.
-    await controller.saveNow();
-    controller.replace(controller.loadConversation(sides, entry));
-    return true;
+    if (rows === null) return 'cancelled';
+    controller.replace(rows);
+    return 'loaded';
   };
 
   type AnswerMessage = Extract<ClientMessage, { type: 'answer' }>;
@@ -806,7 +814,7 @@ export function createWebBridge(
     switch (message.kind) {
       case 'approval':
         entry.answered = true;
-        controller.answerApproval(message.answer, { always: message.always === true });
+        controller.answerApproval(message.answer, { always: message.always === true, via: 'web' });
         return { ok: true };
       case 'question':
         entry.answered = true;
@@ -890,11 +898,16 @@ export function createWebBridge(
 
   const unsubscribeController = controller.subscribe(sync);
   const unsubscribeLive = controller.subscribeLive(change => {
+    // No tab draws the estimate, and a `live` event per chunk resends the whole reply (#1387).
+    if (change.type === 'usage') return;
     if (change.type === 'delta') {
       const scrubber = streamed[change.channel];
-      const raw = liveChannelText(controller.live, change.channel);
+      // The offset the controller stamped says the chunk continues what the scrubber holds, in
+      // O(1). Comparing the joined text against the scrubber's copy instead built and flattened two
+      // whole copies of the reply per delta — hundreds a second, ~90MB of short-lived strings over
+      // a 90KB reply, on the thread the turn itself is streaming on.
       const sameBlock = change.channel !== 'tool' || controller.live.tool?.name === streamedTool;
-      if (sameBlock && raw === scrubber.raw + change.text) {
+      if (sameBlock && change.at === scrubber.raw.length) {
         const out = scrubber.push(change.text);
         if (out) {
           emit({
@@ -971,7 +984,7 @@ export function createWebBridge(
         case 'abort':
           // As the TUI's ctrl-c: an open approval is declined and a question dropped first. An
           // abort alone leaves the tool waiting on an answer, and the dialog up over a stopped turn.
-          if (controller.approval) controller.answerApproval(false);
+          if (controller.approval) controller.answerApproval(false, { via: 'web' });
           if (controller.question) controller.answerQuestion(null);
           controller.abort();
           return { ok: true };
@@ -1051,6 +1064,18 @@ export function createWebBridge(
       };
     },
     upload,
+    resumeAtLaunch: async entry => {
+      resuming = true;
+      try {
+        // Printed for this launch, so they stay, under the resumed rows.
+        const notices = controller.messages;
+        const rows = await controller.resumeSession(entry);
+        if (rows) controller.replace([...rows, ...notices]);
+      } finally {
+        resuming = false;
+        scheduleDrain();
+      }
+    },
     handle: message => {
       const result = handleRaw(message);
       return result instanceof Promise ? result.then(scrubResult) : scrubResult(result);

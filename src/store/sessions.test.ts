@@ -1,12 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message, Mode } from '../types.js';
+import { messagesToChatParams } from '../provider/toolcall.js';
+import { repoPlace } from '../context/gitdir.js';
+import { runningSandboxed } from '../tools/_sandbox.js';
 import { serializeJsonl, TRANSCRIPT_VERSION, type TranscriptMeta } from './transcript.js';
 import {
   countRealTurns,
   forAutosave,
+  listProjectSessions,
   listSessions,
   loadSession,
   modelHistoryFromScrollback,
@@ -14,6 +20,7 @@ import {
   projectHistoryDir,
   saveHeader,
   typedLines,
+  UNFINISHED_CALL_RESULT,
   VIBE_IMPLEMENT_DISPLAY,
   writeSession,
 } from './sessions.js';
@@ -54,18 +61,79 @@ describe('writeSession / loadSession', () => {
       { role: 'assistant', content: 'done' },
     ];
     const chat: Message[] = [{ role: 'user', content: 'what is a monad' }];
-    await writeSession(path, { agent, chat }, meta('2026-09-22T10:00:00Z', 2));
+    await writeSession(path, { agent, chat, basic: [] }, meta('2026-09-22T10:00:00Z', 2));
 
-    expect(await loadSession(path)).toEqual({ agent, chat });
+    expect(await loadSession(path)).toEqual({ agent, chat, basic: [] });
     // The rename leaves no temp file behind.
     expect(await readdir(join(dir, 'p'))).toEqual([path.split('/').pop()]);
+  });
+
+  it('round-trips a basic conversation on its own side, beside chat (#1474)', async () => {
+    const path = join(dir, 'basic.jsonl');
+    const agent: Message[] = [{ role: 'user', content: 'fix the bug', mode: 'agent' }];
+    const chat: Message[] = [{ role: 'user', content: 'what is a monad', mode: 'chat' }];
+    const basic: Message[] = [
+      { role: 'user', content: 'write a haiku', mode: 'basic' },
+      { role: 'assistant', content: 'green leaves…' },
+    ];
+    await writeSession(path, { agent, chat, basic }, meta('2026-09-22T10:00:00Z', 4));
+    expect(await loadSession(path)).toEqual({ agent, chat, basic });
+    expect(await listSessions(dir)).toMatchObject([
+      { messageCount: 4, chatTurns: 1, basicTurns: 1, chat: true, basic: true },
+    ]);
+  });
+
+  it('titles a basic-only session from its own side, as chat does', async () => {
+    const path = join(dir, 'basic-only.jsonl');
+    await writeSession(
+      path,
+      {
+        agent: [],
+        chat: [],
+        basic: [
+          { role: 'user', content: 'tell me a story', mode: 'basic' },
+          { role: 'assistant', content: 'once upon a time' },
+        ],
+      },
+      meta('2026-09-22T10:00:00Z'),
+    );
+    expect(await listSessions(dir)).toMatchObject([
+      { title: 'tell me a story', messageCount: 2, basicTurns: 1, basic: true },
+    ]);
+  });
+
+  it('titles a basic session from its own side after a bare /chat left rows on the chat side', async () => {
+    const path = join(dir, 'basic-after-chat.jsonl');
+    await writeSession(
+      path,
+      {
+        agent: [],
+        chat: [
+          { role: 'user', content: '/chat', meta: true },
+          { role: 'system', content: 'Chat mode' },
+        ],
+        basic: [{ role: 'user', content: 'write a haiku', mode: 'basic' }],
+      },
+      meta('2026-09-22T10:00:00Z'),
+    );
+    expect(await listSessions(dir)).toMatchObject([{ title: 'write a haiku', basic: true }]);
+  });
+
+  it('reads a /save made in basic mode as the basic side, marker or not', async () => {
+    const path = join(dir, 'basic-save.jsonl');
+    const msgs: Message[] = [
+      { role: 'user', content: 'tell me a story', mode: 'basic' },
+      { role: 'assistant', content: 'once upon a time' },
+    ];
+    await writeFile(path, serializeJsonl(msgs, meta('2026-09-22T10:00:00Z', 2, 'basic')));
+    expect(await loadSession(path)).toEqual({ agent: [], chat: [], basic: msgs });
   });
 
   it('titles a session spent in chat from the chat side, counting both sides', async () => {
     const path = join(dir, 'chat.jsonl');
     await writeSession(
       path,
-      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }] },
+      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }], basic: [] },
       meta('2026-09-22T10:00:00Z'),
     );
     expect(await listSessions(dir)).toMatchObject([
@@ -85,6 +153,7 @@ describe('writeSession / loadSession', () => {
           { role: 'assistant', content: 'a monoid in…' },
           { role: 'user', content: 'and a functor', mode: 'chat' },
         ],
+        basic: [],
       },
       meta('2026-09-22T10:00:00Z'),
     );
@@ -111,6 +180,7 @@ describe('writeSession / loadSession', () => {
           { role: 'user', content: 'what is a monad', mode: 'chat', model: 'qwen3.8-27b' },
           { role: 'user', content: 'and a functor', mode: 'chat', model: 'kimi-k3' },
         ],
+        basic: [],
       },
       meta('2026-09-22T10:00:00Z'),
     );
@@ -127,7 +197,7 @@ describe('writeSession / loadSession', () => {
     const path = join(dir, 'agent.jsonl');
     await writeSession(
       path,
-      { agent: [{ role: 'user', content: 'fix the bug' }], chat: [] },
+      { agent: [{ role: 'user', content: 'fix the bug' }], chat: [], basic: [] },
       meta('2026-09-22T10:00:00Z'),
     );
     expect((await readFile(path, 'utf8')).split('\n')[0]).not.toContain('chatTurns');
@@ -139,7 +209,7 @@ describe('writeSession / loadSession', () => {
     const path = join(dir, 'manual.jsonl');
     const msgs: Message[] = [{ role: 'user', content: 'hi' }];
     await writeFile(path, serializeJsonl(msgs, meta('2026-09-22T10:00:00Z', 1)));
-    expect(await loadSession(path)).toEqual({ agent: msgs, chat: [] });
+    expect(await loadSession(path)).toEqual({ agent: msgs, chat: [], basic: [] });
   });
 
   it('reads a /save made in chat mode as the chat side, marker or not (#880)', async () => {
@@ -151,7 +221,7 @@ describe('writeSession / loadSession', () => {
     ];
     const path = join(dir, 'chat-save.jsonl');
     await writeFile(path, serializeJsonl(msgs, meta('2026-09-22T10:00:00Z', 2, 'chat')));
-    expect(await loadSession(path)).toEqual({ agent: [], chat: msgs });
+    expect(await loadSession(path)).toEqual({ agent: [], chat: msgs, basic: [] });
   });
 
   it('keeps an unmarked agent-only auto-save on the agent side when its header says chat', async () => {
@@ -162,23 +232,27 @@ describe('writeSession / loadSession', () => {
       { role: 'assistant', content: 'done' },
     ];
     const path = join(dir, 'shift-tab.jsonl');
-    await writeSession(path, { agent, chat: [] }, meta('2026-09-22T10:00:00Z', 2, 'chat'));
-    expect(await loadSession(path)).toEqual({ agent, chat: [] });
+    await writeSession(
+      path,
+      { agent, chat: [], basic: [] },
+      meta('2026-09-22T10:00:00Z', 2, 'chat'),
+    );
+    expect(await loadSession(path)).toEqual({ agent, chat: [], basic: [] });
   });
 
   it('keeps an unmarked file whose prompts carry no mode on the agent side', async () => {
     const msgs: Message[] = [{ role: 'user', content: 'fix the bug' }];
     const path = join(dir, 'old.jsonl');
     await writeFile(path, serializeJsonl(msgs, meta('2026-09-22T10:00:00Z', 1, 'chat')));
-    expect(await loadSession(path)).toEqual({ agent: msgs, chat: [] });
+    expect(await loadSession(path)).toEqual({ agent: msgs, chat: [], basic: [] });
   });
 
   it('splits on the marker even when the header says chat, since that is just the save-time mode', async () => {
     const agent: Message[] = [{ role: 'user', content: 'fix the bug' }];
     const chat: Message[] = [{ role: 'user', content: 'what is a monad' }];
     const path = join(dir, 'mixed.jsonl');
-    await writeSession(path, { agent, chat }, meta('2026-09-22T10:00:00Z', 2, 'chat'));
-    expect(await loadSession(path)).toEqual({ agent, chat });
+    await writeSession(path, { agent, chat, basic: [] }, meta('2026-09-22T10:00:00Z', 2, 'chat'));
+    expect(await loadSession(path)).toEqual({ agent, chat, basic: [] });
   });
 });
 
@@ -188,12 +262,12 @@ describe('listSessions', () => {
     const newer = join(dir, 'b.jsonl');
     await writeSession(
       older,
-      { agent: [{ role: 'user', content: 'first' }], chat: [] },
+      { agent: [{ role: 'user', content: 'first' }], chat: [], basic: [] },
       meta('2026-09-20T00:00:00Z', 1),
     );
     await writeSession(
       newer,
-      { agent: [{ role: 'user', content: 'second' }], chat: [] },
+      { agent: [{ role: 'user', content: 'second' }], chat: [], basic: [] },
       meta('2026-09-21T00:00:00Z', 1),
     );
     await writeFile(join(dir, 'junk.jsonl'), 'not json\n');
@@ -221,10 +295,21 @@ describe('listSessions', () => {
   it('marks a counted chat as a chat in any dir', async () => {
     await writeSession(
       join(dir, 'c.jsonl'),
-      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }] },
+      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }], basic: [] },
       meta('2026-09-22T10:00:00Z'),
     );
     expect(await listSessions(dir)).toMatchObject([{ chatTurns: 1, chat: true }]);
+  });
+
+  it('skips the marker a Reika holding a session leaves beside it (#1444)', async () => {
+    const path = join(dir, 'busy.jsonl');
+    await writeSession(
+      path,
+      { agent: [{ role: 'user', content: 'first' }], chat: [], basic: [] },
+      meta('2026-09-20T00:00:00Z', 1),
+    );
+    await writeFile(`${path}.lock`, `${process.pid}\n`);
+    expect((await listSessions(dir)).map(e => e.path)).toEqual([path]);
   });
 
   it('is empty for a directory that does not exist', async () => {
@@ -254,7 +339,112 @@ describe('modelHistoryFromScrollback', () => {
     ];
     expect(modelHistoryFromScrollback(scroll)).toEqual([user, reply, tool, nudge]);
   });
+
+  // #1452: a session saved mid-tool-call sends a call no result answers, which a strict
+  // OpenAI-compatible API rejects with a 400 — on every later prompt of the session too.
+  it('answers a call the session was saved before, saying its outcome is unknown', () => {
+    const history = modelHistoryFromScrollback([
+      { role: 'user', content: 'run the suite' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'bash', args: {} }] },
+      { role: 'user', content: 'and now?' },
+    ]);
+    expect(history).toEqual([
+      { role: 'user', content: 'run the suite' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'bash', args: {} }] },
+      { role: 'tool', callId: 'c1', summary: UNFINISHED_CALL_RESULT },
+      { role: 'user', content: 'and now?' },
+    ]);
+    expect(everyCallAnswered(history)).toBe(true);
+    // The model reads the summary, not an empty result, and is told the command may have run.
+    expect(UNFINISHED_CALL_RESULT).toMatch(/^No result: .*saved before this call finished/);
+    expect(UNFINISHED_CALL_RESULT).toContain('unknown');
+    // A call queued behind a slow one never ran, so the text must not claim it did.
+    expect(UNFINISHED_CALL_RESULT).toContain('may not have started');
+  });
+
+  it('answers the missing call of a round that was partly answered', () => {
+    const scroll: Message[] = [
+      { role: 'user', content: 'look at both' },
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [
+          { id: 'c1', name: 'read', args: { path: 'a.ts' } },
+          { id: 'c2', name: 'bash', args: { command: 'npm test' } },
+        ],
+      },
+      { role: 'tool', callId: 'c1', summary: 'Read a.ts', payload: 'x' },
+    ];
+    const history = modelHistoryFromScrollback(scroll);
+    expect(history.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'tool']);
+    expect(history.at(-1)).toEqual({
+      role: 'tool',
+      callId: 'c2',
+      summary: UNFINISHED_CALL_RESULT,
+    });
+    expect(everyCallAnswered(history)).toBe(true);
+  });
+
+  // llama.cpp/qq2 issue `call_0` for every single-call round, so a later round's result must not
+  // answer an earlier round's call.
+  it('matches results to their own round, not across rounds', () => {
+    const history = modelHistoryFromScrollback([
+      { role: 'user', content: 'one' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'call_0', name: 'bash', args: {} }] },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'call_0', name: 'read', args: {} }] },
+      { role: 'tool', callId: 'call_0', summary: 'Read b.ts', payload: 'y' },
+    ]);
+    expect(history.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool']);
+    expect(history[2]).toEqual({
+      role: 'tool',
+      callId: 'call_0',
+      summary: UNFINISHED_CALL_RESULT,
+    });
+    expect(history[4]).toMatchObject({ role: 'tool', callId: 'call_0', summary: 'Read b.ts' });
+  });
+
+  it('leaves a history whose calls are all answered untouched', () => {
+    const scroll: Message[] = [
+      { role: 'user', content: 'task' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'read', args: {} }] },
+      { role: 'tool', callId: 'c1', summary: 'Read a.ts', payload: 'x' },
+      { role: 'assistant', content: 'done' },
+    ];
+    expect(modelHistoryFromScrollback(scroll)).toEqual(scroll);
+  });
+
+  // The request the session would send after a resume: every call id in an assistant message has
+  // a `tool` message, which is what the strict APIs check before anything else.
+  it('serializes every call answered after a resume mid-call', () => {
+    const history = modelHistoryFromScrollback([
+      { role: 'user', content: 'run the suite' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'bash', args: {} }] },
+    ]);
+    const sent = messagesToChatParams('system', history);
+    expect(sent.map(m => [m.role, 'tool_call_id' in m ? m.tool_call_id : undefined])).toEqual([
+      ['system', undefined],
+      ['user', undefined],
+      ['assistant', undefined],
+      ['tool', 'c1'],
+    ]);
+    expect(JSON.stringify(sent.at(-1))).toContain(UNFINISHED_CALL_RESULT);
+  });
 });
+
+// Every call id an assistant message names has a `tool` message in its own round.
+function everyCallAnswered(history: Message[]): boolean {
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i];
+    if (m.role !== 'assistant' || !m.toolCalls?.length) continue;
+    const answered = new Set<string>();
+    for (let j = i + 1; j < history.length && history[j].role !== 'assistant'; j++) {
+      const n = history[j];
+      if (n.role === 'tool') answered.add(n.callId);
+    }
+    if (m.toolCalls.some(c => !answered.has(c.id))) return false;
+  }
+  return true;
+}
 
 describe('saveHeader', () => {
   const chat: Message[] = [
@@ -267,6 +457,17 @@ describe('saveHeader', () => {
     expect(saveHeader(meta('2026-09-22T10:00:00Z', 3, 'chat'), chat)).toMatchObject({
       chatTurns: 1,
     });
+  });
+
+  it('counts the basic turns of a basic-mode /save (#1474)', () => {
+    const basic: Message[] = [
+      { role: 'user', content: 'write a haiku', mode: 'basic' },
+      { role: 'assistant', content: 'green leaves…' },
+      { role: 'system', content: 'a notice' },
+    ];
+    const header = saveHeader(meta('2026-09-22T10:00:00Z', 3, 'basic'), basic);
+    expect(header).toMatchObject({ basicTurns: 1 });
+    expect(header).not.toHaveProperty('chatTurns');
   });
 
   it('leaves the count out outside chat mode and when nothing was asked', () => {
@@ -330,5 +531,130 @@ describe('typedLines', () => {
       { role: 'user', content: 'subagent task', nested: true },
     ];
     expect(typedLines(rows)).toEqual(['build it']);
+  });
+});
+
+// Real git repos and worktrees (#1426), skipped where the sandbox refuses to create a repo.
+describe.skipIf(runningSandboxed())('listProjectSessions', () => {
+  let base: string;
+  let root: string;
+  let main: string;
+  let stamp = 0;
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+
+  const save = async (
+    cwd: string,
+    title: string,
+    opts: { legacy?: boolean } = {},
+  ): Promise<string> => {
+    const dir = projectHistoryDir(cwd, root);
+    const path = join(dir, `s${++stamp}.jsonl`);
+    const place = await repoPlace(cwd);
+    await writeSession(
+      path,
+      { agent: [{ role: 'user', content: title }], chat: [], basic: [] },
+      {
+        version: TRANSCRIPT_VERSION,
+        savedAt: `2026-09-22T00:00:${String(stamp).padStart(2, '0')}Z`,
+        model: 'm',
+        baseURL: 'http://127.0.0.1:1/v1',
+        cwd,
+        ...(place && !opts.legacy ? { repo: place.repo, rel: place.rel } : {}),
+        messageCount: 1,
+        mode: 'agent',
+      },
+    );
+    return path;
+  };
+
+  beforeEach(async () => {
+    stamp = 0;
+    base = await mkdtemp(join(tmpdir(), 'reika-repo-sessions-'));
+    root = join(base, 'history');
+    main = join(base, 'app');
+    await mkdir(main, { recursive: true });
+    git(main, 'init', '-q', '-b', 'main');
+    await writeFile(join(main, 'README.md'), 'base\n');
+    await mkdir(join(main, 'packages/a'), { recursive: true });
+    await mkdir(join(main, 'packages/b'), { recursive: true });
+    await writeFile(join(main, 'packages/a/a.txt'), 'a\n');
+    await writeFile(join(main, 'packages/b/b.txt'), 'b\n');
+    git(main, 'add', '.');
+    git(main, 'commit', '-q', '-m', 'base');
+    git(main, 'worktree', 'add', '-q', '-b', 'one', join(base, 'app-one'));
+  });
+  afterEach(async () => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('lists a session from any worktree of the repo and says which folder it was in', async () => {
+    const one = join(base, 'app-one');
+    const path = await save(one, 'in worktree one');
+    const fromMain = await listProjectSessions(main, root);
+    expect(fromMain.map(e => e.path)).toEqual([path]);
+    expect(fromMain[0]).toMatchObject({ cwd: one });
+    expect((await listProjectSessions(one, root)).map(e => e.path)).toEqual([path]);
+  });
+
+  it('keeps a deleted worktree’s session listed, while an old header with only that cwd drops out', async () => {
+    const one = join(base, 'app-one');
+    const kept = await save(one, 'recorded repo');
+    const legacy = await save(one, 'only cwd', { legacy: true });
+    expect((await listProjectSessions(main, root)).map(e => e.path).sort()).toEqual(
+      [kept, legacy].sort(),
+    );
+
+    rmSync(one, { recursive: true, force: true });
+    // The old file has no repo in its header and its folder is gone: it is left out rather than
+    // guessed at from the folder's name.
+    expect((await listProjectSessions(main, root)).map(e => e.path)).toEqual([kept]);
+  });
+
+  it('joins one monorepo package across worktrees and keeps two packages apart', async () => {
+    const one = join(base, 'app-one');
+    const a = await save(join(one, 'packages/a'), 'package a');
+    const b = await save(join(main, 'packages/b'), 'package b');
+
+    expect((await listProjectSessions(join(one, 'packages/a'), root)).map(e => e.path)).toEqual([
+      a,
+    ]);
+    expect((await listProjectSessions(join(main, 'packages/a'), root)).map(e => e.path)).toEqual([
+      a,
+    ]);
+    expect((await listProjectSessions(join(main, 'packages/b'), root)).map(e => e.path)).toEqual([
+      b,
+    ]);
+    expect((await listProjectSessions(main, root)).map(e => e.path)).toEqual([]);
+  });
+
+  it('keeps listing a session in its own folder after it moved to another repo with /cd', async () => {
+    const other = join(base, 'other');
+    await mkdir(other);
+    git(other, 'init', '-q', '-b', 'main');
+    const path = await save(main, 'moved');
+    const place = (await repoPlace(other))!;
+    const [header, ...rest] = (await readFile(path, 'utf8')).split('\n');
+    const moved = { ...JSON.parse(header), cwd: other, repo: place.repo, rel: place.rel };
+    await writeFile(path, [JSON.stringify(moved), ...rest].join('\n'));
+    expect((await listProjectSessions(main, root)).map(e => e.path)).toEqual([path]);
+    expect((await listProjectSessions(other, root)).map(e => e.path)).toEqual([path]);
+    expect(await listProjectSessions(join(base, 'app-one'), root)).toEqual([]);
+  });
+
+  it('leaves a folder outside a git repo listing just its own history dir', async () => {
+    const plain = join(base, 'plain');
+    await mkdir(plain, { recursive: true });
+    const mine = await save(plain, 'mine');
+    const elsewhere = join(base, 'elsewhere');
+    await mkdir(elsewhere, { recursive: true });
+    await save(elsewhere, 'not mine');
+    await save(main, 'in the repo');
+
+    expect((await listProjectSessions(plain, root)).map(e => e.path)).toEqual([mine]);
   });
 });

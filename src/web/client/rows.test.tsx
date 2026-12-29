@@ -95,11 +95,10 @@ describe('assistant rows', () => {
     expect(text(plain)).toContain('Sources:file:///tmp/page.html');
   });
 
-  it('shows long reasoning in its window, the whole of it behind a details element', () => {
+  it('keeps the whole thought in its window, the cap left to the viewport', () => {
     const html = row({ role: 'assistant', reasoning: 'a\nb\nc\nd\ne\nf\ng\nh\ni', content: '' });
-    expect(html).toContain('<details class="reasoning-details">');
-    expect(html).toContain('9 lines');
-    // The window holds the whole thought; CSS keeps its last rows in view.
+    // The window holds the whole thought; CSS keeps its last rows in view. The toggle appears when
+    // the rendered window overflows (reasoningwindow.test.tsx), not from a source-line count.
     expect(html).toMatch(
       /reasoning-tail"><div class="reasoning-text"><div class="reasoning-md">.*a\nb\nc\nd\ne\nf\ng\nh\ni/s,
     );
@@ -231,6 +230,50 @@ describe('tool rows', () => {
     expect(t.indexOf('…(earlier output omitted)')).toBeLessThan(t.indexOf('line 99'));
   });
 
+  // #1363: the vision model's descriptions under the read row. The page shows the same preview
+  // the terminal cuts, and opens the whole text when the preview is shorter than it.
+  it('draws the vision model’s description under the row, and opens it only when it is cut', () => {
+    const short = row({
+      role: 'tool',
+      callId: 'c',
+      summary: 'Read a.pdf lines 1-300 of 692',
+      rowNote: 'described page 9',
+      visionNotes: [{ label: 'Page 9', text: 'Bar chart: May is tallest.' }],
+    });
+    expect(text(short)).toContain('Page 9: Bar chart: May is tallest.');
+    expect(short).toContain('class="tool-block vision"');
+    expect(short).not.toContain('<details');
+    // Under the summary row, not on it.
+    expect(short.indexOf('vision-head')).toBeGreaterThan(short.indexOf('tool-summary-text'));
+
+    const long = 'checkout latency '.repeat(60);
+    const cut = row({
+      role: 'tool',
+      callId: 'c',
+      summary: 'Read a.pdf lines 1-300 of 692',
+      visionNotes: [
+        { label: 'Page 9', text: long },
+        { label: 'Page 10', text: 'A diagram.' },
+      ],
+    });
+    // The preview is cut with the shared marker, and the full text is behind the toggle.
+    expect(cut).toContain('…');
+    expect(cut).toContain('<details');
+    expect(cut).toContain('full text');
+    // The collapsed hint swaps for a way back out, since open the preview is hidden by the sheet.
+    expect(cut).toContain('vision-close-hint');
+    expect(text(cut)).toContain('Page 10: A diagram.');
+    expect(text(cut)).toContain(long.trim());
+  });
+
+  it('leaves the row as it was with no description to show', () => {
+    const plain = row({ role: 'tool', callId: 'c', summary: 'Read a.ts lines 1-9 of 9' });
+    expect(
+      row({ role: 'tool', callId: 'c', summary: 'Read a.ts lines 1-9 of 9', visionNotes: [] }),
+    ).toBe(plain);
+    expect(plain).not.toContain('vision');
+  });
+
   it('draws a diff with line numbers', () => {
     const html = row({
       role: 'tool',
@@ -313,6 +356,17 @@ describe('notices, errors, shell and the rest', () => {
     expect(html).toContain('row-system--warn');
     expect(text(html)).toContain('⟳');
     expect(html).toContain('<span class="row-system-lead">Not sandboxed:</span>');
+  });
+
+  it('colors a failed background task status', () => {
+    const html = row({
+      role: 'system',
+      content: 'Background task 1 finished: npm test (exit 1, 5s)',
+      tone: 'info',
+      emphasis: 'lead',
+    });
+    expect(html).toContain('<span class="row-system-lead">Background task 1 finished:</span>');
+    expect(html).toContain('<span class="outcome-warn">exit 1</span>');
   });
 
   it('info and default notices take the caret; emphasis line tints the whole row', () => {
@@ -423,13 +477,29 @@ describe('the transcript', () => {
 });
 
 describe('the other side of the conversation', () => {
-  const offScreen = { side: 'chat' as const, turns: 2 };
+  const offScreen = [{ side: 'chat' as const, turns: 2 }];
   const draw = (messages: WireMessage[]) =>
     text(renderToStaticMarkup(<Transcript messages={messages} idle offScreen={offScreen} />));
 
   it('says where the conversation is when this side holds no prompt', () => {
     expect(draw([])).toContain('This conversation is in chat mode. Switch to chat to see it');
     expect(draw([{ role: 'system', content: 'Agent mode' }])).toContain('in chat mode');
+  });
+
+  it('names every off-screen side that holds prompts', () => {
+    const both = text(
+      renderToStaticMarkup(
+        <Transcript
+          messages={[]}
+          idle
+          offScreen={[
+            { side: 'chat', turns: 1 },
+            { side: 'basic', turns: 2 },
+          ]}
+        />,
+      ),
+    );
+    expect(both).toContain('This conversation is in chat or basic mode');
   });
 
   it('says nothing once this side has a prompt, or when the other side is empty', () => {

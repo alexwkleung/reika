@@ -152,10 +152,12 @@ export function statusChips({
   // ctrl-c's exit asks for a second press, which says so.
   const chips: Chip[] = [];
   if (modeTag) chips.push(inGroup('state', [{ text: modeTag, color: modeColor(modeTag) }]));
-  // The approval chip only means something where a tool can ask: chat mode's tools (fetch,
-  // search) never request approval and shell mode never runs the model, so in both the chip
-  // would promise a gate that nothing goes through (#373).
-  if (autoApprove && modeTag !== 'chat' && modeTag !== 'shell') {
+  // The approval chip only means something where a tool can ask: chat mode's tools (file
+  // reads, fetch, search) ask for no ordinary approval, basic mode has no tools at all (#1474) and
+  // shell mode never runs the model, so in those the chip would promise a gate that nothing goes
+  // through (#373).
+  const gated = modeTag !== 'chat' && modeTag !== 'basic' && modeTag !== 'shell';
+  if (autoApprove && gated) {
     chips.push(
       inGroup('state', [
         {
@@ -168,7 +170,7 @@ export function statusChips({
     );
   }
   // Not under bypass: nothing prompts there, so there is nothing for unattended to decline.
-  if (unattended && autoApprove !== 'bypass' && modeTag !== 'chat' && modeTag !== 'shell') {
+  if (unattended && autoApprove !== 'bypass' && gated) {
     chips.push(inGroup('state', [{ text: 'unattended', color: theme.autoApprove }]));
   }
   // A task the turn is still running, by either route. Up front with the other "what is happening"
@@ -212,6 +214,8 @@ function modeColor(mode: string): string {
       return theme.modeGrind;
     case 'chat':
       return theme.modeChat;
+    case 'basic':
+      return theme.modeBasic;
     case 'shell':
       return theme.modeShell;
     default:

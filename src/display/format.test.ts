@@ -5,6 +5,7 @@ import {
   backgroundWaitLabel,
   diffStatRuns,
   outcomeRuns,
+  noticeRuns,
   changeLabel,
   formatElapsed,
   formatDurationMs,
@@ -13,6 +14,7 @@ import {
   outputUnderRow,
   prefillLabel,
   rateLimitLabel,
+  streamStallLabel,
   TIMER_AFTER_S,
   toolLabel,
   callGlyphSlot,
@@ -355,11 +357,56 @@ describe('rateLimitLabel', () => {
   });
 });
 
+// The busy label while a hosted reply is quiet part-way (#1355): a short pause is a wait for the
+// API, and a long one says the connection may be gone (#1410).
+describe('streamStallLabel', () => {
+  it('says nothing while output is arriving', () => {
+    expect(streamStallLabel(0, 0)).toBeUndefined();
+  });
+
+  it('counts a short silence as a wait for the API', () => {
+    expect(streamStallLabel(3_000, 3_000)).toBe('Waiting 3s for the API');
+    expect(streamStallLabel(14_000, 14_000)).toBe('Waiting 14s for the API');
+  });
+
+  it('stays a wait while bytes still arrive, however long there is no output', () => {
+    expect(streamStallLabel(45_000, 2_000)).toBe('Waiting 45s for the API');
+    expect(streamStallLabel(45_000, 2_000, true)).toBe('Waiting 45s for the API');
+  });
+
+  it('names a lost connection past the long silence, and offline when there is no route', () => {
+    expect(streamStallLabel(15_000, 15_000, false)).toBe(
+      'Connection may be lost — no data for 15s',
+    );
+    expect(streamStallLabel(45_000, 45_000)).toBe('Connection may be lost — no data for 45s');
+    expect(streamStallLabel(45_000, 45_000, true)).toBe('Offline — no data for 45s');
+  });
+});
+
 describe('outputUnderRow', () => {
   it('covers tools whose progress is replaced by their row, not search’s notice', () => {
     expect(['bash', 'read', 'fetch_url'].every(outputUnderRow)).toBe(true);
     expect(outputUnderRow('search')).toBe(false);
     expect(outputUnderRow('')).toBe(false);
+  });
+});
+
+describe('noticeRuns', () => {
+  it('returns the text past the lead, with a status broken by a wrap still found', () => {
+    const lead = 'Background task 2 finished:';
+    expect(noticeRuns(`${lead} npm test (exit\n  1, 5s)`, lead.length)).toEqual([
+      { text: ' npm test (' },
+      { text: 'exit\n  1', tone: 'warn' },
+      { text: ', 5s)' },
+    ]);
+  });
+  it('leaves other notices, and a status quoted in the command, alone', () => {
+    for (const text of [
+      'Ran something: x (exit 1, 5s)',
+      'Background task 1 finished: echo "(exit 1, 5s)" (exit 0, 2s)',
+    ]) {
+      expect(noticeRuns(text)).toEqual([{ text }]);
+    }
   });
 });
 

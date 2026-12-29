@@ -400,7 +400,7 @@ async function runChild(spec: Spec): Promise<void> {
       // Nobody is watching: what would prompt is declined, as an unattended session declines it.
       requestApproval: async req => (req.warnings?.length ? false : true),
     });
-    session.loadHistory(history, []);
+    session.loadHistory({ agent: history, chat: [], basic: [] });
     // Thinking is drawn dim, opened and closed once per stretch rather than per token.
     let lastStream: 'r' | 'c' | undefined;
     const out = (t: string) => process.stdout.write(t);

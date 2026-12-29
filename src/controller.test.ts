@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, unlinkSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   createController,
@@ -24,10 +26,13 @@ import type { QueuedMessage } from './agent/busyqueue.js';
 import type { ImageAttachment } from './agent/attachments.js';
 import type * as PastedUrls from './agent/pastedurls.js';
 import { IMPLEMENT_MODES } from './agent/turncommands.js';
+import { MODE_BANNERS } from './agent/modes.js';
 import type * as Bash from './tools/bash.js';
 import type * as Identity from './ui/identity.js';
 import { setAtLaunch } from './config.js';
+import { runningSandboxed } from './tools/_sandbox.js';
 import { helpText } from './agent/replycommands.js';
+import { repoPlace } from './context/gitdir.js';
 
 // The warm's stop at submit is the controller's own since #998; tests read its order beside the
 // front end's hooks.
@@ -222,10 +227,12 @@ describe('createController', () => {
       messages: [],
       mode: 'plan',
       status: 'loading',
+      busySince: null,
       queue: [],
       replaying: false,
       history: [],
       preparing: false,
+      sending: null,
       approval: null,
       question: null,
       confirm: null,
@@ -313,15 +320,22 @@ describe('controller.transition', () => {
     expect(controller.messages).toEqual([task, banner]);
   });
 
-  it('counts the prompts on the side not on screen', () => {
+  it('counts the prompts on the sides not on screen', () => {
     const { controller } = controllerIn('agent');
-    expect(controller.offScreen()).toEqual({ side: 'chat', turns: 0 });
+    expect(controller.offScreen()).toEqual([]);
     controller.append(user('agent task'));
     controller.transition('chat');
-    expect(controller.offScreen()).toEqual({ side: 'agent', turns: 1 });
+    expect(controller.offScreen()).toEqual([{ side: 'agent', turns: 1 }]);
     controller.append(user('what is a monad'), { role: 'user', content: '/stats', meta: true });
     controller.transition('plan');
-    expect(controller.offScreen()).toEqual({ side: 'chat', turns: 1 });
+    expect(controller.offScreen()).toEqual([{ side: 'chat', turns: 1 }]);
+    controller.transition('basic');
+    controller.append(user('a plain question'));
+    controller.transition('agent');
+    expect(controller.offScreen()).toEqual([
+      { side: 'chat', turns: 1 },
+      { side: 'basic', turns: 1 },
+    ]);
   });
 
   it('puts the agent side away on the way into chat, and brings it back on the way out', () => {
@@ -362,12 +376,12 @@ describe('controller sides and stash', () => {
     const { controller } = controllerIn('agent');
     const task = user('agent task');
     controller.append(task);
-    expect(controller.sides()).toEqual({ agent: [task], chat: [] });
+    expect(controller.sides()).toEqual({ agent: [task], chat: [], basic: [] });
 
     controller.transition('chat');
     const question = user('chat question');
     controller.append(question);
-    expect(controller.sides()).toEqual({ agent: [task], chat: [question] });
+    expect(controller.sides()).toEqual({ agent: [task], chat: [question], basic: [] });
   });
 
   it('setMode moves the mode alone: nothing is put away and the session is not told', () => {
@@ -398,6 +412,19 @@ describe('controller.stop', () => {
     } as never);
     expect(await controller.runTurn('hi', {}, {})).toEqual([]);
     expect(session!.submit).not.toHaveBeenCalled();
+  });
+
+  it('dismisses every open and waiting confirm, and any asked later', async () => {
+    const { controller } = controllerIn('agent');
+    const spec = { title: 'Resume', options: ['a', 'b'] } as never;
+    const asked = [controller.openConfirm(spec), controller.openConfirm(spec)];
+    controller.stop();
+    expect(await Promise.all([...asked, controller.openConfirm(spec)])).toEqual([
+      'abort',
+      'abort',
+      'abort',
+    ]);
+    expect(controller.confirm).toBeNull();
   });
 
   it('counts conversations: /new and a resume each start one', () => {
@@ -616,6 +643,41 @@ describe('controller approval gate', () => {
     expect(controller.approval).toBe(flagged);
   });
 
+  it('logs whether a dialog opened and what answered it, never the command or the reason', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-approval-log-'));
+    const file = join(dir, 'debug.log');
+    vi.stubEnv('REIKA_DEBUG', '1');
+    vi.stubEnv('REIKA_DEBUG_FILE', file);
+    try {
+      const { controller } = controllerIn('agent', { autoApprove: 'safe' });
+      void controller.requestApproval(ordinary);
+      void controller.requestApproval(flagged);
+      controller.answerApproval(true, { via: 'enter' });
+      void controller.requestApproval(flagged);
+      controller.answerApproval({ feedback: 'keep that folder' }, { via: 'typed' });
+      controller.setToggle('approvals', false);
+      void controller.requestApproval(ordinary);
+      controller.answerApproval(true, { always: true, via: 'enter' });
+      controller.setToggle('unattended', true);
+      void controller.requestApproval(flagged);
+
+      const log = await readFile(file, 'utf8');
+      const lines = log.split('\n').filter(line => line.includes('] approval '));
+      expect(lines.map(line => line.replace(/waited=\d+ms/, 'waited=Nms'))).toEqual([
+        '[reika:debug] approval tool=edit mode=safe warnings=0 answer=approved via=auto',
+        '[reika:debug] approval tool=bash mode=safe warnings=1 answer=approved via=enter waited=Nms',
+        '[reika:debug] approval tool=bash mode=safe warnings=1 answer=declined-with-reason via=typed waited=Nms',
+        '[reika:debug] approval tool=edit mode=off warnings=0 answer=approved-always via=enter waited=Nms',
+        '[reika:debug] approval tool=bash mode=safe warnings=1 answer=declined via=unattended',
+      ]);
+      expect(log).not.toContain('rm -rf');
+      expect(log).not.toContain('keep that folder');
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('counts a decline, with or without a reason', () => {
     const { controller } = controllerIn('agent');
     void controller.requestApproval(ordinary);
@@ -829,7 +891,7 @@ describe('controller.newConversation', () => {
     controller.newConversation(echo);
     expect(controller.messages).toEqual([echo, receipt]);
     expect(controller.mode).toBe('agent');
-    expect(controller.sides()).toEqual({ agent: [echo, receipt], chat: [] });
+    expect(controller.sides()).toEqual({ agent: [echo, receipt], chat: [], basic: [] });
   });
 
   it('resets the session and puts it on the agent side', () => {
@@ -914,6 +976,7 @@ describe('controller.loadConversation', () => {
   const saved = {
     agent: [user('fix the parser'), { role: 'assistant', content: 'fixed' } as Message],
     chat: [user('what is a monad')],
+    basic: [],
   };
   const from = { title: 'fix the parser', path: '/history/a.jsonl' };
 
@@ -937,17 +1000,18 @@ describe('controller.loadConversation', () => {
     expect(controller.messages).toEqual(saved.chat);
   });
 
-  it('gives the session both model histories, the side on screen first', () => {
+  it("gives the session every side's model history, keyed by side", () => {
     const { controller, session } = controllerIn('chat');
     controller.loadConversation(saved, from);
-    const [active, other] = session!.loadHistory.mock.calls[0];
-    expect(active).toEqual([user('what is a monad')]);
-    expect(other).toHaveLength(2);
+    const [histories] = session!.loadHistory.mock.calls[0];
+    expect(histories.chat).toEqual([user('what is a monad')]);
+    expect(histories.agent).toHaveLength(2);
+    expect(histories.basic).toEqual([]);
   });
 
   it('opens a chat-only session on the chat side', () => {
     const { controller, session } = controllerIn('plan');
-    const rows = controller.loadConversation({ agent: [], chat: saved.chat }, from);
+    const rows = controller.loadConversation({ agent: [], chat: saved.chat, basic: [] }, from);
     expect(controller.mode).toBe('chat');
     expect(session?.switchSide).toHaveBeenLastCalledWith('chat');
     expect(rows.at(-1)).toEqual(
@@ -959,7 +1023,7 @@ describe('controller.loadConversation', () => {
 
   it('opens an agent-only session in agent mode when resumed from chat', () => {
     const { controller, session } = controllerIn('chat');
-    controller.loadConversation({ agent: saved.agent, chat: [] }, from);
+    controller.loadConversation({ agent: saved.agent, chat: [], basic: [] }, from);
     expect(controller.mode).toBe('agent');
     expect(session?.switchSide).toHaveBeenLastCalledWith('agent');
   });
@@ -987,7 +1051,7 @@ describe('controller.loadConversation', () => {
     const profiles = { default: profileOf('local'), kimi: profileOf('kimi-k3') };
     const { controller } = controllerIn('chat', { profiles, modeProfiles: { agent: 'kimi' } });
     controller.append(user('old chat'));
-    const rows = controller.loadConversation({ agent: saved.agent, chat: [] }, from);
+    const rows = controller.loadConversation({ agent: saved.agent, chat: [], basic: [] }, from);
     expect(rows.slice(-2)).toEqual([
       note(
         'Resumed "fix the parser" — 2 agent messages, switched to agent mode, from /history/a.jsonl',
@@ -1131,6 +1195,7 @@ describe('controller auto-save', () => {
     expect(await loadSession(path!)).toEqual({
       agent: [user('fix the parser'), reply],
       chat: [user('what is a monad')],
+      basic: [],
     });
   });
 
@@ -1192,7 +1257,7 @@ describe('controller auto-save', () => {
     const { controller } = saving();
     controller.setStatus('idle');
     const path = join(projectDir(), 'earlier.jsonl');
-    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
     controller.replace(controller.loadConversation(sides, { path }));
     await settled(controller);
     expect(controller.sessionPath).toBe(path);
@@ -1207,12 +1272,147 @@ describe('controller auto-save', () => {
     expect(await listSessions(projectDir())).toHaveLength(1);
   });
 
+  // #1444: a second Reika on one session would rewrite the first's turns on its next save. The
+  // history is still all there, so the second one continues in a copy rather than being refused.
+  it('continues in a copy when another live Reika has the session open', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'taken.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
+    await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
+    await writeFile(`${path}.lock`, `${process.ppid}\n`);
+
+    const rows = controller.loadConversation(sides, { path, title: 'fix the parser' });
+    expect(controller.sessionPath).toBeNull();
+    expect(rows.slice(-2)).toEqual([
+      note('Resumed "fix the parser" — 2 agent messages from ' + path),
+      expect.objectContaining({
+        role: 'system',
+        tone: 'warn',
+        skipAutosave: true,
+        content: expect.stringContaining('Another Reika has this session open'),
+      }),
+    ]);
+
+    // Where the copy goes: a file of its own, from the first new turn, with the held file intact.
+    controller.replace(rows);
+    controller.append(user('and the lexer'));
+    await settled(controller);
+    expect(controller.sessionPath).not.toBe(path);
+    expect(dirname(controller.sessionPath!)).toBe(projectDir());
+    expect((await loadSession(path)).agent).toEqual(sides.agent);
+    expect(await listSessions(projectDir())).toHaveLength(2);
+  });
+
+  it('holds the marker on the session it is writing, and gives it back on /new', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'earlier.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
+    controller.replace(controller.loadConversation(sides, { path }));
+    expect(controller.sessionPath).toBe(path);
+    expect(Number((await readFile(`${path}.lock`, 'utf8')).trim())).toBe(process.pid);
+
+    controller.newConversation({ role: 'user', content: '/new', meta: true });
+    await controller.saveNow();
+    expect(await readFile(`${path}.lock`, 'utf8').catch(() => null)).toBeNull();
+
+    // A new conversation's own file gets one too, so the next Reika `-c` sees it is live.
+    controller.append(user('second'));
+    await settled(controller);
+    const second = controller.sessionPath!;
+    expect(Number((await readFile(`${second}.lock`, 'utf8')).trim())).toBe(process.pid);
+  });
+
+  it('keeps the marker past /new until the last save has landed', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    controller.append(user('first'));
+    await settled(controller);
+    const path = controller.sessionPath!;
+    const markerThere = () => existsSync(`${path}.lock`);
+
+    controller.append(reply);
+    const saved = controller.saveNow().then(markerThere);
+    controller.newConversation({ role: 'user', content: '/new', meta: true });
+    expect(markerThere()).toBe(true);
+    expect(await saved).toBe(true);
+    await settled(controller);
+    expect(markerThere()).toBe(false);
+    expect((await loadSession(path)).agent).toEqual([user('first'), reply]);
+  });
+
+  it('keeps the marker when the session given back by /new is resumed at once', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    controller.append(user('first'));
+    await settled(controller);
+    const path = controller.sessionPath!;
+
+    controller.newConversation({ role: 'user', content: '/new', meta: true });
+    controller.replace((await controller.resumeSession({ path })) ?? []);
+    await settled(controller);
+    expect(controller.sessionPath).toBe(path);
+    expect(Number((await readFile(`${path}.lock`, 'utf8')).trim())).toBe(process.pid);
+  });
+
+  // Claimed after the read, an owner's last save and exit in between would go unseen, and the next
+  // save here would erase it.
+  it('claims a session before reading it', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'earlier.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
+    await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
+
+    const resuming = controller.resumeSession({ path });
+    expect(existsSync(`${path}.lock`)).toBe(true);
+    await resuming;
+    expect(controller.sessionPath).toBe(path);
+  });
+
+  // The owner exits while the file is being read: what was read may already be out of date, so the
+  // answer from before the read stands.
+  it('stays a copy when the owner exits during the read', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'taken.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
+    await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
+    await writeFile(`${path}.lock`, `${process.ppid}\n`);
+
+    const resuming = controller.resumeSession({ path });
+    unlinkSync(`${path}.lock`);
+    await resuming;
+    expect(controller.sessionPath).toBeNull();
+  });
+
+  it('gives the marker back when the session cannot be read', async () => {
+    const { controller } = saving();
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'gone.jsonl');
+    await expect(controller.resumeSession({ path })).rejects.toThrow();
+    expect(existsSync(`${path}.lock`)).toBe(false);
+  });
+
+  // With auto-save off nothing is written, so there is nothing to guard — and no marker to leave
+  // in a history directory the user asked Reika not to write to.
+  it('writes no marker when auto-save is off', async () => {
+    const { controller } = controllerIn('agent', {}, 'default', root);
+    controller.setStatus('idle');
+    const path = join(projectDir(), 'earlier.jsonl');
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
+    controller.replace(controller.loadConversation(sides, { path }));
+    expect(controller.sessionPath).toBe(path);
+    expect(await readFile(`${path}.lock`, 'utf8').catch(() => null)).toBeNull();
+  });
+
   it('leaves a resumed root save untouched and continues in a project file', async () => {
     const { controller } = saving();
     controller.setStatus('idle');
     const rootSave = join(root, 'manual.jsonl');
     await writeFile(rootSave, 'left as it was');
-    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
     controller.replace(controller.loadConversation(sides, { path: rootSave }));
     expect(controller.sessionPath).toBeNull();
 
@@ -1341,7 +1541,9 @@ describe('controller commands on disk', () => {
 
       const moving = controller.changeDirectory('pkg', echo('/cd pkg'));
       expect(controller.status).toBe('busy');
+      expect(controller.getSnapshot().busySince).toBeGreaterThan(0);
       await moving;
+      expect(controller.getSnapshot().busySince).toBeNull();
 
       const target = join(root, 'app', 'pkg');
       expect(session!.bundle.cwd).toBe(target);
@@ -1428,7 +1630,10 @@ describe('controller commands on disk', () => {
     const savedSession = async (side: 'agent' | 'chat', prompt: string): Promise<string> => {
       const path = newSessionPath(projectHistoryDir('/repo/app', root), new Date(), side);
       const turns = [user(prompt), reply];
-      const sides = side === 'chat' ? { agent: [], chat: turns } : { agent: turns, chat: [] };
+      const sides =
+        side === 'chat'
+          ? { agent: [], chat: turns, basic: [] }
+          : { agent: turns, chat: [], basic: [] };
       await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
       return path;
     };
@@ -1715,6 +1920,9 @@ describe('controller live turn state', () => {
       promptProgress: null,
       callProgress: null,
       rateLimitWait: 0,
+      streamStall: 0,
+      streamStallOffline: false,
+      streamStallNoData: 0,
       looping: false,
     });
     expect(emptyLive()).not.toBe(emptyLive());
@@ -1739,14 +1947,18 @@ describe('controller live turn state', () => {
       ev.onBackgroundWait!(2);
       ev.onPromptProgress!({ processed: 10, total: 100 } as never);
       ev.onRateLimitWait!(5000);
+      ev.onStreamStall!(2000, true, 1000);
       mid = controller.live;
     });
     expect(changes).toEqual([
-      { type: 'delta', channel: 'reasoning', text: 'let me ' },
-      { type: 'delta', channel: 'reasoning', text: 'see' },
-      { type: 'delta', channel: 'content', text: 'Hi' },
+      // `at` is the channel's streamed length before the chunk: a consumer keeping its own copy
+      // checks it against what it holds instead of comparing two whole copies per delta.
+      { type: 'delta', channel: 'reasoning', text: 'let me ', at: 0 },
+      { type: 'delta', channel: 'reasoning', text: 'see', at: 7 },
+      { type: 'delta', channel: 'content', text: 'Hi', at: 0 },
       { type: 'live' },
-      { type: 'delta', channel: 'tool', text: 'put' },
+      { type: 'delta', channel: 'tool', text: 'put', at: 3 },
+      { type: 'live' },
       { type: 'live' },
       { type: 'live' },
       { type: 'live' },
@@ -1770,6 +1982,9 @@ describe('controller live turn state', () => {
       recovering: true,
       promptProgress: { processed: 10, total: 100 },
       rateLimitWait: 5000,
+      streamStall: 2000,
+      streamStallOffline: true,
+      streamStallNoData: 1000,
     });
   });
 
@@ -1847,13 +2062,16 @@ describe('controller live turn state', () => {
   });
 
   it('drops the in-flight estimate when the real count lands', async () => {
-    const { controller, turn } = live();
+    const { controller, changes, turn } = live();
     const seen: (LiveTurn['usage'] | undefined)[] = [];
     await turn(opts => {
+      changes.length = 0;
       opts.events!.onLiveUsage!({ promptTokens: 9 } as never);
       seen.push(controller.live.usage);
       opts.events!.onUsage!({ promptTokens: 10, completionTokens: 2 });
       seen.push(controller.live.usage);
+      // Told apart from `live`, so a front end that draws no estimate can skip them (#1387).
+      expect(changes).toEqual([{ type: 'usage' }, { type: 'usage' }]);
     });
     expect(seen).toEqual([{ promptTokens: 9 }, null]);
   });
@@ -2065,7 +2283,10 @@ describe('controller live turn state', () => {
     expect(controller.live).toEqual(emptyLive());
 
     await turn(opts => opts.events!.onPlanProgress!(steps() as never));
-    controller.loadConversation({ agent: [user('old')], chat: [] }, { path: '/saved/a.jsonl' });
+    controller.loadConversation(
+      { agent: [user('old')], chat: [], basic: [] },
+      { path: '/saved/a.jsonl' },
+    );
     expect(controller.live).toEqual(emptyLive());
   });
 
@@ -2234,7 +2455,10 @@ describe('controller measurements', () => {
     const { controller, session } = controllerIn('agent');
     session!.turn = measured;
     await controller.runTurn('x', {}, {});
-    controller.loadConversation({ agent: [user('earlier')], chat: [] }, { path: '/h/a.jsonl' });
+    controller.loadConversation(
+      { agent: [user('earlier')], chat: [], basic: [] },
+      { path: '/h/a.jsonl' },
+    );
     expect(controller.getSnapshot()).toMatchObject({ ...blank, decodeRate: 30 });
   });
 
@@ -2245,7 +2469,10 @@ describe('controller measurements', () => {
     });
     session!.turn = measured;
     await controller.runTurn('x', {}, {});
-    controller.loadConversation({ agent: [user('earlier')], chat: [] }, { path: '/h/a.jsonl' });
+    controller.loadConversation(
+      { agent: [user('earlier')], chat: [], basic: [] },
+      { path: '/h/a.jsonl' },
+    );
     expect(session!.profile).toBe('kimi');
     expect(controller.getSnapshot().decodeRate).toBeUndefined();
   });
@@ -2297,6 +2524,33 @@ describe('controller.submitPrompt', () => {
     expect(typed.onBuilt).toHaveBeenCalledTimes(1);
     expect(typed.onStage).toHaveBeenLastCalledWith(null);
     expect(controller.messages).toEqual([user('fix the parser')]);
+  });
+
+  it('holds the line as typed while its expansion is waited on, and not for a plain prompt', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-sending-'));
+    const shot = join(dir, 'shot.png');
+    await writeFile(shot, 'png');
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ choices: [{ message: { content: 'a red button' } }] }),
+    );
+    try {
+      const { controller, session } = controllerIn('agent');
+      Object.assign(session!.config, { visionModel: 'vis', visionWithOcr: false });
+      const seen: (string | null)[] = [];
+      const onStage = vi.fn(() => seen.push(controller.getSnapshot().sending));
+      await controller.submitPrompt('hello', input({ onStage }), {});
+      expect(seen).toEqual([null]);
+      await controller.submitPrompt(
+        `see @${shot}`,
+        input({ onStage, display: `/plan see @${shot}` }),
+        {},
+      );
+      expect(seen).toEqual([null, `/plan see @${shot}`, null]);
+      expect(controller.getSnapshot().sending).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('applies a routed skill and prints its receipt under the bubble', async () => {
@@ -2587,6 +2841,35 @@ describe('controller.boot', () => {
   const configOf = (policy: Policy): Config =>
     ({ autoApprove: 'off', models: ['local'], profiles, ...policy }) as Config;
 
+  it('holds --profile across mode switches, unsaved and not called resumed', async () => {
+    const { controller, create, made } = booting('agent');
+    await controller.boot({
+      cwd: '/repo/app',
+      loadConfig: () => configOf({ modeProfiles: { plan: 'go' } } as unknown as Policy),
+      lastState: { profile: 'go' },
+      defaultMode: 'agent',
+      profile: 'kimi',
+    });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ profile: 'kimi' }));
+    expect(controller.messages).toEqual([]);
+    controller.setMode('plan');
+    expect(made()?.profile).toBe('kimi');
+  });
+
+  it('warns on a --profile the config does not have', async () => {
+    const { controller } = booting('agent');
+    await controller.boot({
+      cwd: '/repo/app',
+      loadConfig: () => configOf({}),
+      lastState: {},
+      defaultMode: 'agent',
+      profile: 'typo',
+    });
+    expect(controller.messages).toEqual([
+      expect.objectContaining({ tone: 'warn', content: expect.stringContaining('"typo"') }),
+    ]);
+  });
+
   it('opens the session, prints the launch notices and ends idle', async () => {
     const { controller, create, calls, made } = booting('agent', {
       windowNotice: 'no window',
@@ -2797,6 +3080,118 @@ describe('controller.runCommand', () => {
     ]);
   });
 
+  describe('a mode command with text (#1437)', () => {
+    it('switches and sends the text as the first prompt in that mode', async () => {
+      const { controller, session } = controllerIn('agent');
+      await controller.runCommand('/plan add a dark mode', commandFront());
+      expect(controller.mode).toBe('plan');
+      const [text, opts] = session!.submit.mock.calls[0];
+      expect(text).toBe('add a dark mode');
+      // The typed line is the turn's bubble: no separate echo row repeating the text.
+      expect(opts).toMatchObject({
+        mode: 'plan',
+        recordAs: 'plan',
+        display: '/plan add a dark mode',
+      });
+      expect(controller.messages).toEqual([note(MODE_BANNERS.plan), user('/plan add a dark mode')]);
+    });
+
+    it('runs no turn for a bare mode command', async () => {
+      const bare = controllerIn('agent');
+      await bare.controller.runCommand('/plan', commandFront());
+      expect(bare.session!.submit).not.toHaveBeenCalled();
+      expect(bare.controller.mode).toBe('plan');
+    });
+
+    it('only sends the text when the session is already in that mode', async () => {
+      const { controller, session } = controllerIn('plan');
+      await controller.runCommand('/plan add a dark mode', commandFront());
+      expect(session!.submit).toHaveBeenCalledTimes(1);
+      expect(session!.submit.mock.calls[0][0]).toBe('add a dark mode');
+      // No banner: nothing was switched.
+      expect(controller.messages).toEqual([user('/plan add a dark mode')]);
+    });
+
+    it('refuses while busy and keeps the text on screen', async () => {
+      const { controller, session } = controllerIn('agent');
+      controller.setStatus('busy');
+      await controller.runCommand('/plan add a dark mode', commandFront());
+      expect(session!.submit).not.toHaveBeenCalled();
+      expect(controller.mode).toBe('agent');
+      expect(controller.messages).toEqual([
+        echo('/plan add a dark mode'),
+        note('Cannot switch modes while busy. Wait or ctrl-c to abort.'),
+      ]);
+    });
+
+    it('switches to shell but says its text was not run', async () => {
+      const { controller, session } = controllerIn('agent');
+      await controller.runCommand('/shell ls -la', commandFront());
+      expect(controller.mode).toBe('shell');
+      expect(session!.submit).not.toHaveBeenCalled();
+      expect(controller.messages.slice(0, 2)).toEqual([
+        echo('/shell ls -la'),
+        note(MODE_BANNERS.shell),
+      ]);
+      expect(controller.messages[2]).toMatchObject({
+        role: 'system',
+        tone: 'warn',
+        content: expect.stringContaining('was not run'),
+      });
+    });
+
+    it('expands the text like a typed prompt: pastes, images and @ mentions', async () => {
+      const cwd = await realpath(await mkdtemp(join(tmpdir(), 'reika-mode-prompt-')));
+      try {
+        await writeFile(join(cwd, 'note.txt'), 'the file body\n');
+        const { controller, session } = controllerIn('agent');
+        session!.bundle.cwd = cwd;
+        const { pastes, marker } = rememberPaste([], 'the pasted log');
+        const image: ImageAttachment = {
+          marker: '[Image 1]',
+          text: 'a screenshot',
+          source: 'clipboard',
+        };
+        const front = commandFront({ pastes, images: [image], onStage: vi.fn() });
+        await controller.runCommand(`/plan read ${marker} and @note.txt and [Image 1]`, front);
+        const sent = session!.submit.mock.calls[0][0];
+        expect(sent).toContain('the pasted log');
+        expect(sent).toContain('the file body');
+        expect(sent).toContain('a screenshot');
+        // The bubble shows the line as typed, markers and all (a fake turn puts the display, which
+        // a real one carries as `display`, on the message's content).
+        expect(controller.messages.at(-1)).toEqual(
+          user(`/plan read ${marker} and @note.txt and [Image 1]`),
+        );
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+      }
+    });
+
+    it('runs a skill command given as the text, in that mode', async () => {
+      const { controller, session } = controllerIn('agent');
+      session!.bundle.skills = [issueSkill];
+      await controller.runCommand('/plan /issue 14', commandFront());
+      const [text, opts] = session!.submit.mock.calls[0];
+      expect(text).toBe('Run gh issue view.\n\n14');
+      expect(opts).toMatchObject({ mode: 'plan', display: '/plan /issue 14' });
+      expect(controller.messages[0]).toEqual(note(MODE_BANNERS.plan));
+      expect(controller.messages.at(-1)).toMatchObject({
+        content: expect.stringContaining('Skill /issue applied'),
+      });
+    });
+
+    it('sends any other text opening with a slash as typed, a built-in name included', async () => {
+      const shadowed = { ...issueSkill, name: 'implement' };
+      for (const text of ['/usr/bin is missing git', '/implement']) {
+        const { controller, session } = controllerIn('agent');
+        session!.bundle.skills = [shadowed];
+        await controller.runCommand(`/plan ${text}`, commandFront());
+        expect(session!.submit.mock.calls.map(c => c[0])).toEqual([text]);
+      }
+    });
+  });
+
   it('runs /compact as a turn with its echo and line in front', async () => {
     const { controller, session } = controllerIn('vibe');
     await controller.runCommand('/compact', commandFront());
@@ -2866,7 +3261,11 @@ describe('controller.runCommand', () => {
     it('hands the front end the list to pick from, after the echo alone', async () => {
       const path = newSessionPath(projectHistoryDir('/repo/app', root), new Date(), 'agent');
       const turns = [user('fix the parser'), { role: 'assistant' as const, content: 'done' }];
-      await writeSession(path, { agent: turns, chat: [] }, metaFor(turns, '/repo/app', false));
+      await writeSession(
+        path,
+        { agent: turns, chat: [], basic: [] },
+        metaFor(turns, '/repo/app', false),
+      );
       const { controller } = controllerIn('agent', {}, 'default', root);
       controller.setStatus('idle');
       const pickSession = vi.fn<CommandFrontEnd['pickSession']>(() =>
@@ -3092,6 +3491,79 @@ describe('controller.submit', () => {
     expect(controller.messages).toEqual([]);
   });
 
+  describe('the questions a mode command with text raises (#1437)', () => {
+    it('asks about the text in the mode it will run in, before the box clears', async () => {
+      const { controller, session } = idle('shell', { skillAuto: 'ask' });
+      session!.bundle.skills = [verify];
+      const { front, calls } = inputFront();
+      const ask = asking(CONFIRM_ACCEPT, calls);
+      await controller.submit('/plan verify the change', { ...front, ask });
+      expect(calls.indexOf('ask')).toBeLessThan(calls.indexOf('taken:/plan verify the change'));
+      expect(session!.submit.mock.calls[0][0]).toBe('VERIFY BODY\n\nverify the change');
+      expect(session!.submit.mock.calls[0][1]).toMatchObject({ mode: 'plan' });
+    });
+
+    it('asks nothing about a skill for a mode that runs none', async () => {
+      const { controller, session } = idle('agent', { skillAuto: 'ask' });
+      session!.bundle.skills = [verify];
+      const ask = asking(CONFIRM_ACCEPT);
+      await controller.submit('/chat verify the change', { ...inputFront().front, ask });
+      expect(ask).not.toHaveBeenCalled();
+      expect(session!.submit.mock.calls[0][0]).toBe('verify the change');
+    });
+
+    it('asks about a pasted link and carries the no into the turn, after a ! too', async () => {
+      for (const text of [incidental, `!${incidental}`]) {
+        const { controller, session } = idle();
+        const ask = asking(PASTED_LINK_KEEP_CLOSED);
+        await controller.submit(`/plan ${text}`, { ...inputFront().front, ask });
+        expect(ask).toHaveBeenCalledTimes(1);
+        expect(session!.submit.mock.calls[0][1]).toMatchObject({
+          declinedUrls: ['https://example.com/docs'],
+        });
+      }
+    });
+
+    it('leaves the line in the box and the mode alone when a question is dismissed', async () => {
+      const { controller, session } = idle();
+      const { front } = inputFront();
+      await controller.submit(`/plan ${incidental}`, { ...front, ask: asking('abort') });
+      expect(front.onTaken).not.toHaveBeenCalled();
+      expect(front.onImagesTaken).not.toHaveBeenCalled();
+      expect(controller.mode).toBe('agent');
+      expect(controller.messages).toEqual([]);
+      expect(session!.submit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the questions a /worktree prompt raises (#1425)', () => {
+    it('asks about the prompt, not the whole line, before the worktree is made', async () => {
+      const { controller, session } = idle('agent', { skillAuto: 'ask' });
+      session!.bundle.skills = [verify];
+      const { front, calls } = inputFront();
+      const ask = asking(CONFIRM_ACCEPT, calls);
+      // No git here: the question is asked before anything runs, so a dismiss ends it there.
+      const dismissed = asking('abort');
+      await controller.submit('/worktree 1418 verify the change', {
+        ...front,
+        ask: dismissed,
+      });
+      expect(dismissed).toHaveBeenCalledTimes(1);
+      expect(controller.messages).toEqual([]);
+      expect(session!.submit).not.toHaveBeenCalled();
+      // Accepted, the skill matches the prompt text after the name.
+      await controller.submit('/worktree 1418 verify the change', { ...front, ask });
+      expect(ask).toHaveBeenCalled();
+    });
+  });
+
+  it('takes a mode command whose text starts on the next line (#1437)', async () => {
+    const { controller, session } = idle();
+    await controller.submit('/plan\nadd a dark mode\nand a toggle', inputFront().front);
+    expect(controller.mode).toBe('plan');
+    expect(session!.submit.mock.calls[0][0]).toBe('add a dark mode\nand a toggle');
+  });
+
   it('dispatches a command and records it', async () => {
     const { controller } = idle();
     const { front } = inputFront();
@@ -3296,12 +3768,22 @@ describe('controller.submit', () => {
       session!.bundle.skills = [verify];
       session!.bundle.fileIndex = ['src/app.ts'];
       session!.mcp.commands = [
-        { name: 'docs:find', server: 'docs', description: 'find a page' } as McpCommand,
+        {
+          name: 'docs:find',
+          server: 'docs',
+          tool: 'find',
+          description: 'find a page',
+          parameters: { type: 'object', properties: { query: { type: 'string' } } },
+        },
       ];
       const names = (text: string) => controller.completions(text)?.items.map(i => i.value);
       expect(names('/ver')).toEqual(['/verify']);
       expect(names('/docs')).toEqual(['/docs:find']);
       expect(controller.completions('/docs')?.items[0].display).toContain('MCP docs · find a page');
+      // The hint is the tool's schema (#1439), shown in the list and drawn after the command in the
+      // input box: one optional string field, so the bare string in brackets.
+      expect(controller.completions('/docs')?.items[0].display).toContain('/docs:find [query]');
+      expect(controller.commandHints()['docs:find']).toBe('[query]');
       expect(names('see @app')).toEqual(['@src/app.ts']);
       expect(names('/model ')).toEqual(expect.arrayContaining(['/model default']));
       expect(controller.completions('plain words')).toBeNull();
@@ -3422,6 +3904,41 @@ describe('controller.submit', () => {
       expect(front.onTaken).toHaveBeenCalledWith();
     });
 
+    it("asks a mode command's question now, so its replay does not (#1437)", async () => {
+      const { controller, session } = busy();
+      const now = asking(CONFIRM_ACCEPT);
+      await controller.submit('/plan verify the change', { ...inputFront().front, ask: now });
+      expect(now).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot().queue).toEqual([
+        { content: '/plan verify the change', answers: { skill: 'verify' } },
+      ]);
+      controller.setStatus('idle');
+      const next = controller.takeQueued({ resuming: false })!;
+      const later = asking('abort');
+      await controller.submit(next.content, { ...inputFront().front, ask: later }, next.answers);
+      expect(later).not.toHaveBeenCalled();
+      expect(session!.submit.mock.calls[0][0]).toBe('VERIFY BODY\n\nverify the change');
+      expect(session!.submit.mock.calls[0][1]).toMatchObject({ mode: 'plan' });
+    });
+
+    it('queues a mode command with its text whole, and switches when it replays (#1437)', async () => {
+      const { controller, session } = busy();
+      const { front } = inputFront();
+      await controller.submit('/plan add a dark mode', front);
+      expect(controller.getSnapshot().queue).toEqual([
+        { content: '/plan add a dark mode', answers: {} },
+      ]);
+      expect(controller.mode).toBe('agent');
+      expect(session!.submit).not.toHaveBeenCalled();
+      // Nothing was lost with the queue: the replayed line is the switch and the prompt.
+      controller.setStatus('idle');
+      const next = controller.takeQueued({ resuming: false })!;
+      await controller.submit(next.content, inputFront().front, next.answers);
+      controller.replayDone();
+      expect(controller.mode).toBe('plan');
+      expect(session!.submit.mock.calls[0][0]).toBe('add a dark mode');
+    });
+
     describe('/save', () => {
       let root: string;
       beforeEach(async () => {
@@ -3455,6 +3972,402 @@ describe('controller.submit', () => {
           content: expect.stringMatching(/^saved 1 messages → /),
         });
       });
+    });
+  });
+});
+
+// `/worktree <name> [prompt]` (#1425) against real git repos. The git half — base choice, every
+// name-taken case — is agent/worktree.test.ts; this is the controller's half: the move, the
+// receipt, and the prompt that follows it. Skipped when a model runs the suite (#1176).
+describe.skipIf(runningSandboxed())('controller /worktree', () => {
+  let root: string;
+  let repo: string;
+  const git = (...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'reika-worktree-ctl-')));
+    repo = join(root, 'app');
+    await mkdir(repo);
+    git('init', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const echo = (content: string): Message => ({ role: 'user', content, meta: true });
+  const commandFront = (overrides: Partial<CommandFrontEnd> = {}) => ({
+    turn: {},
+    pastes: [],
+    exit: vi.fn(),
+    pickModel: vi.fn(),
+    pickSession: vi.fn(),
+    ...overrides,
+  });
+  const inRepo = () => {
+    const { controller, session } = controllerIn('agent');
+    session!.bundle.cwd = repo;
+    controller.setStatus('idle');
+    return { controller, session: session! };
+  };
+  const notes = (controller: ReturnType<typeof controllerIn>['controller']): string[] =>
+    controller.messages.filter(m => m.role === 'system').map(m => m.content);
+
+  it('creates the worktree, moves the session, and ends the receipt with the /cd back', async () => {
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree 1418', commandFront());
+    const path = join(root, 'app-1418');
+    expect(session.bundle.cwd).toBe(path);
+    expect(controller.messages[0]).toEqual(echo('/worktree 1418'));
+    expect(notes(controller)[0]).toBe('Making worktree 1418…');
+    expect(controller.messages).toContainEqual({
+      role: 'system',
+      content: expect.stringMatching(/^Worktree created: /),
+      tone: 'info',
+      emphasis: 'lead',
+    });
+    expect(
+      notes(controller).some(t => t.startsWith(`Worktree created: ${path} — new branch 1418`)),
+    ).toBe(true);
+    expect(notes(controller)).toContain(`Re-indexing ${path}…`);
+    expect(notes(controller)).toContain(`cwd is now ${path}`);
+    expect(notes(controller).at(-1)).toBe(`/cd ${repo}`);
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.status).toBe('idle');
+  });
+
+  it('sends the prompt from the new worktree, the typed line as its bubble', async () => {
+    const { controller, session } = inRepo();
+    let cwdAtSubmit = '';
+    session.submit.mockImplementationOnce(async () => {
+      cwdAtSubmit = session.bundle.cwd;
+      return [];
+    });
+    await controller.runCommand('/worktree 1418 work on issue 1418', commandFront());
+    const [sent, opts] = session.submit.mock.calls[0];
+    expect(sent).toBe('work on issue 1418');
+    expect(opts).toMatchObject({ display: '/worktree 1418 work on issue 1418' });
+    expect(cwdAtSubmit).toBe(join(root, 'app-1418'));
+  });
+
+  it('runs a skill command as the prompt, from the new checkout', async () => {
+    await mkdir(join(repo, '.reika', 'skills'), { recursive: true });
+    await writeFile(
+      join(repo, '.reika', 'skills', 'issue.md'),
+      '---\nname: issue\ndescription: Work on an issue\n---\nRun gh issue view.\n',
+    );
+    git('add', '.');
+    git('commit', '-q', '-m', 'skill');
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree 1418 /issue 1418', commandFront());
+    const [sent, opts] = session.submit.mock.calls[0];
+    expect(sent).toBe('Run gh issue view.\n\n1418');
+    expect(opts).toMatchObject({ display: '/worktree 1418 /issue 1418' });
+  });
+
+  it('says so instead of sending /name when only the old checkout has that skill', async () => {
+    await mkdir(join(repo, '.reika', 'skills'), { recursive: true });
+    await writeFile(
+      join(repo, '.reika', 'skills', 'local.md'),
+      '---\nname: local\ndescription: A local skill\n---\nLocal body.\n',
+    );
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree 1418 /local 1418', commandFront());
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.messages.at(-1)).toMatchObject({
+      role: 'system',
+      tone: 'warn',
+      content: expect.stringContaining('No skill /local in the new worktree'),
+    });
+  });
+
+  it('does not send the prompt without a skill the user accepted', async () => {
+    await mkdir(join(repo, '.reika', 'skills'), { recursive: true });
+    await writeFile(
+      join(repo, '.reika', 'skills', 'local.md'),
+      '---\nname: local\ndescription: A local skill\ntriggers: verify the change\n---\nBody.\n',
+    );
+    const { controller, session } = inRepo();
+    await controller.runCommand(
+      '/worktree 1418 verify the change',
+      commandFront({ promptAnswers: { skill: 'local' } }),
+    );
+    expect(session.bundle.cwd).toBe(join(root, 'app-1418'));
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.messages).toContainEqual(echo('/worktree 1418 verify the change'));
+    expect(controller.messages.at(-1)).toMatchObject({
+      tone: 'warn',
+      content: expect.stringContaining('Skill /local does not apply in the new worktree'),
+    });
+  });
+
+  it('moves but starts no model turn from shell mode', async () => {
+    const { controller, session } = inRepo();
+    await controller.runCommand('/shell', commandFront());
+    await controller.runCommand('/worktree 1418 npm test', commandFront());
+    expect(session.bundle.cwd).toBe(join(root, 'app-1418'));
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.messages).toContainEqual(echo('/worktree 1418 npm test'));
+    expect(controller.messages.at(-1)).toMatchObject({
+      tone: 'warn',
+      content: expect.stringContaining('the text after 1418 was not run'),
+    });
+  });
+
+  it('is cancelled by abort: no worktree, no move, no prompt', async () => {
+    const { controller, session } = inRepo();
+    const running = controller.runCommand('/worktree 1418 work on it', commandFront());
+    expect(controller.status).toBe('busy');
+    expect(controller.abort()).toBe(true);
+    await running;
+    expect(session.bundle.cwd).toBe(repo);
+    expect(session.submit).not.toHaveBeenCalled();
+    expect(controller.messages).toContainEqual(echo('/worktree 1418 work on it'));
+    expect(notes(controller).at(-1)).toBe('Cancelled. Nothing was created.');
+    expect(git('branch', '--list', '1418')).toBe('');
+    expect(controller.status).toBe('idle');
+    expect(controller.abort()).toBe(false);
+  });
+
+  it('stays put and sends no prompt when git fails', async () => {
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree foo/.bar do the thing', commandFront());
+    expect(session.bundle.cwd).toBe(repo);
+    expect(session.submit).not.toHaveBeenCalled();
+    // The typed line is on record, since no turn's bubble took its place.
+    expect(controller.messages).toContainEqual(echo('/worktree foo/.bar do the thing'));
+    expect(notes(controller).at(-1)).toMatch(/^git worktree add failed — fatal: /);
+    expect(controller.status).toBe('idle');
+  });
+
+  it('switches to an existing worktree and sends the prompt there too', async () => {
+    const { controller, session } = inRepo();
+    git('worktree', 'add', '-q', '-b', 'z', join(root, 'app-z'));
+    await controller.runCommand('/worktree z take it from here', commandFront());
+    expect(session.bundle.cwd).toBe(join(root, 'app-z'));
+    expect(notes(controller).join('\n')).toContain('Switched to worktree: ');
+    expect(session.submit.mock.calls[0][0]).toBe('take it from here');
+  });
+
+  it('prints usage with no name, and refuses outside a git repository', async () => {
+    const { controller, session } = inRepo();
+    await controller.runCommand('/worktree', commandFront());
+    expect(controller.messages).toEqual([
+      echo('/worktree'),
+      { role: 'system', content: 'Usage: /worktree <name> [prompt]' },
+    ]);
+    session.bundle.cwd = root;
+    await controller.runCommand('/worktree 1418', commandFront());
+    expect(notes(controller).at(-1)).toMatch(/^\/worktree needs a git repository — /);
+    expect(session.bundle.cwd).toBe(root);
+  });
+});
+
+describe('resuming a /save transcript', () => {
+  it('reads its redacted ~ folder as the folder it names', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-resume-save-'));
+    try {
+      const path = join(dir, 'saved.jsonl');
+      await writeFile(path, '{"version":1,"cwd":"~"}\n{"role":"user","content":"hi"}\n');
+      const { controller, session } = controllerIn('agent');
+      session!.bundle.cwd = homedir();
+      const rows = (await controller.resumeSession({ path, title: 'hi' }))!;
+      expect(controller.confirm).toBeNull();
+      expect(rows.some(m => m.role === 'system' && m.content.includes('is gone'))).toBe(false);
+      await controller.runTurn('carry on', {}, {});
+      expect(session!.submit.mock.calls.at(-1)![0]).toBe('carry on');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Repo-wide /resume across worktrees (#1426), against real git repos: the folder question, where a
+// resume opens, the file it continues in, and what the model is told. Skipped under the sandbox.
+describe.skipIf(runningSandboxed())('controller resume across worktrees', () => {
+  let base: string;
+  let history: string;
+  let repo: string;
+  let one: string;
+  const gitAt = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), 'reika-resume-repo-')));
+    history = join(base, 'history');
+    repo = join(base, 'app');
+    one = join(base, 'app-one');
+    await mkdir(repo);
+    gitAt(repo, 'init', '-q', '-b', 'main');
+    gitAt(repo, 'commit', '-q', '--allow-empty', '-m', 'base');
+    gitAt(repo, 'worktree', 'add', '-q', '-b', 'one', one);
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const open = (cwd: string) => {
+    const { controller, session } = controllerIn('agent', { autosave: true }, 'default', history);
+    session!.bundle.cwd = cwd;
+    controller.setStatus('idle');
+    return { controller, session: session! };
+  };
+  const saveSession = async (
+    cwd: string,
+    stem: string,
+    opts: { legacy?: boolean } = {},
+  ): Promise<string> => {
+    const path = join(projectHistoryDir(cwd, history), `${stem}.jsonl`);
+    const sides = {
+      agent: [user('fix the parser'), { role: 'assistant' as const, content: 'done' }],
+      chat: [],
+      basic: [],
+    };
+    const place = await repoPlace(cwd);
+    await writeSession(path, sides, {
+      ...metaFor(sides.agent, cwd, false),
+      ...(place && !opts.legacy ? { repo: place.repo, rel: place.rel } : {}),
+    });
+    return path;
+  };
+  const confirmOpen = async (controller: ReturnType<typeof open>['controller']): Promise<void> =>
+    vi.waitFor(() => {
+      if (!controller.confirm) throw new Error('no confirm dialog yet');
+    });
+  const lastSent = (session: ReturnType<typeof open>['session']): string =>
+    session.submit.mock.calls.at(-1)![0] as string;
+
+  it('asks about a different folder that exists, with Go to selected, and Go to moves there', async () => {
+    const path = await saveSession(one, 'in-one');
+    const { controller, session } = open(repo);
+    const resuming = controller.resumeSession({ path, title: 'fix the parser' });
+    await confirmOpen(controller);
+    const spec = controller.confirm!;
+    expect(spec.title).toBe('Resume');
+    expect(spec.options).toHaveLength(2);
+    expect(spec.options[0]).toContain(one);
+    expect(spec.options[1]).toContain(repo);
+    expect(spec.options[0]).toMatch(/^Go to /);
+    expect(spec.options[1]).toMatch(/^Stay in /);
+
+    controller.answerConfirm(0);
+    const rows = await resuming;
+    expect(rows).not.toBeNull();
+    expect(session.bundle.cwd).toBe(one);
+    expect(controller.sessionPath).toBe(path);
+    // Opened where it last was: no folder note is owed to the model.
+    await controller.runTurn('carry on', {}, {});
+    expect(lastSent(session)).toBe('carry on');
+  });
+
+  it('Stay keeps the current folder, the session’s own file, and tells the model about the move', async () => {
+    const path = await saveSession(one, 'in-one');
+    const { controller, session } = open(repo);
+    const resuming = controller.resumeSession({ path, title: 'fix the parser' });
+    await confirmOpen(controller);
+    controller.answerConfirm(1);
+    const rows = (await resuming)!;
+    expect(session.bundle.cwd).toBe(repo);
+    expect(controller.sessionPath).toBe(path);
+    expect(rows.some(m => m.role === 'system' && m.content.startsWith('Resumed '))).toBe(true);
+
+    await controller.runTurn('carry on', {}, {});
+    const sent = lastSent(session);
+    expect(sent).toContain('<folder>');
+    expect(sent).toContain(one);
+    expect(sent).toContain(repo);
+    expect(sent).toContain('carry on');
+    // The bubble, the saved file and ↑ show what was typed.
+    expect(session.submit.mock.calls.at(-1)![1]).toMatchObject({ display: 'carry on' });
+
+    // Continuing writes the same file, in the other worktree's history directory: no copy here.
+    controller.append(user('and the lexer'));
+    await controller.saveNow();
+    expect(controller.sessionPath).toBe(path);
+    expect((await loadSession(path)).agent.map(m => ('content' in m ? m.content : ''))).toContain(
+      'and the lexer',
+    );
+    expect(await listSessions(projectHistoryDir(repo, history))).toEqual([]);
+  });
+
+  it('ctrl-c at the question cancels the resume and leaves the conversation alone', async () => {
+    const path = await saveSession(one, 'in-one');
+    const { controller } = open(repo);
+    const resuming = controller.resumeSession({ path, title: 'fix the parser' });
+    await confirmOpen(controller);
+    controller.answerConfirm('abort');
+    expect(await resuming).toBeNull();
+    expect(controller.confirm).toBeNull();
+    expect(controller.sessionPath).toBeNull();
+    expect(controller.messages).toEqual([]);
+    expect(existsSync(`${path}.lock`)).toBe(false);
+  });
+
+  it('does not ask for the same folder', async () => {
+    const path = await saveSession(repo, 'here');
+    const { controller, session } = open(repo);
+    const rows = await controller.resumeSession({ path, title: 'fix the parser' });
+    expect(rows).not.toBeNull();
+    expect(controller.confirm).toBeNull();
+    expect(session.bundle.cwd).toBe(repo);
+    expect(controller.sessionPath).toBe(path);
+  });
+
+  it('opens a deleted worktree’s session in the current folder with a line saying it is gone', async () => {
+    const path = await saveSession(one, 'gone');
+    await rm(one, { recursive: true, force: true });
+    const { controller, session } = open(repo);
+    const rows = (await controller.resumeSession({ path, title: 'fix the parser' }))!;
+    expect(controller.confirm).toBeNull();
+    expect(session.bundle.cwd).toBe(repo);
+    expect(controller.sessionPath).toBe(path);
+    expect(rows.some(m => m.role === 'system' && m.content.includes('is gone'))).toBe(true);
+    expect(rows.some(m => m.role === 'system' && m.content.includes(one))).toBe(true);
+
+    await controller.runTurn('carry on', {}, {});
+    const sent = lastSent(session);
+    expect(sent).toContain(one);
+    expect(sent).toContain(repo);
+  });
+
+  it('keeps the folder note through a /compact, which sends the model no message', async () => {
+    const path = await saveSession(one, 'gone');
+    await rm(one, { recursive: true, force: true });
+    const { controller, session } = open(repo);
+    await controller.resumeSession({ path, title: 'fix the parser' });
+    await controller.runTurn('/compact', { manualCompact: true }, {});
+    expect(lastSent(session)).toBe('/compact');
+    await controller.runTurn('carry on', {}, {});
+    expect(lastSent(session)).toContain('<folder>');
+  });
+
+  it('leaves out an old header whose folder is gone when listing the repo', async () => {
+    const legacy = await saveSession(one, 'legacy', { legacy: true });
+    const kept = await saveSession(one, 'kept');
+    await rm(one, { recursive: true, force: true });
+    const { controller } = open(repo);
+    const list = await controller.resumeList('');
+    expect('entries' in list && list.entries.map(e => e.path)).toEqual([kept]);
+    expect('entries' in list && list.entries.some(e => e.path === legacy)).toBe(false);
+  });
+
+  it('records the repo in the header at each save', async () => {
+    const { controller, session } = open(repo);
+    await controller.changeDirectory(repo, { role: 'user', content: `/cd ${repo}`, meta: true });
+    controller.append(user('hello'));
+    await controller.saveNow();
+    const header = await headerOf(controller.sessionPath!);
+    expect(header).toMatchObject({
+      cwd: session.bundle.cwd,
+      repo: (await repoPlace(repo))!.repo,
+      rel: '',
     });
   });
 });

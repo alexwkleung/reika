@@ -4,6 +4,7 @@ import type { SessionEntry } from '../store/sessions.js';
 import { glyphs } from './glyphs.js';
 import { truncateToWidth } from './termtext.js';
 import { theme } from './theme.js';
+import { displayCwd } from './scrub.js';
 import stringWidth from 'string-width';
 import { pickerRows, windowStart } from './pickerwindow.js';
 
@@ -20,12 +21,15 @@ export function ResumeSelect({
   entries,
   selectedIndex,
   heading,
+  currentCwd,
   reservedRows = 0,
 }: {
   entries: SessionEntry[];
   selectedIndex: number;
   // Which list this is ("this project", "saved (root)"), since the project list falls back to root.
   heading: string;
+  // The folder reika is in: a session from another one says which (#1426).
+  currentCwd?: string;
   // Other live rows (plan checklist, queued messages, a wrapped status bar) the list leaves room for.
   reservedRows?: number;
 }) {
@@ -63,9 +67,14 @@ export function ResumeSelect({
           const selected = start + i === selectedIndex;
           const when = whens[start + i];
           const label = e.title ?? '(untitled)';
-          // The model is what tells apart two sessions opened with the same prompt; `chat` marks a
-          // session holding a chat (#875), which otherwise reads like any other.
-          const tail = `  ${e.messageCount} ${e.messageCount === 1 ? 'msg' : 'msgs'}${e.chat ? ' · chat' : ''}${e.model ? ` · ${e.model}` : ''}`;
+          // The model is what tells apart two sessions opened with the same prompt; `chat` and
+          // `basic` mark a session holding one (#875), which otherwise reads like any other. A session from
+          // another folder says which one (#1426), since `/resume` lists the whole repo.
+          const where =
+            e.cwd && displayCwd(e.cwd) !== displayCwd(currentCwd ?? '')
+              ? ` · ${displayCwd(e.cwd)}`
+              : '';
+          const tail = `  ${e.messageCount} ${e.messageCount === 1 ? 'msg' : 'msgs'}${e.chat ? ' · chat' : ''}${e.basic ? ' · basic' : ''}${e.model ? ` · ${e.model}` : ''}${where}`;
           const budget = Math.max(10, maxDisplay - stringWidth(when) - stringWidth(tail) - 2);
           // One Text with nested runs: on wrap Ink drops the char at a sibling boundary.
           return (

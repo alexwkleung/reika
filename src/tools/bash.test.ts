@@ -28,6 +28,7 @@ import {
   runningSandboxed,
 } from './_sandbox.js';
 import { READ_ONLY_COMMAND_LIST } from './_readonly.js';
+import { noticeLead } from '../display/scrollbackrules.js';
 import { grindTools, minimalTools, planTools } from './index.js';
 import { resetSpillDir } from './_spill.js';
 
@@ -777,6 +778,23 @@ describe('bashTool — sandbox composition', { timeout: 20_000 }, () => {
     }
   });
 
+  // The line is a warn notice, so Scrollback tints the text before its first em dash. The old
+  // wording ("The sandbox refused a write to git metadata (see the command output):") was past
+  // NOTICE_LEAD_MAX, so the whole line stayed muted and it read as one more grey row.
+  it('leads the git notice with a label short enough to take the warn color', () => {
+    const lead = noticeLead(sandboxDenialNotice('rm: .git: Operation not permitted'));
+    expect(lead).toBe('Sandbox refused a git metadata write');
+  });
+
+  it.skipIf(!sandboxWorks)(
+    'turns package download retries off when the run has no network (#1497)',
+    async () => {
+      const show = 'echo "npm=$npm_config_fetch_retries pnpm=$pnpm_config_fetch_retries"';
+      const denied = await execStream(show, { cwd: process.cwd() }, { network: false });
+      expect(denied.payload).toContain('npm=0 pnpm=0');
+    },
+  );
+
   // Through a real refusal: the git line first must not use up the one naming the setting.
   it.skipIf(!sandboxWorks)('tells the user which refusal the setting can fix', async () => {
     const repo = realpathSync(await mkdtemp(join(tmpdir(), 'bash-denialnotice-')));
@@ -915,6 +933,21 @@ describe('bashTool — sandbox composition', { timeout: 20_000 }, () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it.each([{ sandbox: undefined }, { sandbox: false }])(
+    "keeps reika's own API keys out of a command's environment ($sandbox)",
+    async ({ sandbox }) => {
+      process.env.REIKA_BASH_TEST_API_KEY = 'example-key-0123456789';
+      try {
+        const r = await bashTool.run({ command: 'env' }, { cwd: tmpdir(), sandbox });
+        expect(r.payload).toContain('PATH=');
+        expect(r.payload).not.toContain('example-key-0123456789');
+        expect(r.payload).not.toContain('REIKA_BASH_TEST_API_KEY');
+      } finally {
+        delete process.env.REIKA_BASH_TEST_API_KEY;
+      }
+    },
+  );
 
   // The scratchpad workflow — `mktemp -d`, write, `rm -rf` — is the commonest thing a model does
   // outside cwd, and denying temp made python's mkdtemp fall through to cwd and write scratch into

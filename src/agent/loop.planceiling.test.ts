@@ -7,9 +7,10 @@ import type { ModelResponse } from '../provider/client.js';
 import { PayloadStore } from '../store/payloads.js';
 import type { Config, ContextBundle, Message, Tool } from '../types.js';
 
-// The plan round ceiling through real dispatch: 12 without a window, 30 while the write has room,
-// with the ledger ramping to firm and STOP ahead of it. A 1M-window API run was cut at round 12
-// with the context 7% full and no pressure line ever shown.
+// The plan round ceiling through real dispatch: 12 without a window, and while the write has room
+// the floor of 30 or one round per 32k chars of its findings budget — scaled, so a bigger window
+// buys more rounds — with the ledger ramping to firm and STOP ahead of it. A 1M-window API run was
+// cut at round 12 with the context 7% full and no pressure line ever shown.
 
 const h = vi.hoisted(() => ({
   scripted: [] as ModelResponse[],
@@ -76,7 +77,7 @@ function makeConfig(contextWindow?: number): Config {
     apiKey: 'x',
     model: 'test',
     models: ['test'],
-    maxTurns: 40,
+    maxTurns: 140,
     repoMapBudget: 1000,
     autoApprove: 'bypass',
     subagentMaxTurns: 5,
@@ -142,10 +143,11 @@ describe('plan round ceiling', () => {
     expect(forcedAt()).toBe(12);
   });
 
-  it('keeps exploring past 12 on a roomy window and forces the write at 30', async () => {
-    exploreRounds(40);
+  // One round per 32k chars of the write's findings budget: a 1M window's ~3.39M chars buy 105.
+  it('keeps exploring past 12 on a roomy window and forces the write at the scaled ceiling', async () => {
+    exploreRounds(130);
     await runPlan(cwd, 1_000_000);
-    expect(forcedAt()).toBe(30);
+    expect(forcedAt()).toBe(105);
   });
 
   // A 24k window's write holds ~70k chars, outgrown after a handful of 8k reads, so it keeps 12 —
@@ -157,9 +159,10 @@ describe('plan round ceiling', () => {
     expect(reads).toBe(12);
   });
 
+  // A 200k window's budget (~666k chars) stays under 30 rounds, so its ceiling is the floor of 30.
   it('ramps the ledger ahead of the roomy ceiling, naming rounds rather than fill', async () => {
     exploreRounds(40);
-    await runPlan(cwd, 1_000_000);
+    await runPlan(cwd, 200_000);
     expect(h.calls[26].request).not.toContain('very likely have enough');
     expect(h.calls[27].request).toContain('You have explored across 27 rounds');
     expect(h.calls[27].request).not.toContain('% full');

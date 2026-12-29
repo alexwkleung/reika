@@ -67,7 +67,7 @@ function fakeSession() {
     bundle: { cwd: '/repo/app', skills: [], fileIndex: [] },
     config: cfg,
     shrink: { sheds: 0, folds: 0 },
-    lists: { agent: [], plan: [], chat: [], minimal: [], grind: [] },
+    lists: { agent: [], plan: [], chat: [], basic: [], minimal: [], grind: [] },
     getSnapshot: () => ({ config: cfg }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -208,6 +208,7 @@ describe('committed events', () => {
       expect.objectContaining({
         type: 'catalog',
         catalog: {
+          hints: expect.objectContaining({ model: '[name]' }),
           models: expect.arrayContaining([
             expect.objectContaining({ name: 'other', active: true }),
           ]),
@@ -464,7 +465,7 @@ describe('pickers', () => {
     const turns = [user('fix the parser'), { role: 'assistant', content: 'done' } as Message];
     await writeSession(
       path,
-      { agent: turns, chat: [] },
+      { agent: turns, chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date().toISOString(),
@@ -503,7 +504,7 @@ describe('pickers', () => {
     const turns = [user('fix the parser'), { role: 'assistant', content: 'done' } as Message];
     await writeSession(
       path,
-      { agent: turns, chat: [] },
+      { agent: turns, chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date().toISOString(),
@@ -563,7 +564,7 @@ describe('pickers', () => {
     const path = newSessionPath(projectHistoryDir('/repo/app', root), new Date(), 'saved');
     await writeSession(
       path,
-      { agent: [user('x')], chat: [] },
+      { agent: [user('x')], chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date().toISOString(),
@@ -598,7 +599,7 @@ describe('history drawer', () => {
     const turns = [user(prompt), { role: 'assistant', content: 'done' } as Message];
     await writeSession(
       path,
-      { agent: turns, chat: [] },
+      { agent: turns, chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date(Date.now() - ago).toISOString(),
@@ -668,6 +669,23 @@ describe('history drawer', () => {
       expect.objectContaining({ id: 'a.jsonl', current: true }),
     ]);
     expect(await resumeTo(bridge, 'a.jsonl')).toMatchObject({ ok: false, conflict: true });
+  });
+
+  it('finds a session by file name when the scope covers several directories (#1426)', async () => {
+    const one = await saved(projectHistoryDir('/repo/one', root), 'a', 'from one');
+    const two = await saved(projectHistoryDir('/repo/two', root), 'b', 'from two');
+    const { controller, bridge } = setup();
+    const listed = [one, two].map((path, i) => ({
+      path,
+      title: i === 0 ? 'from one' : 'from two',
+      savedAt: '2026-09-22T00:00:00.000Z',
+      messageCount: 2,
+    }));
+    vi.spyOn(controller, 'sessionList').mockResolvedValue(listed);
+
+    expect((await list(bridge)).entries.map(e => e.id)).toEqual(['a.jsonl', 'b.jsonl']);
+    expect(await resumeTo(bridge, 'b.jsonl')).toEqual({ ok: true });
+    expect(controller.messages[0]).toMatchObject({ content: 'from two' });
   });
 
   it('refuses an id the fresh list does not hold, and reads nothing', async () => {
@@ -760,6 +778,44 @@ describe('history drawer', () => {
 });
 
 describe('live', () => {
+  it('sends a tab only the new text while a token estimate moves with every chunk (#1387)', async () => {
+    const { session, bridge, events } = setup();
+    const gate = deferred();
+    const streamedAll = deferred();
+    const chunks = Array.from({ length: 200 }, (_, i) => `word${i} `);
+    session.turn = async (text, opts) => {
+      opts.onTurnStart?.();
+      const ev = opts.events!;
+      ev.onMessage!(user(text));
+      ev.onPhase!('thinking');
+      events.length = 0;
+      ev.onLiveUsage!({ promptTokens: 9, completionTokens: 0 });
+      chunks.forEach((chunk, i) => {
+        ev.onContentDelta!(chunk);
+        ev.onLiveUsage!({ promptTokens: 9, completionTokens: i + 1 });
+      });
+      ev.onLiveUsage!(undefined);
+      ev.onUsage!({ promptTokens: 10, completionTokens: 200 });
+      streamedAll.resolve();
+      await gate.promise;
+      opts.onTurnEnd?.();
+      return [];
+    };
+    bridge.handle({ type: 'submit', text: 'go' });
+    await streamedAll.promise;
+    expect(types(events).filter(t => t === 'live')).toEqual([]);
+    const streamed = events.flatMap(e => (e.type === 'delta' ? [e.text] : [])).join('');
+    expect(streamed).toBe(chunks.join(''));
+    // The real count still reaches the tab, and one that connects now gets the text whole.
+    const state = events.filter(e => e.type === 'state').at(-1);
+    expect(state).toMatchObject({ state: { usage: { promptTokens: 10, completionTokens: 200 } } });
+    const joined = lastLive(bridge.connect());
+    expect(joined.content).toBe(chunks.join(''));
+    expect(joined).not.toHaveProperty('usage');
+    gate.resolve();
+    await flush();
+  });
+
   it('streams a turn: deltas, live for the rest, and clears at commits and turn end', async () => {
     const { session, bridge, events } = setup();
     const gate = deferred();

@@ -25,23 +25,14 @@ export const subagentTool: Tool = {
   },
 };
 
-// #1140: offered only under REIKA_PARALLEL_SUBAGENTS=1, so with it off the tool list in the round-0
-// prefix is byte-identical. The loop reads `edits`; `run` is the same.
+// #1140: offered only on an API endpoint, and not under REIKA_PARALLEL_SUBAGENTS=0, so a local
+// session's round-0 prefix is byte-identical. No argument picks the sequential path (#1329): a
+// subagent sent by itself already takes it, so there is nothing for a model to forget or misspell.
 export const parallelSubagentTool: Tool = {
   ...subagentTool,
   description:
-    `${subagentTool.description} Independent explorations can go in one round as several subagent ` +
-    'calls: they may run at the same time, and are then read-only.',
-  parameters: {
-    ...subagentTool.parameters,
-    properties: {
-      ...subagentTool.parameters.properties,
-      edits: {
-        type: 'boolean',
-        description:
-          'Set true when the task edits files or runs commands that are not read-only (tests, ' +
-          'builds). The subagents of that round then run one after another.',
-      },
-    },
-  },
+    `${subagentTool.description} Independent tasks can go in one round as several subagent calls: ` +
+    'they may run at the same time. Give each its own files to edit. While they run together they ' +
+    'cannot run tests, builds or other commands that change files, so send a task that needs those ' +
+    'in a round by itself.',
 };

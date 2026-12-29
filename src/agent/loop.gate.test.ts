@@ -90,6 +90,7 @@ async function run(
   cwd: string,
   tools: Tool[] = [editTool, writeTool],
   config: Config = makeConfig(),
+  requestApproval?: () => Promise<boolean>,
 ): Promise<{ history: Message[]; messages: Message[] }> {
   const messages: Message[] = [];
   const history: Message[] = [];
@@ -101,6 +102,7 @@ async function run(
     tools,
     payloads: new PayloadStore(),
     onMessage: m => messages.push(m),
+    requestApproval,
   });
   return { history, messages };
 }
@@ -218,6 +220,25 @@ describe('post-edit typecheck gate (integration)', () => {
 
     expect(vi.mocked(callModel)).toHaveBeenCalledTimes(2);
     expect(messages.some(m => m.role === 'system' && m.content.includes('Typecheck'))).toBe(false);
+  });
+
+  it('reports no pass for an edit in another worktree, which its tsc never reads', async () => {
+    await installTsc();
+    const other = await mkdtemp(join(tmpdir(), 'reika-gate-other-'));
+    try {
+      const file = join(other, 'src', 'app.ts');
+      h.scripted.push(writeResponse(file, 'export const n = "BREAKME";\n'), finalResponse('done'));
+
+      // The write leaves the project, so it needs a gate that says yes; `bypass` refuses it.
+      const { messages } = await run(cwd, [writeTool], makeConfig(), async () => true);
+
+      expect(await readFile(file, 'utf8')).toContain('BREAKME');
+      expect(messages.some(m => m.role === 'system' && m.content.includes('Typecheck'))).toBe(
+        false,
+      );
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
   });
 
   it('still gates a .ts edit that follows a docs edit in the same turn', async () => {

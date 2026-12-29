@@ -12,7 +12,6 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   tool: null,
   pending: null,
   plan: null,
-  usage: null,
   subagent: false,
   subagents: null,
   note: false,
@@ -23,6 +22,9 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   promptProgress: null,
   callProgress: null,
   rateLimitWait: 0,
+  streamStall: 0,
+  streamStallOffline: false,
+  streamStallNoData: 0,
   looping: false,
   ...over,
 });
@@ -99,7 +101,7 @@ describe('LiveTurn', () => {
     const pending = { name: 'subagent', since: now - 8000, call: 1 };
     const html = draw(live({ subagents, pending }), true, true, skew);
     expect(html.match(/Delegating…/g)).toHaveLength(1);
-    expect(text(html)).toContain('Delegating… 2/3 finished in parallel (read-only)');
+    expect(text(html)).toContain('Delegating… 2/3 finished in parallel');
     expect(text(html)).toContain('✓trace the gate2 calls · 4s · done');
     expect(text(html)).toContain('2trace the gate2 calls · 4s · failed');
     expect(text(html)).toContain('3trace the gate2 calls · 8s · Reading loop.ts');
@@ -177,6 +179,24 @@ describe('busyLabel', () => {
       text: 'Writing tool call (bash) · 4.2k chars',
       tone: 'subagent',
     });
+    expect(busyLabel(live({ streamStall: 3000, callProgress, looping: true }))).toEqual({
+      text: 'Waiting 3s for the API',
+      tone: 'info',
+    });
+    expect(
+      busyLabel(
+        live({ streamStall: 45_000, streamStallNoData: 45_000, callProgress, looping: true }),
+      ),
+    ).toEqual({
+      text: 'Connection may be lost — no data for 45s',
+      tone: 'info',
+    });
+    expect(
+      busyLabel(live({ streamStall: 45_000, streamStallNoData: 45_000, streamStallOffline: true })),
+    ).toEqual({
+      text: 'Offline — no data for 45s',
+      tone: 'info',
+    });
     // The ordinary turn, thinking or running tools, rotates the working verbs.
     expect(busyLabel(live({ phase: 'tool' }))).toEqual({ text: null, tone: 'accent' });
   });
@@ -203,6 +223,18 @@ describe('BusyLine', () => {
     );
   });
 
+  it('times the turn from the server’s clock, outside what a screen reader is told', () => {
+    const now = Date.now();
+    const html = renderToStaticMarkup(
+      // This tab's clock runs a minute behind the server's.
+      <BusyLine text="Typechecking" tone="info" words since={now + 18_000} clockOffset={60_000} />,
+    );
+    expect(html).toContain('<span class="busy-elapsed" aria-hidden="true">· 42s</span>');
+    expect(renderToStaticMarkup(<BusyLine text={null} tone="accent" words />)).not.toContain(
+      'busy-elapsed',
+    );
+  });
+
   it('sweeps at the TUI’s pace for the label’s length', () => {
     const html = renderToStaticMarkup(<BusyLine text="Typechecking" tone="info" words={false} />);
     // (13 chars + 6 pause) × 2 ticks × 80ms.
@@ -222,14 +254,18 @@ describe('ReasoningBlock', () => {
     expect(html).not.toContain('**');
   });
 
-  it('live, offers no toggle; committed and long, the same window under one', () => {
-    const long = 'a\nb\nc\nd\ne\nf\ng\nh\ni';
+  it('live and committed, the whole thought sits in the same window', () => {
+    const long = Array.from({ length: 33 }, (_, i) => `line ${i + 1}`).join('\n');
+    // The cap is the viewport, not a row count: SSR has no layout to measure the overflow with,
+    // so the toggle is exercised in reasoningwindow.test.tsx; here the preview itself is checked.
     expect(renderToStaticMarkup(<ReasoningBlock text={long} live />)).not.toContain('<details');
     const done = renderToStaticMarkup(<ReasoningBlock text={long} />);
-    expect(done).toContain('<details');
-    expect(done).toMatch(/9 lines<svg class="reasoning-chevron"/);
-    // The chip says it opens; the preview carries no title of its own.
-    expect(done).not.toContain('title=');
     expect(done).toMatch(/reasoning-window reasoning-tail/);
+    // The preview carries no title of its own; the label above is the title.
+    expect(done).not.toContain('title=');
+  });
+  it('committed and short, the window carries no toggle', () => {
+    const short = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].join('\n');
+    expect(renderToStaticMarkup(<ReasoningBlock text={short} />)).not.toContain('<details');
   });
 });

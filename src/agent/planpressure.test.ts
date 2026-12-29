@@ -64,9 +64,17 @@ describe('planRoundCeiling', () => {
   });
 
   // The observed case: a 1M-window API run cut at round 12 having gathered ~200k chars against a
-  // write budget of ~3.4M.
-  it('allows 30 rounds while the write can still hold everything gathered', () => {
-    expect(planRoundCeiling({ transformBudgetChars: 3_386_070, gatheredChars: 200_000 })).toBe(30);
+  // write budget of ~3.4M. The roomy ceiling scales with that budget — one round per 32k chars.
+  it('scales with the write budget while the write can still hold everything gathered', () => {
+    expect(planRoundCeiling({ transformBudgetChars: 3_386_070, gatheredChars: 200_000 })).toBe(105);
+  });
+
+  // A budget under 30 × 32k chars (~277k tokens of window) keeps the absolute low end of 30.
+  it('keeps 30 as the floor for a window whose budget cannot buy more rounds', () => {
+    expect(planRoundCeiling({ transformBudgetChars: 431_718, gatheredChars: 200_000 })).toBe(30);
+    expect(planRoundCeiling({ transformBudgetChars: 959_999, gatheredChars: 200_000 })).toBe(30);
+    expect(planRoundCeiling({ transformBudgetChars: 960_000, gatheredChars: 200_000 })).toBe(30);
+    expect(planRoundCeiling({ transformBudgetChars: 992_000, gatheredChars: 200_000 })).toBe(31);
   });
 
   // A 24k window's write holds ~70k chars — a handful of reads — so small models keep today's 12.

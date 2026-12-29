@@ -9,7 +9,7 @@ assumed. Reika is Apache-2.0, so lifting code is fine as long as you keep the li
 [NOTICE](../NOTICE).
 
 The short version: **individual modules lift out easily, and the agent loop doesn't.** `src/` is
-over 60k lines across about 250 files, one concept per file, so most subsystems are a file or two with
+over 70k lines across about 280 files, one concept per file, so most subsystems are a file or two with
 few local imports. The exception is [`src/agent/loop.ts`](../src/agent/loop.ts) (over 5,000 lines), where
 context management, loop breaking, the plan gates and the provider latches all meet. Fork the
 pieces, not the loop.
@@ -57,12 +57,13 @@ local imports and a colocated test usually lifts out too; check its imports befo
 
 ### Context and repo
 
-| Module                                                | What it does                                                                                                                   | Local imports     |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
-| [`context/repomap.ts`](../src/context/repomap.ts)     | A repo map from a per-language regex table, with no parser dependency                                                          | `limit`, `_walk`  |
-| [`context/gitignore.ts`](../src/context/gitignore.ts) | Loads nested `.gitignore` files re-rooted to their own directory, plus `.git/info/exclude`, into one matcher                   | `gitdir`, `_walk` |
-| [`tools/_deps.ts`](../src/tools/_deps.ts)             | Checks the packages an edit imports against what is installed, so a hallucinated dependency surfaces at edit time (JS/TS only) | types only        |
-| [`check/typecheck.ts`](../src/check/typecheck.ts)     | Runs `tsc --noEmit` before and after a turn's edits and reports only the errors the edits introduced; fails open               | `_sandbox`        |
+| Module                                                              | What it does                                                                                                                   | Local imports                        |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| [`context/repomap.ts`](../src/context/repomap.ts)                   | A repo map from the per-language regex table, with no parser dependency                                                        | `repomaplanguages`, `limit`, `_walk` |
+| [`context/repomaplanguages.ts`](../src/context/repomaplanguages.ts) | The per-language regex table: which extensions it covers, what counts as a definition, what the file exposes                   | none                                 |
+| [`context/gitignore.ts`](../src/context/gitignore.ts)               | Loads nested `.gitignore` files re-rooted to their own directory, plus `.git/info/exclude`, into one matcher                   | `gitdir`, `_walk`                    |
+| [`tools/_deps.ts`](../src/tools/_deps.ts)                           | Checks the packages an edit imports against what is installed, so a hallucinated dependency surfaces at edit time (JS/TS only) | types only                           |
+| [`check/typecheck.ts`](../src/check/typecheck.ts)                   | Runs `tsc --noEmit` before and after a turn's edits and reports only the errors the edits introduced; fails open               | `_sandbox`                           |
 
 ### Loop instrumentation
 

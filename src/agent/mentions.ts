@@ -29,7 +29,7 @@ export type MentionExpansion = {
   // platform, no text in the image). A silently dropped attachment is indistinguishable from the
   // model ignoring it, so these go to the scrollback rather than nowhere.
   notices: string[];
-  // Lines for work that went well and took a while, so the spinner is not its only trace.
+  // Lines for what was attached or took a while, so the spinner is not its only trace.
   receipts: string[];
 };
 
@@ -43,6 +43,8 @@ export async function expandMentions(
     ocrLangs?: string[];
     signal?: AbortSignal;
     onPdf?: (name: string) => void;
+    // The vision model behind `ocr`; absent when it is text recognition alone.
+    visionModel?: string;
     figures?: FigureReader;
     onFigurePage?: (name: string, page: number) => void;
     // Whether this turn has the `read` tool. Undefined means yes.
@@ -62,9 +64,12 @@ export async function expandMentions(
   for (const written of [...mentions, ...bareImages]) {
     const { mention, full } = await resolveMention(written, cwd);
     if (IMAGE_EXTS.has(extname(full).toLowerCase())) {
-      const block = await expandImageMention(full, mention, opts?.ocr, notices, opts?.signal);
-      if (block) {
-        blocks.push(block);
+      const text = await readImageMention(full, opts?.ocr, notices, opts?.signal);
+      if (text !== null) {
+        const label = attachedImageLabel(Boolean(opts?.visionModel), opts?.canRead !== false);
+        blocks.push(`${label}\n${imageBlock({ path: mention }, text)}`);
+        const how = opts?.visionModel ? `described by ${opts.visionModel}` : 'read from the image';
+        receipts.push(`Attached ${mention} — ${text.length} chars ${how}.`);
         found.push(mention);
       }
       continue;
@@ -140,12 +145,21 @@ export async function expandMentions(
   return { augmented, display: input, found, notices, receipts };
 }
 
+// Without it, "read shot.png" under a bare block left the model weighing whether to read the file
+// again, which costs another vision call.
+export function attachedImageLabel(described: boolean, canRead: boolean): string {
+  const what = described
+    ? "a vision model's description of it, not the image itself"
+    : 'the text system OCR recognized in it, not the image itself';
+  const again = canRead ? ' Reading it again gives nothing new unless the file changes.' : '';
+  return `(reika already read this image for this message. Below is ${what}.${again})`;
+}
+
 // An image mention can't be inlined as text, so it goes through OCR. Failures are reported
 // rather than swallowed: an image the user deliberately attached is not something to drop
 // quietly the way an unreadable @mention is.
-async function expandImageMention(
+async function readImageMention(
   full: string,
-  mention: string,
   ocr: OcrProvider | undefined,
   notices: string[],
   signal?: AbortSignal,
@@ -177,7 +191,7 @@ async function expandImageMention(
     );
     return null;
   }
-  return imageBlock({ path: mention }, result.text);
+  return result.text;
 }
 
 function expandHome(p: string): string {

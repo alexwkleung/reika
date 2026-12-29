@@ -7,8 +7,14 @@ import {
   probeModelLimits,
   type ModelLimitsProbe,
 } from './provider/modellimits.js';
-import { bootstrap, refitRepoMap } from './context/bootstrap.js';
 import {
+  bootstrap,
+  instructionsBudgetFor,
+  refitInstructions,
+  refitRepoMap,
+} from './context/bootstrap.js';
+import {
+  basicTools,
   chatTools,
   chooseSearchBackend,
   defaultTools,
@@ -29,6 +35,7 @@ import { setDisplayRoot } from './ui/paths.js';
 import { kFormat } from './display/format.js';
 import { planWritten } from './ui/commands.js';
 import {
+  isBasicPrompt,
   isMinimalPrompt,
   isGrindPrompt,
   turnPromptMode,
@@ -45,6 +52,7 @@ import type {
   Profile,
   RawConfig,
   ResolvedConfig,
+  Side,
   Tool,
   Usage,
 } from './types.js';
@@ -68,6 +76,7 @@ export type SessionEvents = Partial<
     | 'onPromptProgress'
     | 'onToolCallProgress'
     | 'onRateLimitWait'
+    | 'onStreamStall'
     | 'onPhase'
     | 'onSubagent'
     | 'onSubagentRows'
@@ -108,6 +117,7 @@ export type ToolLists = {
   agent: Tool[];
   plan: Tool[];
   chat: Tool[];
+  basic: Tool[];
   minimal: Tool[];
   grind: Tool[];
 };
@@ -157,8 +167,6 @@ export type SessionSnapshot = {
   bundle: ContextBundle;
 };
 
-type Side = 'agent' | 'chat';
-
 export type Session = {
   readonly bundle: ContextBundle;
   // The active profile resolved onto the config — what a turn runs with.
@@ -198,11 +206,12 @@ export type Session = {
   setProfile(name: string): Promise<Message[]>;
   addProfile(name: string, profile: Profile): void;
   updateBundle(update: (bundle: ContextBundle) => ContextBundle): void;
-  // Chat keeps its own model history (isolated from agent/plan/shell); crossing the boundary stashes
-  // the side being left and restores the other.
+  // Chat and basic each keep their own model history (isolated from agent/plan/shell and from each
+  // other); crossing the boundary stashes the side being left and restores the other.
   switchSide(side: Side): void;
-  // Replaces both sides' model history with a resumed conversation.
-  loadHistory(active: Message[], other: Message[]): void;
+  // Replaces every side's model history with a resumed conversation; the side on screen is the one
+  // `switchSide` last moved to.
+  loadHistory(sides: Partial<Record<Side, Message[]>>): void;
   // Drops the conversation and everything measured about it. What was learned about the engine stays:
   // the model is the same one, and a switch after this goes through `setProfile`.
   reset(): void;
@@ -235,15 +244,17 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   ]);
   const startProfile = cfg.profiles[profile] ?? cfg.profiles.default;
   if (probed) cfg = withProbedLimits(cfg, profile, probed);
-  // The map is packed to the window's budget, which the probe above only now supplies. Re-fit on
-  // every change below too: a /model switch or a late probe can move the window, and a /cd brings
-  // a bundle packed to the default.
-  const fitRepoMap = (b: ContextBundle): ContextBundle =>
-    refitRepoMap(
-      b,
-      repoMapBudgetFor(resolveProfile(cfg, profile).contextWindow, cfg.repoMapBudget),
+  // The map and the instructions are both fitted to the window, which the probe above only now
+  // supplies. Re-fit on every change below too: a /model switch or a late probe can move the
+  // window, and a /cd brings a bundle loaded at the defaults.
+  const fitBundle = (b: ContextBundle): ContextBundle => {
+    const window = resolveProfile(cfg, profile).contextWindow;
+    return refitInstructions(
+      refitRepoMap(b, repoMapBudgetFor(window, cfg.repoMapBudget)),
+      instructionsBudgetFor(window),
     );
-  let bundle = fitRepoMap(booted);
+  };
+  let bundle = fitBundle(booted);
   setDisplayRoot(bundle.cwd);
   // Profiles whose probe reached no server (llama-server still loading): asked again at the next
   // submit on that profile, awaited so the window governs that turn rather than the one after.
@@ -265,14 +276,16 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   const offline = isOffline();
   const filter = (tools: Tool[]): Tool[] =>
     opts.canAsk === false ? tools.filter(t => t.name !== 'ask_user') : tools;
+  const subagentBaseURL = cfg.subagentBaseURL ?? resolveProfile(cfg, profile).baseURL;
   const lists: ToolLists = {
     // MCP tools ride the agent list only, by the rule that decides every other list: a mode's
     // guarantee is structural, and an MCP tool is opaque to the harness — nothing here can prove a
     // server's tool does not write files, so plan mode (which cannot mutate the repo) and chat
     // (no filesystem or shell) cannot have one. Agent mode is where an added capability belongs.
-    agent: filter([...defaultTools(cfg, { offline }), ...mcp.tools]),
+    agent: filter([...defaultTools(cfg, { offline, subagentBaseURL }), ...mcp.tools]),
     plan: filter(planTools(cfg, { offline })),
     chat: filter(chatTools(cfg, { offline })),
+    basic: filter(basicTools()),
     minimal: filter(minimalTools()),
     grind: filter(grindTools(cfg, { offline })),
   };
@@ -296,7 +309,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   const listeners = new Set<() => void>();
   let snapshot: SessionSnapshot = { config: cfg, profile, bundle };
   const changed = (): void => {
-    bundle = fitRepoMap(bundle);
+    bundle = fitBundle(bundle);
     snapshot = { config: cfg, profile, bundle };
     for (const l of listeners) l();
   };
@@ -364,6 +377,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         promptMode: turnPromptMode(active),
         minimalPrompt: isMinimalPrompt(active),
         grindPrompt: isGrindPrompt(active),
+        basicPrompt: isBasicPrompt(active),
         // Plan refinement (#46) is for plan-mode follow-ups only — a vibe-chain turn (recorded as
         // vibe) never refines, since its plan phase is a new task even when a plan sits right above.
         allowRefine: turnRefines(recorded),
@@ -556,9 +570,12 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
       delete stashed[next];
       side = next;
     },
-    loadHistory: (active, other) => {
-      history = active;
-      stashed = { [side === 'chat' ? 'agent' : 'chat']: other };
+    loadHistory: sides => {
+      history = sides[side] ?? [];
+      stashed = {};
+      for (const other of ['agent', 'chat', 'basic'] as Side[]) {
+        if (other !== side && sides[other]) stashed[other] = sides[other];
+      }
     },
     reset,
   };

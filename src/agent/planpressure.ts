@@ -30,12 +30,23 @@ const STOP_ROUND = 6;
 // novelty stall and the loop breakers already end a finished or a stuck exploration. 12 is sized for
 // ~16k windows, where the model over-gathers against the plan write's findings budget well before
 // then (~26k tokens read against ~10k), so later rounds gather what the write cannot hold. While the
-// write CAN still hold everything gathered, it is 30: a 1M-window API run was cut at 12 having
-// gathered a fraction of that budget, with fill pressure never above `none`. Keyed on the budget,
-// not on fill, because fill does not climb on a small window — the shed holds it near half while
-// the model keeps reading (measured: 0.49 at round 12 on 24k), so a fill rule handed small models 30.
+// write CAN still hold everything gathered, the ceiling is ROOMY_ROUND_CEILING at least, and one
+// round per ROOMY_ROUND_CHARS of that budget above it: a 1M-window API run was cut at 12 having
+// gathered a fraction of its budget, with fill pressure never above `none`, and a stronger model on
+// a big window would hit any fixed cap the same way. Keyed on the budget, not on fill, because fill
+// does not climb on a small window — the shed holds it near half while the model keeps reading
+// (measured: 0.49 at round 12 on 24k), so a fill rule handed small models the roomy ceiling.
+// Scaling rather than another fixed number keeps the ceiling agnostic: the budget comes from the
+// engine's own context window (`planTransformBudgetChars`), so no per-model constant has to be
+// picked. 32k chars (~8k tokens) per round is deliberately conservative against the observed gather
+// (everything read over 12 rounds: ~104k chars on 24k, ~200k on the 1M run), so the ceiling lands
+// before the budget fills — the budget gate below remains the real stop, and the ceiling falls back
+// to 12 the moment gathered findings outgrow it.
 const ROUND_CEILING = 12;
+// The absolute low end for a window with room: any window whose budget stays under
+// 30 × ROOMY_ROUND_CHARS (~277k tokens) keeps this.
 const ROOMY_ROUND_CEILING = 30;
+const ROOMY_ROUND_CHARS = 32_000;
 // With the roomy ceiling the fill schedule can stay `none` to the end, so the ceiling would land
 // unannounced. Ramp to firm this many rounds before it, and to STOP on its last round.
 const CEILING_FIRM_ROUNDS = 3;
@@ -46,7 +57,8 @@ export function planRoundCeiling(opts: {
   gatheredChars: number;
 }): number {
   if (opts.transformBudgetChars === undefined) return ROUND_CEILING;
-  return opts.gatheredChars < opts.transformBudgetChars ? ROOMY_ROUND_CEILING : ROUND_CEILING;
+  if (opts.gatheredChars >= opts.transformBudgetChars) return ROUND_CEILING;
+  return Math.max(ROOMY_ROUND_CEILING, Math.floor(opts.transformBudgetChars / ROOMY_ROUND_CHARS));
 }
 
 // Only the roomy ceiling ramps: under 12 the round schedule has already said STOP at 6.

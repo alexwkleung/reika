@@ -215,6 +215,13 @@ export function History({
     }
     refused(r);
   };
+  // A resume can ask which folder to open in (#1426), and the drawer would cover the question.
+  useEffect(() => {
+    if (!waiting || pending === null || asPane || !drawerOpen) return;
+    setFilter('');
+    setQuery('');
+    setDrawerOpen(false);
+  }, [waiting, pending, asPane, drawerOpen]);
   const refused = (r: Exclude<Awaited<ReturnType<Send>>, { kind: 'ok' }>) => {
     if (r.kind === 'conflict') {
       setError(r.error.replace(/^./, c => c.toUpperCase()) + '.');
@@ -356,10 +363,11 @@ export function History({
                 <span className="history-title">
                   <span className="history-title-text">{sessionTitle(entry)}</span>
                   {entry.chat ? <span className="history-tag">chat</span> : null}
+                  {entry.basic ? <span className="history-tag">basic</span> : null}
                 </span>
                 {/* No "Opening…" in its place: a resume lands in a moment, and the swap read as a
                     flicker. The disabled rows already say something is under way. */}
-                <span className="history-meta">{sessionMeta(entry, now)}</span>
+                <span className="history-meta">{sessionMeta(entry, now, session?.cwd)}</span>
               </button>
             </li>
           );

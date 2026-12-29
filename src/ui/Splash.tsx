@@ -1,4 +1,5 @@
 import { Box, Text } from 'ink';
+import { ORCHID_RAMP } from '../display/palette.js';
 import { glyphs } from './glyphs.js';
 import { theme } from './theme.js';
 import { displayCwd } from './scrub.js';
@@ -14,15 +15,14 @@ import { contentWidth } from './layout.js';
 const BAR = '▐';
 // The filled florette (✿, U+273F) leads the name — reika (レイカ) means "beautiful flower".
 const MARK = glyphs.brand;
-const RAMP_START = [0xed, 0xc4, 0xe8];
-const RAMP_END = [0xa1, 0x3d, 0x93];
 const NAME = 'Reika';
 
 /** `n` evenly spaced stops along the ramp, start and end inclusive. */
 function ramp(n: number): string[] {
   return Array.from({ length: n }, (_, i) => {
     const t = n > 1 ? i / (n - 1) : 0;
-    const hex = RAMP_START.map((c, k) => Math.round(c + (RAMP_END[k] - c) * t))
+    const hex = ORCHID_RAMP[0]
+      .map((c, k) => Math.round(c + (ORCHID_RAMP[1][k] - c) * t))
       .map(c => c.toString(16).padStart(2, '0'))
       .join('');
     return `#${hex}`;

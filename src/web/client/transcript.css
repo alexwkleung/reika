@@ -186,13 +186,26 @@
 .reasoning-details[open] ~ .reasoning-tail-toggle {
   display: none;
 }
-/* REASONING_WINDOW_ROWS (blocks.tsx) rows, filled from the bottom; once full, the oldest row fades at the top. */
+/* Capped to the transcript viewport less the Thinking header and a few rows of air above it
+   (--reika-transcript-h, measured in App.tsx), filled from the bottom; once full, the oldest row
+   fades at the top. The air is the terminal's: its live region reserves rows under the viewport
+   top, so a long thought never runs to the edge of the screen. Never under 8 rows: a tall dialog
+   on a short window leaves the transcript almost no height. */
 .reasoning-window {
-  max-height: calc(8 * 1.6em);
+  --reasoning-air: calc(3 * 1.6em);
+  max-height: max(8 * 1.6em, var(--reika-transcript-h) - 1.6em - var(--reasoning-air));
   overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+}
+/* The plan is drawn under the live thought. The commit drops this and adds rows at the top only, so
+   the text being followed stays put. */
+.live .reasoning-window {
+  max-height: max(
+    8 * 1.6em,
+    var(--reika-transcript-h) - var(--reika-live-plan-h) - 1.6em - var(--reasoning-air)
+  );
 }
 .reasoning-window > .reasoning-text {
   flex: none;
@@ -420,6 +433,53 @@
 }
 .row-shell .command-tail {
   margin-top: 0.3em;
+}
+
+/* The vision model's descriptions under a read row (#1363): the preview the terminal cuts, and on
+   the page a <details> that opens the rest. Muted, like a command's tail: it is what the model was
+   told, not what Reika is saying. */
+.vision {
+  font-size: 0.88em;
+  color: var(--reika-muted);
+}
+.vision-head {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vision summary {
+  display: block;
+  cursor: pointer;
+  list-style: none;
+}
+.vision summary::-webkit-details-marker {
+  display: none;
+}
+.vision-toggle {
+  display: block;
+  margin-top: 0.2em;
+  color: var(--reika-secondary);
+  text-decoration: underline dotted;
+}
+/* Open, the notes below say what the preview only started to: the cut preview would sit above the
+   whole descriptions, with `…(N more described)` counting the ones listed right under it. */
+.vision-close-hint {
+  display: none;
+}
+.vision[open] .vision-head,
+.vision[open] .vision-open-hint {
+  display: none;
+}
+.vision[open] .vision-close-hint {
+  display: block;
+}
+.vision-note {
+  margin-top: 0.3em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vision-label {
+  color: var(--reika-secondary);
 }
 
 .change + .change {

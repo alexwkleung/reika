@@ -1,8 +1,10 @@
+import { useMemo } from 'react';
 import { Box, Text } from 'ink';
 import { glyphs } from './glyphs.js';
 import { theme } from './theme.js';
 import { renderInlineMarkdown } from './markdown.js';
 import { scrubDisplay } from './scrub.js';
+import { scrubGeneration } from './identity.js';
 import type { PlanStep } from '../agent/plantrack.js';
 import { planWindow } from '../display/planwindow.js';
 
@@ -22,7 +24,23 @@ export function planProgressRows(steps: PlanStep[]): number {
 export function PlanProgress({ steps }: { steps: PlanStep[] }) {
   const done = steps.filter(s => s.done).length;
   const waived = steps.filter(s => s.waived).length;
-  const { collapsedDone, visible, hiddenTail } = planWindow(steps);
+  // The window and each step's inline markdown are held together: this panel sits in the live
+  // region, and App owns the stream state, so the whole frame re-renders on every 33ms flush of a
+  // turn that is implementing the plan — where nothing about the checklist has changed. `steps` is
+  // the controller's live array, replaced only when a step flips, so the identity holds across all
+  // of those. The labels are indexed with `visible` by position. `scrubGeneration()` because
+  // `scrubDisplay` bakes the current rule list into its output: `/anon on|off` swaps the rules
+  // without touching `steps`, and the panel outlives the turn, so it would otherwise keep showing
+  // the name the user just asked to hide (identity.ts).
+  const scrubAt = scrubGeneration();
+  const { collapsedDone, visible, hiddenTail, labels } = useMemo(() => {
+    const shown = planWindow(steps);
+    return {
+      ...shown,
+      labels: shown.visible.map(s => renderInlineMarkdown(scrubDisplay(s.text))),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [steps, scrubAt]);
   const nextIdx = visible.findIndex(s => !s.done && !s.waived);
   return (
     <Box flexDirection="column" marginTop={1}>
@@ -67,7 +85,7 @@ export function PlanProgress({ steps }: { steps: PlanStep[] }) {
                   ? `${glyphs.next} `
                   : '· '}
           </Text>
-          {s.n}. {renderInlineMarkdown(scrubDisplay(s.text))}
+          {s.n}. {labels[i]}
         </Text>
       ))}
       {hiddenTail > 0 ? <Text color={theme.muted}>… {hiddenTail} more</Text> : null}

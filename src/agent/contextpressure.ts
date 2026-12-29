@@ -28,9 +28,9 @@
 // stale), freezes once rendered, and ages away with its payload at the very shed it warned about.
 //
 // Default ON since 2026-12-24 (`REIKA_CONTEXT_NOTICE=0` is the baseline arm): one standing line in
-// the request tail, agent turns only, its bytes changing only at a band crossing, so the worst case
-// is the ink it costs. The band is still a guess until it is run against a baseline. Read per call;
-// strict no-op when off.
+// the request tail, agent turns (grind's included), its bytes changing only at a band crossing, so
+// the worst case is the ink it costs. The band is still a guess until it is run against a baseline.
+// Read per call; strict no-op when off.
 
 import type { PromptMode } from './prompt.js';
 import { READ_COST_TOKENS } from './subagentpressure.js';
@@ -51,20 +51,24 @@ export function contextNoticeEnabled(): boolean {
   return process.env.REIKA_CONTEXT_NOTICE !== '0';
 }
 
-// Which turns the line belongs to: agent turns only. Plan mode already gets a fill ladder of its
-// own (`planpressure.ts`, same `planFill` number) and would otherwise read two thresholds for one
-// quantity; chat has no file tools; minimal and grind are the fixed work surfaces the
-// background-tool exclusion skips for the same reason; and a subagent is a report round with its
-// own directive (`SUBAGENT_REPORT_DIRECTIVE`).
+// Which turns the line belongs to: agent turns, grind's included. Plan mode already gets a fill
+// ladder of its own (`planpressure.ts`, same `planFill` number) and would otherwise read two
+// thresholds for one quantity; chat has no edit for the line to ask for; basic has no tools at all
+// (#1474) so its advice ("read narrower", "grep first", "make the edit now") is all unavailable;
+// minimal is the fixed work surface with nothing to read narrowly; and a subagent is a report
+// round with its own directive (`SUBAGENT_REPORT_DIRECTIVE`). Grind reads more and runs longer than
+// any other turn shape, which is the case the line was written for — withholding it there was the
+// background-tool exclusion applied by analogy, and it did not hold.
 export function contextNoticeScope(opts: {
   promptMode?: PromptMode;
   minimalPrompt?: boolean;
   grindPrompt?: boolean;
+  basicPrompt?: boolean;
   reportAtCap?: boolean;
 }): boolean {
   if (opts.reportAtCap) return false;
   if (opts.promptMode === 'plan' || opts.promptMode === 'chat') return false;
-  return !opts.minimalPrompt && !opts.grindPrompt;
+  return !opts.minimalPrompt && !opts.basicPrompt;
 }
 
 // Band in whole tenths of the threshold: 0 = no line, 60..100 = the floor of the fill, in percent.

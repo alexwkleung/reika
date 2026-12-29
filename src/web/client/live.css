@@ -140,6 +140,10 @@
   animation-timing-function: linear;
   animation-iteration-count: infinite;
 }
+.busy-elapsed {
+  color: var(--reika-muted);
+  font-variant-numeric: tabular-nums;
+}
 @keyframes busy-sweep {
   from {
     background-position: 100% 0;

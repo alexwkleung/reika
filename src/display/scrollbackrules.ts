@@ -136,7 +136,9 @@ export function noticeLead(wrapped: string): string {
 }
 
 export function hasBlockUnderSummary(msg: Message): boolean {
-  return msg.role === 'tool' && !!(msg.diff || msg.command || msg.changes);
+  return (
+    msg.role === 'tool' && !!(msg.diff || msg.command || msg.changes || msg.visionNotes?.length)
+  );
 }
 
 export function formatArgs(

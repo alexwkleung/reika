@@ -12,6 +12,7 @@ import {
   kFormat,
 } from '../display/format.js';
 import { foldedAssistantFields } from '../display/reasoningfold.js';
+import { visionHead } from '../display/visionhead.js';
 
 // Bump when the on-disk shape changes incompatibly. The meta record carries this so a future
 // persistent-sessions loader (which will append message records the same way) can migrate old
@@ -79,6 +80,12 @@ export type TranscriptMeta = {
   model: string;
   baseURL: string;
   cwd: string;
+  // The repo the session ran in (#1426): the shared git dir every worktree of it has, and the
+  // folder's path inside its checkout ('' at the root, `packages/a` below). Absent outside a git
+  // repo, and from transcripts written before #1426; a listing falls back to `cwd` when the folder
+  // still exists, and leaves the session out when it does not.
+  repo?: string;
+  rel?: string;
   messageCount: number;
   // Mode the session was in when it was saved. The per-turn history is derived, not passed:
   // `modes` below is computed from the messages themselves so the two can never disagree.
@@ -94,6 +101,8 @@ export type TranscriptMeta = {
   // chat apart (#875). Auto-save counts the chat segment; a chat-mode /save counts its scrollback
   // (#882).
   chatTurns?: number;
+  // Real turns in the basic side, on the same terms (#1474).
+  basicTurns?: number;
 };
 
 // What a front end tracks between saves to fill the usage block: the status line's own operands.
@@ -116,6 +125,9 @@ export function buildTranscriptMeta(opts: {
   model: string;
   baseURL: string;
   cwd: string;
+  // Where the folder sits in its repo (#1426), when it is in one.
+  repo?: string;
+  rel?: string;
   mode: Mode;
   status: TranscriptStatus;
   midTurn: boolean;
@@ -148,6 +160,7 @@ export function buildTranscriptMeta(opts: {
     model: opts.model,
     baseURL: opts.baseURL,
     cwd: opts.cwd,
+    ...(opts.repo !== undefined ? { repo: opts.repo, rel: opts.rel ?? '' } : {}),
     messageCount: msgs.length,
     mode: opts.mode,
     usage,
@@ -467,6 +480,9 @@ function renderMessageTxt(msg: Message): string | null {
         if (msg.changes.more > 0) lines.push(`    …${msg.changes.more} more files changed`);
       }
       for (const r of msg.results ?? []) lines.push(`    ${r.url}`);
+      // What the vision model said (#1363), as the terminal draws it: the .txt is the shareable
+      // copy of the screen, and the JSONL underneath keeps the whole description.
+      if (msg.visionNotes?.length) lines.push(indent(visionHead(msg.visionNotes).text, 4));
       return lines.join('\n');
     }
     case 'shell': {
@@ -542,6 +558,9 @@ function redactMessage(msg: Message, cwd: string): Message {
         ...(msg.results
           ? { results: msg.results.map(r => ({ title: red(r.title), url: red(r.url) })) }
           : {}),
+        ...(msg.subagentFiles
+          ? { subagentFiles: msg.subagentFiles.map(f => ({ ...f, path: red(f.path) })) }
+          : {}),
         ...(msg.changes
           ? {
               changes: {
@@ -561,6 +580,17 @@ function redactMessage(msg: Message, cwd: string): Message {
                 text: red(msg.command.text),
                 outputTail: red(msg.command.outputTail),
               },
+            }
+          : {}),
+        // The vision model's words about a picture of the user's screen, so the same scrub as a
+        // command's output: the JSONL and the .txt must not disagree about what leaked.
+        ...(msg.visionNotes
+          ? {
+              visionNotes: msg.visionNotes.map(n => ({
+                ...n,
+                ...(n.label !== undefined ? { label: red(n.label) } : {}),
+                text: red(n.text),
+              })),
             }
           : {}),
       };
@@ -591,9 +621,11 @@ function scrub(s: string, cwd: string): string {
 
 // The meta header carries the absolute cwd on its own. Scrubbing it against itself would empty
 // the field (the cwd-prefix rule needs a trailing separator), so it collapses to `~/…` via the
-// home rule and stays readable.
+// home rule and stays readable. The repo place is dropped: only an auto-saved session's listing
+// reads it, and those are never redacted.
 function scrubMeta(meta: TranscriptMeta): TranscriptMeta {
-  return { ...meta, cwd: scrub(meta.cwd, meta.cwd), model: scrub(meta.model, meta.cwd) };
+  const { repo: _repo, rel: _rel, ...rest } = meta;
+  return { ...rest, cwd: scrub(meta.cwd, meta.cwd), model: scrub(meta.model, meta.cwd) };
 }
 
 function capitalize(s: string): string {

@@ -2,7 +2,7 @@
 
 > 本页是[英文页面](../contributors.md)的简体中文译文。英文为准，译文可能滞后。
 
-<!-- translated-from: 1ac0513 -->
+<!-- translated-from: eca3119 -->
 
 [← README](../../README.md)
 

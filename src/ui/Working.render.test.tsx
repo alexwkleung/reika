@@ -1,10 +1,21 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Box } from 'ink';
 import { render } from 'ink-testing-library';
 import chalk from 'chalk';
 import { Working } from './Working.js';
+import { theme } from './theme.js';
+import { busyTimelineFaults } from '../display/busytimeline.fixture.js';
 import { shimmerRamp } from '../display/shimmer.js';
-import { WORKING_WORDS, nextSweep, nextWordIndex, ticksPerWord } from '../display/workingwords.js';
+import {
+  nextSweep,
+  nextWordIndex,
+  SHIMMER_PAUSE,
+  SHIMMER_STEP,
+  TICK_MS,
+  ticksPerWord,
+  WORKING_WORDS,
+} from '../display/workingwords.js';
 
 const plain = (s: string | undefined) => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 
@@ -29,6 +40,48 @@ describe('WORKING_WORDS', () => {
 
   it('holds a longer word longer, so it is swept in full', () => {
     expect(ticksPerWord('Photosynthesizing')).toBeGreaterThan(ticksPerWord('Budding'));
+  });
+
+  // One capitalized word, nothing else: the busy line appends "…" to it and the web page's test
+  // reads the word back off the rendered label.
+  it('is one plain capitalized word each', () => {
+    expect(WORKING_WORDS.filter(w => !/^[A-Z][a-z]+$/.test(w))).toEqual([]);
+  });
+
+  // ~0.64s per letter (`ticksPerWord`), so a 25-char coinage would sit on the line half a minute
+  // after the turn moved on. 17 is what Photosynthesizing already takes (~15s).
+  it('keeps every word short enough to pass in a moment', () => {
+    const longest = WORKING_WORDS.reduce((a, b) => (b.length > a.length ? b : a));
+    expect(longest.length).toBeLessThanOrEqual(17);
+  });
+
+  // The rotation shares the busy line with real status. A word naming something the harness
+  // actually does would read as one — and the harness label wins, so the user sees the pool promise
+  // a state it cannot show. Mirrors the busy labels in App.tsx and format.ts, and TOOL_VERBS there.
+  const HARNESS_WORDS = [
+    'Typechecking',
+    'Recovering',
+    'Thinking',
+    'Processing',
+    'Waiting',
+    'Writing',
+    'Reading',
+    'Listing',
+    'Matching',
+    'Editing',
+    'Running',
+    'Fetching',
+    'Searching',
+    'Asking',
+    'Delegating',
+    'Starting',
+    'Calling',
+    'Pasting',
+    'Expanding',
+    'Resuming',
+  ];
+  it('never names a state the harness reports itself', () => {
+    expect(WORKING_WORDS.filter(w => HARNESS_WORDS.includes(w))).toEqual([]);
   });
 });
 
@@ -141,6 +194,71 @@ describe('shimmer sweep (#914)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(tipColumn(app.lastFrame(), other)).toBeLessThan(4);
     app.unmount();
+  });
+});
+
+describe('Working through a long turn', () => {
+  const level = chalk.level;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    chalk.level = 3;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    chalk.level = level;
+  });
+
+  it('keeps the spinner, the glow and the words moving as harness labels come and go', async () => {
+    const app = render(<Working words={WORKING_WORDS} />);
+    // The interval starts with the mount's effect, so let that run before the first tick.
+    await vi.advanceTimersByTimeAsync(0);
+    const line = () => plain(app.lastFrame()).trim();
+    const faults = await busyTimelineFaults({
+      show: async (text, tone) => {
+        app.rerender(
+          <Working label={text ?? undefined} words={WORKING_WORDS} accent={theme[tone]} />,
+        );
+        await vi.advanceTimersByTimeAsync(0);
+      },
+      tick: async () => {
+        await vi.advanceTimersByTimeAsync(TICK_MS);
+      },
+      label: () => line().slice(2).replace(/…$/, ''),
+      spinner: () => line()[0]!,
+      glow: {
+        // The label with its colors, past the spinner's own cell.
+        at: () => (app.lastFrame() ?? '').trim().replace(/[\u2800-\u28ff]/, ''),
+        longestStill: (SHIMMER_PAUSE + 1) * SHIMMER_STEP,
+      },
+    });
+    expect(faults).toEqual([]);
+    app.unmount();
+  });
+});
+
+describe('Working in a narrow pane (#1410)', () => {
+  const level = chalk.level;
+  afterEach(() => {
+    chalk.level = level;
+  });
+
+  const label = 'Connection may be lost — no data for 45s';
+  it.each([1, 3] as const)('cuts the label at its end on one row (color level %i)', color => {
+    chalk.level = color;
+    const at = (width: number) => {
+      const app = render(
+        <Box width={width}>
+          <Working label={label} elapsed={75} />
+        </Box>,
+      );
+      const rows = plain(app.lastFrame()).split('\n').filter(Boolean);
+      app.unmount();
+      return rows;
+    };
+    expect(at(60)[0]).toContain(`${label}… · 1m 15s`);
+    const narrow = at(36);
+    expect(narrow).toHaveLength(1);
+    expect(narrow[0]).toMatch(/^\S Connection may be lost —… · 1m 15s$/);
   });
 });
 

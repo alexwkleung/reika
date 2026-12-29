@@ -1,5 +1,5 @@
 import type { Message, ToolCall } from '../types.js';
-import { compactionNoteHeader } from './compactionreport.js';
+import { compactionNoteHeader, cutNoteMiddle } from './compactionreport.js';
 import { DEFAULT_MIN_GEN_TOKENS } from '../provider/budget.js';
 import { CHARS_PER_TOKEN } from '../provider/tokens.js';
 import {
@@ -665,7 +665,7 @@ function summaryRange(summary: string): [number, number] | null {
   return one ? [Number(one[1]), Number(one[1])] : null;
 }
 
-// Record one tool result against the file it addressed. Failed and declined calls are skipped:
+// Record one tool result against the file it addressed. Failed, declined and never-run calls are skipped:
 // naming a file the turn never actually read is the same lie as naming a directory.
 function noteFile(
   files: Map<string, [number, number][]>,
@@ -675,7 +675,7 @@ function noteFile(
   if (!call || !FILE_TOOLS.has(call.name)) return;
   const path = call.args.path;
   if (typeof path !== 'string' || !path) return;
-  if (/^\S+ (failed|declined|timeout)\b/i.test(summary)) return;
+  if (/^\S+ (failed|declined|timeout|not run)\b/i.test(summary)) return;
   const ranges = files.get(path) ?? [];
   const range = summaryRange(summary);
   if (range) ranges.push(range);
@@ -792,7 +792,7 @@ function buildRecap(span: Message[], avail: number, calib: number, note?: Compac
       noteFile(files, calls.get(m.callId), m.summary);
       notePage(pages, calls.get(m.callId), m.summary);
       noteSearch(searches, calls.get(m.callId), m.summary);
-      add(`  · ${trunc(m.summary)}`);
+      add(`  · ${truncKeepingOutcome(m.summary)}`);
     }
   }
   flush();
@@ -894,14 +894,20 @@ function buildRecap(span: Message[], avail: number, calib: number, note?: Compac
 // entry legible at all, so it is kept and the entry's own `→` rounds are dropped oldest-first —
 // the most recent rounds are the ones that describe where the turn actually got to. Returns null
 // when not even the header fits, in which case the caller keeps nothing rather than a fragment.
-// A note is fitted from the FRONT, unlike a ledger entry (fitEntry keeps the newest rounds): the
-// model leads with what it established, and its header must survive so the words stay its own.
+// A note keeps both ends (`cutNoteMiddle`), unlike a ledger entry (fitEntry keeps the newest rounds),
+// and its header must survive so the words stay its own.
 function fitNote(note: CompactionNote, budget: number): string | null {
   const header = compactionNoteHeader(note.n);
   if (header.length + 2 > budget) return null;
   const room = budget - header.length - 1;
-  const body = note.text.length <= room ? note.text : note.text.slice(0, room - 1).trimEnd() + '…';
-  return `${header}\n${body}`;
+  return `${header}\n${cutNoteMiddle(note.text, room)}`;
+}
+
+// What the fold did with the note, read off the recap it produced, for the debug line.
+export function noteFate(recap: string, note: CompactionNote): string {
+  if (recap.includes(note.text)) return 'whole';
+  if (!recap.includes(compactionNoteHeader(note.n))) return 'dropped';
+  return `cut:${/\[… (\d+) chars of this note were cut/.exec(recap)?.[1] ?? '?'}`;
 }
 
 function fitEntry(entry: string, budget: number): string | null {
@@ -934,6 +940,15 @@ function fitEntry(entry: string, budget: number): string | null {
 function trunc(s: string): string {
   const flat = s.replace(/\s+/g, ' ').trim();
   return flat.length > MAX_TEXT ? flat.slice(0, MAX_TEXT - 1) + '…' : flat;
+}
+
+// A bash summary says how the run ended in its closing parenthesis, after the command. Cut from the
+// end, a long command that failed reads in the recap like one that worked.
+function truncKeepingOutcome(summary: string): string {
+  const flat = summary.replace(/\s+/g, ' ').trim();
+  const outcome = / \([^()]{1,80}\)$/.exec(flat)?.[0];
+  if (flat.length <= MAX_TEXT || !outcome) return trunc(flat);
+  return flat.slice(0, MAX_TEXT - outcome.length - 1) + '…' + outcome;
 }
 
 // The actual findings — tool results (file contents, search matches) carry the concrete facts a

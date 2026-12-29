@@ -24,3 +24,21 @@ describe('buildTranscriptLog interrupted turn', () => {
     });
   });
 });
+
+describe('buildTranscriptLog tool row gaps', () => {
+  it('gaps a read next to one that shows what the vision model said', () => {
+    const chart = {
+      role: 'tool' as const,
+      callId: 'v1',
+      summary: 'Read chart.png: image (image/png, 35270 bytes), described by the vision model',
+      visionNotes: [{ text: 'Bar chart of latency by month.' }],
+    };
+    const read = { role: 'tool' as const, callId: 'r1', summary: 'Read src/a.ts (1-40 of 40)' };
+    const { items } = buildTranscriptLog([chart, read, chart]);
+    expect(items.map(i => i.kind === 'message' && i.ctx)).toEqual([
+      { gap: false, groupedReads: false },
+      { gap: true, groupedReads: false },
+      { gap: true, groupedReads: true },
+    ]);
+  });
+});

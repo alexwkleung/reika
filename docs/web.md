@@ -33,20 +33,22 @@ points it at another. Without any of those it opens a tab in your default browse
 - **If the window shows an error** or never signs in, the terminal prints a fresh link after about
   20 seconds.
 
-`--port <n>` picks the port. By default it takes a free one.
+`--port <n>` picks the port. By default it takes a free one. The
+[launch flags](usage.md#launch-flags) work here too: `reika web --mode plan`,
+and `reika web -c` opens on the project's latest session.
 
 ## The page
 
 - **The transcript** draws the turn as the terminal does: tool calls and their results, diffs,
   command output, Thinking blocks (the end of the thought in view, the rest behind the `· N lines`
-  toggle), the plan checklist, and the busy line with its spinner. The pages a turn fetched are
-  listed under its answer as links.
+  toggle), the plan checklist, and the busy line with its spinner and the turn's elapsed time. The
+  pages a turn fetched are listed under its answer as links.
 - **The input box** works like the terminal's: `/` for commands and `@` for files, both with
   completion, and ↑ and ↓ for the lines you sent. Shift+Enter, or a line ending in `\`, starts a new
   line instead of sending. A large paste is parked behind a marker, as in the terminal. While a turn
   runs, Enter queues the line, and Esc in an empty box stops the turn. A line starting with `!`, as in
   `! git status`, runs that one [shell command](usage.md#shell) and stays in the current mode, in any
-  mode but chat.
+  mode but chat and basic.
 - **Images** go in by pasting (⌘V or Ctrl+V) or dropping a PNG, JPEG, WebP or GIF of up to 32 MB
   on the box, up to 8 per message. Each one lands as an `[Image N]` marker in the text with a chip
   under it, and is read straight away, the same way the terminal reads a pasted image: described by
@@ -93,8 +95,12 @@ points it at another. Without any of those it opens a tab in your default browse
 The page can do whatever the agent can, so the server is locked down to this machine and this
 link:
 
-- It listens on `127.0.0.1` only, and refuses any request whose `Host` or `Origin` is not that
-  address, which stops another site or a DNS-rebinding trick from reaching it.
+- It listens on `127.0.0.1` only, and refuses any request whose `Host` is not `127.0.0.1:<port>` or
+  `localhost:<port>`, or whose `Origin`, when present, does not match one of those, which stops
+  another site or a DNS-rebinding trick from reaching it. The one exception is the top-level page
+  load `--window`'s private redirect file makes, which the browser labels cross-site; the page does
+  nothing without the one-time code in its fragment, and frames and every other request keep the
+  strict rule.
 - The link carries a one-time code in the part of the URL a browser never sends (after the `#`). A
   tab trades it for a token that only that tab keeps (in session storage), and every later request
   carries the token. There are no cookies.

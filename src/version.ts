@@ -19,9 +19,9 @@ try {
 
 export const VERSION = version;
 
-// The reference docs ship with the install (package.json has no `files` field), so the model can
-// read reika's own behavior instead of guessing it (#531). Null when absent, so the prompt names
-// nothing that is not there.
+// The reference docs are available when running from a checkout (the published package ships only
+// dist, NOTICE and skills), so the model can read reika's own behavior instead of guessing it
+// (#531). Null when absent, so the prompt names nothing that is not there.
 const docsDir = join(packageRoot, 'docs');
 export const DOCS_DIR: string | null = existsSync(docsDir) ? docsDir : null;
 

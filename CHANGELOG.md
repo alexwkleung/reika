@@ -7,29 +7,176 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- Basic mode (`/basic`, and in the Shift+Tab cycle between chat and shell): plain conversation with no
+  tools at all — no tool definitions in the request — a fixed one-line system prompt, and a history of
+  its own, separate from chat's as well as from agent's. `@`-mentions, pasted images and large pastes
+  still expand; a pasted link is left as typed rather than fetched, since the mode makes no web
+  request (#1474).
+- A PDF from a web link now shows its charts and diagrams: with `REIKA_VISION_MODEL` set on macOS,
+  `fetch_url` and a pasted link describe the figures on up to 3 of the pages in the text they return,
+  after that text, and name the pages left out with the `read` call that gets them on the saved PDF. A
+  repeat fetch of the same link describes the pages it has not yet. A hosted vision model sees a
+  fetched PDF only when you chose the link — your prompt asked to read it, or you confirmed the fetch —
+  and a `read` of that saved PDF follows the same rule; otherwise the result says why figures were left
+  out (#1484).
+- Chat mode can look through your files: `read`, `list`, `grep` and `glob`, still with no edits and no
+  shell. It can also read a long web page or PDF past the first part, where before it was told
+  the rest was out of reach (#1476).
+- `/worktree <name> [prompt]` makes `../<repo>-<name>` on a new branch `<name>` and moves the session
+  into it, doing what `/cd` does — with no model call and no approval prompt. The branch starts from the
+  remote's default branch after a fetch (the last fetched copy, named as such, when the fetch fails), and a
+  slash in the name stays in the branch and becomes a dash in the folder. A prompt after the name is
+  sent from the new checkout, and may be a skill command (`/worktree 1418 /issue 1418`); a worktree that
+  already has that branch is switched to, and a branch or folder alone is refused with what is in the
+  way. The receipt names the base and its commit, says what stayed in the old checkout, and ends with
+  the `/cd` back. Ctrl-c cancels it and removes what was half made. In shell mode the prompt is not
+  sent, and a submodule, bare repository or separate git dir is refused (#1425).
+- `reika search "<query>"` prints web search results and `reika fetch <url>` prints a page's readable
+  text, both with no model and no turn to pay for: for scripts and for other agents that have a shell
+  but no web tool. They pick the provider and apply the host rules the tools do, `--json` is for
+  scripts, and a refused search exits with its own code so it never reads as an empty one. A bot check
+  still opens the window and waits; `--no-wait` fails at once for an unattended run, and a private
+  address needs `--allow-private` (#1456).
+- `reika -c` (`--continue`) reopens the project's latest session, `reika --resume` picks one from a list,
+  and `reika --resume <id>` reopens an exact one. Exiting prints that command as the last line. `reika web`
+  takes `-c` and `--resume <id>` too (#1443).
+- Launch flags for what used to take an environment variable: `--yolo` (or `--bypass`) skips every
+  approval, `--no-sandbox` turns the sandbox off, and `--mode` and `--profile` now work for the terminal
+  and `reika web` as well as `-p`. `--mode` without `-p` used to be ignored without a word; `--json`,
+  `--stream` and `--save` without `-p` are now an error. The variables work as before (#1442).
+- Slash commands show what they take: `/issue <number>` in the suggestions, and dimmed in the input box
+  after the space until you type, in the terminal and on the web page. A skill sets its own with
+  `argument-hint:` in its frontmatter. An MCP command's is read from the tool's schema: `<query>` or
+  `[query]` for a tool that takes one string field, `{"owner": …, "repo": …}` for one that takes JSON —
+  the required fields only, or `<json>` / `[json]`, when the whole schema is too wide for the row. A tool
+  with no required fields now runs from its bare command instead of asking for JSON (#1438, #1440, #1445).
 - `alt-v` pastes an image in the terminal, as `ctrl-v` does. Windows Terminal keeps `ctrl-v` for its own
   paste by default (#1386).
 - With `REIKA_VISION_MODEL` set on macOS, `read` and `@report.pdf` also describe the charts, diagrams
   and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
   the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
   (#1362).
+- A `read` row now shows the start of what the vision model said, under the row itself, for a PDF
+  page's figures and for an image file. The main model never sees the page or the picture, so a
+  misreading used to be invisible: now it is on screen. The terminal, a saved transcript and the web
+  page all show the same short preview (a few lines per description, with `…` where it was cut); the
+  web page opens it to the full text. Nothing the model is sent changes (#1481).
 - While the model writes a long tool call, the busy line says which one and how much has arrived
   (`Writing tool call: bash · 4.2k chars`), in a subagent too. Before, nothing moved until the call was
   finished, which looked like a hang (#1368).
+
+- When a hosted API goes quiet for a second or more part-way through a reply, the busy line says so and
+  counts (`Waiting 3s for the API`), in the terminal and on the web page. Before, it looked like Reika
+  had frozen (#1397).
+- After 15 seconds with nothing at all arriving, the busy line says the connection may be lost
+  (`Connection may be lost — no data for 45s`), or that the machine is offline when it has no network
+  interface up. A router's keep-alives count as data, so a slow model behind one still reads as a wait.
+  It stays a label: Reika never stops or retries on silence alone (#1410).
 - Pasting an image with ctrl-v now works on Linux, reading the clipboard with `wl-paste` on Wayland or
   `xclip` on X11, and in WSL through PowerShell. Wayland and WSL are not yet confirmed on a real desktop
   (#1384). When the tool is missing, the notice names the package to install (#1304).
+- The web page's busy line shows how long the turn has run (`Blooming… · 42s`), as the terminal's does,
+  and keeps the right time after a reload (#1390).
+- The busy line's rotating verbs grew by thirty-two more: the caretaking half of the garden
+  (_Watering_, _Deadheading_, _Harvesting_), the perfumery bench's finishing steps (_Tincturing_,
+  _Sublimating_, _Decanting_), and a few plain ones (_Pondering_, _Tinkering_, _Untangling_) so a
+  long turn does not sound continuously in bloom.
+- The busy line's rotating verbs grew by twenty-nine more: the tea corner (_Brewing_, _Proofing_,
+  _Glazing_, _Chewing_, _Snacking_), fruit in the cherry house style (_Blueberrifying_,
+  _Strawberrifying_, _Raspberrifying_, _Peaching_), the leaves and flowers (_Matchaing_, _Oolonging_,
+  _Jasmining_), a pair of dreamers (_Daydreaming_, _Dreaming_), and a few oddballs (_Plushying_,
+  _Inferencing_, _Hugging_, _Drawing_). The web page rotates the same words at the same pace (#1471).
+- Dockerfile and PowerShell code blocks are highlighted, and diffs are now highlighted for C, C++, C#,
+  Java, Kotlin, Swift, PHP, Lua, SQL, R, Perl, GraphQL, XML, SVG, Less, INI, zsh, PowerShell,
+  Dockerfiles and Makefiles, in the terminal and on the web page (#1432).
+- The repo map reads Vue, Svelte, Astro, Dart, Scala, Elixir, Zig, OpenSCAD, SQL and Terraform. A Vue,
+  Svelte or Astro component is named by its file (`UserCard.vue` gives `UserCard`) and read through its
+  `<script>` blocks, Astro's frontmatter included, as TypeScript/JavaScript; a mention anywhere in the
+  markup counts when ranking, so a `.ts` module forty components share is no longer ranked as if
+  nothing used it (#1430, #1431).
+- The debug log has a line for each approval: whether the action was flagged, the key or route that
+  answered it (`via=enter`, or `via=auto` when it ran without asking), and how long the prompt was open
+  (#1482).
+- Something small now blooms if you know what to call it (#1486, #1487, #1488).
 
 ### Changed
 
+- A reply that writes `<br>` now breaks the line, in a table cell too, and `<b>`/`<strong>`,
+  `<i>`/`<em>`, `<s>`/`<del>` and `<code>` draw as bold, italic, struck and inline code — in the
+  terminal and on the web page alike. Every other tag is left as the text it was (#1495).
+- `/worktree` colors the lines that matter: `Worktree created:` and `Switched to worktree:` stand out, and
+  a refusal, a failed `git worktree add` or uncommitted changes left in the old checkout show as
+  warnings. Before, every line had the same muted color (#1494).
+- `/resume` and the web page's session list now cover the whole git repo, so a session started in
+  any worktree — including one since deleted — is listed from every other worktree, and a row from
+  another folder says which one. Resuming a session whose last folder still exists asks whether to
+  go there or stay in the current folder (ctrl-c cancels); a deleted folder opens the session in the
+  current one with a line saying so, and the model is told about the move with the next message.
+  Two monorepo packages stay separate lists, and a folder outside a git repo behaves as before
+  (#1467, #1470).
+- When every engine behind a SearXNG instance refuses a search, the notice also says to set a proxy
+  under `outgoing.proxies` in SearXNG's own `settings.yml`, instead of only suggesting Chrome. The docs
+  have a new section on setting up SearXNG (#1463).
+- A mode command takes a prompt: `/plan add a dark mode` switches to plan mode and sends the text as
+  the first prompt there, in one line instead of two. The text goes through the same expansions as a
+  typed prompt (`@` files, pasted text, images, pasted links), and `/plan <text>` while already in
+  plan mode just sends it. A skill command works as the text (`/plan /issue 14`). `/agent`, `/minimal`, `/vibe`, `/grind` and `/chat` do the same; `/shell`
+  takes no prompt and says the text was not run instead of dropping it (#1437, #1441).
+- An `AGENTS.md` over 12KB is sent whole on a large context window. The instructions limit now
+  scales with the window at 5% (four chars per token), between 12KB and 40KB, shared by the global
+  and project files with at least 12KB each, and refits when the window arrives or a `/model`
+  switch moves it. A window-less or small-window session keeps the 12KB limit (#1423).
+- The web page's Thinking block grows to near the height of the conversation view before it starts
+  fading out its oldest lines, stopping three rows short of the top so it never runs to the edge of
+  the page. Before, it stopped at 8 rows, which was often too few to follow a thought as it streamed
+  (#1405, #1450).
+- The default `REIKA_SUBAGENT_MAX_TURNS` rose from 30 to 40. Thirty rounds still cut off a subagent
+  exploring a large codebase before it could write a useful report, and the parent had to re-spawn.
+- A turn can now dispatch up to 32 subagents: 8 in one round, across up to 4 rounds that delegate
+  (was 4 per round and 3 rounds, at most 12). The narrow per-round width was what refused the fifth
+  stage of a broad fan-out while the turn's budget sat unused; the per-turn cap still stops a model
+  from re-spawning on every return (#1403).
+- `REIKA_SUBAGENT_MAX_PER_ROUND` (8) and `REIKA_SUBAGENT_MAX_ROUNDS` (4) set the two subagent spawn
+  caps above, so a turn's ceiling on subagent calls can be raised or lowered without a release
+  (#1403).
+- Grind mode now gets the background shell task and the context-pressure notice that the other
+  work modes have. A slow test suite or build in step 5 can be moved to the background
+  (`background_task`, and `REIKA_BACKGROUND_AUTO` moving a `bash` run still going after 30s)
+  instead of blocking the round, and a long gathering turn gets the standing line saying how much
+  of the window is in use. Both were previously withheld because grind was treated as a fixed work
+  surface, which is what minimal is and grind is not (#556, #1401).
+- Two or more subagents called in one round now run at the same time by default when their endpoint is
+  a hosted API. On a local endpoint they still run one after another. `REIKA_PARALLEL_SUBAGENTS=0`
+  turns it off (#1407).
+- Subagents running at the same time can now edit files. The first to edit a file keeps it for that
+  round, and the main agent makes any change another one was refused. They still can't run tests or
+  builds; a subagent sent on its own can. The `subagent` tool no longer has an `edits` argument (#1402).
+- Plan steps a subagent carries out are now checked off, from the files it changed. Before, they stayed
+  open, and the main agent could be told those files were never edited (#1406).
+- A reasoning block cut off mid-thought is now carried forward up to 32 times in a row without a
+  tool call or an answer, up from 8 (`REIKA_CONTINUE_MAX`). A continuation that only restates the
+  previous one is still stopped at once (#1399).
+- Plan mode on a large window explores for more rounds before it is made to write the plan. The
+  round ceiling stays 12 without a known window, and 12 once the plan write can no longer hold what
+  was gathered; while it still can, the ceiling is now at least 30 and grows by one round per 32k
+  chars of that budget, so a 1M-token window gets 105 instead of 30. A stronger model on a big
+  window was hitting the fixed 30 as it earlier hit the fixed 12 (#1400).
+- While a local model writes its compaction note, the reply now stops after at most 4000 tokens
+  instead of running on to the end of the window. A model that kept planning after the note held up
+  the fold, though that text was already discarded. A note that is itself cut off at a token limit
+  now says so at its end, so the model knows its list of open work may be missing (#1393).
 - A saved session now records which model produced each turn, so one that switched models with
   `/model` shows the whole sequence (`# models: qwen3.8-27b (turns 1-2) → kimi-k3 (turn 4)`,
   `modelRuns` on the JSONL header) instead of only the model it ended on, which the header's `model`
   is now labelled as (`at save`) (#1372).
 - A failed tool call now stands out in the transcript, in the terminal and on the web page: `exit 1` and
   `Write refused` are yellow, and `killed by SIGTERM`, `Edit failed` or `Bash timeout` is red. A
-  command moved to the background is marked in cyan. The rest of the row and the output stay grey
-  (#1373).
+  command moved to the background is marked in cyan. The rest of the row and the output stay grey.
+  A finished background task's line colors `exit 1` and `killed` the same way (#1373, #1446).
+- A finished background task's receipt no longer prints `exit 0` when the command ended in a pipeline
+  (`npm test | tail -20`): that status is `tail`'s, so it claimed a success nobody checked. A non-zero
+  status and `killed` are still shown, as is `exit 0` from a run that set `pipefail` or whose last
+  pipeline has no pipe (`npm test | tail; true`) (#1447).
 - A `background_task` launch is marked in cyan too (`Started background task 1: …`), so the row
   stands out in the scrollback, where the call's glyph is easy to miss. The command stays grey
   (#1374).
@@ -43,10 +190,123 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - `ctrl-u` and `ctrl-k` in the terminal's input box delete to the start and end of the current line
   instead of the whole message, so clearing one line keeps the others. Pressed again at the edge of a
   line they take the line break and carry on. `ctrl-c` still clears the box (#1379).
+- The web page no longer re-colours every code block in a reply on every frame while it streams: a
+  finished block keeps its colours, and only the one still being written is coloured again (#1382).
+- `reika web` no longer resends the whole reply so far to every open tab with each streamed chunk; it
+  sends only the new text (#1388).
+- A repaint that changes nothing on screen no longer redoes its work: an approval dialog holds its
+  fitted command and its diff, the input box holds its wrapped buffer and the plan checklist holds
+  its rendered steps between frames, where a reply streaming re-renders all of them every 33ms
+  (#1398).
+- The published package is 4.2MB instead of 6.0MB: the bundled JS no longer ships its whitespace or
+  comments. Names are kept, so a stack trace still points at something readable (#1398).
 
 ### Fixed
 
+- `pnpm run` and `pnpm exec` no longer hang for over a minute in a checkout without `node_modules`, such
+  as a new worktree. pnpm installs what is missing first, and in the macOS sandbox, with no network, it
+  retried every download. It now fails at once, and the model is told to run the install as its own
+  command, which asks you first and then has the network (#1498).
+- A pasted scanned PDF whose pages are still being read no longer has its cut text called the full
+  text: the note now says the text so far is in the saved `.txt`, and only a finished scan or a PDF
+  with a text layer is called complete. When the `.txt` could not be written, the note names the saved
+  PDF instead of promising the rest through `fetch_url`. The summary also names the saved PDF when
+  the recognized text is short enough to fit without a cut (#1493, #1500).
+- Minimal mode is no longer told to call `fetch_url`, which it does not have, when a pasted link's page
+  or PDF text was cut short, or when a pasted scan has pages still to recognize. The notes now say only
+  that the text was cut, or how many pages are left, and a scan keeps the path of the text read so far,
+  which `bash` can read. The same goes for every mode in a session started offline, and a pasted PDF
+  just under the length limit is no longer marked as cut when all its text is there (#1490).
+- An image path in your message now reaches the model labelled as already read. Without the label, a
+  model asked to `read ./shot.png` could open the file again and wait on a second description. An
+  `Attached …` line under the message now says it was attached, as it does for a pasted image (#1477).
+- On the web page, the on/off dialogs for `/approvals`, `/unattended` and `/anon` are headed by the
+  setting's name instead of "Before sending", and no longer show "Don't send" beside their own
+  Cancel. Nothing was being sent (#1469).
+- Commands run by the model or in shell mode no longer inherit `REIKA_*` variables. `env` used to print
+  your provider API keys into the model's context and the saved session. To pass a command one of these
+  variables, set it on the command itself. API keys and tokens in output (`cat .env`, `GH_TOKEN=…`,
+  `ghp_…`) are now also redacted on screen and in `/save` transcripts; the model still sees
+  those (#1468).
+- A model server reached at `host.docker.internal`, or any other `.internal` name, is now treated as a
+  local engine rather than a hosted API, so a Reika running in a container keeps the model's earlier
+  reasoning visible to it, shows prompt progress, and no longer runs subagents in parallel against one
+  local server. The models.dev lookup is skipped for those names and for ones without a dot (#1466).
+- A bot check that timed out on a search no longer piles up browser windows within one session: the
+  tab the session left raised on a check is reused by the next search that meets the same check
+  rather than raised again beside it, and is closed once the check is solved, so Chrome can reach
+  its idle shutdown. A tab a parallel search is still waiting on is left alone, and closing the
+  window by hand no longer stalls or fails the next search (#1460, #1461).
+- A prompt that waits on something before it is sent (an image being described, a link or PDF being
+  read) stays on screen as a `sending ›` row above the spinner, and on the web page, instead of
+  vanishing until the wait is over (#1478).
+- Repeated `reika search --no-wait` runs no longer pile up browser windows on a bot check, and no
+  longer keep Chrome running after it: the tab raised on a check is recorded beside the browser's
+  profile, so the next run reuses it instead of raising another, closes it once the check is solved,
+  and closes the Chrome a run that is already gone launched. A tab another live run is waiting on,
+  and a Chrome the user started, are left alone. A page that failed to load is now a failed search
+  (exit 4) rather than a bot check — which is also what a machine with no route out used to read as
+  — and a signal while Chrome is starting still closes it (#1457, #1458).
+- Pressing ctrl-c while the model had several tool calls waiting no longer breaks the rest of the
+  session on a strict OpenAI-compatible API. The calls that had not started were left without a result,
+  which such an API rejects with a 400 on every later prompt. Each one now says it was not run
+  (#1455).
+- A session saved part-way through a tool call no longer breaks every prompt once resumed. The
+  call it stopped at had no result, which a strict OpenAI-compatible API rejects with a 400 every
+  time that history is sent. A call with no result is now answered with a placeholder saying the
+  session was saved before the call finished, so its outcome is unknown — it may not have
+  started, or it may have run and changed files. A round with several calls is checked call by call (#1452).
+- Opening a session another Reika already has open, with `-c`, `--resume`, `/resume` or the web
+  History pane, no longer loses turns. Each save rewrote the whole session file, so the last one to
+  save overwrote the other terminal's turns without a word. Now the second Reika continues in a copy:
+  the history loads in full, new turns go to a file of its own, and the scrollback says so. A session
+  left behind by a crash is not locked, and neither is anything with auto-save off (#1444, #1451).
+- The repo map now names exports it used to miss: `export { a, b as c }`, `export default App` and a
+  default export wrapped in `memo(…)`, `forwardRef(…)`, `observer(…)` or `connect(…)(…)`,
+  `export function*`, `export declare …`, `export namespace NS` and CommonJS `module.exports`, a class
+  inside a C++ `namespace`, Objective-C interfaces and methods, a grouped Go `const ( … )`, Swift's
+  `indirect` / `nonisolated` / `@available(…)`, Rust's `pub static mut` and C# `record struct`.
+  Re-exports, `require`d ones included, stay out, so a barrel file keeps none of the credit for a name
+  it only forwards (#1428, #1436).
+- `git worktree move` and `git worktree repair` now ask first and run outside the sandbox once approved, as
+  `git worktree add` does. Before, a move ran sandboxed and stopped half-way: the folder had moved, but
+  git still pointed at the old place (#1424).
+- `git worktree add` with a path inside the project no longer reports `Bash failed` after it worked (#1424).
+- A compaction note no longer ends in a tool call written out as text, which some small models
+  (ling-3.0-tiny) add after their findings. It took up room in what the model reads after a compaction
+  (#1413).
+- An edit to a file outside the project, such as one in another git worktree, no longer ends with
+  `Typecheck passed`. The check only ever read the project's own files, so it had not looked at the edit (#1417).
+- The line that says how to move to a git worktree the model just made now opens in color
+  (`Worktree created: …`), so it stands out from the grey rows around it (#1416).
+- The Thinking block no longer appears with nothing in it but `" "` or a blank line, which some API
+  models send before a tool call (#1412).
+- A connection that drops part-way through a reply no longer ends the turn at once. Reika asks for that
+  reply again, one time, and says so. If that fails too, the error says the connection dropped, where it
+  used to read only `terminated`, and the text that had arrived stays on screen (#1408).
+- A reply that a server or proxy stops part-way through, closing the stream cleanly with no
+  `finish_reason` and no `[DONE]`, no longer reads as a finished one. Reika asks for it again once and
+  says so, once that server has ended a reply properly this session. A server that sends neither on
+  healthy replies is not asked again — that would cost two replies for every one — and the reply is
+  kept with a one-time warning that it may be cut off. If the second try stops short too, its text is
+  kept with the same warning (#1409).
+- After a compaction, the recap still says how a long command ended (`exit 1`, `killed`). Before, a
+  command past about 200 characters lost its exit status, so a failed run read like one that worked
+  (#1396).
+- A compaction note is no longer cut at 4,000 characters when the recap has room for more. A note that
+  is still too long now loses its middle instead of its end, so the list of what is still open
+  survives (#1394).
+- An answer no longer ends up inside the Thinking block when the model writes a literal `</think>` in
+  its thinking and the API takes it for the real one. The terminal, the web page and `/save` now show
+  the answer as the reply (#1392).
+- The line that says the sandbox refused a write to a repo's git metadata now opens in yellow
+  (`Sandbox refused a git metadata write — …`), so it stands out from the grey rows around it. Its
+  opening words were too long to be tinted, so the whole line stayed grey (#1383).
 - Switching windows quickly no longer types `[O[I` into the terminal's input box (#1385).
+- Editing or writing a file in a folder that is not a git repository no longer stalls reika for a
+  moment each time. Reika asked `git` about the folder on every write, and a folder with no
+  repository waits for that answer to fail; the terminal's spinner and the web page's live text
+  stopped with it (#1381).
 - An approval or question that opens while you are typing no longer takes the keys you meant for the
   input box, in the terminal and on the web page. A `y` or a space in your next message could approve
   a command you had not read. Your keys now stay in the box until you pause for a second (#1376).
@@ -79,6 +339,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   counted. A long one could fill the screen and wipe the terminal's scrollback (#1377).
 - On the web page, typing with the focus on the conversation goes to the input box, Esc there stops
   the turn, and an unsent message survives a reload (#1377).
+- On the web page, the working word (`Blooming…`) keeps changing through a long turn. It used to stick
+  after a status such as `Processing context 40%` had replaced it (#1389).
 
 ### Contributors
 

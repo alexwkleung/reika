@@ -10,10 +10,10 @@ Config sources, in precedence order (higher wins):
 
 The project `.env` belongs to whatever repo you open, so it is read narrowly: only `REIKA_*` keys,
 and never the ones that change the sandbox, approvals, endpoints, keys or MCP servers
-(`REIKA_SANDBOX`, `REIKA_SANDBOX_WRITE_PATHS`, `REIKA_AUTO_APPROVE`, `REIKA_MCP`, `REIKA_MCP_SERVERS`, `REIKA_PASTE_FETCH`,
-`REIKA_SKILL_AUTO`, `REIKA_URL_GROUNDING`, `REIKA_CDP_SEARCH`, `REIKA_CDP_PORT`,
-`REIKA_DEBUG_FILE`, `REIKA_CHROME_PATH`, `REIKA_MODE_MODELS`, `REIKA_SPILL_STATS_FILE`, and every
-key ending in `_URL` or `_API_KEY`). Set those in your shell or the
+(`REIKA_SANDBOX`, `REIKA_SANDBOX_WRITE_PATHS`, `REIKA_AUTO_APPROVE`, `REIKA_MCP`, `REIKA_MCP_SERVERS`,
+`REIKA_PASTE_FETCH`, `REIKA_PDF_VISION_PAGES`, `REIKA_SKILL_AUTO`, `REIKA_URL_GROUNDING`,
+`REIKA_CDP_SEARCH`, `REIKA_CDP_PORT`, `REIKA_DEBUG_FILE`, `REIKA_CHROME_PATH`, `REIKA_MODE_MODELS`,
+`REIKA_SPILL_STATS_FILE`, and every key ending in `_URL` or `_API_KEY`). Set those in your shell or the
 global file; Reika prints a warning naming any it ignored.
 
 The keys are grouped by area below. In each table, the **Default** column is what Reika uses when
@@ -31,7 +31,7 @@ window.
 | `REIKA_API_KEY`      | `no-key`                   | Cloud API key (any non-empty for local)                                                                                                                                                     |
 | `REIKA_PROFILES`     | _unset_                    | Comma-separated names of extra profiles, each defined by `REIKA_<NAME>_MODEL` / `_BASE_URL` / `_API_KEY` (plus optional `_MAX_TOKENS` / `_CONTEXT_WINDOW` / `_MIN_GEN_TOKENS` / `_VISION`). |
 | `REIKA_MODE_MODELS`  | _unset_                    | Model each mode runs on, as `<mode>=<model\|profile>` pairs: `plan=kimi,grind=qwen3-coder`.                                                                                                 |
-| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, or `chat` (shell isn't a launchable default).                                                                      |
+| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, `chat` or `basic` (shell isn't a launchable default).                                                              |
 
 - **`REIKA_MODEL`** — First is the default; switch with `/model <name>`
 - **`REIKA_PROFILES`** — For a model behind a different endpoint or key. `REIKA_<NAME>_MODEL` takes
@@ -82,7 +82,9 @@ window.
 | `REIKA_TYPECHECK`           | `1`                     | The post-edit typecheck: after a turn's edits Reika runs the project's own `tsc --noEmit` and sends the model back to fix errors the edits introduced. `0` turns the whole check off.                                                                                                                                                                                                                         |
 | `REIKA_REQUEST_TIMEOUT_MS`  | `0` (wait indefinitely) | How long the model server may send **nothing at all** before the request is aborted, ms.                                                                                                                                                                                                                                                                                                                      |
 
-- **`REIKA_AUTO_APPROVE`** — Leave it unset to keep `/approvals off` available as a session toggle;
+- **`REIKA_AUTO_APPROVE`** — `--yolo` (or `--bypass`) is `bypass` for one launch, and `--no-sandbox`
+  is `REIKA_SANDBOX=0`; see [Launch flags](usage.md#launch-flags). To run `bypass` on a throwaway copy
+  of the project, see [Running in a container](containers.md). Leave it unset to keep `/approvals off` available as a session toggle;
   an explicit `safe` or `bypass` overrides the toggle
 - **`REIKA_UNATTENDED`** — The model is told nobody was there to approve, so it carries on without
   the step or leaves it for you. Each turn ends with a `Declined while unattended` notice listing
@@ -92,7 +94,7 @@ window.
   the starting state; `/unattended on\|off` switches it mid-session, though whether `ask_user` is
   offered stays as it was at launch. The status bar shows an `unattended` chip
 - **`REIKA_SANDBOX`** — Writes are confined to the working directory and the temp and cache dirs.
-  Network is denied except for loopback and unflagged `git`/`gh` reads (`gh pr view`, `git fetch`),
+  Network is denied except for loopback and unflagged `git`/`gh`/`glab`/`hf` reads (`gh pr view`, `git fetch`),
   so a local model server, a test suite's own listener and the shipped `/issue` and `/review` skills
   all work. A command the danger scan flags asks you first and, once you approve it, runs
   unsandboxed, which is what lets `npm install` or `git push` work without a proxy. Under `bypass`
@@ -104,9 +106,10 @@ window.
   commit. Deleting them is still allowed, so removing a nested repo works, except for the project's
   own `.git`. The cost is that `git init`, `git clone`, `git submodule add` and `git worktree add`
   all write these files, so creating a repo is a command you run yourself, and a test suite that
-  creates repos in a temp dir fails under the sandbox. `git worktree add` is the exception: it prompts,
-  and runs outside the sandbox once you approve it (under `bypass`, with no prompt, it still fails). A sandboxed command runs with
-  `REIKA_SANDBOXED=1` set, so a suite can skip those tests itself, as Reika's own does. Electron and Chromium can't start their own
+  creates repos in a temp dir fails under the sandbox. `git worktree add` is the exception, with
+  `git worktree move` and `repair`: they prompt, and run outside the sandbox once you approve them (under
+  `bypass`, with no prompt, they still fail). A sandboxed command runs with
+  `REIKA_SANDBOXED=1` set (the only `REIKA_*` variable any command inherits), so a suite can skip those tests itself, as Reika's own does. Electron and Chromium can't start their own
   sandbox inside this one, so a model launching one passes `--no-sandbox` (the GPU still works) and a
   temp `--user-data-dir`; Reika tells it so when a launch fails. Building a DMG writes into the
   mounted image under `/Volumes`, which stays refused unless `REIKA_SANDBOX_WRITE_PATHS` allows it.
@@ -132,7 +135,8 @@ window.
 - **`REIKA_BASH_IDLE_MS`** — A hung command (a server, a watcher, a prompt waiting on input) goes
   silent, so this bound catches it without shortening the ceiling for real work. `0` disables
 - **`REIKA_TYPECHECK`** — TypeScript/JavaScript projects only, and it skips itself where there is
-  no `tsconfig.json` or no local `tsc`, so it costs nothing elsewhere. `0` is for a project that
+  no `tsconfig.json` or no local `tsc`, so it costs nothing elsewhere. Files outside the project, such
+  as another git worktree, are not checked: `/cd` there first. `0` is for a project that
   verifies types its own way, or finds a whole-program `tsc` run twice per turn too slow. See
   `REIKA_TSCONFIG` under [Diagnostics](#diagnostics) for picking the config
 - **`REIKA_REQUEST_TIMEOUT_MS`** — Unset, Reika waits as long as it takes. llama.cpp can send
@@ -143,15 +147,24 @@ window.
 
 ## Subagents
 
-| Key                        | Default              | What                                                                                                                                                                                                                                                                                                                |
-| -------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REIKA_SUBAGENT_MODEL`     | _falls back to main_ | Override model for subagents                                                                                                                                                                                                                                                                                        |
-| `REIKA_SUBAGENT_BASE_URL`  | _falls back_         | Override server for subagents                                                                                                                                                                                                                                                                                       |
-| `REIKA_SUBAGENT_API_KEY`   | _falls back_         | Override key for subagents                                                                                                                                                                                                                                                                                          |
-| `REIKA_SUBAGENT_MAX_TURNS` | `30`                 | Subagent round budget. The last round is a report round: every tool is withdrawn and the subagent is told to write up what it has, with a "Not covered" list, so the parent always gets a report, never `(reached max turns…)`.                                                                                     |
-| `REIKA_SUBAGENT_PRESSURE`  | `1`                  | Suggests a subagent mid-session: when a `grep`/`glob` result spans 4+ files and reading them would push the request over the compaction threshold, the result gets a one-line footer pointing at `subagent`. It shows up in the tool output at the moment the model decides, rather than as a standing prompt rule. |
+| Key                            | Default              | What                                                                                                                                                                                                                                                                                                                |
+| ------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_SUBAGENT_MODEL`         | _falls back to main_ | Override model for subagents                                                                                                                                                                                                                                                                                        |
+| `REIKA_SUBAGENT_BASE_URL`      | _falls back_         | Override server for subagents                                                                                                                                                                                                                                                                                       |
+| `REIKA_SUBAGENT_API_KEY`       | _falls back_         | Override key for subagents                                                                                                                                                                                                                                                                                          |
+| `REIKA_SUBAGENT_MAX_TURNS`     | `40`                 | Subagent round budget. The last round is a report round: every tool is withdrawn and the subagent is told to write up what it has, with a "Not covered" list, so the parent always gets a report, never `(reached max turns…)`.                                                                                     |
+| `REIKA_SUBAGENT_PRESSURE`      | `1`                  | Suggests a subagent mid-session: when a `grep`/`glob` result spans 4+ files and reading them would push the request over the compaction threshold, the result gets a one-line footer pointing at `subagent`. It shows up in the tool output at the moment the model decides, rather than as a standing prompt rule. |
+| `REIKA_PARALLEL_SUBAGENTS`     | `1`                  | Runs two or more subagents called in the same round at the same time instead of one after another, when the subagent endpoint is not a local one. They can edit files while they do, but not run tests or builds. `0` runs them one after another.                                                                  |
+| `REIKA_SUBAGENT_MAX_PER_ROUND` | `8`                  | Subagents honoured in one round — how wide a single reply may fan out. On a single-slot server they run one after another, so width is wall-clock.                                                                                                                                                                  |
+| `REIKA_SUBAGENT_MAX_ROUNDS`    | `4`                  | Rounds of one user turn that may dispatch a subagent at all. A round counts once however many subagents it spawns, so the ceiling on subagent calls per turn is the product of the two (8 × 4 = 32).                                                                                                                |
 
 - **`REIKA_SUBAGENT_MAX_TURNS`** — Keep it tighter than `REIKA_MAX_TURNS`
+
+- **`REIKA_SUBAGENT_MAX_PER_ROUND`** / **`REIKA_SUBAGENT_MAX_ROUNDS`** — Both are runaway
+  backstops, not cost caps: the width bounds how many fresh reports one round puts in the parent's
+  window, and the round cap bounds a model that re-spawns on every return (each spawn evicts the
+  parent's KV prefix). The ceiling on subagent calls in one turn is their product, 32 by default.
+  Unmeasured: lower them for a small window, raise them for a wide decomposition.
 - **`REIKA_SUBAGENT_PRESSURE`** — Once per turn, and never inside a subagent. Preferred over
   `REIKA_SUBAGENT_NUDGE`, which sends trace-shaped requests to a subagent from the first round and
   pays for that run whether or not the parent was short of room. Needs a known context window (without one there is no
@@ -170,6 +183,11 @@ window.
 | `REIKA_PDF_VISION_PAGES` | `30`         | PDF pages with a figure the vision model describes per turn, on macOS. `0` leaves figures out.                                                                                                                   |
 | `REIKA_OCR_LANGS`        | _unset_      | Preferred languages (BCP-47, comma-separated) for OCR of pasted images and scanned PDFs, e.g. `en-US,ja-JP`.                                                                                                     |
 
+- **`REIKA_PARALLEL_SUBAGENTS`** — The first subagent to edit a file keeps it for that round. Another
+  one's edit to it is refused and named in its report, so the main agent makes that change. Shell
+  commands are limited to read-only ones, and the typecheck runs once after all of them finish. A
+  subagent sent on its own still has the full tools, and local endpoints are unchanged. More requests
+  in flight can reach a provider's rate limit sooner. `0` turns it off
 - **`REIKA_VISION`** — Can also be set per profile, as `REIKA_<NAME>_VISION`, since it is a property of the
   model, not the machine. `native` sends the image once, for the turn it was pasted in, and history
   keeps a short note in its place saying it was not transcribed.
@@ -191,8 +209,9 @@ window.
   reported as a failure, not replaced by the OCR text
 - **`REIKA_PDF_VISION_PAGES`** — Only with `REIKA_VISION_MODEL` set. `read` describes up to 3 new pages
   at a time until the turn has used this many; pages already described are free. Lower it when a page
-  takes long on your vision model. An `@`-mentioned PDF has its own limit of 3 pages, or this one if it
-  is lower
+  takes long on your vision model. An `@`-mentioned PDF, a pasted link to one and `fetch_url` each
+  have their own limit of 3 pages per fetch, or this one if it is lower: a fetch blocks the submit
+  until those pages are described
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
   first entry. On Linux, BCP-47 tags map to Tesseract traineddata codes (for example `en-US` →
   `eng`, `ja-JP` → `jpn`, `zh-CN`/`zh-Hans` → `chi_sim`, `zh-TW`/`zh-Hant` → `chi_tra`, `ko-KR` →
@@ -226,7 +245,9 @@ window.
 | `REIKA_MAX_SEARCHES_PER_TURN` | `30`    | Cap `search` calls per user turn (prevents runaway / quota burn)                                                            |
 | `REIKA_MAX_FETCHES_PER_TURN`  | `30`    | Cap `fetch_url` calls per user turn                                                                                         |
 
-- **`REIKA_SEARXNG_URL`** — `fetch_url` is registered either way
+- **`REIKA_SEARXNG_URL`** — `fetch_url` is registered either way. The instance needs two things in its
+  own `settings.yml`: `json` in `search.formats`, and, if the engines block it, a proxy. See
+  [Setting up SearXNG](#setting-up-searxng)
 - **`REIKA_CDP_SEARCH`** — Drives a real Chrome over CDP for `search`; unset means **auto**. Three
   things to know:
   - **When it is on** — On macOS it is used whenever Chrome or Chromium is installed. Elsewhere it
@@ -240,9 +261,42 @@ window.
     binary exists. Then it starts a separate instance in the background on its own profile at
     `~/.config/reika/chrome`. It is never focused on macOS and never headless (a fresh headless
     profile is what gets challenged), and it is reused across searches and shuts down after 10 idle
-    minutes
+    minutes. A tab left open on a bot check outlives the run that raised it: it is recorded in
+    `reika-search.json` beside that profile, reused by the next run that meets the same check, and
+    closed once the check is solved
 - **`REIKA_CDP_PORT`** — An instance already listening here is reused rather than relaunched
 - **`REIKA_PASTE_FETCH`** — A link the prompt reads as a request for (the prompt is nothing but the link(s), or a read verb opens it, e.g. "summarize https://…"; the verb list is English-only) is fetched without asking; any other link gets a confirm first. `ask` (the default) asks in the TUI and leaves the link alone in headless runs. `apply` (also `1` or `true`) still asks in the TUI but fetches without asking in headless runs. `always` asks about every link, a bare one included (headless leaves them all). `off` never fetches, and any value Reika doesn't recognize, `0` included, counts as `off`, since each pasted link is an outbound request. In the dialog, `Send as typed` leaves the model free to open the link itself; `Send, but don't open the link` refuses its `fetch_url` on that link for the rest of the turn. See [Pasted URLs](skills.md#pasted-urls)
+
+### Setting up SearXNG
+
+Chrome search is the recommended option on a machine with a desktop: it is built in, needs no server,
+and search engines block it far less. On macOS it is already on if Chrome is installed; elsewhere set
+`REIKA_CDP_SEARCH=1`. Use SearXNG on a machine with no desktop, or if you already run an instance. When
+Chrome search is on, it is used instead of SearXNG, so set `REIKA_CDP_SEARCH=0` to use your instance.
+
+Reika asks the instance for JSON, which SearXNG has off by default and refuses with a `403`. Turn it on
+in the instance's `settings.yml` and restart it:
+
+```yaml
+search:
+  formats:
+    - html
+    - json
+```
+
+If the engines answer with CAPTCHAs or rate limits, give SearXNG a proxy in the same file. Several are
+used in turn, and `socks5h://` works too:
+
+```yaml
+outgoing:
+  proxies:
+    all://:
+      - http://user:pass@proxy.example.com:8080
+```
+
+Reika has no proxy setting for this because it would not help: the engines see the address SearXNG
+connects from, not Reika's. All options are in
+[SearXNG's outgoing settings](https://docs.searxng.org/admin/settings/settings_outgoing.html).
 
 ## Skills and prompts
 
@@ -286,7 +340,7 @@ window.
 - **Tools** — Every tool it finds joins the **agent** tool list as `mcp__<server>__<tool>` and
   becomes a `/<server>:<tool>` slash command; `/mcp` lists them. Agent mode only: Reika can't see
   what an MCP tool does, so plan, chat, minimal and grind never get one: each makes a promise that
-  rests on its tool list (plan can't change files, chat has no filesystem, minimal and grind have a
+  rests on its tool list (plan can't change files, chat can only read, minimal and grind have a
   fixed set of tools)
 - **Approval** — A tool call goes through the approval gate with no danger warnings: under `safe`
   it runs, under `off` it asks, and under `bypass` it runs without asking. Set `"approve": "always"`
@@ -333,44 +387,44 @@ window.
 
 ## Loop breaking and context management
 
-| Key                         | Default           | What                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| --------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REIKA_COMPACTION_REPORT`   | `1`               | A report round before each compaction fold: one extra model call with tools withdrawn asks for a short _compaction note_: what the model has established (file paths, function names, quoted strings) and what is still open. The fold then carries that note as the body of its recap, instead of just the list of reads.                                                                                                                               |
-| `REIKA_NOTE_PREFILL`        | `1`               | On a local or private host, the compaction note's reply is started for the model (`Compaction note N` / `Established:`) so it continues a note instead of calling a tool. If an engine rejects this, it stays off for that endpoint. `0` turns it off.                                                                                                                                                                                                   |
-| `REIKA_CONTINUE`            | `1`               | Carries a reasoning block cut off mid-thought forward instead of discarding it and asking the model to start over.                                                                                                                                                                                                                                                                                                                                       |
-| `REIKA_CONTINUE_TAIL_CHARS` | `6000`            | How much of the cut-off block comes back (default `6000` ≈ 1500 tokens).                                                                                                                                                                                                                                                                                                                                                                                 |
-| `REIKA_CONTINUE_MAX`        | `8`               | Consecutive continuations allowed without progress, where progress is a tool call or a committed answer (default `8`).                                                                                                                                                                                                                                                                                                                                   |
-| `REIKA_CONTINUE_NUDGE`      | unset             | The wording of the nudge sent after a carried tail. `think` asks the model to pick the thought up in its thinking, then answer or call the next tool; unset keeps the current wording. Experimental, default off (#1214).                                                                                                                                                                                                                                |
-| `REIKA_CONTINUE_TAIL_IN`    | `reasoning`       | Which channel the carried tail rides in. By default it rides as the model's thinking, on an engine whose template shows earlier reasoning behind a user message (the note-slot check's `renders`); anywhere else it stays in the reply. `content` keeps it in the reply everywhere (#1214).                                                                                                                                                              |
-| `REIKA_DROPPED_LEDGER`      | `1`               | Tells the model, once per request, that some tool results above show only a summary line because their output was dropped to make room. That is a context limit, not a failed command, and not a result it already handled.                                                                                                                                                                                                                              |
-| `REIKA_DEDUP_PAYLOADS`      | `1`               | Replaces a tool result that repeats an earlier one byte for byte (a trail of summaries like `Read A / Read A / Read A`, or two identical reads in one round) with a short stub pointing back at the first copy.                                                                                                                                                                                                                                          |
-| `REIKA_CONTEXT_NOTICE`      | `1`               | One standing line in the trailing note once the counter passes 60% of the point where older tool output starts getting summarized: how much of the limit is in use, roughly how many default read pages would cross it, and to read narrowly (`offset`/`limit`, `grep` first, `subagent` where that tool is offered) rather than re-read. Agent turns only, and quantized to whole tenths so its bytes change only at a band crossing. `0` turns it off. |
-| `REIKA_PREFIX_STABLE`       | `1` with a window | Keeps requests append-only between the points where context is shrunk, so the engine's prompt cache stays valid. Tool output stays in full and is collapsed in one batch at the compaction threshold instead of every round, and loop and plan nudges go in a trailing note instead of the system prompt.                                                                                                                                                |
-| `REIKA_AGE_LOW_FRACTION`    | `0.7`             | How far below the compaction threshold each shrink sheds context under `REIKA_PREFIX_STABLE`, as a fraction (clamped to 0.3–0.95; ignored when that is off).                                                                                                                                                                                                                                                                                             |
-| `REIKA_AGE_ARGS`            | `1`               | Lets each shrink under `REIKA_PREFIX_STABLE` also cut old tool-call arguments (an edit's text, a long shell command) down to a short stub, after the older tool output has gone. Their effect is already in the files and the results. `0` turns it off.                                                                                                                                                                                                 |
-| `REIKA_NOTE_SLOT`           | _unset_           | Where the per-round note goes under `REIKA_PREFIX_STABLE`. Unset, Reika probes a local server and moves the note onto the last tool result when the chat template would hide earlier reasoning behind it (#827). `tool` or `user` forces one.                                                                                                                                                                                                            |
-| `REIKA_PRESERVE_THINKING`   | _unset_           | `0` stops sending `chat_template_kwargs: {preserve_thinking: true}` to local servers, reproducing an engine that ignores it. For measuring #827; leave unset.                                                                                                                                                                                                                                                                                            |
-| `REIKA_PLAN_HANDOFF`        | `1`               | When a plan moves to agent mode, folds the plan-mode exploration into a single digest, keeping the original request and the written plan verbatim. On a small window, the raw reads and reasoning from planning then don't crowd out the agent's own work and push the plan out of view.                                                                                                                                                                 |
-| `REIKA_PLAN_BASH`           | `1`               | Registers a **read-only** `bash` in plan (and vibe) mode: commands a strict allowlist can prove read-only (`grep`, `cat`, `head`, `find`, `wc` and similar, a `sed -n` range print, a fixed set of `gh` reads, and pipelines of them) run. Anything that could write or run something else (redirection, command substitution, `awk`, any other `sed`, any unlisted command) is refused, with the rule stated.                                           |
-| `REIKA_REASONING_LOOP`      | `1`               | Acts when the model's reasoning goes in circles, re-deriving the same analysis round after round while the tool results look new (measured by 8-gram self-repeat and cross-round similarity). Plan mode then forces the plan to be written; agent mode escalates from a pinned reminder to pausing inspection tools and, if that fails, an honest stop.                                                                                                  |
-| `REIKA_WITHDRAW_KEEP_TOOLS` | `1`               | While the loop ladder has paused inspection, keeps `read`/`grep`/`glob`/`list` in the offered tool list and refuses them when called, instead of dropping them. The tool list sits at the start of the prompt, so dropping them re-processes the whole prompt twice per pause.                                                                                                                                                                           |
-| `REIKA_READ_FIRST`          | `1`               | The first `edit` to a file whose contents are not in the model's context (never read, or the read has since aged out) is held back once with an instruction to read the file, so a guessed `old_string` never gets the chance to fail and spiral.                                                                                                                                                                                                        |
-| `REIKA_READ_FIRST_EXACT`    | `1`               | Lets an `edit` past the read-first gate when its `old_string` is 24 or more characters and matches the file exactly and uniquely, since those bytes are not a guess. `0` holds it back like any other unread edit, the baseline for `evals/fixtures/22-read-first-exact`.                                                                                                                                                                                |
-| `REIKA_EDIT_POSITION`       | _unset_           | Experimental. `1` lets `edit` take a position instead of `old_string`: `insert_after`/`insert_before` the one line containing a short string, or replace `start_line`..`end_line`. `read` then shows a short hash per line (`  120:a3f│…`), and a range must carry the hashes of its first and last lines, so a stale line number is refused with the current lines shown. Off, the tool and the read output are unchanged.                              |
-| `REIKA_TRIGGERED_PLAN`      | _unset_           | Experimental. `1`: once per agent turn, after six distinct files read with no change yet while the context is at least half way to compaction, or the first context trim with no change, one extra round with tool calls off asks the model for a numbered plan of the remaining steps. A reply that names files becomes the turn's plan checklist, as if it came from plan mode; anything else is dropped and the turn carries on.                      |
-| `REIKA_BACKGROUND_TASK`     | `1`               | A `background_task` tool in agent mode: it starts a shell command (a test suite, a build) and returns at once, so the model keeps working. The output reaches the model when the command finishes, and a turn whose model finishes first waits for it. Anything still running when the turn ends is stopped. `0` leaves the tool out.                                                                                                                    |
-| `REIKA_BACKGROUND_AUTO`     | `1`               | Moves an agent-mode `bash` command still running after 30s to the background: the call returns with the output so far, and the result is sent to the model when it finishes. Works without `REIKA_BACKGROUND_TASK`. `0` keeps every `bash` call in the foreground.                                                                                                                                                                                       |
-| `REIKA_PLAN_VERIFY`         | `1`               | Grounds a finalized plan against the codebase: paths and backticked identifiers it names are checked (paths by `stat`, symbols by a bounded tree walk) and any not found are appended as a "may be new" note the agent turn inherits. That heads off an agent hunting with greps that match nothing, or edits whose `old_string` is in no file.                                                                                                          |
-| `REIKA_PLAN_ALIGN`          | `1`               | Builds on the always-on step checklist: during implementation the checklist is pinned into the system prompt every round, and a turn that stops with observable steps unchecked is sent back once (anything left after that is waived, not asked again).                                                                                                                                                                                                 |
-| `REIKA_LOGIT_RECOVERY`      | `1`               | Before stopping a reasoning loop, tries one last round with a mild one-off `logit_bias` (−4, capped, tool-name tokens exempt) that down-weights the loop's own recurring tokens. llama.cpp only (it needs the native `/tokenize` endpoint) and inactive under `REIKA_REASONING_LOOP=0`. If it doesn't help, the turn stops as it would have.                                                                                                             |
-| `REIKA_CONVERGE_RETRY`      | `1`               | In plan and agent mode, makes one steered retry before giving up: a strong instruction naming the failure ("you looped and kept re-questioning yourself; commit to one analysis and do it") instead of stopping cold.                                                                                                                                                                                                                                    |
-| `REIKA_VERBATIM_ABORT`      | `1`               | Cuts a single runaway reasoning block mid-stream instead of letting it run to the `max_tokens` limit. It cuts on a self-repeat ratio that tightens as the block grows, or on an absolute length ceiling for spirals that circle without repeating words. A length cut with little repetition is carried forward like a token-limit cut (`REIKA_CONTINUE`); a degenerate one recovers by mode (plan mode writes the plan, agent mode gets a nudge).       |
-| `REIKA_REASONING_CEIL`      | `32000`           | The absolute length, in chars (≈ 8000 tokens), at which `REIKA_VERBATIM_ABORT` cuts a single reasoning block whatever its repeat ratio. A measurement knob: lower it to reach the ceiling cut in a bench run. Must be a positive integer; anything else keeps the default. Leave unset otherwise.                                                                                                                                                        |
-| `REIKA_CONTENT_SPIN`        | `1`               | Cuts a reply that repeats itself almost word for word in its visible output (ratio ≥0.8 past 16,000 chars) rather than letting it run to the `max_tokens` limit. Stricter than the reasoning cut: content is the deliverable, and a long table or switch-heavy code repeats its shape legitimately. The round is discarded and retried with a notice naming the repetition. Covers a tool call that repeats too. `0` turns it off.                       |
-| `REIKA_SELF_AWARE`          | `1`               | One line in the agent and plan prompts saying the model runs inside reika, with the paths to the shipped `docs/`, the skills directories and the saved sessions. It is scoped to questions about Reika itself, so it doesn't pull the model into those paths otherwise.                                                                                                                                                                                  |
-| `REIKA_CALLER_CHECK`        | `1`               | One agent-prompt rule: after changing what a function accepts, returns or throws, find and read every caller and fix any the change breaks.                                                                                                                                                                                                                                                                                                              |
-| `REIKA_COMMIT_TRAILERS`     | `1`               | One line in the agent and grind prompts: write only the commit message or PR description, and never add attribution trailers (`Co-Authored-By:`, `Signed-off-by:`) or "Generated with …" footers, even when the history the model read carries them. Commit authorship is the user's. `0` removes the line.                                                                                                                                              |
-| `REIKA_SPILL`               | `1`               | Saves an over-cap `grep`/`glob`/`bash` result to a temp file for the session and adds its path to what the model sees, so the part the cap drops stays reachable. The model reads the file with `read` or `grep` instead of re-running the search or command.                                                                                                                                                                                            |
+| Key                         | Default           | What                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_COMPACTION_REPORT`   | `1`               | A report round before each compaction fold: one extra model call with tools withdrawn asks for a short _compaction note_: what the model has established (file paths, function names, quoted strings) and what is still open. The fold then carries that note as the body of its recap, instead of just the list of reads.                                                                                                                                    |
+| `REIKA_NOTE_PREFILL`        | `1`               | On a local or private host, the compaction note's reply is started for the model (`Compaction note N` / `Established:`) so it continues a note instead of calling a tool. If an engine rejects this, it stays off for that endpoint. `0` turns it off.                                                                                                                                                                                                        |
+| `REIKA_CONTINUE`            | `1`               | Carries a reasoning block cut off mid-thought forward instead of discarding it and asking the model to start over.                                                                                                                                                                                                                                                                                                                                            |
+| `REIKA_CONTINUE_TAIL_CHARS` | `6000`            | How much of the cut-off block comes back (default `6000` ≈ 1500 tokens).                                                                                                                                                                                                                                                                                                                                                                                      |
+| `REIKA_CONTINUE_MAX`        | `32`              | Consecutive continuations allowed without progress, where progress is a tool call or a committed answer (default `32`).                                                                                                                                                                                                                                                                                                                                       |
+| `REIKA_CONTINUE_NUDGE`      | unset             | The wording of the nudge sent after a carried tail. `think` asks the model to pick the thought up in its thinking, then answer or call the next tool; unset keeps the current wording. Experimental, default off (#1214).                                                                                                                                                                                                                                     |
+| `REIKA_CONTINUE_TAIL_IN`    | `reasoning`       | Which channel the carried tail rides in. By default it rides as the model's thinking, on an engine whose template shows earlier reasoning behind a user message (the note-slot check's `renders`); anywhere else it stays in the reply. `content` keeps it in the reply everywhere (#1214).                                                                                                                                                                   |
+| `REIKA_DROPPED_LEDGER`      | `1`               | Tells the model, once per request, that some tool results above show only a summary line because their output was dropped to make room. That is a context limit, not a failed command, and not a result it already handled.                                                                                                                                                                                                                                   |
+| `REIKA_DEDUP_PAYLOADS`      | `1`               | Replaces a tool result that repeats an earlier one byte for byte (a trail of summaries like `Read A / Read A / Read A`, or two identical reads in one round) with a short stub pointing back at the first copy.                                                                                                                                                                                                                                               |
+| `REIKA_CONTEXT_NOTICE`      | `1`               | One standing line in the trailing note once the counter passes 60% of the point where older tool output starts getting summarized: how much of the limit is in use, roughly how many default read pages would cross it, and to read narrowly (`offset`/`limit`, `grep` first, `subagent` where that tool is offered) rather than re-read. Agent and grind turns, and quantized to whole tenths so its bytes change only at a band crossing. `0` turns it off. |
+| `REIKA_PREFIX_STABLE`       | `1` with a window | Keeps requests append-only between the points where context is shrunk, so the engine's prompt cache stays valid. Tool output stays in full and is collapsed in one batch at the compaction threshold instead of every round, and loop and plan nudges go in a trailing note instead of the system prompt.                                                                                                                                                     |
+| `REIKA_AGE_LOW_FRACTION`    | `0.7`             | How far below the compaction threshold each shrink sheds context under `REIKA_PREFIX_STABLE`, as a fraction; a value outside 0.3–0.95 falls back to the default 0.7, and the key is ignored when that is off.                                                                                                                                                                                                                                                 |
+| `REIKA_AGE_ARGS`            | `1`               | Lets each shrink under `REIKA_PREFIX_STABLE` also cut old tool-call arguments (an edit's text, a long shell command) down to a short stub, after the older tool output has gone. Their effect is already in the files and the results. `0` turns it off.                                                                                                                                                                                                      |
+| `REIKA_NOTE_SLOT`           | _unset_           | Where the per-round note goes under `REIKA_PREFIX_STABLE`. Unset, Reika probes a local server and moves the note onto the last tool result when the chat template would hide earlier reasoning behind it (#827). `tool` or `user` forces one.                                                                                                                                                                                                                 |
+| `REIKA_PRESERVE_THINKING`   | _unset_           | `0` stops sending `chat_template_kwargs: {preserve_thinking: true}` to local servers, reproducing an engine that ignores it. For measuring #827; leave unset.                                                                                                                                                                                                                                                                                                 |
+| `REIKA_PLAN_HANDOFF`        | `1`               | When a plan moves to agent mode, folds the plan-mode exploration into a single digest, keeping the original request and the written plan verbatim. On a small window, the raw reads and reasoning from planning then don't crowd out the agent's own work and push the plan out of view.                                                                                                                                                                      |
+| `REIKA_PLAN_BASH`           | `1`               | Registers a **read-only** `bash` in plan (and vibe) mode: commands a strict allowlist can prove read-only (`grep`, `cat`, `head`, `find`, `wc` and similar, a `sed -n` range print, a fixed set of `gh` reads, and pipelines of them) run. Anything that could write or run something else (redirection, command substitution, `awk`, any other `sed`, any unlisted command) is refused, with the rule stated.                                                |
+| `REIKA_REASONING_LOOP`      | `1`               | Acts when the model's reasoning goes in circles, re-deriving the same analysis round after round while the tool results look new (measured by 8-gram self-repeat and cross-round similarity). Plan mode then forces the plan to be written; agent mode escalates from a pinned reminder to pausing inspection tools and, if that fails, an honest stop.                                                                                                       |
+| `REIKA_WITHDRAW_KEEP_TOOLS` | `1`               | While the loop ladder has paused inspection, keeps `read`/`grep`/`glob`/`list` in the offered tool list and refuses them when called, instead of dropping them. The tool list sits at the start of the prompt, so dropping them re-processes the whole prompt twice per pause.                                                                                                                                                                                |
+| `REIKA_READ_FIRST`          | `1`               | The first `edit` to a file whose contents are not in the model's context (never read, or the read has since aged out) is held back once with an instruction to read the file, so a guessed `old_string` never gets the chance to fail and spiral.                                                                                                                                                                                                             |
+| `REIKA_READ_FIRST_EXACT`    | `1`               | Lets an `edit` past the read-first gate when its `old_string` is 24 or more characters and matches the file exactly and uniquely, since those bytes are not a guess. `0` holds it back like any other unread edit, the baseline for `evals/fixtures/22-read-first-exact`.                                                                                                                                                                                     |
+| `REIKA_EDIT_POSITION`       | _unset_           | Experimental. `1` lets `edit` take a position instead of `old_string`: `insert_after`/`insert_before` the one line containing a short string, or replace `start_line`..`end_line`. `read` then shows a short hash per line (`  120:a3f│…`), and a range must carry the hashes of its first and last lines, so a stale line number is refused with the current lines shown. Off, the tool and the read output are unchanged.                                   |
+| `REIKA_TRIGGERED_PLAN`      | _unset_           | Experimental. `1`: once per agent turn, after six distinct files read with no change yet while the context is at least half way to compaction, or the first context trim with no change, one extra round with tool calls off asks the model for a numbered plan of the remaining steps. A reply that names files becomes the turn's plan checklist, as if it came from plan mode; anything else is dropped and the turn carries on.                           |
+| `REIKA_BACKGROUND_TASK`     | `1`               | A `background_task` tool in agent and grind mode: it starts a shell command (a test suite, a build) and returns at once, so the model keeps working. The output reaches the model when the command finishes, and a turn whose model finishes first waits for it. Anything still running when the turn ends is stopped. `0` leaves the tool out.                                                                                                               |
+| `REIKA_BACKGROUND_AUTO`     | `1`               | Moves an agent or grind `bash` command still running after 30s to the background: the call returns with the output so far, and the result is sent to the model when it finishes. Works without `REIKA_BACKGROUND_TASK`. `0` keeps every `bash` call in the foreground.                                                                                                                                                                                        |
+| `REIKA_PLAN_VERIFY`         | `1`               | Grounds a finalized plan against the codebase: paths and backticked identifiers it names are checked (paths by `stat`, symbols by a bounded tree walk) and any not found are appended as a "may be new" note the agent turn inherits. That heads off an agent hunting with greps that match nothing, or edits whose `old_string` is in no file.                                                                                                               |
+| `REIKA_PLAN_ALIGN`          | `1`               | Builds on the always-on step checklist: during implementation the checklist is pinned into the system prompt every round, and a turn that stops with observable steps unchecked is sent back once (anything left after that is waived, not asked again).                                                                                                                                                                                                      |
+| `REIKA_LOGIT_RECOVERY`      | `1`               | Before stopping a reasoning loop, tries one last round with a mild one-off `logit_bias` (−4, capped, tool-name tokens exempt) that down-weights the loop's own recurring tokens. llama.cpp only (it needs the native `/tokenize` endpoint) and inactive under `REIKA_REASONING_LOOP=0`. If it doesn't help, the turn stops as it would have.                                                                                                                  |
+| `REIKA_CONVERGE_RETRY`      | `1`               | In plan and agent mode, makes one steered retry before giving up: a strong instruction naming the failure ("you looped and kept re-questioning yourself; commit to one analysis and do it") instead of stopping cold.                                                                                                                                                                                                                                         |
+| `REIKA_VERBATIM_ABORT`      | `1`               | Cuts a single runaway reasoning block mid-stream instead of letting it run to the `max_tokens` limit. It cuts on a self-repeat ratio that tightens as the block grows, or on an absolute length ceiling for spirals that circle without repeating words. A length cut with little repetition is carried forward like a token-limit cut (`REIKA_CONTINUE`); a degenerate one recovers by mode (plan mode writes the plan, agent mode gets a nudge).            |
+| `REIKA_REASONING_CEIL`      | `32000`           | The absolute length, in chars (≈ 8000 tokens), at which `REIKA_VERBATIM_ABORT` cuts a single reasoning block whatever its repeat ratio. A measurement knob: lower it to reach the ceiling cut in a bench run. Must be a positive integer; anything else keeps the default. Leave unset otherwise.                                                                                                                                                             |
+| `REIKA_CONTENT_SPIN`        | `1`               | Cuts a reply that repeats itself almost word for word in its visible output (ratio ≥0.8 past 16,000 chars) rather than letting it run to the `max_tokens` limit. Stricter than the reasoning cut: content is the deliverable, and a long table or switch-heavy code repeats its shape legitimately. The round is discarded and retried with a notice naming the repetition. Covers a tool call that repeats too. `0` turns it off.                            |
+| `REIKA_SELF_AWARE`          | `1`               | One line in the agent and plan prompts saying the model runs inside reika, with the paths to the skills directories and the saved sessions (and to the repo's `docs/` when running from a checkout). It is scoped to questions about Reika itself, so it doesn't pull the model into those paths otherwise.                                                                                                                                                   |
+| `REIKA_CALLER_CHECK`        | `1`               | One agent-prompt rule: after changing what a function accepts, returns or throws, find and read every caller and fix any the change breaks.                                                                                                                                                                                                                                                                                                                   |
+| `REIKA_COMMIT_TRAILERS`     | `1`               | One line in the agent and grind prompts: write only the commit message or PR description, and never add attribution trailers (`Co-Authored-By:`, `Signed-off-by:`) or "Generated with …" footers, even when the history the model read carries them. Commit authorship is the user's. `0` removes the line.                                                                                                                                                   |
+| `REIKA_SPILL`               | `1`               | Saves an over-cap `grep`/`glob`/`bash` result to a temp file for the session and adds its path to what the model sees, so the part the cap drops stays reachable. The model reads the file with `read` or `grep` instead of re-running the search or command.                                                                                                                                                                                                 |
 
 - **`REIKA_COMPACTION_REPORT`** — Notes are numbered per session, and each one replaces the last;
   there is one retry if the reply carried no note. `0` goes back to a recap that only lists reads.
@@ -381,7 +435,10 @@ window.
   the reply already written. A small model asked for a note after a long run of tool calls tends to
   make another call instead: LFM2.5 did on every measured fold, despite the instruction and a retry
   that refused the call, yet it continued a started note every time. The reasoning block is skipped.
-  Hosted APIs never get it
+  The started reply is also capped at 4000 tokens, which ends a model that keeps planning after
+  the note (text reika drops anyway). The longest note in the logs it was sized on was about 6,000
+  characters, well inside that. A note that does hit a token limit ends with a line saying so. The
+  plain ask has no such cap, since its reasoning counts against the same limit. Hosted APIs never get it
 - **`REIKA_CONTINUE`** — The trimmed **tail** of the block is moved into the reply (`content`),
   followed by a nudge to resume. It has to move because a chat template renders earlier
   `reasoning_content` as nothing, which is why the old retry lost work that was sitting in history.
@@ -428,7 +485,7 @@ window.
   request about to be sent carries, and behind the trailing note under `REIKA_PREFIX_STABLE` so the
   warm prefix needs no mirror. It says where the window sits BEFORE a shed, which the harness already
   computes and until now showed only to you; the band (60%) is a guess until it is run against a
-  baseline. Plan mode has its own fill ladder on the same number, chat has no file tools, and a
+  baseline. Plan mode has its own fill ladder on the same number, chat has nothing to edit, and a
   subagent has its own report directive, so all three are left out. `0` turns it off
 - **`REIKA_PREFIX_STABLE`** — Cuts per-round prompt re-processing on llama.cpp, especially for
   SWA/hybrid-memory models, which re-process the whole prompt on any change to the part of the prompt the engine has cached. The cost
@@ -519,7 +576,8 @@ window.
 | `REIKA_SYNC_OUTPUT`   | `1`     | Wraps every Ink frame in one synchronized write (DEC mode 2026) so the terminal paints it atomically.                                                                                                          |
 | `REIKA_INPUT_FLOOR`   | `1`     | Experimental. Keeps the input box on the terminal's bottom rows: the live frame fills the screen from startup and never gets shorter than the space it holds. `0` restores the frame that follows its content. |
 | `REIKA_BASIC_GLYPHS`  | auto    | Draws the UI with glyphs a basic console font carries (`●`, `└`, `│`, square borders, an ASCII spinner) in place of the ones it lacks (`⏺`, `↳`, `▎`, rounded borders, braille).                               |
-| `REIKA_WORKING_WORDS` | `1`     | Rotates garden and perfumery verbs on the busy line ("Blooming…", "Steeping…"); `0` shows "Working". The web page follows it too.                                                                              |
+| `REIKA_WORKING_WORDS` | `1`     | Rotates garden, perfumery and plain verbs on the busy line ("Blooming…", "Steeping…", "Pondering…"); `0` shows "Working". The web page follows it too.                                                         |
+| `REIKA_BLOOM`         | unset   | `1` lets something bloom at startup. It has been known to answer to its name, too.                                                                                                                             |
 | `REIKA_PR_BADGE`      | `1`     | Shows the current branch's pull request in the status bar, looked up with `gh pr view`. `0` turns it off, and Reika then makes no GitHub requests of its own. The web page follows it too.                     |
 
 - **`REIKA_SYNC_OUTPUT`** — Ink paints a frame by erasing and redrawing, in three separate writes
@@ -540,26 +598,22 @@ enable). [`.env.example`](../.env.example) lists each one commented out
 (`REIKA_SUBAGENT_NUDGE` is superseded by `REIKA_SUBAGENT_PRESSURE` above). A flag
 becomes a default once tested further. That is what
 happened to `REIKA_SPILL`, `REIKA_PLAN_HANDOFF`, `REIKA_SUBAGENT_PRESSURE`, `REIKA_PLAN_VERIFY`,
-`REIKA_PLAN_ALIGN`, `REIKA_LOGIT_RECOVERY`, `REIKA_CONVERGE_RETRY` and `REIKA_VERBATIM_ABORT`, which
-is why they sit in the table above rather than here. The "Loop breaking & spiral handling", "Modes"
-and "Context management" sections of [`AGENTS.md`](../AGENTS.md) have the full reasoning. These
+`REIKA_PLAN_ALIGN`, `REIKA_LOGIT_RECOVERY`, `REIKA_CONVERGE_RETRY`, `REIKA_VERBATIM_ABORT` and
+`REIKA_PARALLEL_SUBAGENTS`, which is why they sit in the table above rather than here. The "Loop
+breaking & spiral handling", "Modes" and "Context management" sections of [`AGENTS.md`](../AGENTS.md) have the full reasoning. These
 flags mostly matter for small or quantized local models; on a strong cloud model they add little
 (and a couple cost a little).
 
-| Key                        | What `1` does                                                                                                                                                                                                                                                                                                                                       |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REIKA_SUBAGENT_NUDGE`     | Adds one routing rule to the agent prompt (rule 3, next to the grep rule): a request to trace, explain or summarize how something works across several files goes to `subagent` as the very first call, with the paths and symbols the model already knows, so those reads land in the main context as one digest instead of many separate results. |
-| `REIKA_PARALLEL_SUBAGENTS` | Runs two or more subagents called in the same round at the same time instead of one after another, when the subagent endpoint is not a local one. They are read-only while they do.                                                                                                                                                                 |
-| `REIKA_URL_GROUNDING`      | Fetches the http(s) URLs a write, edit or finished plan introduces, on the model's behalf, and appends a ✓/✗ result, catching a plausible but wrong link that would otherwise fail silently at runtime.                                                                                                                                             |
-| `REIKA_WARM`               | Warms the KV cache ahead of time: the first keystroke of a prompt sends a throwaway 1-token request with the exact prefix the real request will send (system prompt and history), so a llama.cpp-style server fills its cache while you type and the real request only processes your message.                                                      |
-| `REIKA_ANON`               | Replaces your own git author name/email and your GitHub/GitLab/HuggingFace account slug with `<user>`/`<email>` in the scrollback and in saved transcripts, for screenshots and shared logs.                                                                                                                                                        |
+| Key                    | What `1` does                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REIKA_SUBAGENT_NUDGE` | Adds one routing rule to the agent prompt (rule 3, next to the grep rule): a request to trace, explain or summarize how something works across several files goes to `subagent` as the very first call, with the paths and symbols the model already knows, so those reads land in the main context as one digest instead of many separate results. |
+| `REIKA_URL_GROUNDING`  | Fetches the http(s) URLs a write, edit or finished plan introduces, on the model's behalf, and appends a ✓/✗ result, catching a plausible but wrong link that would otherwise fail silently at runtime.                                                                                                                                             |
+| `REIKA_WARM`           | Warms the KV cache ahead of time: the first keystroke of a prompt sends a throwaway 1-token request with the exact prefix the real request will send (system prompt and history), so a llama.cpp-style server fills its cache while you type and the real request only processes your message.                                                      |
+| `REIKA_ANON`           | Replaces your own git author name/email and your GitHub/GitLab/HuggingFace account slug with `<user>`/`<email>` in the scrollback and in saved transcripts, for screenshots and shared logs.                                                                                                                                                        |
 
 - **`REIKA_SUBAGENT_NUDGE`** — Questions about one or two files are still read directly. It covers
   exploration only; the tool and its own trigger text are unchanged. When off, the prompt is
   byte-identical, so it compares cleanly in A/B runs
-- **`REIKA_PARALLEL_SUBAGENTS`** — The `subagent` tool gains an `edits` argument: a round where any
-  call sets it runs one after another, with the full tools. Local endpoints and single subagents are
-  unchanged. More requests in flight can reach a provider's rate limit sooner
 - **`REIKA_URL_GROUNDING`** — At most 2 URLs per call, each checked once per turn, and safe offline:
   a URL that gets no response is called dead only when another URL in the same batch got through.
   Only a 404/410 or a name that doesn't resolve counts as a dead link; a refusal (401/403/429), a
@@ -652,7 +706,7 @@ REIKA_MODE_MODELS=plan=kimi,chat=qwen3.5-9b
 
 Each value is anything `/model <name>` accepts: a named profile, or one of `REIKA_MODEL`'s models
 (which uses the profile that serves it). The modes are `agent`, `plan`, `vibe`, `minimal`,
-`grind` and `chat`; `shell` runs no model, so it takes no entry.
+`grind`, `chat` and `basic`; `shell` runs no model, so it takes no entry.
 
 What it does, in order:
 
@@ -676,7 +730,7 @@ not remembered: the next session opens in the mode before it). When it
 does, the scrollback says so (`Resumed plan mode and profile 'kimi' (kimi-k2) from the last
 session.`). The precedence is:
 
-1. **Given at launch** — `REIKA_MODEL=x reika`, or an `export` in your shell rc. A model the shell
+1. **Given at launch** — `reika --mode plan`, `reika --profile kimi`, `REIKA_MODEL=x reika`, or an `export` in your shell rc. A model the shell
    hands Reika is what _this_ session should run, and beats everything below.
    `REIKA_DEFAULT_MODE=plan reika` names the mode instead: it picks the mode, and that mode's own
    model from the next line comes with it.
@@ -686,7 +740,7 @@ session.`). The precedence is:
 3. **The last session** — `state.json`.
 4. **`.env` files** — `REIKA_DEFAULT_MODE` / `REIKA_MODEL` there are the defaults the saved state overrides.
 
-Only the launchable modes are remembered (agent, plan, vibe, minimal, grind, chat); ending in
+Only the launchable modes are remembered (agent, plan, vibe, minimal, grind, chat, basic); ending in
 shell keeps the last mode on record. A mode's own model is never saved as a profile: it is
 read from `REIKA_MODE_MODELS` again on every launch, so removing an entry puts the session back on
 its own model rather than leaving it stuck on that mode's. A saved profile the config no longer has

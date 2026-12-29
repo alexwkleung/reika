@@ -71,8 +71,9 @@ describe('bundle boundaries', () => {
       imported.filter(
         p =>
           !p.startsWith('src/') &&
-          // `diff` is jsdiff, pure JS: intraline.ts pairs words with it.
-          !/node_modules\/(\.pnpm\/[^/]+\/node_modules\/)?(react|diff)\//.test(p),
+          // Both pure JS: intraline.ts pairs words with `diff` (jsdiff), and languages.ts registers
+          // the grammars both highlighters use.
+          !/node_modules\/(\.pnpm\/[^/]+\/node_modules\/)?(react|diff|highlight\.js)\//.test(p),
       ),
     ).toEqual([]);
   });

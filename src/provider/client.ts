@@ -11,9 +11,13 @@ import type {
 } from '../types.js';
 import type { NativeImage } from '../agent/attachments.js';
 import { markCutOffCall } from '../agent/cutoffcall.js';
+import { isOffline } from '../tools/_net.js';
 import { debugLog } from '../debug.js';
 import type { AgedStats, CapStats } from './toolcall.js';
 import { trackCallProgress } from './callprogress.js';
+import { StreamDroppedError, StreamEndedShortError } from './streamdropped.js';
+import { sendsStreamEnd } from './streamend.js';
+import { trackStreamStall } from './streamstall.js';
 import { cacheControlFor, promptCacheKeyFor } from './cachehints.js';
 import { chatTemplateKwargsFor, isLocalEngine } from './templatekwargs.js';
 import { latchesFor, resetEndpointLatches } from './latches.js';
@@ -57,6 +61,9 @@ export type ModelResponse = {
   // returned them (issue #134). Absent otherwise — an absent array means "not measured", never
   // "the model was certain". Only the debug drift instrumentation reads it.
   sampled?: SampledToken[];
+  // The stream ended with no finish_reason and no `[DONE]` and the reply was kept anyway, so it may
+  // be cut off: the endpoint has never sent either, or it did this again on the retry.
+  streamUnterminated?: boolean;
 };
 
 // Tests only. The degrade latches live per endpoint in latches.ts; this name predates them.
@@ -89,6 +96,10 @@ export async function callModel(opts: {
   // A rate-limited endpoint being waited out (#1312): milliseconds left in the wait, then 0 when it
   // is over. Progress, so it drives the busy label and nothing else is remembered.
   onRateLimitWait?: (msLeft: number) => void;
+  // A hosted reply gone quiet after its first token (`streamstall.ts`): milliseconds of silence so
+  // far, then 0; whether the machine has any route out; and how long since any bytes arrived, which
+  // keep-alives reset (#1410). Display only.
+  onStreamStall?: (quietMs: number, offline: boolean, noDataMs: number) => void;
   signal?: AbortSignal;
   // Learned char→token calibration, used to size the fit-to-window payload cap.
   calibration?: number;
@@ -105,6 +116,8 @@ export async function callModel(opts: {
   // The reply's opening, sent as a final assistant message for the engine to continue (#806). Set
   // only by the compaction note round, on local hosts; see agent/compactionreport.ts.
   assistantPrefill?: string;
+  // The loop's retry of a reply that was lost: if this one ends short too, keep its text.
+  keepShortReply?: boolean;
   // Override the freeze-on-serialize default below. The speculative KV warm (agent/warm.ts)
   // passes false: only the turn's real call may stamp `rendered` bytes — a warm serializes the
   // same frozen bytes read-only, so a throwaway request can never mutate shared history.
@@ -179,6 +192,15 @@ export async function callModel(opts: {
     ttftMs == null ? undefined : { ttftMs, totalMs: Date.now() - startedAt };
 
   const callProgress = trackCallProgress(p => opts.onToolCallProgress?.(p));
+  // Not for a local engine: a slow one can take over a second a token, and the label would flicker.
+  // The route is read off the local interface table with no request (#1410): a machine with no
+  // interface up can be named offline rather than guessed at.
+  const stall =
+    opts.onStreamStall && !isLocalEngine(opts.config.baseURL)
+      ? trackStreamStall((quietMs, noDataMs) =>
+          opts.onStreamStall?.(quietMs, quietMs > 0 && isOffline(), noDataMs),
+        )
+      : undefined;
   let callRepeating = false;
   let promptProgressLive = false;
   const endPromptProgress = (): void => {
@@ -225,6 +247,7 @@ export async function callModel(opts: {
   // True once a single chunk has been consumed. Gates the logprobs degrade below: retrying after
   // any content streamed would duplicate it (same rule transport.ts applies to its own retries).
   let received = false;
+  let unterminated = false;
 
   const consume = async (req: ChatCompletionRequest): Promise<void> => {
     startedAt = Date.now();
@@ -235,6 +258,7 @@ export async function callModel(opts: {
       body: req,
       signal: opts.signal,
       onRateLimitWait: opts.onRateLimitWait,
+      onBytes: stall?.bytes,
     });
 
     for await (const chunk of stream) {
@@ -317,6 +341,7 @@ export async function callModel(opts: {
       ) {
         ttftMs ??= Date.now() - startedAt;
         endPromptProgress();
+        stall?.heard();
       }
       if (delta.content) {
         contentParts.push(delta.content);
@@ -369,6 +394,20 @@ export async function callModel(opts: {
         await consume(req);
         break;
       } catch (e) {
+        // A clean close with neither a finish_reason nor a `[DONE]`. On an endpoint that has sent
+        // one before, the reply was cut off, so it is raised like a dropped connection and the
+        // loop asks again. On one that never has, asking again would ask for every reply twice:
+        // the reply is kept, and the loop warns that it may be cut off.
+        if (e instanceof StreamEndedShortError) {
+          // Ending short twice in a row is more likely how this server ends plain text than two
+          // cuts, so the retry's text is kept. Never a tool call: a half one could still run.
+          const keep = opts.keepShortReply && contentParts.length > 0 && callsByIndex.size === 0;
+          if (!keep && sendsStreamEnd(opts.config)) throw e;
+          unterminated = true;
+          break;
+        }
+        // The finish reason had arrived, so the reply is whole and only the usage chunk was lost.
+        if (e instanceof StreamDroppedError && finishReason) break;
         if (received || opts.signal?.aborted) throw e;
         const reason = e instanceof Error ? e.message : String(e);
         // Shape rejection, matched on the backend's own words: a pruned old `reasoning_content`
@@ -493,10 +532,17 @@ export async function callModel(opts: {
         ...(sampled.length > 0 ? { sampled } : {}),
       };
     }
+    if (e instanceof StreamDroppedError) {
+      e.partial = {
+        content: contentParts.join(''),
+        reasoning: reasoningParts.join('') || undefined,
+      };
+    }
     throw e;
   } finally {
     endPromptProgress();
     callProgress.end();
+    stall?.end();
   }
 
   const parsedToolCalls: ToolCall[] = [];
@@ -531,6 +577,7 @@ export async function callModel(opts: {
     ...(engineTimings ? { engineTimings } : {}),
     ...(enginePrompt ? { enginePrompt } : {}),
     ...(sampled.length > 0 ? { sampled } : {}),
+    ...(unterminated ? { streamUnterminated: true } : {}),
   };
 }
 

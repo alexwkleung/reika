@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   Config,
   ContextBundle,
+  InstructionsFile,
   Message,
   RawConfig,
   ResolvedConfig,
@@ -140,6 +141,7 @@ vi.mock('./agent/loop.js', async importActual => ({
   runTurn: (opts: TurnOpts) => runTurn(opts),
 }));
 
+const { fitInstructions, instructionsBudgetFor } = await import('./context/bootstrap.js');
 const { createSession, noWindowNotice } = await import('./session.js');
 const { resolveProfile, withProbedLimits } = await import('./config.js');
 
@@ -209,6 +211,24 @@ describe('createSession', () => {
     }
     const asking = await createSession({ cwd: '/repo', config: CONFIG });
     expect(asking.lists.agent.map(t => t.name)).toContain('ask_user');
+  });
+
+  it('describes parallel subagents only when they run on an API (#1329)', async () => {
+    vi.stubEnv('REIKA_PARALLEL_SUBAGENTS', '');
+    try {
+      const api = 'https://api.example.com/v1';
+      const mentionsParallel = async (config: Config, profile?: string) => {
+        const s = await createSession({ cwd: '/repo', config, profile });
+        const tool = s.lists.agent.find(t => t.name === 'subagent')!;
+        return tool.description.includes('at the same time');
+      };
+      const profiles = { ...CONFIG.profiles, api: { model: 'm', baseURL: api, apiKey: 'x' } };
+      expect(await mentionsParallel(CONFIG)).toBe(false);
+      expect(await mentionsParallel({ ...CONFIG, profiles }, 'api')).toBe(true);
+      expect(await mentionsParallel({ ...CONFIG, subagentBaseURL: api })).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("uses a submit's tool override over the mode's list", async () => {
@@ -427,6 +447,79 @@ describe('createSession', () => {
     });
   });
 
+  // #1418: the instructions budget follows the window like the map's, so a file that is outlined
+  // at boot (no window yet) is sent whole once a probe or a /model switch reports a large one.
+  describe('instructions budget', () => {
+    // 20KB: over the 12KB floor, under the 40KB cap.
+    const BIG = `# Rules\n${'x'.repeat(20 * 1024)}\n`;
+    const FILES: InstructionsFile[] = [{ name: 'AGENTS.md', content: BIG, global: false }];
+    const booted = (): ContextBundle => ({
+      ...BUNDLE,
+      instructions: fitInstructions(FILES, instructionsBudgetFor()),
+      instructionsFiles: FILES,
+      instructionsBudget: instructionsBudgetFor(),
+    });
+    const windows = (small: number, big: number): Config => ({
+      ...CONFIG,
+      profiles: {
+        default: { ...CONFIG.profiles.default, contextWindow: small },
+        big: { model: 'm2', baseURL: 'http://127.0.0.1:2/v1', apiKey: 'k', contextWindow: big },
+      },
+    });
+
+    it('refits when the startup probe reports a large window', async () => {
+      bootBundle = booted();
+      const before = bootBundle;
+      probes.push({ reached: true, window: 200000, windowSource: 'endpoint' });
+      const s = await createSession({ cwd: '/repo', config: CONFIG });
+      expect(before.instructions).toContain('AGENTS.md is too large to include in full');
+      expect(s.bundle.instructionsBudget).toBe(40000);
+      expect(s.bundle.instructions).toBe(BIG);
+      expect(s.bundle.hash).not.toBe(before.hash);
+      bootBundle = undefined;
+    });
+
+    it('refits when a late probe at the next submit reports a large window', async () => {
+      bootBundle = booted();
+      probes.push({ reached: false }, { reached: true, window: 200000, windowSource: 'endpoint' });
+      const s = await createSession({ cwd: '/repo', config: CONFIG });
+      expect(s.bundle.instructions).toContain('AGENTS.md is too large to include in full');
+      await s.submit('hi', { mode: 'agent' });
+      expect(s.bundle.instructions).toBe(BIG);
+      bootBundle = undefined;
+    });
+
+    it('refits on a /model switch in each direction', async () => {
+      bootBundle = booted();
+      const s = await createSession({ cwd: '/repo', config: windows(32000, 200000) });
+      const small = s.bundle;
+      expect(small.instructions).toContain('AGENTS.md is too large to include in full');
+      await s.setProfile('big');
+      expect(s.bundle.instructions).toBe(BIG);
+      await s.setProfile('default');
+      expect(s.bundle.instructions).toBe(small.instructions);
+      bootBundle = undefined;
+    });
+
+    it('keeps the instructions string when a window move does not change the text', async () => {
+      const SHORT = '# Rules\nbe terse\n';
+      const shortFiles: InstructionsFile[] = [{ name: 'AGENTS.md', content: SHORT, global: false }];
+      bootBundle = {
+        ...BUNDLE,
+        instructions: SHORT,
+        instructionsFiles: shortFiles,
+        instructionsBudget: instructionsBudgetFor(),
+      };
+      const s = await createSession({ cwd: '/repo', config: windows(32000, 200000) });
+      const start = s.bundle;
+      await s.setProfile('big');
+      expect(s.bundle.instructionsBudget).toBe(40000);
+      expect(s.bundle.instructions).toBe(start.instructions);
+      expect(s.bundle.hash).toBe(start.hash);
+      bootBundle = undefined;
+    });
+  });
+
   describe('per-turn hooks', () => {
     it("brackets each of vibe's two turns, each with its own abort signal", async () => {
       const s = await createSession({ cwd: '/repo', config: CONFIG });
@@ -584,10 +677,13 @@ describe('createSession', () => {
       const s = await createSession({ cwd: '/repo', config: CONFIG });
       const active: Message[] = [{ role: 'user', content: 'resumed agent' }];
       const other: Message[] = [{ role: 'user', content: 'resumed chat' }];
-      s.loadHistory(active, other);
+      const basic: Message[] = [{ role: 'user', content: 'resumed basic' }];
+      s.loadHistory({ agent: active, chat: other, basic });
       expect(s.history).toBe(active);
       s.switchSide('chat');
       expect(s.history).toBe(other);
+      s.switchSide('basic');
+      expect(s.history).toBe(basic);
     });
 
     it('reset drops the conversation but keeps the model and what it learned', async () => {

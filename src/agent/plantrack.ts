@@ -1,5 +1,5 @@
 import { maskShellData } from '../tools/_readonly.js';
-import type { Message, TreeChanges } from '../types.js';
+import type { ChangedFile, Message, TreeChanges } from '../types.js';
 
 // Plan progress tracking (#68/#71). The written plan (the `planFinal` message) is parsed into
 // numbered steps, and steps are checked off from harness-observed facts — never from model
@@ -375,6 +375,15 @@ export function applyTreeChanges(steps: PlanStep[], changes: TreeChanges): StepM
   return match;
 }
 
+// The files a subagent changed, by path only: its result carries no diff to match quoted code in.
+// Returns the numbers of the steps checked off, since one subagent can finish several.
+export function applySubagentFiles(steps: PlanStep[], files: ChangedFile[]): number[] {
+  return files.flatMap(f => {
+    const match = applyEdit(steps, f.path, undefined, f);
+    return match ? [steps[match.index].n] : [];
+  });
+}
+
 // Whether a run contains the step's command as a whole command: the next character must end it.
 // Without that `npm run lint` matched `npm run lint:fix` and `npm test` matched `npm test:e2e`,
 // different scripts. The start is left loose on purpose, so `pnpm test` still answers `npm test`.
@@ -394,7 +403,7 @@ function containsCommand(ran: string, masked: string, command: string): boolean 
 }
 
 // `set -o pipefail`, `set -euo pipefail`, `bash -o pipefail -c …`.
-const PIPEFAIL = /(?:^|\s)-[a-zA-Z]*o pipefail\b/;
+export const PIPEFAIL = /(?:^|\s)-[a-zA-Z]*o pipefail\b/;
 
 // Whether the command ending at `from` feeds a pipe before its pipeline ends. `2>&1` and `&>f` are
 // redirects, not the `&` that ends a command.
@@ -587,6 +596,8 @@ export function seedPlanProgress(history: Message[]): PlanStep[] | null {
     const edited = editedPathFrom(m);
     if (edited && m.role === 'tool') {
       applyEdit(steps, edited, m.diff?.text, m.diff);
+    } else if (m.role === 'tool' && m.subagentFiles) {
+      applySubagentFiles(steps, m.subagentFiles);
     } else if (m.role === 'tool' && (m.changes || m.command?.text)) {
       // Same order as the live loop: the files a command changed, then the command itself.
       if (m.changes) applyTreeChanges(steps, m.changes);

@@ -125,9 +125,9 @@ export REIKA_API_KEY=<your key>
 export REIKA_MODEL=<model id>                      # as the provider names it
 ```
 
-For a hosted endpoint, the context window and output limit come from the models.dev catalog when the
-provider is listed there; set `REIKA_CONTEXT_WINDOW` when it isn't. Your code goes to that provider,
-since it's the one running the model.
+For a hosted endpoint, the context window and output limit come from the models.dev catalog, matched
+by the endpoint's base URL; set `REIKA_CONTEXT_WINDOW` when the catalog has no entry for it. Your code
+goes to that provider, since it's the one running the model.
 
 When a provider answers with a rate limit (HTTP 429), Reika waits as long as its `Retry-After` header
 asks, or a few seconds when there is none, and tries again up to twice. The busy line counts down the

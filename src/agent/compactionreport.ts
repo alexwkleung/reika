@@ -44,7 +44,16 @@ type NoteReply = {
   content?: string;
   reasoning?: string;
   toolCalls?: ToolCall[];
+  finishReason?: string;
+  // The reply ran on past the note and that text was dropped, so the note itself is whole.
+  runOnDropped?: boolean;
 };
+
+// Closes a note the token limit stopped partway: 7 of the 8 such notes in saved logs ended
+// mid-sentence and the model was not told. Last in the text, where `cutNoteMiddle` keeps it.
+// States a fact and asks for nothing.
+export const NOTE_CUT_OFF_MARKER =
+  '[… this note hit the length limit and stops here; what was still open may be missing …]';
 
 // What a call made in the note round gets back (#806). Re-sending the same request with a longer
 // directive left the model never seeing its call refused, and LFM2.5, a pruned qwen3.6-35b-a3b
@@ -93,7 +102,13 @@ export function pickCompactionNote(
   for (const r of [first, retry]) {
     if (!r) continue;
     const text = compactionNoteContent(r);
-    if (text) return { text, reasoning: r.reasoning?.trim() || undefined, src: 'content' };
+    if (!text) continue;
+    const cutOff = r.finishReason === 'length' && !r.runOnDropped;
+    return {
+      text: cutOff ? `${text}\n\n${NOTE_CUT_OFF_MARKER}` : text,
+      reasoning: r.reasoning?.trim() || undefined,
+      src: 'content',
+    };
   }
   const a = first.reasoning?.trim() ?? '';
   const b = retry?.reasoning?.trim() ?? '';
@@ -155,25 +170,42 @@ export function noteEndBeforeNextAction(text: string): number {
   return text.length;
 }
 
+// A call written as text in a dialect the client does not parse (ling-3.0-tiny's
+// `<tool_call>read\n<arg_key>…`) reaches the note as prose, and the recap then carried it to the
+// model. A quoted tag is the note talking about one, not a call.
+const LEAKED_CALL = /(?<![`'"])<tool_call>/;
+
 export function prefilledReply<T extends NoteReply>(
   reply: T,
   prefill: string,
-): T & { callsDropped?: number } {
+): T & { callsDropped?: number; runOnDropped?: boolean } {
   const raw = reply.content ?? '';
   const continued = raw.startsWith(prefill) ? raw.slice(prefill.length) : raw;
   const close = continued.indexOf('</think>');
   const before = close === -1 ? continued : continued.slice(0, close).trimEnd();
   // A tag closed at once puts the note after it instead.
-  const rest = before.trim() || close === -1 ? before : continued.slice(close + 8).trimStart();
+  const written = before.trim() || close === -1 ? before : continued.slice(close + 8).trimStart();
+  const leakedAt = written.search(LEAKED_CALL);
+  const rest = leakedAt === -1 ? written : written.slice(0, leakedAt).trimEnd();
   if (!rest.trim()) return { ...reply, content: '' };
-  const content = NOTE_PREFILL_BODY + rest.slice(0, noteEndBeforeNextAction(rest)).trimEnd();
+  // Too short to be the note: the call's lead-in, as below for a call the client did parse.
+  if (leakedAt !== -1 && rest.trim().length < PREFILLED_NOTE_MIN_CHARS) {
+    return { ...reply, content: '' };
+  }
+  const end = noteEndBeforeNextAction(rest);
+  const content = NOTE_PREFILL_BODY + rest.slice(0, end).trimEnd();
   const calls = reply.toolCalls?.length ?? 0;
+  const thinkingAfter = close !== -1 && before.trim() !== '';
+  const ranOn =
+    thinkingAfter || leakedAt !== -1 || end < rest.length || calls > 0
+      ? { runOnDropped: true }
+      : {};
   // Decided on the whole reply, before the cut: two bullets and a run-on is a note the model wrote,
   // where a bare "Let me check X" is a lead-in, and the cut leaves the first paragraph either way.
   if (calls && rest.trim().length >= PREFILLED_NOTE_MIN_CHARS) {
-    return { ...reply, content, toolCalls: undefined, callsDropped: calls };
+    return { ...reply, content, toolCalls: undefined, callsDropped: calls, ...ranOn };
   }
-  return { ...reply, content };
+  return { ...reply, content, ...ranOn };
 }
 
 const NOTE_STREAM_STOPS = ['</think>', '<tool_call>'];
@@ -197,22 +229,22 @@ export function prefilledNoteStream(
     let rest = raw.startsWith(prefill) ? raw.slice(prefill.length) : raw;
     let visible = rest;
     for (;;) {
-      const hits = NOTE_STREAM_STOPS.map(t => [rest.indexOf(t), t.length] as const).filter(
-        ([i]) => i !== -1,
-      );
-      if (!hits.length) {
+      const thinkAt = rest.indexOf('</think>');
+      const callAt = rest.search(LEAKED_CALL);
+      if (thinkAt === -1 && callAt === -1) {
         // Trailing whitespace is held too: the committed note is trimmed, and it may precede a tag.
         visible = rest.slice(0, rest.length - partialStopTail(rest)).trimEnd();
         break;
       }
-      const [at, len] = hits.reduce((a, b) => (b[0] < a[0] ? b : a));
-      if (rest.slice(0, at).trim()) {
+      const callFirst = callAt !== -1 && (thinkAt === -1 || callAt < thinkAt);
+      const at = callFirst ? callAt : thinkAt;
+      if (callFirst || rest.slice(0, at).trim()) {
         visible = rest.slice(0, at).trimEnd();
         stopped = true;
         break;
       }
       // A tag closed at once: the note comes after it.
-      rest = rest.slice(at + len).trimStart();
+      rest = rest.slice(at + '</think>'.length).trimStart();
     }
     // The same edge the commit cuts at (#839). A paragraph whose opening words have not all arrived
     // yet is held back until they settle it, so a lead-in never draws and then vanishes.
@@ -246,12 +278,26 @@ function partialStopTail(text: string): number {
   return 0;
 }
 
-// Hard cap on a note — a runaway guard only. The directive asks for ~1500 chars and the fold sizes
-// the note under NOTE_SHARE of the recap budget (`fitNote`), which is the real bound. This used to
-// be 2400 and bit first: a 2400+ char note was cut here while the recap still had room, and the
-// cut landed in its "still open" list — the half the parent reads next. 4000 clears the recap
-// budget at every window that folds (≈ 4.2k chars at 24k) so `fitNote` decides, not this.
-export const COMPACTION_NOTE_MAX_CHARS = 4000;
+// A runaway guard only: the directive asks for ~1500 chars, and the real bound is `fitNote`'s share
+// of the recap budget (compaction.ts), which grows with the window. At 4000 this bit first on every
+// window above ~16k and cut notes the recap had room for.
+export const COMPACTION_NOTE_MAX_CHARS = 12_000;
+
+// Ceiling on the prefilled note's own generation. The model often writes its next-step thinking
+// after the note, which `prefilledReply` drops, and without a ceiling that decodes to the end of the
+// window. A hard stop the model cannot see, and it lands on the note's end if it lands on the note,
+// so it must clear a real one: the longest of 187 logged prefilled notes was 6065 chars before any
+// clamp, 3791 tokens at the pessimistic 1.6 chars/token. Prefilled only: an unprefilled reply
+// reasons first, and that spends the same budget.
+export const NOTE_MAX_TOKENS = 4000;
+
+export function noteRoundMaxTokens(
+  computed: number | undefined,
+  prefilled: boolean,
+): number | undefined {
+  if (!prefilled) return computed;
+  return computed === undefined ? NOTE_MAX_TOKENS : Math.min(computed, NOTE_MAX_TOKENS);
+}
 
 export function buildCompactionReportDirective(n: number): string {
   return (
@@ -267,9 +313,38 @@ export function buildCompactionReportDirective(n: number): string {
 }
 
 export function clampCompactionNote(text: string): string {
-  const t = text.trim();
-  if (t.length <= COMPACTION_NOTE_MAX_CHARS) return t;
-  return t.slice(0, COMPACTION_NOTE_MAX_CHARS - 1).trimEnd() + '…';
+  return cutNoteMiddle(text.trim(), COMPACTION_NOTE_MAX_CHARS);
+}
+
+// The line that opens a note's list of what is left. A colon, bold or line end must follow, so
+// "Open the file and …" is not one.
+const OPEN_SECTION_RE =
+  /^[#>*\- \t]*(?:what(?:'s| is) )?(?:still )?(?:open|remaining|unresolved|todo|next steps?)\b[^\n:]{0,40}(?::|\*\*|$)/gim;
+
+// The most of a cut note its end may take; the rest is what it established.
+const NOTE_TAIL_SHARE = 0.5;
+
+// Fits a note into `room` chars by dropping its middle. A note leads with what it established and
+// ends with what is still open, and the model acts on the second next, so a cut from either end
+// alone loses a half it needs. The marker counts the loss, since the next note is written from this
+// one and a silent cut would read as the whole.
+export function cutNoteMiddle(text: string, room: number): string {
+  if (text.length <= room) return text;
+  const marker = (cut: number): string => `\n[… ${cut} chars of this note were cut here …]\n`;
+  const forText = room - marker(text.length).length;
+  // Too little room for two readable ends.
+  if (forText < 80) return text.slice(0, Math.max(0, room - 1)).trimEnd() + '…';
+  const tailMax = Math.floor(forText * NOTE_TAIL_SHARE);
+  const open = [...text.matchAll(OPEN_SECTION_RE)].find(m => text.length - m.index <= tailMax);
+  let tailAt = open?.index ?? text.length - tailMax;
+  if (!open) {
+    // Start on a whole line when one begins soon enough to keep most of the tail.
+    const line = text.indexOf('\n', tailAt) + 1;
+    if (line > 0 && line - tailAt < tailMax / 2) tailAt = line;
+  }
+  const tail = text.slice(tailAt);
+  const head = text.slice(0, forText - tail.length).trimEnd();
+  return head + marker(tailAt - head.length) + tail;
 }
 
 // The header the recap puts over the note. Says whose words these are: the model reasons very

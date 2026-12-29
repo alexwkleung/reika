@@ -1,5 +1,5 @@
 import { supplyTableDelimiters } from '../../display/livemarkdown.js';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { turnEndLabel } from '../../display/format.js';
 import { unicodeGlyphs } from '../../display/glyphs.js';
 import type { PlanChecks } from '../../types.js';
@@ -21,11 +21,10 @@ export const GLYPH = {
   shell: '$',
 } as const;
 
-// The window's height in rows; transcript.css's .reasoning-window holds the same number. A thought
-// with more source lines than this overflows it whatever the width, so the toggle is known before
-// the window is measured (and in a static render); one that overflows by wrapping gets it once
-// measured.
-export const REASONING_WINDOW_ROWS = 8;
+// The window is capped in transcript.css to the transcript viewport less the "Thinking" header and a
+// few rows of air above it (--reika-transcript-h). A committed thought longer than that shows the
+// toggle once the window measures it overflowing: source lines alone cannot say, since the cap is
+// the viewport's height.
 
 // Blank-line runs and edge whitespace would become empty rows inside the bar (ui/Scrollback.tsx
 // reasoningLines does the same).
@@ -33,10 +32,10 @@ export function reasoningText(text: string): string {
   return text.replace(/\n\s*\n/g, '\n').replace(/^\s*\n|\s+$/g, '');
 }
 
-// A fixed window onto the end of a thought: it grows to REASONING_WINDOW_ROWS rows and then holds that height,
-// newest text at the bottom, the oldest fading out at the top once it overflows. The live block
-// and the row it commits as share it, so neither streaming nor the commit changes its height. A
-// tail of the last few lines changed height with every wrap, and the block and everything under
+// A fixed window onto the end of a thought: it grows to the transcript viewport less the header and
+// then holds that height, newest text at the bottom, the oldest fading out at the top once it
+// overflows. The live block and the row it commits as share it, so neither streaming nor the commit
+// moves its text (with a plan under it, the commit adds rows at the top; transcript.css). A tail of the last few lines changed height with every wrap, and the block and everything under
 // it jumped as it streamed.
 export function ReasoningWindow({
   text,
@@ -53,13 +52,22 @@ export function ReasoningWindow({
   const body = useRef<HTMLDivElement>(null);
   // The overflow is off the top, which scrollHeight does not count, so the heights are compared.
   const [full, setFull] = useState(false);
-  useLayoutEffect(() => {
-    if (box.current && body.current) {
-      const over = body.current.offsetHeight > box.current.clientHeight + 1;
-      setFull(over);
-      onOverflow?.(over);
-    }
-  }, [text, onOverflow]);
+  const measure = useCallback(() => {
+    // Hidden behind its opened <details>, both heights read 0, and "fits" would remove the toggle.
+    if (!box.current || !body.current || box.current.clientHeight === 0) return;
+    const over = body.current.offsetHeight > box.current.clientHeight + 1;
+    setFull(over);
+    onOverflow?.(over);
+  }, [onOverflow]);
+  useLayoutEffect(measure, [text, measure]);
+  // The cap follows the viewport, so a thought that fitted can be clipped later with no new text.
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined' || !box.current || !body.current) return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(box.current);
+    watch.observe(body.current);
+    return () => watch.disconnect();
+  }, [measure]);
   return (
     <div
       ref={box}
@@ -97,10 +105,10 @@ export function ReasoningBlock({
   const shown = reasoningText(text);
   const lines = shown.split('\n');
   const label = <span className="reasoning-label">Thinking</span>;
-  // Counting source lines alone missed a thought of a few long lines that wraps past the window:
-  // its start was clipped with no way to open it.
+  // The cap is the viewport, not a row count, so only the rendered overflow knows a thought is
+  // longer than its window; a short thought stays headless of any toggle.
   const [overflows, setOverflows] = useState(false);
-  const long = !live && (lines.length > REASONING_WINDOW_ROWS || overflows);
+  const long = !live && overflows;
   const details = useRef<HTMLDetailsElement>(null);
   return (
     <div className={`reasoning reasoning--${tone}${live ? ' reasoning--live' : ''}`}>

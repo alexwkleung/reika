@@ -14,7 +14,9 @@ import { DiffView, diffStatFg } from './DiffView.js';
 import {
   changeLabel,
   diffStatRuns,
+  noticeRuns,
   outcomeRuns,
+  type OutcomeRun,
   displayProse,
   toolLabel,
   toolTimer,
@@ -26,6 +28,7 @@ import { contentWidth, hangingWrap, wrapLines } from './layout.js';
 import { completeLiveMarkdown } from '../display/livemarkdown.js';
 import { foldedAssistantFields, foldedLiveFields } from '../display/reasoningfold.js';
 import { OUTPUT_TAIL_LINES } from '../display/commandtail.js';
+import { visionHead } from '../display/visionhead.js';
 import { fitResultLabel, resultLabel } from '../display/searchresults.js';
 import {
   elidedReadSummary,
@@ -143,10 +146,21 @@ export function Scrollback({
   const { log: scrollback, held } = useScrollbackLog(messages);
   const pendingGap = pendingTool ? pendingToolGap(pendingTool, scrollback.at(-1)) : 0;
   const commandWidth = contentWidth(COMMAND_MARGIN + indent);
-  const commandLines =
-    pendingTool && pendingCommand
-      ? hangingWrap(scrubOutput(pendingCommand), commandWidth, SHELL_MARKER.length).split('\n')
-      : [];
+  // Held on its own arguments, like the live blocks above: an answered approval's command is drawn
+  // under its row for the whole hold, which eases out over ~32ms frames while the stream is also
+  // flushing — the same command scrubbed and wrapped again on every one of them, for nothing. The
+  // scrub is a pass of regexes over the command and the wrap is a pass of string-width per line.
+  // `scrubGeneration()` for the same reason as the live blocks' paintKey above: `scrubOutput` bakes
+  // the rule list in, and `/anon` can swap it under rows whose command text has not changed.
+  const scrubAt = scrubGeneration();
+  const commandLines = useMemo(
+    () =>
+      pendingTool && pendingCommand
+        ? hangingWrap(scrubOutput(pendingCommand), commandWidth, SHELL_MARKER.length).split('\n')
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pendingTool, pendingCommand, commandWidth, scrubAt],
+  );
   const poolBeforeCommand =
     region - (pendingTool ? 1 + pendingGap : 0) - blocks.reduce((sum, b) => sum + b.fixed, 0);
   // The output tail keeps its room (the rows the chip will show), and a long command gives up
@@ -886,19 +900,21 @@ export function sourceRows(sources: string[], links: boolean, width: number): st
 
 const OUTCOME_SLOT = { info: 'info', warn: 'warning', error: 'callFailed' } as const;
 
+function toneRuns(runs: OutcomeRun[]) {
+  return runs.map((r, i) =>
+    r.tone ? (
+      <Text key={i} color={theme[OUTCOME_SLOT[r.tone]]}>
+        {r.text}
+      </Text>
+    ) : (
+      r.text
+    ),
+  );
+}
+
 // Nested in the row's own Text, so the counts or a failed status override its color and the rest inherits it.
 function StatText({ text, stat }: { text: string; stat: boolean }) {
-  if (!stat) {
-    return outcomeRuns(text).map((r, i) =>
-      r.tone ? (
-        <Text key={i} color={theme[OUTCOME_SLOT[r.tone]]}>
-          {r.text}
-        </Text>
-      ) : (
-        r.text
-      ),
-    );
-  }
+  if (!stat) return toneRuns(outcomeRuns(text));
   return diffStatRuns(text).map((r, i) =>
     r.side ? (
       <Text key={i} color={diffStatFg(r.side)}>
@@ -1212,6 +1228,26 @@ function renderMessage(
           </Text>
           <Text color={theme.muted}>{noteFits ? noteText + duration : duration + noteText}</Text>
         </Text>
+        {msg.visionNotes?.length ? (
+          // What the vision model said (#1363), drawn like a command's output tail: the main model
+          // takes the description as fact, so a misreading has to be visible here. The terminal
+          // gets the short form only — a row already printed cannot be opened — and the same
+          // preview the page starts with.
+          <Box flexDirection="column" marginTop={1} marginLeft={COMMAND_MARGIN}>
+            <Text color={theme.muted}>
+              {hangingWrap(
+                visionHead(
+                  msg.visionNotes.map(n => ({
+                    ...(n.label ? { label: scrubDisplay(n.label) } : {}),
+                    text: scrubOutput(n.text),
+                  })),
+                ).text,
+                contentWidth(COMMAND_MARGIN + indent),
+                0,
+              )}
+            </Text>
+          </Box>
+        ) : null}
         {msg.diff ? (
           <Box flexDirection="column" marginTop={1} marginLeft={4}>
             <DiffView
@@ -1352,7 +1388,7 @@ function renderMessage(
         <Text color={emphasis === 'line' ? markerColor : theme.muted}>
           <Text color={markerColor}>{marker}</Text>
           {lead && <Text color={markerColor}>{lead}</Text>}
-          {body.slice(lead.length)}
+          {toneRuns(noticeRuns(body, lead.length))}
         </Text>
       </Box>
     );

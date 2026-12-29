@@ -56,6 +56,8 @@ const ENV_KEYS = [
   'REIKA_MODE_MODELS',
   'REIKA_MAX_TURNS',
   'REIKA_SUBAGENT_MAX_TURNS',
+  'REIKA_SUBAGENT_MAX_PER_ROUND',
+  'REIKA_SUBAGENT_MAX_ROUNDS',
   'REIKA_MAX_SEARCHES_PER_TURN',
   'REIKA_MAX_FETCHES_PER_TURN',
   'REIKA_BASH_TIMEOUT_MS',
@@ -991,7 +993,9 @@ describe('REIKA_MODE_MODELS (#616)', () => {
 describe('numeric limits (#1161)', () => {
   const LIMITS = [
     ['REIKA_MAX_TURNS', 'maxTurns', 400],
-    ['REIKA_SUBAGENT_MAX_TURNS', 'subagentMaxTurns', 30],
+    ['REIKA_SUBAGENT_MAX_TURNS', 'subagentMaxTurns', 40],
+    ['REIKA_SUBAGENT_MAX_PER_ROUND', 'subagentMaxPerRound', 8],
+    ['REIKA_SUBAGENT_MAX_ROUNDS', 'subagentMaxRounds', 4],
     ['REIKA_MAX_SEARCHES_PER_TURN', 'maxSearchesPerTurn', 30],
     ['REIKA_MAX_FETCHES_PER_TURN', 'maxFetchesPerTurn', 30],
     ['REIKA_BASH_TIMEOUT_MS', 'bashTimeoutMs', 1_800_000],
@@ -1048,11 +1052,12 @@ describe('modeSwitchProfile (#616)', () => {
     expect(modeSwitchProfile(config, 'shell', 'go')).toBeUndefined();
   });
 
-  it('counts chat as a model mode and shell as the only one that is not', () => {
+  it('counts chat and basic as model modes and shell as the only one that is not', () => {
     expect(isModelMode('chat')).toBe(true);
+    expect(isModelMode('basic')).toBe(true);
     expect(isModelMode('shell')).toBe(false);
     expect(isModelMode('plna')).toBe(false);
-    expect(MODEL_MODES).toEqual(['agent', 'plan', 'vibe', 'minimal', 'grind', 'chat']);
+    expect(MODEL_MODES).toEqual(['agent', 'plan', 'vibe', 'minimal', 'grind', 'chat', 'basic']);
   });
 });
 

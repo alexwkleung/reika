@@ -6,14 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { createSession, Session, SessionOptions, SubmitOptions } from '../session.js';
 import type { Config, Message } from '../types.js';
-import {
-  parseWebArgs,
-  runWeb,
-  terminalLink,
-  WINDOW_TIMINGS,
-  type WebHandle,
-  type WebIo,
-} from './command.js';
+import { runWeb, terminalLink, WINDOW_TIMINGS, type WebHandle, type WebIo } from './command.js';
+import { parseWebArgs } from './webargs.js';
 import { MAX_BACKOFF_MS } from './client/eventstream.js';
 import { PROTOCOL_VERSION, type ServerEvent } from './protocol.js';
 
@@ -35,6 +29,21 @@ describe('parseWebArgs', () => {
     expect(parseWebArgs(['web', '-h'])?.help).toBe(true);
     expect(parseWebArgs(['web', '--help'])?.help).toBe(true);
     expect(parseWebArgs(['web', '--window'])).toEqual({ port: 0, window: true, help: false });
+  });
+
+  it('takes the launch flags', () => {
+    expect(
+      parseWebArgs(['web', '--yolo', '--port', '8080', '--mode', 'plan', '--profile', 'kimi']),
+    ).toMatchObject({ port: 8080, yolo: true, mode: 'plan', profile: 'kimi' });
+  });
+
+  it('takes --continue and --resume <id>, and points a bare --resume at the page', () => {
+    expect(parseWebArgs(['web', '-c'])?.resume).toEqual({ kind: 'latest' });
+    expect(parseWebArgs(['web', '--resume', '8d90ed'])?.resume).toEqual({
+      kind: 'id',
+      id: '8d90ed',
+    });
+    expect(() => parseWebArgs(['web', '--resume'])).toThrow(/needs a session id/);
   });
 
   it('refuses a bad port with the usage', () => {
@@ -582,5 +591,94 @@ describe('runWeb --window', () => {
 describe('--window timings', () => {
   it('waits out the page’s longest reconnect before reading the window as closed', () => {
     expect(WINDOW_TIMINGS.pageGoneMs).toBeGreaterThan(MAX_BACKOFF_MS);
+  });
+});
+
+describe('--continue and --resume', () => {
+  it('opens on the session, keeps the launch notices, and names it when it stops', async () => {
+    const root = await mkdtemp(join(tmp, 'history-'));
+    const path = join(root, '2026-12-01T00-00-00-000Z-8d90ed.jsonl');
+    await writeFile(
+      path,
+      ['{"version":1}', '{"role":"user","content":"fix the parser"}'].join('\n'),
+    );
+    const t = await start({
+      resume: {
+        kind: 'entry',
+        entry: { path, title: 'fix the parser', savedAt: '2026-12-01', messageCount: 1 },
+      },
+      loadConfig: () => ({ ...config, projectEnvNotice: 'kept notice' }) as Config,
+    });
+    await vi.waitFor(() =>
+      expect(t.session().loadHistory).toHaveBeenCalledWith({
+        agent: [{ role: 'user', content: 'fix the parser' }],
+        chat: [],
+        basic: [],
+      }),
+    );
+    const events = await new Promise<string>((resolve, reject) => {
+      const req = request(
+        {
+          host: '127.0.0.1',
+          port: t.run.port,
+          path: '/events',
+          headers: { Host: `127.0.0.1:${t.run.port}`, Authorization: `Bearer ${t.token}` },
+        },
+        res => {
+          let body = '';
+          res.on('data', c => {
+            body += String(c);
+            if (!body.includes('kept notice')) return;
+            req.destroy();
+            resolve(body);
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(events).toContain('Resumed \\"fix the parser\\"');
+  });
+
+  it('hands back control while the folder question is open, holds lines, and still stops', async () => {
+    const root = await mkdtemp(join(tmp, 'history-'));
+    const path = join(root, '2026-12-01T00-00-00-000Z-8d90ed.jsonl');
+    await writeFile(
+      path,
+      [JSON.stringify({ version: 1, cwd: root }), '{"role":"user","content":"hi"}'].join('\n'),
+    );
+    const t = await start({
+      resume: { kind: 'entry', entry: { path, savedAt: '2026-12-01', messageCount: 1 } },
+    });
+    expect(t.run.newLink()).toContain('#code=');
+    const origin = `http://127.0.0.1:${t.run.port}`;
+    const res = await fetch(`${origin}/message`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        Authorization: `Bearer ${t.token}`,
+      },
+      body: JSON.stringify({ type: 'submit', text: 'too early' }),
+    });
+    expect(await res.text()).toContain('still loading');
+    expect(t.session().submit).not.toHaveBeenCalled();
+    await t.run.shutdown();
+    expect(await t.run.done).toBe(0);
+    expect(t.session().loadHistory).not.toHaveBeenCalled();
+    expect(t.session().mcp.close).toHaveBeenCalled();
+  });
+
+  it('exits with an error when the file cannot be read', async () => {
+    const t = ioWith({
+      resume: {
+        kind: 'entry',
+        entry: { path: join(tmp, 'gone.jsonl'), savedAt: '2026-12-01', messageCount: 1 },
+      },
+    });
+    const run = await runWeb({ port: 0, window: false, help: false }, t.io);
+    expect(await (run as WebHandle).done).toBe(1);
+    expect(t.err.join('')).toMatch(/could not resume/);
+    expect(t.session().mcp.close).toHaveBeenCalled();
   });
 });

@@ -70,6 +70,9 @@ export const palette = {
   // (#380), but the low saturation keeps it a secondary mode that recedes next to the two
   // pastel workhorses.
   modeChat: '#a892c4',
+  // Basic (#1474): a dusty sky blue — the plainest mode, and a hue no other tag takes (off the
+  // vibe periwinkle above it, the plan teal, and the minimal slate it would otherwise sit beside).
+  modeBasic: '#8fb8d8',
   modeShell: '#9fd49f', // soft green, tied to the $ prompt
   // URLs in the model's prose: bare ones and the `(href)` of a markdown link. They were
   // chalk.dim, which on a light-on-dark terminal is a fainter white — indistinguishable from
@@ -83,3 +86,10 @@ export const palette = {
   // than the agent tag's soft magenta at the other end of that line.
   prMerged: '#b48cf0',
 };
+
+// The brand's orchid ramp, pale bloom to deep plum: the header's bar and the falling petals. Not a
+// slot above, so the page gets no variable for it.
+export const ORCHID_RAMP = [
+  [0xed, 0xc4, 0xe8],
+  [0xa1, 0x3d, 0x93],
+] as const;

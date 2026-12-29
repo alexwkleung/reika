@@ -30,9 +30,14 @@ export class SearchUnavailableError extends Error {
   // context noise it can only ignore.
   readonly remedy?: string;
 
-  constructor(message: string, remedy?: string) {
+  // Nothing answered, as against something answering with a refusal: `reika search` (#1427) exits
+  // differently on the two, since only this one is worth a retry.
+  readonly unreachable: boolean;
+
+  constructor(message: string, remedy?: string, opts: { unreachable?: boolean } = {}) {
     super(message);
     this.name = 'SearchUnavailableError';
     this.remedy = remedy;
+    this.unreachable = opts.unreachable ?? false;
   }
 }

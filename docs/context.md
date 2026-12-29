@@ -41,13 +41,13 @@ $$
 
 In tokens, with the default reserve unless noted:
 
-| Window | Reserve | Shed point | Shed target | Fold keeps | Recap budget | Repo map (chars) |
-| ------ | ------- | ---------- | ----------- | ---------- | ------------ | ---------------- |
-| 16k    | 2048    | 12.6k      | 8.8k        | 4.2k       | 1.4k         | 3200             |
-| 24k    | 2048    | 19.8k      | 13.8k       | 6.6k       | 2.2k         | 4800             |
-| 24k    | 6144    | 16.1k      | 11.2k       | 5.4k       | 1.8k         | 4800             |
-| 32k    | 2048    | 27.0k      | 18.9k       | 9.0k       | 3.0k         | 6400             |
-| 128k   | 2048    | 113.4k     | 79.4k       | 37.8k      | 12.6k        | 12000            |
+| Window | Reserve | Shed point | Shed target | Fold keeps | Recap budget | Repo map (chars) | Instructions (chars) |
+| ------ | ------- | ---------- | ----------- | ---------- | ------------ | ---------------- | -------------------- |
+| 16k    | 2048    | 12.6k      | 8.8k        | 4.2k       | 1.4k         | 3200             | 12288                |
+| 24k    | 2048    | 19.8k      | 13.8k       | 6.6k       | 2.2k         | 4800             | 12288                |
+| 24k    | 6144    | 16.1k      | 11.2k       | 5.4k       | 1.8k         | 4800             | 12288                |
+| 32k    | 2048    | 27.0k      | 18.9k       | 9.0k       | 3.0k         | 6400             | 12288                |
+| 128k   | 2048    | 113.4k     | 79.4k       | 37.8k      | 12.6k        | 12000            | 25600                |
 
 ![A 24k window as two bars. With a 2048 reserve, the request sheds at 19.8k back to 13.8k. With a 6144 reserve, it sheds at 16.1k back to 11.2k.](./context-window-bar.svg)
 
@@ -60,9 +60,11 @@ also held under the model's output limit when the catalog lists one, and under `
 that is set.
 
 The first part of every request is fixed for the session: the system prompt, the tool definitions, and
-the bootstrap context. The repo map takes 5% of the window, between 3200 and 12000 characters. Skills,
-modes and a project's `AGENTS.md` add to this, so read the real size from `ctx` on a first turn rather
-than from the table. Whatever is left is history.
+the bootstrap context. The repo map takes 5% of the window, between 3200 and 12000 characters. The
+instructions files share 5% of the window too, between 12KB and 40KB and with at least 12KB for the
+global and the project file each; a window that arrives or moves after startup refits them. Skills,
+modes and the project's instructions add to this, so read the real size from `ctx` on a first turn
+rather than from the table. Whatever is left is history.
 
 ## Counting tokens without a tokenizer
 

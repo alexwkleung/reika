@@ -9,6 +9,8 @@ import {
   buildCompactionReportDirective,
   compactionNoteHeader,
   compactionNotePrefill,
+  NOTE_CUT_OFF_MARKER,
+  NOTE_MAX_TOKENS,
 } from './compactionreport.js';
 
 // #280: the report round before a fold, driven through the real runTurn with a scripted model and
@@ -30,8 +32,10 @@ const h = vi.hoisted(() => ({
     historyLen: number;
     history: Message[];
     assistantPrefill?: string;
+    maxTokens?: number;
   }[],
   rejectPrefill: false,
+  dropPrefill: false,
   rejectAll: false,
   // Stream each reply's content in pieces this long; 0 sends it as one delta.
   chunk: 0,
@@ -46,11 +50,15 @@ vi.mock('../provider/client.js', () => ({
       history: Message[];
       onContentDelta?: (t: string) => void;
       assistantPrefill?: string;
+      maxTokens?: number;
     }) => {
       if (h.rejectAll)
         throw new Error('chat/completions failed: 400 Bad Request — context too long');
       if (opts.assistantPrefill && h.rejectPrefill) {
         throw new Error('chat/completions failed: 400 Bad Request — final message must be user');
+      }
+      if (opts.assistantPrefill && h.dropPrefill) {
+        throw new StreamEndedShortError('http://localhost');
       }
       const next = h.scripted.shift() ?? { content: 'done', toolCalls: undefined };
       const step = h.chunk || next.content?.length || 1;
@@ -65,12 +73,14 @@ vi.mock('../provider/client.js', () => ({
         historyLen: opts.history.length,
         history: opts.history,
         assistantPrefill: opts.assistantPrefill,
+        maxTokens: opts.maxTokens,
       });
       return next;
     },
   ),
 }));
 
+const { StreamEndedShortError } = await import('../provider/streamdropped.js');
 const { runTurn } = await import('./loop.js');
 
 const retryNotices = (messages: Message[]): string[] =>
@@ -125,9 +135,9 @@ const noopTool: Tool = {
 };
 
 // Heavy enough that round 0 of a new turn crosses the threshold (same shape as loop.recaplog.test).
-function bigHistory(): Message[] {
+function bigHistory(rounds = 12): Message[] {
   const out: Message[] = [];
-  for (let t = 0; t < 12; t++) {
+  for (let t = 0; t < rounds; t++) {
     out.push({ role: 'user', content: `task ${t}` });
     out.push({
       role: 'assistant',
@@ -457,6 +467,7 @@ describe('the note round starts the reply on a local engine (#806)', () => {
     h.scripted.length = 0;
     h.captured.length = 0;
     h.rejectPrefill = false;
+    h.dropPrefill = false;
     h.rejectAll = false;
     h.chunk = 0;
     resetEndpointLatches();
@@ -516,6 +527,59 @@ describe('the note round starts the reply on a local engine (#806)', () => {
     expect(recapOf(history)).toContain('Established:\n- the gate is bashTool.run');
   });
 
+  // The prefill cannot be seen by the model, so it does not shorten a run-on: the reply is only
+  // read, and cut, once it arrives. The ceiling is what bounds that decode.
+  it('bounds the prefilled note round, and only that round', async () => {
+    // A window wide enough that the round's own budget (window − prompt − margin) clears the cap
+    // while the fold still fires: the cap has to be what binds, not the window.
+    const wide = { ...makeConfig(), contextWindow: 100000 };
+    const run = async (): Promise<void> => {
+      const history = bigHistory(90);
+      await runTurn({
+        userInput: 'keep going',
+        history,
+        bundle: makeBundle(),
+        config: wide,
+        tools: [noopTool],
+        payloads: new PayloadStore(),
+        onMessage: () => {},
+      });
+    };
+    h.scripted.push(
+      {
+        content: `${prefill}- the gate is bashTool.run\n\nLet me read b.ts. ${'plan '.repeat(400)}`,
+      },
+      { content: 'final' },
+    );
+    await run();
+    expect(h.captured[0].maxTokens).toBe(NOTE_MAX_TOKENS);
+    // The real request after the fold keeps its own budget, and so does the plain ask.
+    expect(h.captured[1].maxTokens).toBeGreaterThan(NOTE_MAX_TOKENS);
+    h.captured.length = 0;
+    process.env.REIKA_NOTE_PREFILL = '0';
+    h.scripted.push({ content: 'Established: plain' }, { content: 'final' });
+    await run();
+    expect(h.captured[0].maxTokens).toBeGreaterThan(NOTE_MAX_TOKENS);
+  });
+
+  it('tells the model when the token limit cut the note itself', async () => {
+    h.scripted.push(
+      { content: `${prefill}- empty parts skipped but`, finishReason: 'length' },
+      { content: 'final' },
+    );
+    const history = bigHistory();
+    await runTurn({
+      userInput: 'keep going',
+      history,
+      bundle: makeBundle(),
+      config: makeConfig(),
+      tools: [noopTool],
+      payloads: new PayloadStore(),
+      onMessage: () => {},
+    });
+    expect(recapOf(history)).toContain(`- empty parts skipped but\n\n${NOTE_CUT_OFF_MARKER}`);
+  });
+
   // #819: streamed raw, the thinking, the tag and the call drew and then vanished on commit.
   it('streams only the note a prefilled reply commits', async () => {
     const body = `- the gate is bashTool.run (src/tools/bash.ts). ${'detail '.repeat(40)}`;
@@ -569,6 +633,14 @@ describe('the note round starts the reply on a local engine (#806)', () => {
     await fold();
     expect(h.captured[0].assistantPrefill).toBeUndefined();
     expect(latchesFor(makeConfig()).assistantPrefill).toBe(true);
+  });
+
+  it('does not latch when the prefilled reply was only cut off', async () => {
+    h.dropPrefill = true;
+    h.scripted.push({ content: 'Established: plain note' }, { content: 'final' });
+    const history = await fold();
+    expect(recapOf(history)).toContain('Established: plain note');
+    expect(latchesFor(makeConfig()).assistantPrefill).toBe(false);
   });
 
   it('does not latch on a failure the plain request shares', async () => {

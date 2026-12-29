@@ -63,7 +63,6 @@ describe('committed rows are memoised', () => {
         tool: null,
         pending: null,
         plan: null,
-        usage: null,
         subagent: false,
         subagents: null,
         note: false,
@@ -74,6 +73,9 @@ describe('committed rows are memoised', () => {
         promptProgress: null,
         callProgress: null,
         rateLimitWait: 0,
+        streamStall: 0,
+        streamStallOffline: false,
+        streamStallNoData: 0,
         looping: false,
       },
     });

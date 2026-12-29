@@ -1,5 +1,6 @@
 import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
 import { memo, type ReactNode } from 'react';
+import { groupHtmlTags, type HtmlFormat, type HtmlNode } from '../../display/htmltags.js';
 import { completeLiveMarkdown } from '../../display/livemarkdown.js';
 import { highlightCode } from './highlight.js';
 import './markdown.css';
@@ -48,22 +49,60 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-function inline(tokens: Token[] | undefined, key: string): ReactNode[] {
-  return (tokens ?? []).map((t, i) => span(t as MarkedToken, `${key}.${i}`));
+// `oneLine` draws a line break as a space, for a plan step.
+function inline(tokens: Token[] | undefined, key: string, oneLine = false): ReactNode[] {
+  return htmlNodes(groupHtmlTags(tokens ?? [], htmlTagText), key, oneLine);
 }
 
-function span(token: MarkedToken, key: string): ReactNode {
+function htmlTagText(token: Token): string | null {
+  return token.type === 'html' ? token.text : null;
+}
+
+// The few formatting tags a reply writes in HTML are drawn as their markdown equivalents (#1492):
+// React elements, never markup, and no attribute of the tag's own reaches the page. Every other tag
+// (and any that has not closed) falls through to span as literal text.
+function htmlNodes(nodes: HtmlNode<Token>[], key: string, oneLine: boolean): ReactNode[] {
+  return nodes.map((node, i) => {
+    if (node.kind === 'br') return oneLine ? ' ' : <br key={`${key}.${i}`} />;
+    if (node.kind === 'format')
+      return format(node.format, htmlNodes(node.children, `${key}.${i}`, oneLine), `${key}.${i}`);
+    return span(node.item as MarkedToken, `${key}.${i}`, oneLine);
+  });
+}
+
+function format(kind: HtmlFormat, children: ReactNode[], key: string): ReactNode {
+  switch (kind) {
+    case 'strong':
+      return <strong key={key}>{children}</strong>;
+    case 'em':
+      return <em key={key}>{children}</em>;
+    case 'del':
+      return <del key={key}>{children}</del>;
+    case 'code':
+      return (
+        <code key={key} className="md-inline-code">
+          {children}
+        </code>
+      );
+  }
+}
+
+function span(token: MarkedToken, key: string, oneLine: boolean): ReactNode {
   switch (token.type) {
     case 'text':
-      return token.tokens ? <span key={key}>{inline(token.tokens, key)}</span> : decode(token.text);
+      return token.tokens ? (
+        <span key={key}>{inline(token.tokens, key, oneLine)}</span>
+      ) : (
+        decode(token.text)
+      );
     case 'escape':
       return token.text;
     case 'strong':
-      return <strong key={key}>{inline(token.tokens, key)}</strong>;
+      return <strong key={key}>{inline(token.tokens, key, oneLine)}</strong>;
     case 'em':
-      return <em key={key}>{inline(token.tokens, key)}</em>;
+      return <em key={key}>{inline(token.tokens, key, oneLine)}</em>;
     case 'del':
-      return <del key={key}>{inline(token.tokens, key)}</del>;
+      return <del key={key}>{inline(token.tokens, key, oneLine)}</del>;
     case 'codespan':
       return (
         <code key={key} className="md-inline-code">
@@ -71,11 +110,11 @@ function span(token: MarkedToken, key: string): ReactNode {
         </code>
       );
     case 'br':
-      return <br key={key} />;
+      return oneLine ? ' ' : <br key={key} />;
     case 'link':
       return (
         <Link key={key} href={token.href}>
-          {inline(token.tokens, key)}
+          {inline(token.tokens, key, oneLine)}
         </Link>
       );
     case 'image':
@@ -230,7 +269,7 @@ export const Markdown = memo(function Markdown({
 // One line of inline markdown (a plan step): code spans and emphasis, no blocks.
 export function InlineMarkdown({ text }: { text: string }) {
   try {
-    return <>{inline(Lexer.lexInline(text), 'i')}</>;
+    return <>{inline(Lexer.lexInline(text), 'i', true)}</>;
   } catch {
     return <>{text}</>;
   }

@@ -9,7 +9,7 @@ Node.js 22 or newer. Node sets the operating-system floor, not Reika:
 | OS      | Minimum                                               |
 | ------- | ----------------------------------------------------- |
 | macOS   | 11 (Big Sur)                                          |
-| Linux   | glibc 2.28 or newer — most distributions from 2018 on |
+| Linux   | glibc 2.28 or newer — most distributions from 2019 on |
 | Windows | 10, through WSL (see [Windows](#windows))             |
 
 Reika itself is light: it's a terminal UI that sends requests to a model server, so its own CPU and
@@ -52,16 +52,16 @@ first turn, remembers the answer for a week, and keeps checking during the sessi
 
 Everything outside this table works the same everywhere.
 
-| Feature                                       | macOS                        | Linux                                                                | Windows (WSL)                                                        |
-| --------------------------------------------- | ---------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Command sandbox (`REIKA_SANDBOX`)             | on by default                | not available — commands run unconfined                              | not available — commands run unconfined                              |
-| Web search through Chrome                     | on when Chrome is found      | off by default, `REIKA_CDP_SEARCH=1`                                 | off by default, `REIKA_CDP_SEARCH=1`                                 |
-| Pasting an image from the clipboard (ctrl-v)  | yes                          | with `wl-clipboard` (Wayland) or `xclip` (X11)                       | through PowerShell, unconfirmed                                      |
-| Images attached by path (`@shot.png`)         | yes (system OCR by default)  | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` | with `tesseract-ocr`, `REIKA_VISION_MODEL`, or `REIKA_VISION=native` |
-| `read` on an image file                       | yes (system OCR by default)  | with `tesseract-ocr` or `REIKA_VISION_MODEL`                         | with `tesseract-ocr` or `REIKA_VISION_MODEL`                         |
-| PDF text (`read`, `@report.pdf`, `fetch_url`) | yes (PDFKit, or `pdftotext`) | with `pdftotext` (poppler-utils)                                     | with `pdftotext` (poppler-utils)                                     |
-| Scanned PDFs (no text layer)                  | yes (system OCR)             | no                                                                   | no                                                                   |
-| Figures in a PDF                              | with `REIKA_VISION_MODEL`    | no                                                                   | no                                                                   |
+| Feature                                       | macOS                        | Linux                                          | Windows (WSL)                                |
+| --------------------------------------------- | ---------------------------- | ---------------------------------------------- | -------------------------------------------- |
+| Command sandbox (`REIKA_SANDBOX`)             | on by default                | not available — commands run unconfined        | not available — commands run unconfined      |
+| Web search through Chrome                     | on when Chrome is found      | off by default, `REIKA_CDP_SEARCH=1`           | off by default, `REIKA_CDP_SEARCH=1`         |
+| Pasting an image from the clipboard (ctrl-v)  | yes                          | with `wl-clipboard` (Wayland) or `xclip` (X11) | through PowerShell, unconfirmed              |
+| Images attached by path (`@shot.png`)         | yes (system OCR by default)  | with `tesseract-ocr` or `REIKA_VISION_MODEL`   | with `tesseract-ocr` or `REIKA_VISION_MODEL` |
+| `read` on an image file                       | yes (system OCR by default)  | with `tesseract-ocr` or `REIKA_VISION_MODEL`   | with `tesseract-ocr` or `REIKA_VISION_MODEL` |
+| PDF text (`read`, `@report.pdf`, `fetch_url`) | yes (PDFKit, or `pdftotext`) | with `pdftotext` (poppler-utils)               | with `pdftotext` (poppler-utils)             |
+| Scanned PDFs (no text layer)                  | yes (system OCR)             | no                                             | no                                           |
+| Figures in a PDF                              | with `REIKA_VISION_MODEL`    | no                                             | no                                           |
 
 **Sandbox.** It uses macOS's own `sandbox-exec`. On Linux, the tool that would do the same job can't let
 a sandboxed command reach a model server on the same machine, so there's no sandbox there yet.
@@ -83,8 +83,9 @@ as long as something can read it. On macOS and Windows, Reika uses `@napi-rs/sys
 (and WSL), it uses the local `tesseract` command when installed (with optional language packs such
 as `tesseract-ocr-jpn`, `tesseract-ocr-chi-sim`, `tesseract-ocr-chi-tra`, or `tesseract-ocr-kor`).
 If `tesseract` is not installed, or when you want descriptions beyond extracted text, set
-`REIKA_VISION_MODEL` (a vision model describes it as text) or `REIKA_VISION=native` (for a main
-model that can see images). See [Configuration](configuration.md).
+`REIKA_VISION_MODEL` (a vision model describes it as text). For a main model that can see images,
+`REIKA_VISION=native` sends a pasted or web-uploaded image as-is; an `@`-mentioned path still goes
+through the reader, since a mention expands into text. See [Configuration](configuration.md).
 
 **PDFs.** Reika reads a PDF's text with `pdftotext` when it is on `PATH`, and otherwise with
 macOS's own PDFKit, so on Linux install poppler (`poppler-utils` on Debian and Ubuntu) for `read`,

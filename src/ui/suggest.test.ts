@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSuggestion, computeSuggestions } from './suggest.js';
+import { COMMANDS } from './commands.js';
+import { argumentHint } from '../display/commandhint.js';
+import { acceptSuggestion, commandHints, computeSuggestions } from './suggest.js';
 
 const FILE_INDEX = [
   'src/agent/loop.ts',
@@ -164,5 +166,75 @@ describe('acceptSuggestion', () => {
   it('handles command completion', () => {
     const next = acceptSuggestion('/cl', { value: '/clear', display: '/clear' }, '/cl');
     expect(next).toBe('/clear');
+  });
+});
+
+describe('argument hints', () => {
+  const skills = [
+    { name: 'issue', description: 'read an issue', argumentHint: '<number>' },
+    { name: 'plain', description: 'takes nothing' },
+    { name: 'model', description: 'shadowed', argumentHint: '<shadowed>' },
+    { name: 'stats', description: 'shadowed', argumentHint: '<shadowed>' },
+  ];
+
+  it('shows the arguments still to come after each space', () => {
+    const hints = { ...commandHints(skills), 'gh:search': '{"q": …, "n": …}' };
+    expect(argumentHint('/worktree 1418', hints)).toBeNull();
+    expect(argumentHint('/worktree 1418 ', hints)).toBe('[prompt]');
+    expect(argumentHint('/worktree 1418 w', hints)).toBeNull();
+    expect(argumentHint('/worktree 1418 work ', hints)).toBeNull();
+    expect(argumentHint('/worktree 1418  ', hints)).toBeNull();
+    expect(argumentHint('/cd src ', hints)).toBeNull();
+    expect(argumentHint('/gh:search x ', hints)).toBeNull();
+  });
+
+  it('shows only between the space and the first argument character', () => {
+    expect(argumentHint('/model', commandHints(skills))).toBeNull();
+    expect(argumentHint('/model ', commandHints(skills))).toBe('[name]');
+    expect(argumentHint('/model q', commandHints(skills))).toBeNull();
+    expect(argumentHint('/worktree ', commandHints(skills))).toBe('<name> [prompt]');
+    expect(argumentHint('/model  ', commandHints(skills))).toBeNull();
+    expect(argumentHint('fix /model ', commandHints(skills))).toBeNull();
+  });
+
+  it('reads a skill, and nothing for a command that declares none', () => {
+    expect(argumentHint('/issue ', commandHints(skills))).toBe('<number>');
+    expect(argumentHint('/plain ', commandHints(skills))).toBeNull();
+    expect(argumentHint('/stats ', commandHints(skills))).toBeNull();
+    expect(argumentHint('/constructor ', commandHints(skills))).toBeNull();
+    expect(argumentHint('/nope ', commandHints(skills))).toBeNull();
+  });
+
+  it('lists the hint, and leaves a space only after a command that needs an argument', () => {
+    const accept = (typed: string) => {
+      const state = computeSuggestions(typed, FILE_INDEX, skills)!;
+      return [state.items[0].display, acceptSuggestion(typed, state.items[0], state.partial)];
+    };
+    expect(accept('/iss')).toEqual(['/issue <number>  —  read an issue', '/issue ']);
+    expect(accept('/mod')[1]).toBe('/model');
+  });
+
+  it('writes every built-in hint as <required> then [optional] arguments', () => {
+    const hint = /^(?=\S)(<[^<>]+>)?( ?\[[^[\]]+\])?$/;
+    for (const { args } of COMMANDS) if (args) expect(args).toMatch(hint);
+  });
+
+  // A JSON hint has no bracket to say that the command needs one (#1439): the entry carries it.
+  it('leaves a space after a JSON hint whose fields are required, not after an optional one', () => {
+    const mcp = [
+      { name: 'gh:search', description: 'search', argumentHint: '{"q": …}', needsArgument: true },
+      { name: 'gh:list', description: 'list', argumentHint: '{"q": …}' },
+    ];
+    const state = computeSuggestions('/gh:', FILE_INDEX, mcp)!;
+    expect(state.items[0].display).toBe('/gh:search {"q": …}  —  search');
+    expect(acceptSuggestion('/gh:', state.items[0], state.partial)).toBe('/gh:search ');
+    expect(acceptSuggestion('/gh:', state.items[1], state.partial)).toBe('/gh:list');
+    expect(argumentHint('/gh:search ', commandHints(mcp))).toBe('{"q": …}');
+    // The entry's own answer outranks the bracket.
+    const optional = [
+      { name: 'gh:x', description: 'x', argumentHint: '<json>', needsArgument: false },
+    ];
+    const own = computeSuggestions('/gh:', FILE_INDEX, optional)!;
+    expect(acceptSuggestion('/gh:', own.items[0], own.partial)).toBe('/gh:x');
   });
 });

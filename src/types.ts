@@ -132,6 +132,8 @@ export type Message =
       command?: { text: string; outputTail: string; outputTruncated: boolean };
       // See ToolResult.changes.
       changes?: TreeChanges;
+      // See ToolResult.subagentFiles.
+      subagentFiles?: ChangedFile[];
       // See ToolResult.results.
       results?: SearchResultLink[];
       // See ToolResult.exitCode. Rides the message so plan progress can be re-derived from history
@@ -146,6 +148,8 @@ export type Message =
       durationMs?: number;
       // See ToolResult.rowNote.
       rowNote?: string;
+      // See ToolResult.visionNotes.
+      visionNotes?: VisionNote[];
       nested?: boolean;
     }
   | { role: 'error'; content: string; nested?: boolean }
@@ -232,6 +236,9 @@ export type DiffHunk = { text: string; startLine: number; oldStartLine: number }
 // The changed files that got a diff, and how many more changed past the cap.
 export type TreeChanges = { files: FileChange[]; more: number };
 
+// A changed file's net line counts, without the hunks.
+export type ChangedFile = { path: string; added: number; removed: number };
+
 export type BackgroundOutcome = {
   id: number;
   command: string;
@@ -252,6 +259,9 @@ export type ToolResult = {
   // draws an edit (#278). Set only when git saw a file change under the command. Display-only,
   // like `diff`: never serialized into a request. See tools/_treediff.ts.
   changes?: TreeChanges;
+  // The files a subagent changed. Checks plan steps off, live and when the checklist is rebuilt from
+  // history (agent/plantrack.ts). Never drawn or sent: the summary already names them.
+  subagentFiles?: ChangedFile[];
   // A web search's result list, for the UI to draw under the summary: the model's payload holds the
   // same list, and without this the user saw only a count. Display-only, like `diff`: never
   // serialized into a request, so the summary and payload stay byte-identical.
@@ -286,9 +296,18 @@ export type ToolResult = {
   // What the call did beyond its summary, drawn before the row's timer ("described page 2").
   // Display-only, like `diff`: in `summary` it would make a repeated call look like a new one.
   rowNote?: string;
+  // What the vision model said, so a misreading is visible on screen instead of only in the
+  // payload the main model takes as fact (#1363). Display-only, like `diff`: summary and payload
+  // are byte-identical with or without it. The terminal draws the start of it under the row; the
+  // page can open it to the full text.
+  visionNotes?: VisionNote[];
   // The read described PDF pages it had not described before, so it is not a re-read (loop.ts).
   newFigures?: boolean;
 };
+
+// One description the vision model gave, a PDF page or an image file (#1363). `label` names which
+// ("Page 9") where the row covers more than one; an image read is its own row, so it has none.
+export type VisionNote = { label?: string; text: string };
 
 // See ToolResult.editFailure. 'absent': old_string matches nothing in the file even ignoring
 // whitespace — no anchor line aligns anywhere. Two very different causes share this shape: the plan
@@ -407,7 +426,7 @@ export type ToolContext = {
   fetchedUrls?: Set<string>;
   // Names of every tool in this turn's list. A tool result must not point the model at a tool it
   // does not have (the coupling the prompts keep through `canAsk`/`canSubagent`): fetch_url's
-  // spill locator says "read that path", which in chat mode — fetch_url and search only — is a
+  // spill locator says "read that path", which without `read` in the list is a
   // dead end (#377). Undefined means unknown, and a tool treats unknown as the full agent set.
   toolNames?: ReadonlySet<string>;
   // Dependency package names whose installed type surface has already been injected into a
@@ -489,6 +508,15 @@ export type Tool = {
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
 };
 
+// One instructions file as read from disk, before the size budget is applied. `name` is how the
+// model sees it — a `~` path for the global file so the outline's read pointer resolves to the
+// right AGENTS.md rather than the project's.
+export type InstructionsFile = {
+  name: string;
+  content: string;
+  global: boolean;
+};
+
 export type ContextBundle = {
   projectSummary: string;
   repoMap: string;
@@ -497,6 +525,11 @@ export type ContextBundle = {
   repoMapRanked?: string[];
   repoMapBudget?: number;
   instructions: string;
+  // The raw files behind `instructions` and the budget they were fitted to — what the session
+  // refits from when the window arrives or moves, as it does for the map. Absent on a hand-built
+  // bundle.
+  instructionsFiles?: InstructionsFile[];
+  instructionsBudget?: number;
   cwd: string;
   hash: string;
   fileIndex: string[];
@@ -582,14 +615,23 @@ export type VisionRoute = 'describe' | 'native';
 // What the session is currently doing: which tools and system prompt a turn gets, or (shell)
 // whether a turn reaches the model at all. Lives here rather than in ui/commands.ts because
 // messages carry it (see Message['user'].mode); ui/commands.ts re-exports it.
-export type Mode = 'agent' | 'shell' | 'chat' | 'plan' | 'vibe' | 'minimal' | 'grind';
+export type Mode = 'agent' | 'shell' | 'chat' | 'basic' | 'plan' | 'vibe' | 'minimal' | 'grind';
+
+// Which model-history side a mode lives on (agent/modes.ts `modeSide`): chat and basic each keep a
+// history of their own, and every other mode shares the agent side, which is how a plan carries
+// into its implementation.
+export type Side = 'agent' | 'chat' | 'basic';
 
 // Which mode a session starts in (REIKA_DEFAULT_MODE, or the last session's). Every mode but
 // shell: a launch that types straight into bash with no model in the loop would surprise. Chat
-// is eligible because a user who left on chat reopening on agent reads as a bug. `minimal` is eligible and is the one people are most likely to
+// and basic are eligible because a user who left on chat or basic reopening on agent reads as a
+// bug. `minimal` is eligible and is the one people are most likely to
 // LAUNCH in rather than switch to: its whole point is skipping the upfront context load, and a
 // session that starts in agent mode has already paid for it (#391).
-export type DefaultMode = Extract<Mode, 'agent' | 'plan' | 'vibe' | 'minimal' | 'grind' | 'chat'>;
+export type DefaultMode = Extract<
+  Mode,
+  'agent' | 'plan' | 'vibe' | 'minimal' | 'grind' | 'chat' | 'basic'
+>;
 
 // The modes whose turns reach the model: every mode but shell, which runs the command itself.
 // Per-mode models (REIKA_MODE_MODELS, #616) cover these and only these — a model for shell would be
@@ -619,6 +661,11 @@ export type Config = {
   subagentBaseURL?: string;
   subagentApiKey?: string;
   subagentMaxTurns: number;
+  // Subagent spawn caps (#1403): calls honoured in one round, and rounds of one turn that may
+  // dispatch at least one. The ceiling per turn is their product. Optional so a hand-built Config
+  // keeps the defaults (`MAX_SUBAGENTS_PER_ROUND` / `MAX_SUBAGENTS_PER_TURN`).
+  subagentMaxPerRound?: number;
+  subagentMaxRounds?: number;
   // Vision model for pasted/dragged-in images (REIKA_VISION_MODEL, #130). When set, images are
   // described by this model instead of run through system OCR; the description reaches the main
   // model as text, so the main model can stay text-only. Used for nothing else. Base URL and key

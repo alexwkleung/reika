@@ -12,7 +12,15 @@ export type LastState = { mode?: DefaultMode; profile?: string };
 
 export const LAST_STATE_PATH = join(homedir(), '.config', 'reika', 'state.json');
 
-const DEFAULT_MODES: readonly DefaultMode[] = ['agent', 'plan', 'vibe', 'minimal', 'grind', 'chat'];
+const DEFAULT_MODES: readonly DefaultMode[] = [
+  'agent',
+  'plan',
+  'vibe',
+  'minimal',
+  'grind',
+  'chat',
+  'basic',
+];
 
 // Shell bypasses the model, so it is not a mode a session opens in (see DefaultMode) — switching
 // to it leaves the last mode on record instead.
@@ -100,4 +108,26 @@ export function startProfiles(
   const own = startProfile(config, state, launched);
   if (launched('REIKA_MODEL')) return { profile: own, own };
   return { profile: modeSwitchProfile(config, mode, own) ?? own, own };
+}
+
+// `--profile` is the user naming the profile outright, so it outranks a launch REIKA_MODEL and the
+// mode's own model alike (#710). Matched case-insensitively like /model; a name no profile defines
+// keeps the run going on the profile it would have used anyway, and says so — passed through raw,
+// it reached the session as a profile nothing defines and lost the default's probed window.
+export function launchProfiles(
+  config: Config,
+  mode: Mode,
+  state: LastState,
+  named: string | undefined,
+): StartProfiles & { named: boolean; notice?: string } {
+  const fallback = startProfiles(config, mode, state);
+  if (named === undefined) return { ...fallback, named: false };
+  const key = named.toLowerCase();
+  if (config.profiles[key]) return { profile: key, own: key, named: true };
+  const known = Object.keys(config.profiles).join(', ');
+  return {
+    ...fallback,
+    named: false,
+    notice: `no profile named "${named}" (defined: ${known}); using "${fallback.profile}"`,
+  };
 }

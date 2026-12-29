@@ -321,6 +321,26 @@ export function outcomeRuns(text: string): OutcomeRun[] {
   ];
 }
 
+// The end of a finished background task's receipt (backgroundReceipt, agent/backgroundtasks.ts).
+// Keyed on its opening too, so no other notice picks up a color. `exit 0` stays plain, as a bash
+// row never prints one.
+const BACKGROUND_STATUS =
+  /^(Background\s+task\s+\d+\s+finished:[\s\S]*\()(exit\s+[1-9]\d*|killed),\s+\d[\d.hms\s]*(?:;\s+changed\s[\s\S]*)?\)$/;
+
+// A notice's text past its lead, with a background task's failed status in the color a bash row
+// gives it.
+export function noticeRuns(text: string, leadLength = 0): OutcomeRun[] {
+  const m = BACKGROUND_STATUS.exec(text);
+  if (!m) return [{ text: text.slice(leadLength) }];
+  const from = m[1]!.length;
+  const to = from + m[2]!.length;
+  return [
+    { text: text.slice(leadLength, from) },
+    { text: text.slice(from, to), tone: m[2] === 'killed' ? 'error' : 'warn' },
+    { text: text.slice(to) },
+  ];
+}
+
 // `100% context (16k/16k)` against the usable ceiling when it is known — the number that says how
 // close the next shed is. `35% context (45k/128k)` when only the window is known, `45k context` when
 // only the size is, empty string when there's nothing to show yet.
@@ -350,6 +370,27 @@ export function formatCache(cachedTokens?: number, contextTokens?: number | null
 // wait can run a minute or more, and a fixed "retrying in 60s" would be wrong for most of it.
 export function rateLimitLabel(msLeft: number): string {
   return `Rate limited, retrying in ${Math.ceil(msLeft / 1000)}s`;
+}
+
+// Past every pause a real API makes mid-reply. The saved sessions measured for #1355 run to a 248ms
+// p99 gap and a longest of about 2.1s across 66 sessions, so the wording changes well clear of any
+// of them. Past it Reika still cannot tell a slow API from a dead socket, so the label changes and
+// nothing else: no abort, no retry.
+export const STREAM_STALL_LOST_MS = 15_000;
+
+// The busy label while a hosted reply is quiet part-way (#1355, #1410), in both front ends. The
+// wording turns on `noDataMs`, not `quietMs`: a router sending keep-alives while the model works is
+// a wait, and calling it a lost connection would have the user cancel a good reply. `offline` is the
+// machine's own route state (`tools/_net.ts` `isOffline`).
+export function streamStallLabel(
+  quietMs: number,
+  noDataMs: number,
+  offline = false,
+): string | undefined {
+  if (quietMs <= 0) return undefined;
+  if (noDataMs < STREAM_STALL_LOST_MS) return `Waiting ${formatDurationMs(quietMs)} for the API`;
+  // The reason first: a narrow pane cuts the label at its end.
+  return `${offline ? 'Offline' : 'Connection may be lost'} — no data for ${formatDurationMs(noDataMs)}`;
 }
 
 // The busy label while a turn is held for its background tasks (#1174), in both front ends.

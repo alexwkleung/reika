@@ -74,9 +74,11 @@ const fullTool: Full<'tool'> = {
   diff: { text: '+ a', path: 'a.ts', added: 1, removed: 0, startLine: 4 },
   command: { text: 'ls', outputTail: 'a.ts', outputTruncated: false },
   changes: { files: [], more: 0 },
+  subagentFiles: [{ path: 'a.ts', added: 1, removed: 0 }],
   results: [{ title: 'A', url: 'https://a.example' }],
   exitCode: 0,
   rowNote: 'described page 2',
+  visionNotes: [{ label: 'Page 2', text: 'A bar chart of latency.' }],
   durationMs: 40,
   nested: true,
 };
@@ -103,7 +105,7 @@ const everyRole: Message[] = [
 ];
 
 describe('wireMessage', () => {
-  it('drops exactly the nine fields no renderer draws, across every role', () => {
+  it('drops exactly the ten fields no renderer draws, across every role', () => {
     const dropped = new Set<string>();
     for (const msg of everyRole) {
       const out = Object.keys(wireMessage(msg));
@@ -121,14 +123,15 @@ describe('wireMessage', () => {
         'payloadId',
         'reasoningAged',
         'rendered',
+        'subagentFiles',
       ].sort(),
     );
     expect([...DROPPED_MESSAGE_KEYS].sort()).toEqual([...dropped].sort());
   });
 
   it('leaves a tool message with everything a renderer draws and nothing of the payload', () => {
-    const { payload, payloadId, aged, rendered, ...kept } = fullTool;
-    void [payload, payloadId, aged, rendered];
+    const { payload, payloadId, aged, rendered, subagentFiles, ...kept } = fullTool;
+    void [payload, payloadId, aged, rendered, subagentFiles];
     expect(wireMessage(fullTool)).toEqual(kept);
     expect(Object.keys(wireMessage(fullTool)).sort()).toEqual(Object.keys(kept).sort());
   });
@@ -234,11 +237,13 @@ describe('wireState', () => {
       queue: [],
       approvals: { approved: 0, declined: 0 },
       preparing: false,
+      sending: null,
       stage: null,
       modelPinned: false,
       session: null,
-      offScreen: null,
+      offScreen: [],
       workingWords: false,
+      busySince: null,
       pr: null,
     });
   });

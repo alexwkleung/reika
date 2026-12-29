@@ -11,9 +11,12 @@ import { frozenStreamMessage } from './agent/frozenstream.js';
 import { buildLaunchNotices } from './agent/launchnotices.js';
 import type { ShrinkCounts } from './agent/loop.js';
 import {
+  isBasicPrompt,
   isGrindPrompt,
   isMinimalPrompt,
+  modePromptOf,
   modeSide,
+  modeTakesPrompt,
   resolveModeCommand,
   turnMode,
   turnPromptMode,
@@ -30,6 +33,8 @@ import {
   shellShortcutRefusal,
 } from './display/shellline.js';
 import { resolveReplyCommand, unknownCommandText } from './agent/replycommands.js';
+import { matchSkill } from './skills/skillmatch.js';
+import { makeWorktree, parseWorktreeArgs, worktreePromptOf } from './agent/worktree.js';
 import { copyReceipt, pickCopyText } from './agent/copycommand.js';
 import { writeClipboardText } from './ui/clipboard.js';
 import {
@@ -67,31 +72,40 @@ import {
   autoApproves,
   effectiveAutoApprove,
   formatUnattendedDeclines,
+  formatApproval,
+  type ApprovalVia,
 } from './approval.js';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { inheritProfile, modeSwitchProfile, resolveProfile } from './config.js';
 import { bootstrap } from './context/bootstrap.js';
 import { budgetWarning, formatBudget } from './context/bundlesize.js';
 import { addFileToIndex } from './context/files.js';
+import { repoPlace, type RepoPlace } from './context/gitdir.js';
 import { debugLog, processSessionStem } from './debug.js';
-import { persistableMode, startProfiles, type LastState } from './laststate.js';
-import { invokeMcpTool, parseMcpArgs, type McpCommand } from './mcp/tools.js';
+import { launchProfiles, persistableMode, type LastState } from './laststate.js';
+import { invokeMcpTool, mcpArgumentHint, parseMcpArgs, type McpCommand } from './mcp/tools.js';
 import { createSession as createRealSession, type Session, type SessionEvents } from './session.js';
 import {
   countRealTurns,
   typedLines,
   forAutosave,
   listSessions,
+  loadSession,
   modelHistoryFromScrollback,
   newSessionPath,
   projectHistoryDir,
+  listProjectSessions,
+  readSessionHeader,
+  sessionPlaceOf,
   ROOT_HISTORY_DIR,
   saveHeader,
   writeSession,
   type SessionEntry,
   type SessionSides,
 } from './store/sessions.js';
+import { claimSession, releaseSession, type SessionClaim } from './store/sessionlock.js';
 import {
   buildTranscriptMeta,
   saveTranscript as writeTranscript,
@@ -101,15 +115,23 @@ import {
 import { execStream } from './tools/bash.js';
 import { isOffline } from './tools/_net.js';
 import { clearIdentity, enableAnon, isAnon } from './ui/identity.js';
-import { isSaveCommand } from './ui/commands.js';
+import { COMMANDS, isSaveCommand } from './ui/commands.js';
 import { expandPastes, type PastedText } from './display/pastes.js';
 import { buildModelTargets, type ModelTarget } from './ui/models.js';
-import { computeSuggestions, type SuggestionState } from './ui/suggest.js';
+import type { CommandHints } from './display/commandhint.js';
+import {
+  commandHints,
+  computeSuggestions,
+  type SkillEntry,
+  type SuggestionState,
+} from './ui/suggest.js';
 import {
   CONFIRM_ACCEPT,
   implementModeConfirmSpec,
   pastedUrlAnswer,
   pastedUrlConfirmSpec,
+  resumeFolderConfirmSpec,
+  RESUME_GO,
   skillConfirmSpec,
   TOGGLE_CANCEL,
   TOGGLE_OFF,
@@ -129,6 +151,7 @@ import type {
   Mode,
   QuestionAnswer,
   QuestionRequest,
+  Side,
   Usage,
 } from './types.js';
 
@@ -149,7 +172,10 @@ import type {
 // literal, which holds the rest: queue, dialogs' answers, `transition`, `newConversation`,
 // resume, `/cd`, `/save`, `submitPrompt`, `runShell`, `runMcpCommand`, `abort`/`stop`.
 
-type Side = 'agent' | 'chat';
+// The sides a controller holds scrollbacks for, in the order a resume receipt names them.
+const SIDES: readonly Side[] = ['agent', 'chat', 'basic'];
+// The mode a resumed session opens in for each side: agent's side covers every non-isolated mode.
+const SIDE_MODES: Record<Side, Mode> = { agent: 'agent', chat: 'chat', basic: 'basic' };
 
 const AUTOSAVE_INTERVAL_MS = 3000;
 // How often the status bar's PR is looked up again (ui/pr.ts caches the gh call per branch).
@@ -165,6 +191,29 @@ export type ControllerStatus = 'loading' | 'idle' | 'busy' | 'error';
 
 // What `/resume` comes to: sessions to pick from under a heading, or a line saying why not.
 export type ResumeList = { entries: SessionEntry[]; heading: string } | { reply: string };
+
+// What a resume found about the session's last folder (#1426): whether its file is this folder's
+// own (or another worktree's of the same repo), where it was last open, and whether that folder
+// is gone.
+export type ResumeOptions = { keepFile?: boolean; lastCwd?: string; goneFrom?: string };
+
+// Tells the model the folder moved under a resumed conversation (#1426): it is full of paths from
+// the old one, and nothing else in the history says they no longer name the working tree.
+function folderMovedBlock(from: string, to: string): string {
+  return [
+    '<folder>',
+    `This session was saved in ${from} and is now open in ${to}. Earlier messages refer to paths in ${from}; the working folder is now ${to}, and relative paths resolve there.`,
+    '</folder>',
+  ].join('\n');
+}
+
+const isDirectory = async (path: string): Promise<boolean> => {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 // Null as soon as `signal` aborts, whatever step the work is on: the user stops waiting then, and a
 // step that does not take the signal (a link's fetch) ends on its own bound.
@@ -193,6 +242,8 @@ export type ControllerSnapshot = {
   messages: Message[];
   mode: Mode;
   status: ControllerStatus;
+  // When the status became busy, for both front ends' turn timers; null while it is not.
+  busySince: number | null;
   // Prompts submitted while a turn was running, oldest first.
   queue: QueuedMessage[];
   // A queued prompt has been handed back and its submit has not settled yet.
@@ -205,6 +256,10 @@ export type ControllerSnapshot = {
   // The status is still idle through the first two, so this is what sends a second line to the
   // queue (#993).
   preparing: boolean;
+  // The line whose expansion the user is waiting on (an image described, a link fetched), as its
+  // bubble will show it; null when nothing is waited on. Live only: a cancel puts the line back in
+  // the box, and the terminal cannot take back a scrollback row.
+  sending: string | null;
   // What is waiting on the user, one of each at most: a tool asking to act, the model asking a
   // question (`ask_user`), and the harness asking before a prompt is sent.
   approval: ApprovalRequest | null;
@@ -271,6 +326,9 @@ export type SubmitPromptInput = {
   onBuilt?(): void;
   // The user cancelled it while it was being expanded: nothing was sent.
   onCancelled?(text: string): void;
+  // The scrollback row for a prompt that came out of a command line: the line as typed, so a plan
+  // started by `/plan <text>` reads as the one line it was (#1437).
+  display?: string;
 };
 
 // What a front end hands `boot`. The loaders are passed in so a test never reads the developer's
@@ -282,6 +340,8 @@ export type BootInput = {
   lastState: LastState;
   // The mode the env alone would start in; opening in another one is announced.
   defaultMode: Mode;
+  // `--profile`: holds like a `/model` pick, but is never saved as the last session's.
+  profile?: string;
   onConfig?(config: Config): void;
   onSession?(session: Session, started: { profile: string; own: string }): void;
 };
@@ -326,6 +386,12 @@ export type LiveTurn = {
   // Milliseconds left in a wait for a rate-limited endpoint (#1312); 0 when the request is not
   // waiting one out. Ephemeral in-progress status, so the busy label and not a scrollback line.
   rateLimitWait: EventArg<'onRateLimitWait'>;
+  // Milliseconds a hosted reply has been quiet part-way (#1355); 0 while it is arriving.
+  streamStall: EventArg<'onStreamStall'>;
+  // Whether that silence happened with no route out (#1410); false when not stalled.
+  streamStallOffline: boolean;
+  // Milliseconds since any bytes arrived, keep-alives included (#1410); 0 when not stalled.
+  streamStallNoData: number;
   // The reasoning block may be looping (the live hint, not a verdict).
   looping: EventArg<'onReasoningStatus'>;
 };
@@ -334,9 +400,15 @@ export type LiveTurn = {
 // front end can key a per-call delay on it (#951).
 export type RunningCall = { name: string; since: number; call: number };
 
-// A delta for streamed text, `live` for anything else; the new value is read off `live`.
+// A delta for streamed text, `usage` for the in-flight token estimate, `live` for anything else; the
+// new value is read off `live`. `usage` has its own type because it moves with every chunk (#1387).
 export type LiveChange =
-  | { type: 'delta'; channel: 'content' | 'reasoning' | 'tool'; text: string }
+  // `at` is the channel's streamed length before this chunk, so a consumer that keeps its own copy
+  // of the text can tell whether the chunk continues it without joining and comparing the whole
+  // thing per delta (the web bridge's scrubbers, which did exactly that: ~90MB of short-lived
+  // strings over a 90KB reply).
+  | { type: 'delta'; channel: 'content' | 'reasoning' | 'tool'; text: string; at: number }
+  | { type: 'usage' }
   | { type: 'live' };
 
 export function emptyLive(): LiveTurn {
@@ -358,6 +430,9 @@ export function emptyLive(): LiveTurn {
     promptProgress: null,
     callProgress: null,
     rateLimitWait: 0,
+    streamStall: 0,
+    streamStallOffline: false,
+    streamStallNoData: 0,
     looping: false,
   };
 }
@@ -369,8 +444,19 @@ export type CommandFrontEnd = {
   turn: TurnFrontEnd;
   // The paste store, which a skill command's arguments may point into.
   pastes: PastedText[];
+  // A mode command's text (`/plan <text>`, #1437) is submitted as a prompt, so it expands like a
+  // typed one: the box's attachments, the stage narration, and the hook that takes them. `submit`
+  // hands its own front end straight through, so these are the same objects the prompt path uses.
+  images?: ImageAttachment[];
+  onStage?: SubmitPromptInput['onStage'];
+  onImagesTaken?(): void;
+  // A prompt that was taken, then cancelled while an image or a link was still being read (`abort`).
+  // Its attachments were not taken; `line` is for putting back in the box.
+  onCancelled?(line: string): void;
   // /implement's answer to "which mode", asked before the command was sent (#561).
   implementMode?: ImplementMode;
+  // The answers to what a mode command's text raised, asked before the command was sent (#1437).
+  promptAnswers?: SubmitAnswers;
   // Opens a dialog the front end's way, with its cursor on `initial`. The controller's own
   // `openConfirm` when absent.
   ask?(spec: ConfirmSpec, initial?: number): Promise<number | 'abort'>;
@@ -384,16 +470,13 @@ export type CommandFrontEnd = {
 
 // What a front end hands `submit` for a typed line: the command hooks, the shell's, and the input
 // box's. `images` and `pastes` are read when the line needs them, which is after its questions.
-export type InputFrontEnd = Omit<CommandFrontEnd, 'implementMode'> & {
+export type InputFrontEnd = Omit<CommandFrontEnd, 'implementMode' | 'promptAnswers'> & {
   shell: ShellFrontEnd;
   // The image attachments in the box.
   images: ImageAttachment[];
   onStage: SubmitPromptInput['onStage'];
   // The box's attachments went with the line: built into its prompt, or queued with it.
   onImagesTaken?(): void;
-  // A prompt that was taken, then cancelled while an image or a link was still being read (`abort`).
-  // Its attachments were not taken; `line` is for putting back in the box.
-  onCancelled?(line: string): void;
   // The line was taken and the box should clear. `line` goes into input history, and is absent for
   // a queued or an empty line, which is not recalled.
   onTaken(line?: string): void;
@@ -431,7 +514,8 @@ export type Controller = {
   requestApproval(request: ApprovalRequest): Promise<ApprovalAnswer>;
   // `always` is the "Always (this session)" answer: it also turns the session's auto-approve on.
   // An answer with nothing open is ignored, here and below.
-  answerApproval(answer: ApprovalAnswer, opts?: { always?: boolean }): void;
+  // `via` is the key or route the answer came by, for the debug log only.
+  answerApproval(answer: ApprovalAnswer, opts?: { always?: boolean; via?: ApprovalVia }): void;
   // The mode the gate is running under: the env's when it forces one, else the session's toggle,
   // else the config's default.
   readonly autoApprove: AutoApproveMode;
@@ -478,6 +562,8 @@ export type Controller = {
   // The completion list for the input box's text: commands, skills, MCP commands, `/model`
   // arguments and `@` files. Null before boot and when nothing matches.
   completions(text: string): SuggestionState | null;
+  // What each slash command takes, drawn dimmed after `/command `.
+  commandHints(): CommandHints;
   // A front end saw the box become a prompt (`isWarmEdge`): with REIKA_WARM on, prefill the
   // engine's cache with the prefix the submit will send (#81, #998). Only while idle and outside
   // shell mode; a repeat on the same prefix (a second tab) dedupes in the warmer.
@@ -508,12 +594,25 @@ export type Controller = {
   // Puts a saved session in this one's place and hands back the rows to show: the side that is
   // now on screen, then a receipt. The caller shows them, in slices if it wants, starting with a
   // `replace`. A session with only one side opens on that side (#875).
-  loadConversation(sides: SessionSides, from: { title?: string; path: string }): Message[];
+  loadConversation(
+    sides: SessionSides,
+    from: { title?: string; path: string },
+    claim?: SessionClaim | null,
+    opts?: ResumeOptions,
+  ): Message[];
+  // Reads a saved session and loads it, for every front end. Rejects when the file cannot be read,
+  // with the conversation on screen untouched. Null when the user cancelled at the folder question
+  // (`#1426`), which leaves the conversation as it was. `onLoading` fires once that question is
+  // settled or was never needed: before it the wait is the user's, so a front end draws no spinner.
+  resumeSession(
+    from: { title?: string; path: string },
+    onLoading?: () => void,
+  ): Promise<Message[] | null>;
   // Both sides' scrollbacks, whichever one is on screen.
   sides(): Record<Side, Message[]>;
-  // The side not on screen, and how many prompts it holds: a resumed chat seen from agent mode is
-  // an empty screen that is not an empty session.
-  offScreen(): { side: Side; turns: number };
+  // The sides not on screen that hold prompts, and how many each holds: a resumed chat or basic
+  // conversation seen from another mode is an empty screen that is not an empty session.
+  offScreen(): { side: Side; turns: number }[];
   // The file this conversation auto-saves to (#1), or null before its first save and after a
   // `newConversation`. Fixed once set, so a conversation is one entry in the resume list.
   readonly sessionPath: string | null;
@@ -531,7 +630,8 @@ export type Controller = {
   // chats (#875), and a project with nothing to list falls back to the manual saves.
   resumeList(args: string): Promise<ResumeList>;
   // The web history drawer's list, newest first: unlike `resumeList`, answered while busy, with no
-  // fallback to the root, no chat filter, and the session in progress kept. Empty before boot.
+  // fallback to the root, no chat filter, and the session in progress kept. `project` covers the
+  // whole repo (#1426). Empty before boot.
   sessionList(scope: 'project' | 'root'): Promise<SessionEntry[]>;
   // Runs one prompt through the session as the controller's mode (or `opts.mode`) and hands back
   // what it emitted, or nothing before the session has booted. Busy for each loop turn it runs
@@ -592,10 +692,12 @@ export function createController(opts: {
     messages: [],
     mode: opts.mode,
     status: 'loading',
+    busySince: null,
     queue: [],
     replaying: false,
     history: [],
     preparing: false,
+    sending: null,
     approval: null,
     question: null,
     confirm: null,
@@ -615,6 +717,7 @@ export function createController(opts: {
   let shrinkEvents: TranscriptShrinkEvent[] = [];
   let unattendedDeclines: ApprovalRequest[] = [];
   let resolveApproval: ((answer: ApprovalAnswer) => void) | null = null;
+  let approvalOpenedAt = 0;
   let resolveQuestion: ((answer: QuestionAnswer | null) => void) | null = null;
   let resolveConfirm: ((choice: number | 'abort') => void) | null = null;
   // Confirms asked while one is open, shown in turn: a second over the first would orphan the
@@ -632,6 +735,12 @@ export function createController(opts: {
   let conversation = 0;
   let stopped = false;
   let sessionPath: string | null = null;
+  // The file whose marker this process holds (store/sessionlock.ts) — the same as `sessionPath`
+  // whenever that file is one it claimed, and null when the continuation is a copy of somebody
+  // else's session, or a new conversation, or a root save left where it is.
+  let sessionLock: string | null = null;
+  // The file a resume has claimed and is still reading.
+  let resumingPath: string | null = null;
   // The process's first transcript shares the debug log's name (#761); a later one gets its own.
   let stemClaimed = false;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -644,6 +753,12 @@ export function createController(opts: {
   // so opening a session and leaving neither copies a /save file into the project nor re-stamps
   // a project session as the newest.
   let saveHold: number | null = null;
+  // Where the session's folder sits in its repo, kept current at boot and on every move (#1426).
+  // Null outside a git repo or before the folder was looked up; the header records it when known.
+  let cwdPlace: { cwd: string; place: RepoPlace | null } | null = null;
+  // Set when a resumed session opened in a different folder than it last ran in (#1426): the next
+  // model message is prefixed with it, since the conversation's paths still name the old folder.
+  let openedElsewhere: { from: string; to: string } | null = null;
   const historyRoot = opts.historyRoot ?? ROOT_HISTORY_DIR;
   const listeners = new Set<() => void>();
   // Whatever is running: a turn, a shell command or an MCP call.
@@ -690,6 +805,11 @@ export function createController(opts: {
       toolChunks = [];
     }
   };
+  // How much text a channel holds right now: what is already folded into `live` plus the chunks
+  // still waiting to be joined. Read once per delta, for the `at` it carries. Summing the chunks
+  // is O(chunks), not O(text) — the fold they are waiting for is the O(text) one this avoids.
+  const channelLen = (folded: string, chunks: string[]): number =>
+    chunks.reduce((n, c) => n + c.length, folded.length);
   let callsStarted = 0;
   const liveListeners = new Set<(change: LiveChange) => void>();
   const notifyLive = (change: LiveChange): void => {
@@ -701,7 +821,7 @@ export function createController(opts: {
       }
     }
   };
-  const setLive = (next: Partial<LiveTurn>): void => {
+  const setLive = (next: Partial<LiveTurn>, type: 'live' | 'usage' = 'live'): void => {
     // A change that overwrites a channel drops that channel's pending chunks instead of joining
     // them first: a clear after a commit would otherwise build a string it immediately throws away.
     if ('content' in next) contentChunks = [];
@@ -709,14 +829,15 @@ export function createController(opts: {
     if ('tool' in next) toolChunks = [];
     foldLiveText();
     live = { ...live, ...next };
-    notifyLive({ type: 'live' });
+    notifyLive({ type });
   };
   const pendingHidden = (): boolean => snapshot.approval !== null || snapshot.question !== null;
   // A chunk for another tool than the one streaming starts a block of its own.
   const liveToolProgress = (chunk: string, name: string): void => {
     if (live.tool && live.tool.name === name) {
+      const at = channelLen(live.tool.output, toolChunks);
       toolChunks.push(chunk);
-      notifyLive({ type: 'delta', channel: 'tool', text: chunk });
+      notifyLive({ type: 'delta', channel: 'tool', text: chunk, at });
       return;
     }
     setLive({ tool: { name, output: chunk } });
@@ -724,20 +845,25 @@ export function createController(opts: {
 
   const set = (next: Partial<ControllerSnapshot>): void => {
     const hiddenBefore = pendingHidden();
+    const was = snapshot.status;
     snapshot = { ...snapshot, ...next };
+    // Derived here, so no route to a busy status can leave the turn timer behind.
+    if (snapshot.status !== was)
+      snapshot.busySince = snapshot.status === 'busy' ? Date.now() : null;
     for (const listener of listeners) listener();
     // After the snapshot listeners, so a front end has the dialog before the row it hides.
     if (live.pending && hiddenBefore !== pendingHidden()) notifyLive({ type: 'live' });
     // Only these two changes mean there is news to save.
     if ('messages' in next || 'status' in next) saveSoon();
   };
+  // Every side's scrollback, whichever one is on screen.
   const bothSides = (): Record<Side, Message[]> => {
     const onScreen = modeSide(snapshot.mode);
-    const other: Side = onScreen === 'chat' ? 'agent' : 'chat';
-    return { [onScreen]: snapshot.messages, [other]: stashed[other] ?? [] } as Record<
-      Side,
-      Message[]
-    >;
+    const out = {} as Record<Side, Message[]>;
+    for (const side of SIDES) {
+      out[side] = side === onScreen ? snapshot.messages : (stashed[side] ?? []);
+    }
+    return out;
   };
   const projectDir = (): string | null =>
     session ? projectHistoryDir(session.bundle.cwd, opts.historyRoot) : null;
@@ -748,20 +874,52 @@ export function createController(opts: {
     if (saveTimer !== null) clearTimeout(saveTimer);
     saveTimer = null;
   };
+  // Give back the marker on the file this process was writing, before the conversation moves on to
+  // another one. Only a session that is actually written takes a marker: with auto-save off
+  // nothing goes to disk, so there is nothing to guard and no file to leave behind.
+  // After the writes already queued: given back sooner, another Reika could read the file before
+  // the last of them landed and later save over it.
+  const handBack = (): void => {
+    const path = sessionLock;
+    sessionLock = null;
+    if (!path) return;
+    void saveChain.then(() => {
+      if (path !== sessionLock && path !== resumingPath) releaseSession(path);
+    });
+  };
+  const claimForResume = (path: string, keepFile: boolean): SessionClaim | null =>
+    keepFile && session?.getSnapshot().config.autosave ? claimSession(path) : null;
+  // Whether a file sits directly in one of the history root's project directories, rather than
+  // being a manual /save at the root (#1426): only a project file continues in place.
+  const inProjectsDir = (path: string): boolean =>
+    dirname(dirname(path)) === join(historyRoot, 'projects');
+  // Where the session's folder sits in its repo, from the boot/move lookup when it is the folder
+  // the header is for. The header is built synchronously, so it cannot look the folder up here.
+  const placeForHeader = (cwd: string): RepoPlace | null =>
+    cwdPlace?.cwd === cwd ? cwdPlace.place : null;
   const saveNow = (): Promise<void> => {
     stopSaveTimer();
     const dir = projectDir();
     if (!session || !dir || !session.getSnapshot().config.autosave) return saveChain;
     const all = bothSides();
-    const saved = { agent: forAutosave(all.agent), chat: forAutosave(all.chat) };
-    const turns = countRealTurns(saved.agent) + countRealTurns(saved.chat);
+    const saved = {
+      agent: forAutosave(all.agent),
+      chat: forAutosave(all.chat),
+      basic: forAutosave(all.basic),
+    };
+    const turns = SIDES.reduce((n, side) => n + countRealTurns(saved[side]), 0);
     // Nothing typed yet: the launch notices alone are not a session worth listing.
     if (turns === 0 || turns <= (saveHold ?? 0)) return saveChain;
     saveHold = null;
     if (sessionPath === null) {
       const stem = stemClaimed ? undefined : processSessionStem();
       stemClaimed = true;
-      sessionPath = newSessionPath(dir, new Date(), stem);
+      const fresh = newSessionPath(dir, new Date(), stem);
+      // The stem ends in random hex, so no live Reika can already have this file; the marker is
+      // only here so that the next one to open the session sees this process still has it.
+      claimSession(fresh);
+      sessionLock = fresh;
+      sessionPath = fresh;
       logSessionFile(sessionPath);
       // Nothing in the snapshot moved, but a front end that marks the current session must hear
       // that this one now has a file.
@@ -817,11 +975,13 @@ export function createController(opts: {
   const transcriptMeta = (s: Session, msgs: Message[], midTurn: boolean): TranscriptMeta => {
     const cfg = s.getSnapshot().config;
     const profile = cfg.profiles[s.profile] ?? cfg.profiles.default;
+    const place = placeForHeader(s.bundle.cwd);
     return buildTranscriptMeta({
       msgs,
       model: profile.model,
       baseURL: profile.baseURL,
       cwd: s.bundle.cwd,
+      ...(place ? { repo: place.repo, rel: place.rel } : {}),
       mode: snapshot.mode,
       midTurn,
       status: {
@@ -895,9 +1055,19 @@ export function createController(opts: {
     applyModeModel();
   };
 
+  const logApproval = (
+    request: ApprovalRequest,
+    answer: ApprovalAnswer,
+    via: ApprovalVia,
+    asked: { always?: boolean; waitedMs?: number } = {},
+  ): void =>
+    debugLog(
+      `[reika:debug] ${formatApproval({ request, mode: autoApprove(), answer, via, ...asked })}`,
+    );
   const requestApproval = (request: ApprovalRequest): Promise<ApprovalAnswer> => {
     // `bypass` never reaches here: a turn in that mode runs with no gate at all.
     if (autoApproves(autoApprove(), request)) {
+      logApproval(request, true, 'auto');
       set({ approvals: counted(true) });
       return Promise.resolve(true);
     }
@@ -905,11 +1075,13 @@ export function createController(opts: {
     // declines; the tool's own summary says why.
     if (unattended()) {
       unattendedDeclines.push(request);
+      logApproval(request, false, 'unattended');
       set({ approvals: counted(false) });
       return Promise.resolve(false);
     }
     return new Promise(resolve => {
       resolveApproval = resolve;
+      approvalOpenedAt = Date.now();
       set({ approval: request });
     });
   };
@@ -920,6 +1092,7 @@ export function createController(opts: {
     });
   const openConfirm = (spec: ConfirmSpec): Promise<number | 'abort'> =>
     new Promise(resolve => {
+      if (stopped) return resolve('abort');
       const show = (): void => {
         resolveConfirm = resolve;
         set({ confirm: spec });
@@ -951,8 +1124,9 @@ export function createController(opts: {
   const attachSession = (attached: Session, own: string): void => {
     session = attached;
     ownProfile = own;
-    // A session opens on the agent side; one launched in chat must hold the chat side instead.
-    if (modeSide(snapshot.mode) === 'chat') attached.switchSide('chat');
+    // A session opens on the agent side; one launched in chat or basic must hold that side instead.
+    const startSide = modeSide(snapshot.mode);
+    if (startSide !== 'agent') attached.switchSide(startSide);
     startPrPoll();
   };
   const createSession = opts.createSession ?? createRealSession;
@@ -961,7 +1135,7 @@ export function createController(opts: {
       const cfg = input.loadConfig();
       // Resolved before the session is created so the window probe and the splash describe the
       // model it actually opens on.
-      const started = startProfiles(cfg, snapshot.mode, input.lastState);
+      const started = launchProfiles(cfg, snapshot.mode, input.lastState, input.profile);
       input.onConfig?.(cfg);
       // Unattended (#526): ask_user would open a dialog nobody answers, so it is not offered.
       const s = await createSession({
@@ -971,7 +1145,9 @@ export function createController(opts: {
         canAsk: !cfg.unattended,
       });
       attachSession(s, started.own);
-      input.onSession?.(s, started);
+      cwdPlace = { cwd: s.bundle.cwd, place: await repoPlace(s.bundle.cwd) };
+      modelPinned = started.named;
+      input.onSession?.(s, { profile: started.profile, own: started.own });
       // Startup only: a later /model switch reports its own window in /stats.
       const runtime = s.config;
       // The window/reserve arithmetic goes to the log always; the scrollback hears of it only
@@ -991,8 +1167,19 @@ export function createController(opts: {
           config: cfg,
           mode: snapshot.mode,
           defaultMode: input.defaultMode,
-          profile: started.profile,
+          // A named profile was asked for just now, so it is not announced as resumed.
+          profile: started.named ? 'default' : started.profile,
         }),
+        ...(started.notice
+          ? [
+              {
+                role: 'system' as const,
+                content: started.notice,
+                tone: 'warn' as const,
+                skipAutosave: true,
+              },
+            ]
+          : []),
       );
       setStatus('idle');
       return s;
@@ -1012,11 +1199,22 @@ export function createController(opts: {
     if (!s || !cfg || stopped) return [];
     let notices = turn.notices ?? [];
     const activeMode = turn.mode ?? snapshot.mode;
-    return s.submit(text, {
+    // A resumed session that opened somewhere else tells the model so with its next message
+    // (#1426). Prefixed to the user's text, as shell-mode runs are: their message has no request
+    // of its own beside the conversation it continues.
+    // A /compact turn sends no user message, so the note waits for one that does.
+    let input = text;
+    let display = turn.display;
+    if (openedElsewhere && !turn.manualCompact) {
+      display ??= text;
+      input = `${folderMovedBlock(openedElsewhere.from, openedElsewhere.to)}\n\n${input}`;
+      openedElsewhere = null;
+    }
+    return s.submit(input, {
       mode: activeMode,
       // What this turn is recorded as on its prompt, which is not always what it runs as.
       recordAs: turnMode(snapshot.mode, activeMode),
-      display: turn.display,
+      display,
       skill: turn.skill,
       nativeImages: turn.nativeImages,
       manualCompact: turn.manualCompact,
@@ -1049,13 +1247,15 @@ export function createController(opts: {
       events: {
         ...front.events,
         onContentDelta: delta => {
+          const at = channelLen(live.content, contentChunks);
           contentChunks.push(delta);
-          notifyLive({ type: 'delta', channel: 'content', text: delta });
+          notifyLive({ type: 'delta', channel: 'content', text: delta, at });
           front.events?.onContentDelta?.(delta);
         },
         onReasoningDelta: delta => {
+          const at = channelLen(live.reasoning, reasoningChunks);
           reasoningChunks.push(delta);
-          notifyLive({ type: 'delta', channel: 'reasoning', text: delta });
+          notifyLive({ type: 'delta', channel: 'reasoning', text: delta, at });
           front.events?.onReasoningDelta?.(delta);
         },
         onToolProgress: (chunk, tool) => {
@@ -1118,8 +1318,12 @@ export function createController(opts: {
           setLive({ rateLimitWait });
           front.events?.onRateLimitWait?.(rateLimitWait);
         },
+        onStreamStall: (streamStall, offline, noDataMs) => {
+          setLive({ streamStall, streamStallOffline: offline, streamStallNoData: noDataMs });
+          front.events?.onStreamStall?.(streamStall, offline, noDataMs);
+        },
         onLiveUsage: usage => {
-          setLive({ usage: usage ?? null });
+          setLive({ usage: usage ?? null }, 'usage');
           front.events?.onLiveUsage?.(usage);
         },
         onReasoningStatus: looping => {
@@ -1159,7 +1363,7 @@ export function createController(opts: {
             },
           });
           // The real count is in; the estimate it replaces is shown no more.
-          if (live.usage !== null) setLive({ usage: null });
+          if (live.usage !== null) setLive({ usage: null }, 'usage');
           front.events?.onUsage?.(u);
         },
         onContextEstimate: tokens => {
@@ -1285,20 +1489,30 @@ export function createController(opts: {
       append(echo, { role: 'system', content: reply });
       return;
     }
-    // /agent, /plan and the other mode commands (agent/modes.ts).
+    // /agent, /plan and the other mode commands (agent/modes.ts). Text after the name is submitted
+    // as the mode's first prompt, so `/plan <text>` is one line rather than two (#1437).
     const modeCommand = resolveModeCommand(name, {
       mode: snapshot.mode,
       busy: snapshot.status === 'busy',
+      prompt: args,
     });
     if (modeCommand) {
       if (modeCommand.kind === 'refuse') {
         append(echo, { role: 'system', content: modeCommand.content });
-      } else {
+        return;
+      }
+      if (modeCommand.kind === 'switch') {
         controller.transition(modeCommand.to, [
-          echo,
+          // With a prompt to send, the typed line is the turn's own bubble; a bare switch has no
+          // turn, so the echo is the only row it leaves.
+          ...(modeCommand.prompt ? [] : [echo]),
           { role: 'system', content: modeCommand.banner },
+          ...(modeCommand.notice
+            ? [{ role: 'system' as const, content: modeCommand.notice, tone: 'warn' as const }]
+            : []),
         ]);
       }
+      if (modeCommand.prompt) await submitModePrompt(modeCommand.prompt, raw, front);
       return;
     }
     // /implement, /compact and /search end in a model turn. Search availability is read off the
@@ -1331,6 +1545,10 @@ export function createController(opts: {
     }
     if (name === 'cd') {
       await controller.changeDirectory(args, echo);
+      return;
+    }
+    if (name === 'worktree') {
+      await runWorktree(args, raw, echo, front);
       return;
     }
     if (name === 'resume') {
@@ -1419,6 +1637,7 @@ export function createController(opts: {
   // that merely opens with the skill's noun) stop costing a turn.
   const decideSkillRoute = async (
     prompt: string,
+    mode: Mode,
     front: InputFrontEnd,
   ): Promise<string | null | 'abort' | undefined> => {
     const cfg = config();
@@ -1428,7 +1647,7 @@ export function createController(opts: {
     const match = skillToConfirm(prompt, {
       skills: session.bundle.skills,
       skillAuto: cfg.skillAuto,
-      mode: snapshot.mode,
+      mode,
       contextWindow: cfg.profiles[session.profile]?.contextWindow ?? cfg.contextWindow,
     });
     if (!match) return undefined;
@@ -1443,11 +1662,12 @@ export function createController(opts: {
   // Only the row that says not to open them refuses the turn's own fetch_url calls on those links.
   const decidePastedUrls = async (
     prompt: string,
+    mode: Mode,
     front: InputFrontEnd,
   ): Promise<PastedUrlAnswer | 'abort' | undefined> => {
     const cfg = config();
     if (!cfg) return undefined;
-    const urls = urlsToConfirm(prompt, { pasteFetch: cfg.pasteFetch, mode: snapshot.mode });
+    const urls = urlsToConfirm(prompt, { pasteFetch: cfg.pasteFetch, mode });
     if (!urls) return undefined;
     const choice = await ask(front, pastedUrlConfirmSpec(urls));
     return choice === 'abort' ? 'abort' : pastedUrlAnswer(choice);
@@ -1468,25 +1688,193 @@ export function createController(opts: {
   // Every question a line can raise before it is sent, in one order whether it runs now or is
   // queued. Before the expansions, so no fetch precedes the question.
   const askSubmitAnswers = async (
-    prompt: string,
+    line: string,
     front: InputFrontEnd,
     carried: SubmitAnswers = {},
   ): Promise<SubmitAnswers | 'abort'> => {
     // A shell command, not a prompt: a link or a skill's words in it are its arguments.
-    if (isShellShortcut(prompt, snapshot.mode)) return {};
+    if (isShellShortcut(line, snapshot.mode)) return {};
+    // `/plan <text>` (#1437) and `/worktree <name> <prompt>` (#1425) are asked about their text,
+    // in the mode it will run in, before the switch or the worktree is made.
+    const modeLine = modePromptOf(line);
+    const prompt = modeLine?.prompt ?? worktreePromptOf(line) ?? line;
+    const mode = modeLine?.mode ?? snapshot.mode;
     const skill =
-      carried.skill !== undefined ? carried.skill : await decideSkillRoute(prompt, front);
+      carried.skill !== undefined ? carried.skill : await decideSkillRoute(prompt, mode, front);
     if (skill === 'abort') return 'abort';
     const fetchUrls =
-      carried.fetchUrls !== undefined ? carried.fetchUrls : await decidePastedUrls(prompt, front);
+      carried.fetchUrls !== undefined
+        ? carried.fetchUrls
+        : await decidePastedUrls(prompt, mode, front);
     if (fetchUrls === 'abort') return 'abort';
-    const implementMode = carried.implementMode ?? (await decideImplementMode(prompt, front));
+    const implementMode = carried.implementMode ?? (await decideImplementMode(line, front));
     if (implementMode === 'abort') return 'abort';
     return {
       ...(skill !== undefined ? { skill } : {}),
       ...(fetchUrls !== undefined ? { fetchUrls } : {}),
       ...(implementMode !== undefined ? { implementMode } : {}),
     };
+  };
+
+  // The prompt half of a mode command (`/plan <text>`, #1437), sent once the switch is made. A
+  // skill command as the text runs the skill there (`/plan /issue 14`); anything else expands like
+  // a typed prompt. The typed line is the turn's bubble, so nothing is printed twice.
+  const submitModePrompt = async (
+    prompt: string,
+    raw: string,
+    front: CommandFrontEnd,
+  ): Promise<void> => {
+    if (prompt.startsWith('/')) {
+      const { name, args } = parseCommand(prompt);
+      const skillCommand = COMMANDS.some(c => c.name === name)
+        ? null
+        : resolveSkillCommand(name, args, {
+            skills: session?.bundle.skills ?? [],
+            mode: snapshot.mode,
+            pastes: front.pastes,
+          });
+      if (skillCommand) {
+        const echo: Message = { role: 'user', content: raw, meta: true };
+        await runTurnCommand(skillCommand, raw, echo, front.turn);
+        return;
+      }
+    }
+    await controller.submitPrompt(
+      prompt,
+      {
+        answers: front.promptAnswers ?? {},
+        display: raw,
+        images: front.images ?? [],
+        pastes: front.pastes,
+        onStage: front.onStage ?? (() => {}),
+        onBuilt: front.onImagesTaken,
+        // The whole command goes back in the box, not only its text.
+        onCancelled: () => front.onCancelled?.(raw),
+      },
+      front.turn,
+    );
+  };
+
+  // `/worktree <name> [prompt]` (#1425): a worktree beside the repo on a new branch, and the
+  // session moved into it, with no model call and no approval prompt — the user typed it. The git
+  // half is agent/worktree.ts; the rest is what `/cd` does, then the prompt if there was one.
+  const runWorktree = async (
+    args: string,
+    raw: string,
+    echo: Message,
+    front: CommandFrontEnd,
+  ): Promise<void> => {
+    const parsed = parseWorktreeArgs(args);
+    if ('error' in parsed) {
+      append(echo, { role: 'system', content: parsed.error });
+      return;
+    }
+    const s = session;
+    if (!s) return;
+    const { name } = parsed;
+    // Shell mode has no model to send a prompt to, so the text is reported below, not run.
+    const prompt = modeTakesPrompt(snapshot.mode) ? parsed.prompt : '';
+    const unsent = parsed.prompt !== '' && prompt === '';
+    const old = s.bundle.cwd;
+    // With a prompt the typed line is that turn's own bubble, so it is not echoed here too —
+    // `/plan <text>`'s rule (#1437). Without one the echo is the only row the command leaves.
+    // Any path that sends no prompt puts it back (`echoIfSending`), or the line would vanish.
+    const early: Message[] = prompt ? [] : [echo];
+    const echoIfSending = (): Message[] => (prompt ? [echo] : []);
+    set({
+      status: 'busy',
+      messages: [
+        ...snapshot.messages,
+        ...early,
+        { role: 'system', content: `Making worktree ${name}…` },
+      ],
+    });
+    const running = new AbortController();
+    aborter = running;
+    const done = (): void => {
+      if (aborter === running) aborter = null;
+      set({ status: 'idle' });
+    };
+    const outcome = await makeWorktree(old, name, running.signal);
+    if (outcome.kind === 'stop') {
+      // git's own error is in the lines: stay put, and send no prompt.
+      append(
+        ...echoIfSending(),
+        ...outcome.lines.map(line => ({ role: 'system' as const, ...line })),
+      );
+      done();
+      return;
+    }
+    append(...outcome.lines.map(line => ({ role: 'system' as const, ...line })), {
+      role: 'system',
+      content: `Re-indexing ${outcome.path}…`,
+    });
+    try {
+      const bundle = await bootstrap(outcome.path, s.bundle.repoMapBudget);
+      if (running.signal.aborted) {
+        append(...echoIfSending(), {
+          role: 'system',
+          content: `Cancelled. The worktree is at ${outcome.path}, and the session stayed in ${old}.`,
+        });
+        done();
+        return;
+      }
+      s.updateBundle(() => bundle);
+      cwdPlace = { cwd: bundle.cwd, place: await repoPlace(bundle.cwd) };
+      openedElsewhere = null;
+    } catch (e) {
+      // Made, but not moved into: say where it is, so nothing is silently left behind.
+      append(...echoIfSending(), {
+        role: 'system',
+        tone: 'warn',
+        content: `The worktree is at ${outcome.path}, but the session could not move there: ${(e as Error).message}`,
+      });
+      done();
+      return;
+    }
+    append(
+      { role: 'system', content: `cwd is now ${outcome.path}` },
+      // The receipt ends with the exact way back.
+      { role: 'system', content: outcome.back },
+    );
+    // Another project's branch, maybe another PR.
+    if (opts.pollPr) void checkPr();
+    done();
+    if (unsent) {
+      append({
+        role: 'system',
+        tone: 'warn',
+        content: `Shell mode has no model, so the text after ${name} was not run. Type it at the shell prompt.`,
+      });
+    }
+    if (!prompt) return;
+    // The skill was accepted against the old checkout's copy. One the new checkout would not match
+    // is not applied, and sending the prompt without it is not what the user agreed to.
+    const accepted = front.promptAnswers?.skill;
+    if (accepted && matchSkill(prompt, s.bundle.skills)?.skill.name !== accepted) {
+      append(echo, {
+        role: 'system',
+        tone: 'warn',
+        content: `Skill /${accepted} does not apply in the new worktree (${outcome.path}) — a project skill that was never committed is not there. The prompt was not sent.`,
+      });
+      return;
+    }
+    // Looked up after the move, so a skill is the new checkout's copy: a project skill that was
+    // never committed is not there, and says so rather than going to the model as text.
+    if (prompt.startsWith('/')) {
+      const { name: cmd } = parseCommand(prompt);
+      const known =
+        COMMANDS.some(c => c.name === cmd) || s.bundle.skills.some(skill => skill.name === cmd);
+      if (!known) {
+        append(echo, {
+          role: 'system',
+          tone: 'warn',
+          content: `No skill /${cmd} in the new worktree (${outcome.path}) — a project skill that was never committed is not there. The prompt was not sent.`,
+        });
+        return;
+      }
+    }
+    await submitModePrompt(prompt, raw, front);
   };
 
   // Consecutive repeats are one entry, as in a shell. Bounded by count and by size, since one line
@@ -1566,7 +1954,11 @@ export function createController(opts: {
     if (trimmed) recordHistory(trimmed);
     if (!trimmed) return;
     if (trimmed.startsWith('/')) {
-      await runCommand(trimmed, { ...front, implementMode });
+      await runCommand(trimmed, {
+        ...front,
+        implementMode,
+        promptAnswers: { skill: route, fetchUrls },
+      });
       return;
     }
     if (snapshot.mode === 'shell') {
@@ -1591,6 +1983,22 @@ export function createController(opts: {
       front.turn,
     );
   };
+
+  // Every slash command that is not a built-in, as the suggestion list and the hint lookup read
+  // them: a skill, or an MCP tool (#265) — to the user both are a slash command that is not a mode.
+  // The MCP tool's hint comes from its schema (#1439), so what the list offers and what the input
+  // box draws are the same string.
+  const slashCommands = (): SkillEntry[] => [
+    ...(session?.bundle.skills ?? []),
+    ...(session?.mcp.commands ?? []).map(c => {
+      const hint = mcpArgumentHint(c);
+      return {
+        name: c.name,
+        description: `MCP ${c.server}${c.description ? ` · ${c.description}` : ''}`,
+        ...(hint ? { argumentHint: hint.text, needsArgument: hint.needsArgument } : {}),
+      };
+    }),
+  ];
 
   const controller: Controller = {
     getSnapshot: () => snapshot,
@@ -1667,10 +2075,15 @@ export function createController(opts: {
       return snapshot.confirm;
     },
     requestApproval,
-    answerApproval: (answer, { always = false } = {}) => {
+    answerApproval: (answer, { always = false, via = 'unknown' } = {}) => {
       const resolve = resolveApproval;
       if (!resolve) return;
       resolveApproval = null;
+      if (snapshot.approval) {
+        // Before the toggle below, so the line names the mode the dialog opened under.
+        const waitedMs = Date.now() - approvalOpenedAt;
+        logApproval(snapshot.approval, answer, via, { always, waitedMs });
+      }
       set({
         approval: null,
         approvals: counted(answer === true),
@@ -1803,10 +2216,12 @@ export function createController(opts: {
         promptMode: turnPromptMode(m),
         minimalPrompt: isMinimalPrompt(m),
         grindPrompt: isGrindPrompt(m),
+        basicPrompt: isBasicPrompt(m),
         allowRefine: turnRefines(m),
         calibration: session.calibration ?? 1,
       });
     },
+    commandHints: () => commandHints(slashCommands()),
     completions: text => {
       if (!session) return null;
       return computeSuggestions(
@@ -1814,13 +2229,7 @@ export function createController(opts: {
         session.bundle.fileIndex,
         // MCP commands complete like skills (#265): to the user both are a slash command that is
         // not a mode. Built-ins win a name clash; an MCP name carries a colon, so none clashes.
-        [
-          ...session.bundle.skills,
-          ...session.mcp.commands.map(c => ({
-            name: c.name,
-            description: `MCP ${c.server}${c.description ? ` · ${c.description}` : ''}`,
-          })),
-        ],
+        slashCommands(),
         controller.modelTargets(),
       );
     },
@@ -1834,9 +2243,11 @@ export function createController(opts: {
       conversation++;
       stashed = {};
       heldShellRuns = [];
+      openedElsewhere = null;
       startedAt = Date.now();
       // A new conversation gets a new file.
       stopSaveTimer();
+      handBack();
       sessionPath = null;
       saveHold = null;
       set({
@@ -1863,7 +2274,84 @@ export function createController(opts: {
       applyModeModel();
       setLive(emptyLive());
     },
-    loadConversation: (sides, from) => {
+    resumeSession: async (from, onLoading) => {
+      // Claimed before the read (#1444): claimed after it, an owner that saved its last turn and
+      // exited in between would leave this process holding the file with that turn missing. A
+      // file in this folder's own history dir is the common case and is known synchronously.
+      const localFile = dirname(from.path) === projectDir();
+      let claim = localFile ? claimForResume(from.path, true) : null;
+      const giveBack = (): void => {
+        if (claim?.kind === 'held' && sessionLock !== from.path) releaseSession(from.path);
+      };
+      // Set before the first await: `handBack` on a freshly abandoned conversation gives the same
+      // file's marker back unless this resume is already known to be reading it (#1444).
+      resumingPath = from.path;
+      try {
+        const header = await readSessionHeader(from.path);
+        // A /save header holds the redacted `~/…` form.
+        const savedCwd = typeof header?.cwd === 'string' ? expandHome(header.cwd) : '';
+        const lastCwd = isAbsolute(savedCwd) ? savedCwd : undefined;
+        const currentCwd = session?.bundle.cwd;
+        let targetCwd = currentCwd ?? '';
+        let goneFrom: string | undefined;
+        // Only a folder that still exists can be gone to (#1426). A deleted one opens here with a
+        // line saying so, and ctrl-c at the question cancels the resume entirely.
+        if (session && currentCwd && lastCwd && lastCwd !== currentCwd) {
+          if (await isDirectory(lastCwd)) {
+            const choice = await controller.openConfirm(
+              resumeFolderConfirmSpec({ title: from.title, last: lastCwd, current: currentCwd }),
+            );
+            if (choice === 'abort') {
+              giveBack();
+              return null;
+            }
+            if (choice === RESUME_GO) targetCwd = lastCwd;
+          } else {
+            goneFrom = lastCwd;
+          }
+        }
+        onLoading?.();
+        const targetPlace = session ? await repoPlace(targetCwd) : null;
+        // A session continues in its own file when it is this folder's, or another worktree's of
+        // the same repo and place in the checkout (#1426); a copy, the root's /save, or another
+        // project starts a new file at its next save.
+        let keepFile =
+          (localFile && targetCwd === currentCwd) ||
+          (targetCwd !== '' && dirname(from.path) === projectHistoryDir(targetCwd, historyRoot));
+        if (!keepFile && targetPlace && inProjectsDir(from.path)) {
+          const filePlace = await sessionPlaceOf(header ?? {});
+          keepFile =
+            filePlace !== null &&
+            filePlace.repo === targetPlace.repo &&
+            filePlace.rel === targetPlace.rel;
+        }
+        if (keepFile && claim === null) claim = claimForResume(from.path, true);
+        // A file this process claimed as the current folder's, whose header sent the resume
+        // elsewhere and did not belong there, starts fresh instead: hand the marker back.
+        if (!keepFile && claim) {
+          giveBack();
+          claim = null;
+        }
+        const sides = await loadSession(from.path);
+        // Save whatever this session had before it is replaced: before any move, so the old
+        // conversation stays in the folder it was written in.
+        await controller.saveNow();
+        if (session && currentCwd && targetCwd !== currentCwd) {
+          const bundle = await bootstrap(targetCwd, session.bundle.repoMapBudget);
+          session.updateBundle(() => bundle);
+          cwdPlace = { cwd: bundle.cwd, place: await repoPlace(bundle.cwd) };
+          openedElsewhere = null;
+          if (opts.pollPr) void checkPr();
+        }
+        return controller.loadConversation(sides, from, claim, { keepFile, lastCwd, goneFrom });
+      } catch (e) {
+        giveBack();
+        throw e;
+      } finally {
+        resumingPath = null;
+      }
+    },
+    loadConversation: (sides, from, claim, resume) => {
       conversation++;
       setLive(emptyLive());
       stashed = {};
@@ -1871,49 +2359,104 @@ export function createController(opts: {
       // A project session carries on in its own file. A manual save from the root is left as it
       // was, and the continuation gets a project file of its own at its next save.
       stopSaveTimer();
-      sessionPath = dirname(from.path) === projectDir() ? from.path : null;
+      handBack();
+      // A project session carries on in its own file only if no other Reika is writing it (#1444):
+      // each save rewrites the whole file, so two of them on one session lose each other's turns.
+      // Finding a live owner's marker is not a refusal — the history loads in full and the next
+      // new turn opens a file of its own, which is better than turning the user away from a
+      // session that is all there. With auto-save off nothing is written, so nothing to guard.
+      const own = resume?.keepFile ?? dirname(from.path) === projectDir();
+      const resolvedClaim = claim === undefined ? claimForResume(from.path, own) : claim;
+      const copy = resolvedClaim?.kind === 'copy';
+      sessionPath = own && !copy ? from.path : null;
+      sessionLock = resolvedClaim?.kind === 'held' ? from.path : null;
       if (sessionPath) logSessionFile(sessionPath);
-      saveHold = countRealTurns(sides.agent) + countRealTurns(sides.chat);
+      if (resolvedClaim?.kind === 'copy') {
+        debugLog(
+          `[reika:debug] session copy-of=${basename(from.path)} held-by=${resolvedClaim.pid ?? 'unknown'}`,
+        );
+      }
+      const turnsOf = (side: Side): number => countRealTurns(sides[side] ?? []);
+      saveHold = SIDES.reduce((n, side) => n + turnsOf(side), 0);
       // Emptied first so a line the mode change prints below can be told from the old scrollback.
       // The decode rate stays: the model is the same one unless the mode change below brings another.
       set({ messages: [], ...freshMeasurements() });
-      const agentTurns = countRealTurns(sides.agent);
-      const chatTurns = countRealTurns(sides.chat);
-      // Leaving chat goes to agent, not the saved session's last mode, which could be plan or
-      // shell. Nothing is on screen to put away, so only the session's side and the mode move.
+      // A session with only one side opens on that side (#875): when the mode's own side holds no
+      // turns and exactly one other does, the mode moves there — leaving chat or basic goes to
+      // agent, not the saved session's last mode, which could be plan or shell. With turns on two
+      // other sides the mode stays where the user is and the receipt names both.
+      const mine = modeSide(snapshot.mode);
+      const filled = SIDES.filter(side => turnsOf(side) > 0);
       const switchedTo: Mode | null =
-        snapshot.mode !== 'chat' && agentTurns === 0 && chatTurns > 0
-          ? 'chat'
-          : snapshot.mode === 'chat' && chatTurns === 0 && agentTurns > 0
-            ? 'agent'
-            : null;
+        turnsOf(mine) === 0 && filled.length === 1 && filled[0] !== mine
+          ? SIDE_MODES[filled[0]]
+          : null;
       if (switchedTo) {
         session?.switchSide(modeSide(switchedTo));
         setMode(switchedTo);
       }
       const onScreen = modeSide(snapshot.mode);
-      const offScreen: Side = onScreen === 'chat' ? 'agent' : 'chat';
-      const active = sides[onScreen];
-      const other = sides[offScreen];
-      stashed = { [offScreen]: other };
-      session?.loadHistory(modelHistoryFromScrollback(active), modelHistoryFromScrollback(other));
+      stashed = {};
+      const histories: Partial<Record<Side, Message[]>> = {};
+      for (const side of SIDES) {
+        histories[side] = modelHistoryFromScrollback(sides[side] ?? []);
+        if (side !== onScreen) stashed[side] = sides[side] ?? [];
+      }
+      session?.loadHistory(histories);
+      const active = sides[onScreen] ?? [];
       // ↑ reaches what was typed in the session being continued, after this launch's own lines.
       recordHistory(...typedLines(active));
-      const otherNote = other.length > 0 ? ` (+ ${other.length} on the ${offScreen} side)` : '';
+      const openedIn = session?.bundle.cwd;
+      openedElsewhere =
+        resume?.lastCwd && openedIn && resume.lastCwd !== openedIn
+          ? { from: resume.lastCwd, to: openedIn }
+          : null;
+      const others = SIDES.filter(side => side !== onScreen && (sides[side]?.length ?? 0) > 0);
+      const otherNote =
+        others.length > 0
+          ? ` (+ ${others.map(side => `${sides[side].length} on the ${side} side`).join(', ')})`
+          : '';
+      const goneNote: Message[] =
+        resume?.goneFrom && openedIn
+          ? [
+              {
+                role: 'system',
+                tone: 'warn',
+                content: `The folder this session was saved in is gone (${resume.goneFrom}), so it opened in ${openedIn}.`,
+              },
+            ]
+          : [];
+      // About this process rather than the conversation, so it is not written into the copy: a
+      // copy reopened later would be reading a line that stopped being true when this one exited.
+      const copyNote: Message[] = copy
+        ? [
+            {
+              role: 'system',
+              tone: 'warn',
+              skipAutosave: true,
+              content:
+                'Another Reika has this session open, so this one continues in a copy — the history is all here apart from a turn it is running right now, and new turns are saved to a new file of their own.',
+            },
+          ]
+        : [];
       return [
         ...active,
         {
           role: 'system',
           content: `Resumed "${from.title ?? 'untitled'}" — ${active.length} ${onScreen} messages${otherNote}${switchedTo ? `, switched to ${switchedTo} mode,` : ''} from ${from.path}`,
         },
+        ...goneNote,
+        ...copyNote,
         // What the mode change printed: the model it brought, which belongs under the receipt.
         ...snapshot.messages,
       ];
     },
     sides: bothSides,
     offScreen: () => {
-      const side: Side = modeSide(snapshot.mode) === 'chat' ? 'agent' : 'chat';
-      return { side, turns: countRealTurns(stashed[side] ?? []) };
+      const onScreen = modeSide(snapshot.mode);
+      return SIDES.filter(side => side !== onScreen)
+        .map(side => ({ side, turns: countRealTurns(stashed[side] ?? []) }))
+        .filter(o => o.turns > 0);
     },
     get sessionPath() {
       return sessionPath;
@@ -1935,6 +2478,8 @@ export function createController(opts: {
       try {
         const bundle = await bootstrap(cwd, session.bundle.repoMapBudget);
         session.updateBundle(() => bundle);
+        cwdPlace = { cwd: bundle.cwd, place: await repoPlace(bundle.cwd) };
+        openedElsewhere = null;
         append({ role: 'system', content: `cwd is now ${cwd}` });
         // Another project's branch, maybe another PR.
         if (opts.pollPr) void checkPr();
@@ -1979,32 +2524,47 @@ export function createController(opts: {
       if (target !== '' && target !== 'all' && target !== 'root') {
         return {
           reply:
-            'Usage: /resume (this project; chats only in chat mode), /resume all, or /resume root (manual /save files).',
+            'Usage: /resume (this project; chats only in chat mode, basics only in basic mode), /resume all, or /resume root (manual /save files).',
         };
       }
-      // A project file saved before the header counted chat turns is not listed as a chat;
-      // /resume all still has it.
-      const chatsOnly = target === '' && snapshot.mode === 'chat';
+      // A project file saved before the header counted chat or basic turns is not listed as one;
+      // /resume all still has it. In chat or basic mode the list is that mode's side only (#875,
+      // #1474).
+      const onlySide =
+        target !== ''
+          ? null
+          : snapshot.mode === 'chat'
+            ? 'chat'
+            : snapshot.mode === 'basic'
+              ? 'basic'
+              : null;
+      const label = onlySide === 'chat' ? 'chats' : onlySide === 'basic' ? 'basics' : '';
+      const ofSide = (e: SessionEntry): boolean => (onlySide === 'chat' ? !!e.chat : !!e.basic);
       let entries: SessionEntry[] = [];
       let heading = 'saved with /save';
       if (target !== 'root') {
-        // The session in progress is not something to resume into.
-        entries = (await listSessions(dir)).filter(e => e.path !== sessionPath);
-        if (chatsOnly) entries = entries.filter(e => e.chat);
-        heading = chatsOnly ? 'chats in this project' : 'this project';
+        // The session in progress is not something to resume into. The whole repo's sessions are
+        // offered from any worktree (#1426), or just this folder's outside a git repo.
+        entries = (await listProjectSessions(session.bundle.cwd, historyRoot)).filter(
+          e => e.path !== sessionPath,
+        );
+        if (onlySide) entries = entries.filter(ofSide);
+        heading = onlySide ? `${label} in this project` : 'this project';
       }
-      // In chat mode the fallback is the manual saves that hold a chat (#882).
+      // In chat or basic mode the fallback is the manual saves that hold that side (#882).
       if (entries.length === 0) {
         entries = await listSessions(historyRoot, true);
-        if (chatsOnly) entries = entries.filter(e => e.chat);
-        if (target === '' && entries.length > 0)
-          heading = chatsOnly
-            ? 'no chats for this project — saved with /save'
+        if (onlySide) entries = entries.filter(ofSide);
+        if (target !== 'root' && entries.length > 0)
+          heading = onlySide
+            ? `no ${label} for this project — saved with /save`
             : 'none for this project — saved with /save';
       }
       if (entries.length > 0) return { entries, heading };
-      if (chatsOnly) {
-        return { reply: 'No saved chats for this project. /resume all lists every session.' };
+      if (onlySide) {
+        return {
+          reply: `No saved ${label} for this project. /resume all lists every session.`,
+        };
       }
       return {
         reply:
@@ -2020,8 +2580,7 @@ export function createController(opts: {
       // for on that news (the web drawer) would read the directory before the write landed.
       await saveChain;
       if (scope === 'root') return session ? listSessions(historyRoot, true) : [];
-      const dir = projectDir();
-      return dir ? listSessions(dir) : [];
+      return session ? listProjectSessions(session.bundle.cwd, historyRoot) : [];
     },
     runTurn,
     submitPrompt: async (text, input, front) => {
@@ -2044,9 +2603,12 @@ export function createController(opts: {
           fetchUrls: input.answers.fetchUrls,
           images: input.images,
           pastes: input.pastes,
+          offline: s.offline,
           // A cancelled expansion can still be finishing a step; its label is no longer true.
           onStage: stage => {
-            if (!expanding.signal.aborted) input.onStage(stage);
+            if (expanding.signal.aborted) return;
+            if (snapshot.sending === null) set({ sending: input.display ?? text });
+            input.onStage(stage);
           },
           signal: expanding.signal,
         });
@@ -2062,14 +2624,15 @@ export function createController(opts: {
         // image the user has moved on from.
         input.onBuilt?.();
         modelText = built.modelText;
-        // Chat's history is its own, and its tools could not act on a run anyway: held for the
-        // agent side.
-        if (heldShellRuns.length > 0 && snapshot.mode !== 'chat') {
+        // Chat's and basic's histories are their own, and chat's tools could not act on a run
+        // anyway (basic has none at all): held for the agent side.
+        if (heldShellRuns.length > 0 && snapshot.mode !== 'chat' && snapshot.mode !== 'basic') {
           const budget = shellRunBudget(s.config.contextWindow);
           modelText = `${buildShellRunsBlock(heldShellRuns, budget)}\n\n${modelText}`;
           heldShellRuns = [];
         }
       } finally {
+        if (snapshot.sending !== null) set({ sending: null });
         input.onStage(null);
         expander = null;
         submitting = false;
@@ -2079,7 +2642,7 @@ export function createController(opts: {
         {
           // Vibe runs the plan→implement chain (#45) inside the session.
           ...(snapshot.mode === 'vibe' ? { mode: 'vibe' as const } : {}),
-          display: built.display !== modelText ? built.display : undefined,
+          display: input.display ?? (built.display !== modelText ? built.display : undefined),
           nativeImages: built.nativeImages,
           skill: built.skill,
           declinedUrls: built.declinedUrls,
@@ -2176,6 +2739,8 @@ export function createController(opts: {
       stopped = true;
       warmer.cancel('stop');
       controller.abort();
+      // Nobody is left to answer, and a resume waiting on its folder question holds the exit.
+      while (resolveConfirm) controller.answerConfirm('abort');
     },
     runCommand,
     submit,

@@ -70,6 +70,11 @@ describe('highlightCode', () => {
     );
   });
 
+  it('highlights Dockerfile and PowerShell fences, which the common set leaves out', () => {
+    expect(markup('FROM node:24', 'dockerfile')).toContain('hljs-keyword');
+    expect(markup('Get-ChildItem $HOME', 'powershell')).toContain('hljs-built_in');
+  });
+
   it('renders an unknown or missing language as plain escaped text', () => {
     expect(markup('<b>x</b>', 'nosuchlang')).toBe('<code>&lt;b&gt;x&lt;/b&gt;</code>');
     expect(markup('a < b')).toBe('<code>a &lt; b</code>');
@@ -173,5 +178,28 @@ describe('splitNodeRows', () => {
       [{ className: 'hljs-string', children: ['y`'] }],
       [{ className: 'hljs-keyword', children: ['const'] }],
     ]);
+  });
+});
+
+describe('highlightNodes — the per-frame cache', () => {
+  it('hands back the same tree for an unchanged block, and a fresh one otherwise', () => {
+    const code = 'const a = 1;\n';
+    const first = highlightNodes(code, 'ts');
+    expect(highlightNodes(code, 'ts')).toBe(first);
+    expect(highlightNodes(`${code}// more\n`, 'ts')).not.toBe(first);
+    // The language is in the key, so the same bytes cannot answer for another one.
+    expect(highlightNodes(code, 'js')).not.toBe(first);
+  });
+
+  it('keeps the finished blocks while the one being written adds an entry per frame', () => {
+    const finished = Array.from({ length: 70 }, (_, i) => `const finished${i} = ${i};\n`);
+    const trees = finished.map(code => highlightNodes(code, 'ts'));
+    let growing = '';
+    for (let frame = 0; frame < 400; frame++) {
+      growing += 'x = 1;\n';
+      const again = finished.map(code => highlightNodes(code, 'ts'));
+      highlightNodes(growing, 'ts');
+      expect(again.every((tree, i) => tree === trees[i])).toBe(true);
+    }
   });
 });

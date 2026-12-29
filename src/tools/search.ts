@@ -116,7 +116,7 @@ export function createSearchTool(provider: SearchProvider): Tool {
             ? {
                 notice: {
                   tone: 'info' as const,
-                  content: `The search engine ${pending} is asking for a bot check. This search did not wait for it. Complete it in the browser window that just opened and later searches can use ${pending} again.`,
+                  content: `The search engine ${pending} is asking for a bot check. This search did not wait for it. Complete it in the search browser's window and later searches can use ${pending} again.`,
                 },
               }
             : {};

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { Tool, ToolContext, ToolResult } from '../types.js';
+import { debugLog } from '../debug.js';
 import { commandTail } from '../display/commandtail.js';
 import { buildCappedFooter, buildSpillFooter, spillEnabled, spillResult } from './_spill.js';
 import { detectDangerousPatterns } from './_danger.js';
@@ -10,7 +11,6 @@ import {
   broadWorkdirNotice,
   isBroadWorkdir,
   networkAllowedFor,
-  SANDBOXED_ENV,
   sandboxArgv,
   sandboxFooter,
   sandboxNotice,
@@ -19,6 +19,7 @@ import {
   isGitMetadataRefusal,
   type SandboxOptions,
 } from './_sandbox.js';
+import { commandEnv } from './_commandenv.js';
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
 import { withNewWorktreeNote } from './_newworktree.js';
@@ -161,7 +162,11 @@ export async function withTreeChanges(
 ): Promise<ToolResult> {
   const result = await run;
   if (!snapshot) return result;
-  const changes = await changesSince(snapshot);
+  // Display only, so a diff that throws must not turn a command that worked into a failed one.
+  const changes = await changesSince(snapshot).catch((err: unknown) => {
+    debugLog(`tree-diff failed: ${String(err)}`);
+    return null;
+  });
   return changes ? { ...result, changes } : result;
 }
 
@@ -384,7 +389,14 @@ type StopReason = 'ceiling' | 'idle' | 'abort';
 
 export type ExecContext = Pick<
   ToolContext,
-  'cwd' | 'onProgress' | 'bashTimeoutMs' | 'bashIdleMs' | 'signal' | 'toolNames'
+  | 'cwd'
+  | 'onProgress'
+  | 'bashTimeoutMs'
+  | 'bashIdleMs'
+  | 'signal'
+  | 'toolNames'
+  | 'requestApproval'
+  | 'unattended'
 >;
 
 // The cwds whose sandbox receipt has been shown. The confinement is a property of the session, so
@@ -397,13 +409,16 @@ export const sandboxNoticed = new Set<string>();
 const sandboxDenialNoticed = new Set<string>();
 
 /** The user's line for a refused write. Git metadata stays refused inside an allowed path (#706),
- *  so naming REIKA_SANDBOX_WRITE_PATHS there would send the user to a setting that cannot help. */
+ *  so naming REIKA_SANDBOX_WRITE_PATHS there would send the user to a setting that cannot help.
+ *  The git line leads with a label before the em dash, like `broadWorkdirNotice`: the warn notice
+ *  tints only the text before it, and "The sandbox refused a write to git metadata (see the command
+ *  output):" was past NOTICE_LEAD_MAX, so the line had no lead to tint at all. */
 export function sandboxDenialNotice(refusedLine: string): string {
   if (isGitMetadataRefusal(refusedLine)) {
     return (
-      'The sandbox refused a write to git metadata (see the command output): a repo’s config or ' +
-      'hooks, or creating a repo, stays refused even under REIKA_SANDBOX_WRITE_PATHS. Run that ' +
-      'command yourself, or REIKA_SANDBOX=0 turns the sandbox off.'
+      'Sandbox refused a git metadata write — a repo’s config or hooks, or creating a repo, stays ' +
+      'refused even under REIKA_SANDBOX_WRITE_PATHS. Run that command yourself, or REIKA_SANDBOX=0 ' +
+      'turns the sandbox off.'
     );
   }
   return (
@@ -468,12 +483,13 @@ export function execStream(
           cwd: ctx.cwd,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env, [SANDBOXED_ENV]: '1' },
+          env: commandEnv({ network: sandbox?.network ?? false }),
         })
       : spawn('/bin/sh', ['-c', command], {
           cwd: ctx.cwd,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
+          env: commandEnv(false),
         });
     if (proc.pid != null) liveGroups.add(proc.pid);
     const buffer: string[] = [];
@@ -587,6 +603,7 @@ export function execStream(
           ? sandboxFooter(command, code, rawOutput, {
               ...sandbox,
               toolNames: ctx.toolNames,
+              canApprove: ctx.requestApproval !== undefined && !ctx.unattended,
               refusedWrite,
             })
           : '');

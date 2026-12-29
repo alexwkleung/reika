@@ -84,9 +84,11 @@ const tool: Role<'tool'> = {
     ],
     more: 0,
   },
+  subagentFiles: [{ path: LEAK, added: 1, removed: 0 }],
   results: [{ title: LEAK, url: LEAK }],
   exitCode: 0,
   rowNote: 'described page 2',
+  visionNotes: [{ label: `Page ${LEAK}`, text: LEAK }],
   durationMs: 1,
   nested: false,
 };
@@ -131,6 +133,19 @@ describe('scrubMessage', () => {
   it('folds the user display into content and sends no display', () => {
     const wire = scrubMessage({ role: 'user', content: '<file>big</file> hi', display: 'hi' }, CWD);
     expect(wire).toEqual({ role: 'user', content: 'hi' });
+  });
+
+  it('keeps a worktree receipt’s /cd line usable after scrubbing (#1425)', () => {
+    // The session has moved to ../proj-1418: the old checkout is elsewhere, so the path collapses
+    // to `~/…` (which `/cd` expands) rather than to a path relative to the new folder.
+    const after = `${HOME}/proj-1418`;
+    const wire = scrubMessage({ role: 'system', content: `/cd ${CWD}` }, after);
+    expect(wire).toMatchObject({ content: '/cd ~/proj' });
+    const receipt = scrubMessage(
+      { role: 'system', content: `Worktree ${after} — new branch 1418.` },
+      after,
+    );
+    expect(receipt).toMatchObject({ content: 'Worktree ~/proj-1418 — new branch 1418.' });
   });
 
   it('sends the prose before planChecks.at alone, with at at its end', () => {
@@ -210,6 +225,7 @@ const state = (over: Partial<WireState> = {}): WireState =>
     error: null,
     cwd: CWD,
     queue: [],
+    sending: null,
     pr: { number: 7, url: 'https://github.com/octocat/reika/pull/7' },
     ...over,
   }) as WireState;
@@ -217,12 +233,17 @@ const state = (over: Partial<WireState> = {}): WireState =>
 describe('scrubState', () => {
   it('shows the cwd as the TUI does and scrubs the error and queue', () => {
     const out = scrubState(
-      state({ error: `failed: ${HOME}/x`, queue: [{ content: `${CWD}/a.ts`, images: 0 }] }),
+      state({
+        error: `failed: ${HOME}/x`,
+        queue: [{ content: `${CWD}/a.ts`, images: 0 }],
+        sending: `read ${CWD}/a.png`,
+      }),
     );
     expect(out).toMatchObject({
       cwd: '~/proj',
       error: 'failed: ~/x',
       queue: [{ content: 'a.ts' }],
+      sending: 'read a.png',
     });
   });
 
