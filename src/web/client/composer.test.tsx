@@ -45,6 +45,7 @@ const session = (over: Partial<WireState> = {}): WireState => ({
   queue: [],
   approvals: { approved: 0, declined: 0 },
   preparing: false,
+  sending: null,
   stage: null,
   modelPinned: false,
   session: null,
@@ -363,6 +364,16 @@ describe('Composer', () => {
       await u.answer({ kind: 'failed', error: 'aborted' }, 0);
       expect(m.box().value).toBe('[Image 1] ');
       expect(m.container.textContent).toContain('Reading…');
+      await m.unmount();
+    });
+
+    it('shows the line a wait is for, until the wait ends', async () => {
+      const m = await mount();
+      const sending = 'read ./shot.png';
+      await m.render({ session: { preparing: true, sending, stage: 'Describing image with vis' } });
+      expect(m.container.querySelector('.composer')?.textContent).toContain(`Sending${sending}`);
+      await m.render({ session: { preparing: false } });
+      expect(m.container.querySelector('.composer')?.textContent).not.toContain(sending);
       await m.unmount();
     });
 

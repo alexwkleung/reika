@@ -141,6 +141,7 @@ export function scrubState(state: WireState): WireState {
     error: state.error === null ? null : display(state.error),
     cwd: state.cwd === null ? null : displayCwd(state.cwd),
     queue: state.queue.map(q => ({ ...q, content: scrubOutput(q.content, cwd) })),
+    sending: state.sending === null ? null : scrubOutput(state.sending, cwd),
     // The link carries the owner's handle, and a scrubbed href is a broken one.
     pr: state.pr && isAnon() ? { number: state.pr.number, state: state.pr.state } : state.pr,
   };

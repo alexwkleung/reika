@@ -43,6 +43,7 @@ const wireState = (over: Partial<WireState> = {}): WireState => ({
   queue: [],
   approvals: { approved: 0, declined: 0 },
   preparing: false,
+  sending: null,
   stage: null,
   modelPinned: false,
   session: null,

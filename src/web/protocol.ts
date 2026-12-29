@@ -140,6 +140,8 @@ export type WireState = {
   preparing: boolean;
   // What a submit is waiting on before its turn starts, e.g. "Fetching 1 pasted link".
   stage: string | null;
+  // The line that wait is for, drawn until its bubble lands.
+  sending: string | null;
   modelPinned: boolean;
   // The current session's id (its file name), null before its first save and after a `/new`.
   session: string | null;
@@ -192,6 +194,7 @@ export function wireState(
     approvals: snap.approvals,
     preparing: snap.preparing,
     stage,
+    sending: snap.sending,
     modelPinned: controller.modelPinned,
     session: controller.sessionPath === null ? null : sessionId(controller.sessionPath),
     offScreen: offScreen.turns > 0 ? { ...offScreen } : null,

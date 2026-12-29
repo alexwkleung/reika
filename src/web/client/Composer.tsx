@@ -562,6 +562,14 @@ export function Composer({
           ))}
         </ol>
       ) : null}
+      {session?.sending ? (
+        <div className="composer-queue">
+          <div className="composer-queued">
+            <span className="composer-tag composer-tag-queued">Sending</span>
+            <span className="composer-queued-text">{session.sending}</span>
+          </div>
+        </div>
+      ) : null}
       {session?.stage ? (
         <div className="composer-stage" role="status">
           <span className="composer-spinner" aria-hidden="true" />
