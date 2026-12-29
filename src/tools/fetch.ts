@@ -836,17 +836,28 @@ async function pdfFigurePart(
 
 // The paste's cut, with the descriptions (or a scan's footer) after it: inside it they would be the
 // first thing dropped. A turn without `fetch_url` is told only that the text was cut (#1489): a
-// saved text file is named either way, since there `bash` can read the rest.
+// saved text file is named either way, since there `bash` can read the rest. A scan still being
+// recognized holds only the pages read so far, so its file is not called the full text (#1491).
 function cutForPaste(
   raw: string,
   after: string,
-  { cut, textPath, canFetch }: { cut: number; textPath?: string; canFetch?: boolean },
+  {
+    cut,
+    textPath,
+    pdfPath,
+    partial,
+    canFetch,
+  }: { cut: number; textPath?: string; pdfPath?: string; partial?: boolean; canFetch?: boolean },
 ): string {
   const rest = textPath
-    ? `the full text is in ${textPath}`
-    : canFetch === false
-      ? ''
-      : 'call fetch_url for the full text';
+    ? `${partial ? 'the text so far is in' : 'the full text is in'} ${textPath}`
+    : pdfPath
+      ? // Never `fetch_url` here: fetching an unfinished scan again returns its next batch of pages,
+        // and a scan whose text never landed recognizes the pages again from the first.
+        `the PDF is saved to ${pdfPath}`
+      : canFetch === false
+        ? ''
+        : 'call fetch_url for the full text';
   return (
     raw.slice(0, cut) +
     (raw.length > cut ? `\n…(truncated${rest ? ` — ${rest}` : ''})` : '') +
@@ -1019,6 +1030,8 @@ async function recognizePdfBatch(
         : cutForPaste(UNTRUSTED_PAGE_HEADER + note + shown, footer, {
             cut: ctx.payloadCut,
             textPath: scan.text?.path,
+            pdfPath: scan.pdf.path,
+            partial: !done,
             canFetch: ctx.canFetch,
           }),
   };

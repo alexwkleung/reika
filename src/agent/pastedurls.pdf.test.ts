@@ -123,6 +123,70 @@ describe('a pasted link to a PDF', () => {
     expect(lacks).not.toContain('fetch_url');
   });
 
+  // #1491: a scan still being recognized holds only the pages read so far, and a scan with no
+  // `.txt` has only its PDF to point at.
+  describe('a pasted scan past the cut', () => {
+    const longPage = 'scanned text '.repeat(40);
+
+    function scanned(next: number | null, pages: number, total = 30): void {
+      extractPdfText.mockResolvedValue({ ok: false, reason: 'no-text', detail: 'no text layer' });
+      ocrPdfPages.mockResolvedValue({
+        ok: true,
+        total,
+        from: 0,
+        pages: Array.from({ length: pages }, () => longPage),
+        next,
+      });
+    }
+
+    it('words the cut as the text so far while pages are left', async () => {
+      scanned(20, 20);
+      const [named] = (await expandPastedUrls(PROMPT, opts)).blocks;
+      expect(named).toContain('10 more pages not recognized yet. Call fetch_url on the same URL');
+      const path = /truncated — the text so far is in (\S+)\)/.exec(named)![1];
+      expect(path).toMatch(/\.txt$/);
+      expect(named).not.toContain('the full text is in');
+      expect((await readFile(path, 'utf8')).length).toBeGreaterThan(8000);
+    });
+
+    it('keeps the text-so-far wording in a turn without fetch_url', async () => {
+      scanned(20, 20);
+      const [lacks] = (await expandPastedUrls(PROMPT, { ...opts, canFetch: false })).blocks;
+      expect(lacks).toMatch(/truncated — the text so far is in \S+\.txt\)/);
+      expect(lacks).not.toContain('fetch_url');
+    });
+
+    it('names the PDF when the text file could not be written', async () => {
+      scanned(20, 20);
+      spillSibling.mockResolvedValueOnce(null);
+      const [named] = (await expandPastedUrls(PROMPT, opts)).blocks;
+      const path = /truncated — the PDF is saved to (\S+)\)/.exec(named)![1];
+      expect(path).toMatch(/\.pdf$/);
+      expect(await readFile(path)).toEqual(PDF);
+      expect(named).not.toContain('call fetch_url for the full text');
+      // The footer still offers the next batch, which reads the saved PDF.
+      expect(named).toContain('Call fetch_url on the same URL again');
+      expect(named).not.toContain('Every page recognized so far is in');
+    });
+
+    it('names the PDF and no fetch_url in a turn without it', async () => {
+      scanned(20, 20);
+      spillSibling.mockResolvedValueOnce(null);
+      const [lacks] = (await expandPastedUrls(PROMPT, { ...opts, canFetch: false })).blocks;
+      expect(lacks).toMatch(/truncated — the PDF is saved to \S+\.pdf\)/);
+      expect(lacks).not.toContain('fetch_url');
+      expect(lacks).not.toContain('10 more pages not recognized yet. Call');
+      expect(lacks).toContain('10 more pages not recognized yet.');
+    });
+
+    it('keeps the full-text wording once every page is recognized', async () => {
+      scanned(null, 30);
+      const [done] = (await expandPastedUrls(PROMPT, opts)).blocks;
+      expect(done).toMatch(/truncated — the full text is in \S+\.txt\)/);
+      expect(done).toContain('All 30 pages recognized');
+    });
+  });
+
   it('extracts nothing once the line is cancelled', async () => {
     const stop = new AbortController();
     fetchMock.mockImplementation(async () => {
