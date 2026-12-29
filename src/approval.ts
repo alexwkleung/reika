@@ -1,4 +1,10 @@
-import type { ApprovalRequest, AutoApproveMode, Config, ToolContext } from './types.js';
+import type {
+  ApprovalAnswer,
+  ApprovalRequest,
+  AutoApproveMode,
+  Config,
+  ToolContext,
+} from './types.js';
 import { toolLabel } from './display/format.js';
 
 // Whether an approval request runs without asking. The one rule both front-ends share (#52):
@@ -68,4 +74,42 @@ export function formatUnattendedDeclines(reqs: ApprovalRequest[]): string | null
   });
   const n = reqs.length === 1 ? '1 action' : `${reqs.length} actions`;
   return [`Declined while unattended — ${n} left for you:`, ...lines].join('\n');
+}
+
+// How an approval was settled: the key pressed, a web tab, or no dialog at all.
+export type ApprovalVia =
+  | 'enter'
+  | 'y'
+  | 'n'
+  | 'typed'
+  | 'ctrl-c'
+  | 'web'
+  | 'auto'
+  | 'unattended'
+  | 'unknown';
+
+// The debug line that says whether a dialog opened and what answered it. `waited` is there only
+// when one did. Never the command or the typed reason: the log gets pasted into issues.
+export function formatApproval(outcome: {
+  request: ApprovalRequest;
+  mode: AutoApproveMode;
+  answer: ApprovalAnswer;
+  via: ApprovalVia;
+  always?: boolean;
+  waitedMs?: number;
+}): string {
+  const { request, mode, answer, via, always, waitedMs } = outcome;
+  const settled =
+    typeof answer === 'object'
+      ? 'declined-with-reason'
+      : answer
+        ? always
+          ? 'approved-always'
+          : 'approved'
+        : 'declined';
+  return [
+    `approval tool=${request.tool} mode=${mode} warnings=${request.warnings?.length ?? 0}`,
+    `answer=${settled} via=${via}`,
+    ...(waitedMs === undefined ? [] : [`waited=${waitedMs}ms`]),
+  ].join(' ');
 }

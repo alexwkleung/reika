@@ -814,7 +814,7 @@ export function createWebBridge(
     switch (message.kind) {
       case 'approval':
         entry.answered = true;
-        controller.answerApproval(message.answer, { always: message.always === true });
+        controller.answerApproval(message.answer, { always: message.always === true, via: 'web' });
         return { ok: true };
       case 'question':
         entry.answered = true;
@@ -984,7 +984,7 @@ export function createWebBridge(
         case 'abort':
           // As the TUI's ctrl-c: an open approval is declined and a question dropped first. An
           // abort alone leaves the tool waiting on an answer, and the dialog up over a stopped turn.
-          if (controller.approval) controller.answerApproval(false);
+          if (controller.approval) controller.answerApproval(false, { via: 'web' });
           if (controller.question) controller.answerQuestion(null);
           controller.abort();
           return { ok: true };

@@ -636,6 +636,41 @@ describe('controller approval gate', () => {
     expect(controller.approval).toBe(flagged);
   });
 
+  it('logs whether a dialog opened and what answered it, never the command or the reason', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-approval-log-'));
+    const file = join(dir, 'debug.log');
+    vi.stubEnv('REIKA_DEBUG', '1');
+    vi.stubEnv('REIKA_DEBUG_FILE', file);
+    try {
+      const { controller } = controllerIn('agent', { autoApprove: 'safe' });
+      void controller.requestApproval(ordinary);
+      void controller.requestApproval(flagged);
+      controller.answerApproval(true, { via: 'enter' });
+      void controller.requestApproval(flagged);
+      controller.answerApproval({ feedback: 'keep that folder' }, { via: 'typed' });
+      controller.setToggle('approvals', false);
+      void controller.requestApproval(ordinary);
+      controller.answerApproval(true, { always: true, via: 'enter' });
+      controller.setToggle('unattended', true);
+      void controller.requestApproval(flagged);
+
+      const log = await readFile(file, 'utf8');
+      const lines = log.split('\n').filter(line => line.includes('] approval '));
+      expect(lines.map(line => line.replace(/waited=\d+ms/, 'waited=Nms'))).toEqual([
+        '[reika:debug] approval tool=edit mode=safe warnings=0 answer=approved via=auto',
+        '[reika:debug] approval tool=bash mode=safe warnings=1 answer=approved via=enter waited=Nms',
+        '[reika:debug] approval tool=bash mode=safe warnings=1 answer=declined-with-reason via=typed waited=Nms',
+        '[reika:debug] approval tool=edit mode=off warnings=0 answer=approved-always via=enter waited=Nms',
+        '[reika:debug] approval tool=bash mode=safe warnings=1 answer=declined via=unattended',
+      ]);
+      expect(log).not.toContain('rm -rf');
+      expect(log).not.toContain('keep that folder');
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('counts a decline, with or without a reason', () => {
     const { controller } = controllerIn('agent');
     void controller.requestApproval(ordinary);
