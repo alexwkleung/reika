@@ -199,6 +199,38 @@ describe('renderTxt', () => {
     expect(renderTxt([msg], META, { redact: false })).toContain('me@x.com');
   });
 
+  // #1363: the .txt is the shareable copy of the screen, so it draws the same preview the terminal
+  // cuts; the .jsonl underneath keeps the whole description, scrubbed.
+  it('writes the start of what the vision model said under the read row', () => {
+    const long = 'checkout latency '.repeat(40).trimEnd();
+    const msg: Message = {
+      role: 'tool',
+      callId: 't1',
+      summary: 'Read report.pdf lines 1-300 of 692',
+      rowNote: 'described page 9',
+      visionNotes: [{ label: 'Page 9', text: long }],
+    };
+    const txt = renderTxt([msg], META);
+    expect(txt).toContain('    Page 9: checkout latency');
+    expect(txt).toMatch(/…\n/);
+    expect(txt.match(/checkout/g)!.length).toBeLessThan(40);
+    const record = JSON.parse(serializeJsonl([msg], META).trimEnd().split('\n')[1]) as Message & {
+      visionNotes?: { label?: string; text: string }[];
+    };
+    expect(record.visionNotes?.[0]?.text).toBe(long);
+  });
+
+  it('scrubs a path the vision model read off a screenshot', () => {
+    const msg: Message = {
+      role: 'tool',
+      callId: 't1',
+      summary: 'Read shots/home.png: image (image/png, 35270 bytes), described by the vision model',
+      visionNotes: [{ text: `saved to ${homedir()}/notes/x.md` }],
+    };
+    expect(renderTxt([msg], META)).toContain('~/notes/x.md');
+    expect(serializeJsonl([msg], META)).not.toContain(homedir());
+  });
+
   it('writes the files a bash command changed under its chip, capped the way the UI caps them', () => {
     const msg: Message = {
       role: 'tool',

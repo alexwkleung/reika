@@ -320,15 +320,22 @@ describe('controller.transition', () => {
     expect(controller.messages).toEqual([task, banner]);
   });
 
-  it('counts the prompts on the side not on screen', () => {
+  it('counts the prompts on the sides not on screen', () => {
     const { controller } = controllerIn('agent');
-    expect(controller.offScreen()).toEqual({ side: 'chat', turns: 0 });
+    expect(controller.offScreen()).toEqual([]);
     controller.append(user('agent task'));
     controller.transition('chat');
-    expect(controller.offScreen()).toEqual({ side: 'agent', turns: 1 });
+    expect(controller.offScreen()).toEqual([{ side: 'agent', turns: 1 }]);
     controller.append(user('what is a monad'), { role: 'user', content: '/stats', meta: true });
     controller.transition('plan');
-    expect(controller.offScreen()).toEqual({ side: 'chat', turns: 1 });
+    expect(controller.offScreen()).toEqual([{ side: 'chat', turns: 1 }]);
+    controller.transition('basic');
+    controller.append(user('a plain question'));
+    controller.transition('agent');
+    expect(controller.offScreen()).toEqual([
+      { side: 'chat', turns: 1 },
+      { side: 'basic', turns: 1 },
+    ]);
   });
 
   it('puts the agent side away on the way into chat, and brings it back on the way out', () => {
@@ -369,12 +376,12 @@ describe('controller sides and stash', () => {
     const { controller } = controllerIn('agent');
     const task = user('agent task');
     controller.append(task);
-    expect(controller.sides()).toEqual({ agent: [task], chat: [] });
+    expect(controller.sides()).toEqual({ agent: [task], chat: [], basic: [] });
 
     controller.transition('chat');
     const question = user('chat question');
     controller.append(question);
-    expect(controller.sides()).toEqual({ agent: [task], chat: [question] });
+    expect(controller.sides()).toEqual({ agent: [task], chat: [question], basic: [] });
   });
 
   it('setMode moves the mode alone: nothing is put away and the session is not told', () => {
@@ -636,6 +643,41 @@ describe('controller approval gate', () => {
     expect(controller.approval).toBe(flagged);
   });
 
+  it('logs whether a dialog opened and what answered it, never the command or the reason', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reika-approval-log-'));
+    const file = join(dir, 'debug.log');
+    vi.stubEnv('REIKA_DEBUG', '1');
+    vi.stubEnv('REIKA_DEBUG_FILE', file);
+    try {
+      const { controller } = controllerIn('agent', { autoApprove: 'safe' });
+      void controller.requestApproval(ordinary);
+      void controller.requestApproval(flagged);
+      controller.answerApproval(true, { via: 'enter' });
+      void controller.requestApproval(flagged);
+      controller.answerApproval({ feedback: 'keep that folder' }, { via: 'typed' });
+      controller.setToggle('approvals', false);
+      void controller.requestApproval(ordinary);
+      controller.answerApproval(true, { always: true, via: 'enter' });
+      controller.setToggle('unattended', true);
+      void controller.requestApproval(flagged);
+
+      const log = await readFile(file, 'utf8');
+      const lines = log.split('\n').filter(line => line.includes('] approval '));
+      expect(lines.map(line => line.replace(/waited=\d+ms/, 'waited=Nms'))).toEqual([
+        '[reika:debug] approval tool=edit mode=safe warnings=0 answer=approved via=auto',
+        '[reika:debug] approval tool=bash mode=safe warnings=1 answer=approved via=enter waited=Nms',
+        '[reika:debug] approval tool=bash mode=safe warnings=1 answer=declined-with-reason via=typed waited=Nms',
+        '[reika:debug] approval tool=edit mode=off warnings=0 answer=approved-always via=enter waited=Nms',
+        '[reika:debug] approval tool=bash mode=safe warnings=1 answer=declined via=unattended',
+      ]);
+      expect(log).not.toContain('rm -rf');
+      expect(log).not.toContain('keep that folder');
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('counts a decline, with or without a reason', () => {
     const { controller } = controllerIn('agent');
     void controller.requestApproval(ordinary);
@@ -849,7 +891,7 @@ describe('controller.newConversation', () => {
     controller.newConversation(echo);
     expect(controller.messages).toEqual([echo, receipt]);
     expect(controller.mode).toBe('agent');
-    expect(controller.sides()).toEqual({ agent: [echo, receipt], chat: [] });
+    expect(controller.sides()).toEqual({ agent: [echo, receipt], chat: [], basic: [] });
   });
 
   it('resets the session and puts it on the agent side', () => {
@@ -934,6 +976,7 @@ describe('controller.loadConversation', () => {
   const saved = {
     agent: [user('fix the parser'), { role: 'assistant', content: 'fixed' } as Message],
     chat: [user('what is a monad')],
+    basic: [],
   };
   const from = { title: 'fix the parser', path: '/history/a.jsonl' };
 
@@ -957,17 +1000,18 @@ describe('controller.loadConversation', () => {
     expect(controller.messages).toEqual(saved.chat);
   });
 
-  it('gives the session both model histories, the side on screen first', () => {
+  it("gives the session every side's model history, keyed by side", () => {
     const { controller, session } = controllerIn('chat');
     controller.loadConversation(saved, from);
-    const [active, other] = session!.loadHistory.mock.calls[0];
-    expect(active).toEqual([user('what is a monad')]);
-    expect(other).toHaveLength(2);
+    const [histories] = session!.loadHistory.mock.calls[0];
+    expect(histories.chat).toEqual([user('what is a monad')]);
+    expect(histories.agent).toHaveLength(2);
+    expect(histories.basic).toEqual([]);
   });
 
   it('opens a chat-only session on the chat side', () => {
     const { controller, session } = controllerIn('plan');
-    const rows = controller.loadConversation({ agent: [], chat: saved.chat }, from);
+    const rows = controller.loadConversation({ agent: [], chat: saved.chat, basic: [] }, from);
     expect(controller.mode).toBe('chat');
     expect(session?.switchSide).toHaveBeenLastCalledWith('chat');
     expect(rows.at(-1)).toEqual(
@@ -979,7 +1023,7 @@ describe('controller.loadConversation', () => {
 
   it('opens an agent-only session in agent mode when resumed from chat', () => {
     const { controller, session } = controllerIn('chat');
-    controller.loadConversation({ agent: saved.agent, chat: [] }, from);
+    controller.loadConversation({ agent: saved.agent, chat: [], basic: [] }, from);
     expect(controller.mode).toBe('agent');
     expect(session?.switchSide).toHaveBeenLastCalledWith('agent');
   });
@@ -1007,7 +1051,7 @@ describe('controller.loadConversation', () => {
     const profiles = { default: profileOf('local'), kimi: profileOf('kimi-k3') };
     const { controller } = controllerIn('chat', { profiles, modeProfiles: { agent: 'kimi' } });
     controller.append(user('old chat'));
-    const rows = controller.loadConversation({ agent: saved.agent, chat: [] }, from);
+    const rows = controller.loadConversation({ agent: saved.agent, chat: [], basic: [] }, from);
     expect(rows.slice(-2)).toEqual([
       note(
         'Resumed "fix the parser" — 2 agent messages, switched to agent mode, from /history/a.jsonl',
@@ -1151,6 +1195,7 @@ describe('controller auto-save', () => {
     expect(await loadSession(path!)).toEqual({
       agent: [user('fix the parser'), reply],
       chat: [user('what is a monad')],
+      basic: [],
     });
   });
 
@@ -1212,7 +1257,7 @@ describe('controller auto-save', () => {
     const { controller } = saving();
     controller.setStatus('idle');
     const path = join(projectDir(), 'earlier.jsonl');
-    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
     controller.replace(controller.loadConversation(sides, { path }));
     await settled(controller);
     expect(controller.sessionPath).toBe(path);
@@ -1233,7 +1278,7 @@ describe('controller auto-save', () => {
     const { controller } = saving();
     controller.setStatus('idle');
     const path = join(projectDir(), 'taken.jsonl');
-    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
     await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
     await writeFile(`${path}.lock`, `${process.ppid}\n`);
 
@@ -1263,7 +1308,7 @@ describe('controller auto-save', () => {
     const { controller } = saving();
     controller.setStatus('idle');
     const path = join(projectDir(), 'earlier.jsonl');
-    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
     controller.replace(controller.loadConversation(sides, { path }));
     expect(controller.sessionPath).toBe(path);
     expect(Number((await readFile(`${path}.lock`, 'utf8')).trim())).toBe(process.pid);
@@ -1317,7 +1362,7 @@ describe('controller auto-save', () => {
     const { controller } = saving();
     controller.setStatus('idle');
     const path = join(projectDir(), 'earlier.jsonl');
-    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
     await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
 
     const resuming = controller.resumeSession({ path });
@@ -1332,7 +1377,7 @@ describe('controller auto-save', () => {
     const { controller } = saving();
     controller.setStatus('idle');
     const path = join(projectDir(), 'taken.jsonl');
-    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
     await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
     await writeFile(`${path}.lock`, `${process.ppid}\n`);
 
@@ -1356,7 +1401,7 @@ describe('controller auto-save', () => {
     const { controller } = controllerIn('agent', {}, 'default', root);
     controller.setStatus('idle');
     const path = join(projectDir(), 'earlier.jsonl');
-    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
     controller.replace(controller.loadConversation(sides, { path }));
     expect(controller.sessionPath).toBe(path);
     expect(await readFile(`${path}.lock`, 'utf8').catch(() => null)).toBeNull();
@@ -1367,7 +1412,7 @@ describe('controller auto-save', () => {
     controller.setStatus('idle');
     const rootSave = join(root, 'manual.jsonl');
     await writeFile(rootSave, 'left as it was');
-    const sides = { agent: [user('fix the parser'), reply], chat: [] };
+    const sides = { agent: [user('fix the parser'), reply], chat: [], basic: [] };
     controller.replace(controller.loadConversation(sides, { path: rootSave }));
     expect(controller.sessionPath).toBeNull();
 
@@ -1585,7 +1630,10 @@ describe('controller commands on disk', () => {
     const savedSession = async (side: 'agent' | 'chat', prompt: string): Promise<string> => {
       const path = newSessionPath(projectHistoryDir('/repo/app', root), new Date(), side);
       const turns = [user(prompt), reply];
-      const sides = side === 'chat' ? { agent: [], chat: turns } : { agent: turns, chat: [] };
+      const sides =
+        side === 'chat'
+          ? { agent: [], chat: turns, basic: [] }
+          : { agent: turns, chat: [], basic: [] };
       await writeSession(path, sides, metaFor(sides.agent, '/repo/app', false));
       return path;
     };
@@ -2235,7 +2283,10 @@ describe('controller live turn state', () => {
     expect(controller.live).toEqual(emptyLive());
 
     await turn(opts => opts.events!.onPlanProgress!(steps() as never));
-    controller.loadConversation({ agent: [user('old')], chat: [] }, { path: '/saved/a.jsonl' });
+    controller.loadConversation(
+      { agent: [user('old')], chat: [], basic: [] },
+      { path: '/saved/a.jsonl' },
+    );
     expect(controller.live).toEqual(emptyLive());
   });
 
@@ -2404,7 +2455,10 @@ describe('controller measurements', () => {
     const { controller, session } = controllerIn('agent');
     session!.turn = measured;
     await controller.runTurn('x', {}, {});
-    controller.loadConversation({ agent: [user('earlier')], chat: [] }, { path: '/h/a.jsonl' });
+    controller.loadConversation(
+      { agent: [user('earlier')], chat: [], basic: [] },
+      { path: '/h/a.jsonl' },
+    );
     expect(controller.getSnapshot()).toMatchObject({ ...blank, decodeRate: 30 });
   });
 
@@ -2415,7 +2469,10 @@ describe('controller measurements', () => {
     });
     session!.turn = measured;
     await controller.runTurn('x', {}, {});
-    controller.loadConversation({ agent: [user('earlier')], chat: [] }, { path: '/h/a.jsonl' });
+    controller.loadConversation(
+      { agent: [user('earlier')], chat: [], basic: [] },
+      { path: '/h/a.jsonl' },
+    );
     expect(session!.profile).toBe('kimi');
     expect(controller.getSnapshot().decodeRate).toBeUndefined();
   });
@@ -3204,7 +3261,11 @@ describe('controller.runCommand', () => {
     it('hands the front end the list to pick from, after the echo alone', async () => {
       const path = newSessionPath(projectHistoryDir('/repo/app', root), new Date(), 'agent');
       const turns = [user('fix the parser'), { role: 'assistant' as const, content: 'done' }];
-      await writeSession(path, { agent: turns, chat: [] }, metaFor(turns, '/repo/app', false));
+      await writeSession(
+        path,
+        { agent: turns, chat: [], basic: [] },
+        metaFor(turns, '/repo/app', false),
+      );
       const { controller } = controllerIn('agent', {}, 'default', root);
       controller.setStatus('idle');
       const pickSession = vi.fn<CommandFrontEnd['pickSession']>(() =>
@@ -3963,9 +4024,15 @@ describe.skipIf(runningSandboxed())('controller /worktree', () => {
     expect(session.bundle.cwd).toBe(path);
     expect(controller.messages[0]).toEqual(echo('/worktree 1418'));
     expect(notes(controller)[0]).toBe('Making worktree 1418…');
-    expect(notes(controller).some(t => t.startsWith(`Worktree ${path} — new branch 1418`))).toBe(
-      true,
-    );
+    expect(controller.messages).toContainEqual({
+      role: 'system',
+      content: expect.stringMatching(/^Worktree created: /),
+      tone: 'info',
+      emphasis: 'lead',
+    });
+    expect(
+      notes(controller).some(t => t.startsWith(`Worktree created: ${path} — new branch 1418`)),
+    ).toBe(true);
     expect(notes(controller)).toContain(`Re-indexing ${path}…`);
     expect(notes(controller)).toContain(`cwd is now ${path}`);
     expect(notes(controller).at(-1)).toBe(`/cd ${repo}`);
@@ -4082,7 +4149,7 @@ describe.skipIf(runningSandboxed())('controller /worktree', () => {
     git('worktree', 'add', '-q', '-b', 'z', join(root, 'app-z'));
     await controller.runCommand('/worktree z take it from here', commandFront());
     expect(session.bundle.cwd).toBe(join(root, 'app-z'));
-    expect(notes(controller).join('\n')).toContain('Switched to the existing worktree');
+    expect(notes(controller).join('\n')).toContain('Switched to worktree: ');
     expect(session.submit.mock.calls[0][0]).toBe('take it from here');
   });
 
@@ -4161,6 +4228,7 @@ describe.skipIf(runningSandboxed())('controller resume across worktrees', () => 
     const sides = {
       agent: [user('fix the parser'), { role: 'assistant' as const, content: 'done' }],
       chat: [],
+      basic: [],
     };
     const place = await repoPlace(cwd);
     await writeSession(path, sides, {

@@ -207,6 +207,34 @@ describe('imageReadTool', () => {
     expect(result.contentHash).toMatch(/^[0-9a-f]{40}$/);
   });
 
+  // #1363: what the vision model said is drawn under the row, so a misreading is visible on
+  // screen. Display-only: the model's own bytes are exactly what they were without it.
+  it('carries the description for the user without changing what the model gets', async () => {
+    await writeFile(join(cwd, 'shot.png'), PNG);
+    const describeImage: OcrProvider = async () => ({
+      ok: true,
+      text: 'A bar chart: May is tallest.',
+    });
+    const result = await imageReadTool.run({ path: 'shot.png' }, { ...ctx(), describeImage });
+    expect(result.visionNotes).toEqual([{ text: 'A bar chart: May is tallest.' }]);
+    expect(result.summary).toBe(
+      `Read shot.png: image (image/png, ${PNG.length} bytes), described by the vision model`,
+    );
+    expect(result.payload).toBe(
+      "(A vision model's description of shot.png, not the image itself.)\n" +
+        '<image path="shot.png">\nA bar chart: May is tallest.\n</image>',
+    );
+    // One image, so no label: the row above names the file.
+    expect(result.visionNotes?.[0]?.label).toBeUndefined();
+  });
+
+  it('carries no description when the vision model failed', async () => {
+    await writeFile(join(cwd, 'shot.png'), PNG);
+    const describeImage: OcrProvider = async () => ({ ok: false, reason: 'no-text' });
+    const result = await imageReadTool.run({ path: 'shot.png' }, { ...ctx(), describeImage });
+    expect(result.visionNotes).toBeUndefined();
+  });
+
   it('says why when the vision model fails, without pretending to have read it', async () => {
     await writeFile(join(cwd, 'shot.png'), PNG);
     const describeImage: OcrProvider = async () => ({

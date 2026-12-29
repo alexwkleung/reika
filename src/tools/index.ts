@@ -170,6 +170,15 @@ export function chatTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
   return [readToolFor(config), listTool, grepTool, globTool, ...webTools(config, opts)];
 }
 
+// Basic mode (#1474): plain conversation, and NOTHING else — not even `ask_user`, whose dialog
+// would be a tool call in a request that has none. The empty list IS the mode: no tool definitions
+// in the request, so no tokens spent on them and no chance of a needless call. What a model can be
+// pointed at is read off this list (`promptGates`), so every agent-prompt clause gated on a tool
+// drops out on its own.
+export function basicTools(): Tool[] {
+  return [];
+}
+
 // The settings `chooseSearchBackend` and `makeSearchProvider` read, rather than all of `Config`:
 // `reika search` (#1427) has no model and so no config, and picks a provider by the same rule.
 export type SearchConfig = Pick<Config, 'searxngUrl' | 'cdpSearch' | 'cdpPort'>;

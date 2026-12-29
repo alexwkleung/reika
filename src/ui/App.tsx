@@ -16,6 +16,10 @@ import {
   useStdout,
   type DOMElement,
 } from 'ink';
+import { Bloom } from './Bloom.js';
+import { isBloomLine } from '../display/bloom.js';
+import { BLOOM_MIN_ROWS, BLOOM_ROWS } from './petals.js';
+import { wantsBasicGlyphs } from './glyphs.js';
 import { inputFloorEnabled, installBottomFloor } from './bottomfloor.js';
 import { Splash } from './Splash.js';
 import { liveRegionRows, pendingToolGap, Scrollback } from './Scrollback.js';
@@ -43,7 +47,7 @@ import { Confirm } from './Confirm.js';
 import { Question, questionDialogHeight, type QuestionTyping } from './Question.js';
 import { loadConfig, resolveDefaultMode } from '../config.js';
 import { loadLastState, saveLastState, startMode } from '../laststate.js';
-import { effectiveAutoApprove } from '../approval.js';
+import { effectiveAutoApprove, type ApprovalVia } from '../approval.js';
 import { debugEnabled } from '../debug.js';
 import { noteFrameState } from './framedrops.js';
 import { compactThreshold } from '../agent/compaction.js';
@@ -347,6 +351,9 @@ export function App({
   // the note on the label below), and without this the picker just vanished and the app sat on a
   // stale frame until it landed.
   const [resuming, setResuming] = useState<string | null>(null);
+  // The petals (petals.ts): live rows only, never a message, so nothing is saved or sent.
+  const [blooming, setBlooming] = useState(false);
+  const endBloom = useCallback(() => setBlooming(false), []);
   // Held for the whole resume, slices included: a submit or a mode switch between two slices would
   // land its rows in the middle of the resumed scrollback, or swap it for the other side's.
   const resumingRef = useRef(false);
@@ -459,7 +466,11 @@ export function App({
       },
     });
     void booted.then(async s => {
-      if (!s || !launchResume) return;
+      if (!s) return;
+      if (!launchResume) {
+        if (process.env.REIKA_BLOOM === '1' && !wantsBasicGlyphs()) setBlooming(true);
+        return;
+      }
       if (launchResume.kind === 'entry') return resumeSession(launchResume.entry);
       // Every session here, chats included: at the shell nobody is thinking of the saved mode.
       const list =
@@ -556,7 +567,7 @@ export function App({
       }
       // Interrupt anything in flight: decline a pending approval, drop an unanswered question,
       // abort a turn.
-      if (hadPending) answerApproval(false);
+      if (hadPending) answerApproval(false, 'ctrl-c');
       if (hadQuestion) {
         // Typing an answer or a note (#651): ctrl-c backs out of the field to the option list
         // instead of dropping the question. The field is live and owns the keyboard, so this is the
@@ -644,15 +655,15 @@ export function App({
           queueMicrotask(() => setApprovalTyping(true));
           return;
         }
-        if (sel === 0) answerApproval(true);
-        else if (sel === 1) answerApproval(false);
-        else answerApproval(true, true);
+        if (sel === 0) answerApproval(true, 'enter');
+        else if (sel === 1) answerApproval(false, 'enter');
+        else answerApproval(true, 'enter', true);
         return;
       }
       if (input === 'y' || input === 'Y') {
-        answerApproval(true);
+        answerApproval(true, 'y');
       } else if (input === 'n' || input === 'N') {
-        answerApproval(false);
+        answerApproval(false, 'n');
       }
       return;
     }
@@ -773,7 +784,7 @@ export function App({
     // raises is answerable at once.
     if (key.return) lastTypedAtRef.current = 0;
     else if (!key.escape && !isFocusKeypress(input)) lastTypedAtRef.current = Date.now();
-    // Shift+Tab cycles agent → plan → minimal → vibe → grind → chat → shell. Only while idle — mode picks the
+    // Shift+Tab cycles agent → plan → minimal → vibe → grind → chat → basic → shell. Only while idle — mode picks the
     // in-flight turn's tools and prompt, the same reason /plan et al. refuse while busy; a
     // keystroke shouldn't spam that refusal into scrollback, so it just no-ops.
     if (key.tab && key.shift) {
@@ -920,7 +931,7 @@ export function App({
 
   // Answers the open approval. The frame hold and the dialog's close land in one tick, so no
   // frame is drawn between them (#897).
-  const answerApproval = (answer: ApprovalAnswer, always = false): void => {
+  const answerApproval = (answer: ApprovalAnswer, via: ApprovalVia, always = false): void => {
     const req = controller.approval;
     if (!req) return;
     // Only for the call that is running: a subagent's approval names a nested call, and the
@@ -934,7 +945,7 @@ export function App({
         command: answer === true && req.tool === 'bash' ? req.preview : undefined,
       });
     }
-    controller.answerApproval(answer, { always });
+    controller.answerApproval(answer, { always, via });
   };
 
   const requestQuestion = (req: QuestionRequest): Promise<QuestionAnswer | null> => {
@@ -1205,7 +1216,7 @@ export function App({
       setInputValue(preAnswerDraftRef.current);
       setSuggestionState(null);
       setApprovalTyping(false);
-      answerApproval({ feedback: text, ...(expanded ? { expanded } : {}) });
+      answerApproval({ feedback: text, ...(expanded ? { expanded } : {}) }, 'typed');
       return;
     }
     const q = controller.question;
@@ -1230,6 +1241,15 @@ export function App({
           ...(text ? { notes: text, ...typed } : {}),
         });
       }
+      return;
+    }
+    // Ahead of the controller, which would record it as input history. Left out of COMMANDS and
+    // /help on purpose. Mid-turn it stays in the box: the busy spinner owns those rows.
+    if (isBloomLine(input)) {
+      if (controller.status !== 'idle') return;
+      setInputValue('');
+      setSuggestionState(null);
+      setBlooming(true);
       return;
     }
     await controller.submit(input, inputFrontEnd(), carried);
@@ -1310,6 +1330,25 @@ export function App({
   const subagentPanelRows = subagentPanel
     ? subagentProgressRows(subagentPanel.length, liveRegionRows(otherChromeRows), subagentPanelGap)
     : 0;
+
+  const bloomRows = Math.min(BLOOM_ROWS, liveRegionRows(otherChromeRows));
+  const bloomShown =
+    blooming &&
+    status === 'idle' &&
+    bloomRows >= BLOOM_MIN_ROWS &&
+    !(
+      confirm ||
+      modelSelect ||
+      resumeSelect ||
+      sending !== null ||
+      pasting ||
+      expanding ||
+      resuming
+    );
+  // Anything that takes its place ends it, or it would start over when that closed.
+  useEffect(() => {
+    if (blooming && status !== 'loading' && !bloomShown) setBlooming(false);
+  }, [blooming, status, bloomShown]);
 
   const holdActive =
     dialogHold !== null &&
@@ -1445,6 +1484,8 @@ export function App({
           {/* An answered approval's held rows (see dialogHold): the slack sits under the live
               stream, so the spinner, checklist and input stay put while output fills it. */}
           {heldRows !== undefined || inputFloor ? <Box ref={holdSpacerRef} flexGrow={1} /> : null}
+          {/* Under the slack, so at startup it falls through rows that were blank anyway. */}
+          {bloomShown ? <Bloom width={statusWidth} rows={bloomRows} onDone={endBloom} /> : null}
           {planSteps && (mode === 'agent' || mode === 'vibe') ? (
             <PlanProgress steps={planSteps} />
           ) : null}

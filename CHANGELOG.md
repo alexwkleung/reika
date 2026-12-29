@@ -7,6 +7,18 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Added
 
+- Basic mode (`/basic`, and in the Shift+Tab cycle between chat and shell): plain conversation with no
+  tools at all — no tool definitions in the request — a fixed one-line system prompt, and a history of
+  its own, separate from chat's as well as from agent's. `@`-mentions, pasted images and large pastes
+  still expand; a pasted link is left as typed rather than fetched, since the mode makes no web
+  request (#1474).
+- A PDF from a web link now shows its charts and diagrams: with `REIKA_VISION_MODEL` set on macOS,
+  `fetch_url` and a pasted link describe the figures on up to 3 of the pages in the text they return,
+  after that text, and name the pages left out with the `read` call that gets them on the saved PDF. A
+  repeat fetch of the same link describes the pages it has not yet. A hosted vision model sees a
+  fetched PDF only when you chose the link — your prompt asked to read it, or you confirmed the fetch —
+  and a `read` of that saved PDF follows the same rule; otherwise the result says why figures were left
+  out (#1484).
 - Chat mode can look through your files: `read`, `list`, `grep` and `glob`, still with no edits and no
   shell. It can also read a long web page or PDF past the first part, where before it was told
   the rest was out of reach (#1476).
@@ -44,6 +56,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
   the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
   (#1362).
+- A `read` row now shows the start of what the vision model said, under the row itself, for a PDF
+  page's figures and for an image file. The main model never sees the page or the picture, so a
+  misreading used to be invisible: now it is on screen. The terminal, a saved transcript and the web
+  page all show the same short preview (a few lines per description, with `…` where it was cut); the
+  web page opens it to the full text. Nothing the model is sent changes (#1481).
 - While the model writes a long tool call, the busy line says which one and how much has arrived
   (`Writing tool call: bash · 4.2k chars`), in a subagent too. Before, nothing moved until the call was
   finished, which looked like a hang (#1368).
@@ -77,9 +94,22 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `<script>` blocks, Astro's frontmatter included, as TypeScript/JavaScript; a mention anywhere in the
   markup counts when ranking, so a `.ts` module forty components share is no longer ranked as if
   nothing used it (#1430, #1431).
+- The debug log has a line for each approval: whether the action was flagged, the key or route that
+  answered it (`via=enter`, or `via=auto` when it ran without asking), and how long the prompt was open
+  (#1482).
+- Something small now blooms if you know what to call it (#1486, #1487, #1488).
 
 ### Changed
 
+- A subagent's report over 2KB is also saved to a temp file for the session, and its result line names
+  the path. The main agent can page the full report after its own copy was cut to fit the context
+  window, instead of running the subagent again. `REIKA_SPILL=0` turns it off (#1503).
+- A reply that writes `<br>` now breaks the line, in a table cell too, and `<b>`/`<strong>`,
+  `<i>`/`<em>`, `<s>`/`<del>` and `<code>` draw as bold, italic, struck and inline code — in the
+  terminal and on the web page alike. Every other tag is left as the text it was (#1495).
+- `/worktree` colors the lines that matter: `Worktree created:` and `Switched to worktree:` stand out, and
+  a refusal, a failed `git worktree add` or uncommitted changes left in the old checkout show as
+  warnings. Before, every line had the same muted color (#1494).
 - `/resume` and the web page's session list now cover the whole git repo, so a session started in
   any worktree — including one since deleted — is listed from every other worktree, and a row from
   another folder says which one. Resuming a session whose last folder still exists asks whether to
@@ -176,6 +206,20 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `pnpm run` and `pnpm exec` no longer hang for over a minute in a checkout without `node_modules`, such
+  as a new worktree. pnpm installs what is missing first, and in the macOS sandbox, with no network, it
+  retried every download. It now fails at once, and the model is told to run the install as its own
+  command, which asks you first and then has the network (#1498).
+- A pasted scanned PDF whose pages are still being read no longer has its cut text called the full
+  text: the note now says the text so far is in the saved `.txt`, and only a finished scan or a PDF
+  with a text layer is called complete. When the `.txt` could not be written, the note names the saved
+  PDF instead of promising the rest through `fetch_url`. The summary also names the saved PDF when
+  the recognized text is short enough to fit without a cut (#1493, #1500).
+- Minimal mode is no longer told to call `fetch_url`, which it does not have, when a pasted link's page
+  or PDF text was cut short, or when a pasted scan has pages still to recognize. The notes now say only
+  that the text was cut, or how many pages are left, and a scan keeps the path of the text read so far,
+  which `bash` can read. The same goes for every mode in a session started offline, and a pasted PDF
+  just under the length limit is no longer marked as cut when all its text is there (#1490).
 - An image path in your message now reaches the model labelled as already read. Without the label, a
   model asked to `read ./shot.png` could open the file again and wait on a second description. An
   `Attached …` line under the message now says it was attached, as it does for a pasted image (#1477).

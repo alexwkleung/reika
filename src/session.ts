@@ -14,6 +14,7 @@ import {
   refitRepoMap,
 } from './context/bootstrap.js';
 import {
+  basicTools,
   chatTools,
   chooseSearchBackend,
   defaultTools,
@@ -34,6 +35,7 @@ import { setDisplayRoot } from './ui/paths.js';
 import { kFormat } from './display/format.js';
 import { planWritten } from './ui/commands.js';
 import {
+  isBasicPrompt,
   isMinimalPrompt,
   isGrindPrompt,
   turnPromptMode,
@@ -50,6 +52,7 @@ import type {
   Profile,
   RawConfig,
   ResolvedConfig,
+  Side,
   Tool,
   Usage,
 } from './types.js';
@@ -114,6 +117,7 @@ export type ToolLists = {
   agent: Tool[];
   plan: Tool[];
   chat: Tool[];
+  basic: Tool[];
   minimal: Tool[];
   grind: Tool[];
 };
@@ -163,8 +167,6 @@ export type SessionSnapshot = {
   bundle: ContextBundle;
 };
 
-type Side = 'agent' | 'chat';
-
 export type Session = {
   readonly bundle: ContextBundle;
   // The active profile resolved onto the config — what a turn runs with.
@@ -204,11 +206,12 @@ export type Session = {
   setProfile(name: string): Promise<Message[]>;
   addProfile(name: string, profile: Profile): void;
   updateBundle(update: (bundle: ContextBundle) => ContextBundle): void;
-  // Chat keeps its own model history (isolated from agent/plan/shell); crossing the boundary stashes
-  // the side being left and restores the other.
+  // Chat and basic each keep their own model history (isolated from agent/plan/shell and from each
+  // other); crossing the boundary stashes the side being left and restores the other.
   switchSide(side: Side): void;
-  // Replaces both sides' model history with a resumed conversation.
-  loadHistory(active: Message[], other: Message[]): void;
+  // Replaces every side's model history with a resumed conversation; the side on screen is the one
+  // `switchSide` last moved to.
+  loadHistory(sides: Partial<Record<Side, Message[]>>): void;
   // Drops the conversation and everything measured about it. What was learned about the engine stays:
   // the model is the same one, and a switch after this goes through `setProfile`.
   reset(): void;
@@ -282,6 +285,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
     agent: filter([...defaultTools(cfg, { offline, subagentBaseURL }), ...mcp.tools]),
     plan: filter(planTools(cfg, { offline })),
     chat: filter(chatTools(cfg, { offline })),
+    basic: filter(basicTools()),
     minimal: filter(minimalTools()),
     grind: filter(grindTools(cfg, { offline })),
   };
@@ -373,6 +377,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         promptMode: turnPromptMode(active),
         minimalPrompt: isMinimalPrompt(active),
         grindPrompt: isGrindPrompt(active),
+        basicPrompt: isBasicPrompt(active),
         // Plan refinement (#46) is for plan-mode follow-ups only — a vibe-chain turn (recorded as
         // vibe) never refines, since its plan phase is a new task even when a plan sits right above.
         allowRefine: turnRefines(recorded),
@@ -565,9 +570,12 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
       delete stashed[next];
       side = next;
     },
-    loadHistory: (active, other) => {
-      history = active;
-      stashed = { [side === 'chat' ? 'agent' : 'chat']: other };
+    loadHistory: sides => {
+      history = sides[side] ?? [];
+      stashed = {};
+      for (const other of ['agent', 'chat', 'basic'] as Side[]) {
+        if (other !== side && sides[other]) stashed[other] = sides[other];
+      }
     },
     reset,
   };

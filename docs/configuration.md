@@ -31,7 +31,7 @@ window.
 | `REIKA_API_KEY`      | `no-key`                   | Cloud API key (any non-empty for local)                                                                                                                                                     |
 | `REIKA_PROFILES`     | _unset_                    | Comma-separated names of extra profiles, each defined by `REIKA_<NAME>_MODEL` / `_BASE_URL` / `_API_KEY` (plus optional `_MAX_TOKENS` / `_CONTEXT_WINDOW` / `_MIN_GEN_TOKENS` / `_VISION`). |
 | `REIKA_MODE_MODELS`  | _unset_                    | Model each mode runs on, as `<mode>=<model\|profile>` pairs: `plan=kimi,grind=qwen3-coder`.                                                                                                 |
-| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, or `chat` (shell isn't a launchable default).                                                                      |
+| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, `chat` or `basic` (shell isn't a launchable default).                                                              |
 
 - **`REIKA_MODEL`** — First is the default; switch with `/model <name>`
 - **`REIKA_PROFILES`** — For a model behind a different endpoint or key. `REIKA_<NAME>_MODEL` takes
@@ -209,8 +209,9 @@ window.
   reported as a failure, not replaced by the OCR text
 - **`REIKA_PDF_VISION_PAGES`** — Only with `REIKA_VISION_MODEL` set. `read` describes up to 3 new pages
   at a time until the turn has used this many; pages already described are free. Lower it when a page
-  takes long on your vision model. An `@`-mentioned PDF has its own limit of 3 pages, or this one if it
-  is lower
+  takes long on your vision model. An `@`-mentioned PDF, a pasted link to one and `fetch_url` each
+  have their own limit of 3 pages per fetch, or this one if it is lower: a fetch blocks the submit
+  until those pages are described
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
   first entry. On Linux, BCP-47 tags map to Tesseract traineddata codes (for example `en-US` →
   `eng`, `ja-JP` → `jpn`, `zh-CN`/`zh-Hans` → `chi_sim`, `zh-TW`/`zh-Hant` → `chi_tra`, `ko-KR` →
@@ -423,7 +424,7 @@ connects from, not Reika's. All options are in
 | `REIKA_SELF_AWARE`          | `1`               | One line in the agent and plan prompts saying the model runs inside reika, with the paths to the skills directories and the saved sessions (and to the repo's `docs/` when running from a checkout). It is scoped to questions about Reika itself, so it doesn't pull the model into those paths otherwise.                                                                                                                                                   |
 | `REIKA_CALLER_CHECK`        | `1`               | One agent-prompt rule: after changing what a function accepts, returns or throws, find and read every caller and fix any the change breaks.                                                                                                                                                                                                                                                                                                                   |
 | `REIKA_COMMIT_TRAILERS`     | `1`               | One line in the agent and grind prompts: write only the commit message or PR description, and never add attribution trailers (`Co-Authored-By:`, `Signed-off-by:`) or "Generated with …" footers, even when the history the model read carries them. Commit authorship is the user's. `0` removes the line.                                                                                                                                                   |
-| `REIKA_SPILL`               | `1`               | Saves an over-cap `grep`/`glob`/`bash` result to a temp file for the session and adds its path to what the model sees, so the part the cap drops stays reachable. The model reads the file with `read` or `grep` instead of re-running the search or command.                                                                                                                                                                                                 |
+| `REIKA_SPILL`               | `1`               | Saves an over-cap `grep`/`glob`/`bash` result, and any subagent report over 2KB, to a temp file for the session and adds its path to what the model sees, so the part the cap drops stays reachable. The model reads the file with `read` or `grep` instead of re-running the search or command.                                                                                                                                                              |
 
 - **`REIKA_COMPACTION_REPORT`** — Notes are numbered per session, and each one replaces the last;
   there is one retry if the reply carried no note. `0` goes back to a recap that only lists reads.
@@ -576,6 +577,7 @@ connects from, not Reika's. All options are in
 | `REIKA_INPUT_FLOOR`   | `1`     | Experimental. Keeps the input box on the terminal's bottom rows: the live frame fills the screen from startup and never gets shorter than the space it holds. `0` restores the frame that follows its content. |
 | `REIKA_BASIC_GLYPHS`  | auto    | Draws the UI with glyphs a basic console font carries (`●`, `└`, `│`, square borders, an ASCII spinner) in place of the ones it lacks (`⏺`, `↳`, `▎`, rounded borders, braille).                               |
 | `REIKA_WORKING_WORDS` | `1`     | Rotates garden, perfumery and plain verbs on the busy line ("Blooming…", "Steeping…", "Pondering…"); `0` shows "Working". The web page follows it too.                                                         |
+| `REIKA_BLOOM`         | unset   | `1` lets something bloom at startup. It has been known to answer to its name, too.                                                                                                                             |
 | `REIKA_PR_BADGE`      | `1`     | Shows the current branch's pull request in the status bar, looked up with `gh pr view`. `0` turns it off, and Reika then makes no GitHub requests of its own. The web page follows it too.                     |
 
 - **`REIKA_SYNC_OUTPUT`** — Ink paints a frame by erasing and redrawing, in three separate writes
@@ -704,7 +706,7 @@ REIKA_MODE_MODELS=plan=kimi,chat=qwen3.5-9b
 
 Each value is anything `/model <name>` accepts: a named profile, or one of `REIKA_MODEL`'s models
 (which uses the profile that serves it). The modes are `agent`, `plan`, `vibe`, `minimal`,
-`grind` and `chat`; `shell` runs no model, so it takes no entry.
+`grind`, `chat` and `basic`; `shell` runs no model, so it takes no entry.
 
 What it does, in order:
 
@@ -738,7 +740,7 @@ session.`). The precedence is:
 3. **The last session** — `state.json`.
 4. **`.env` files** — `REIKA_DEFAULT_MODE` / `REIKA_MODEL` there are the defaults the saved state overrides.
 
-Only the launchable modes are remembered (agent, plan, vibe, minimal, grind, chat); ending in
+Only the launchable modes are remembered (agent, plan, vibe, minimal, grind, chat, basic); ending in
 shell keeps the last mode on record. A mode's own model is never saved as a profile: it is
 read from `REIKA_MODE_MODELS` again on every launch, so removing an entry puts the session back on
 its own model rather than leaving it stuck on that mode's. A saved profile the config no longer has

@@ -5,7 +5,7 @@ import type { BrowserHost, TabHandle } from '../search/_chrome.js';
 import { SearchUnavailableError, type SearchProvider, type SearchResult } from '../search/types.js';
 import type { UrlExtraction } from '../tools/fetch.js';
 import { EXIT, type FetchCliArgs, type SearchCliArgs } from './args.js';
-import { runFetch, runSearch, type WebCliIo } from './command.js';
+import { runFetch, runSearch, type SearchFetchCliIo } from './command.js';
 
 const originalFetch = globalThis.fetch;
 const originalModel = process.env.REIKA_MODEL;
@@ -17,9 +17,9 @@ afterEach(() => {
   else process.env.REIKA_MODEL = originalModel;
 });
 
-function io(over: Partial<WebCliIo> = {}) {
+function io(over: Partial<SearchFetchCliIo> = {}) {
   const out = { stdout: '', stderr: '' };
-  const ret: WebCliIo = {
+  const ret: SearchFetchCliIo = {
     stdout: text => (out.stdout += text),
     stderr: text => (out.stderr += text),
     offline: () => false,
@@ -52,7 +52,7 @@ const RESULTS: SearchResult[] = [
 ];
 
 const providerOf =
-  (impl: SearchProvider): WebCliIo['provider'] =>
+  (impl: SearchProvider): SearchFetchCliIo['provider'] =>
   () =>
     impl;
 

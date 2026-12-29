@@ -11,6 +11,7 @@ import { frozenStreamMessage } from './agent/frozenstream.js';
 import { buildLaunchNotices } from './agent/launchnotices.js';
 import type { ShrinkCounts } from './agent/loop.js';
 import {
+  isBasicPrompt,
   isGrindPrompt,
   isMinimalPrompt,
   modePromptOf,
@@ -71,6 +72,8 @@ import {
   autoApproves,
   effectiveAutoApprove,
   formatUnattendedDeclines,
+  formatApproval,
+  type ApprovalVia,
 } from './approval.js';
 import { homedir } from 'node:os';
 import { stat } from 'node:fs/promises';
@@ -148,6 +151,7 @@ import type {
   Mode,
   QuestionAnswer,
   QuestionRequest,
+  Side,
   Usage,
 } from './types.js';
 
@@ -168,7 +172,10 @@ import type {
 // literal, which holds the rest: queue, dialogs' answers, `transition`, `newConversation`,
 // resume, `/cd`, `/save`, `submitPrompt`, `runShell`, `runMcpCommand`, `abort`/`stop`.
 
-type Side = 'agent' | 'chat';
+// The sides a controller holds scrollbacks for, in the order a resume receipt names them.
+const SIDES: readonly Side[] = ['agent', 'chat', 'basic'];
+// The mode a resumed session opens in for each side: agent's side covers every non-isolated mode.
+const SIDE_MODES: Record<Side, Mode> = { agent: 'agent', chat: 'chat', basic: 'basic' };
 
 const AUTOSAVE_INTERVAL_MS = 3000;
 // How often the status bar's PR is looked up again (ui/pr.ts caches the gh call per branch).
@@ -507,7 +514,8 @@ export type Controller = {
   requestApproval(request: ApprovalRequest): Promise<ApprovalAnswer>;
   // `always` is the "Always (this session)" answer: it also turns the session's auto-approve on.
   // An answer with nothing open is ignored, here and below.
-  answerApproval(answer: ApprovalAnswer, opts?: { always?: boolean }): void;
+  // `via` is the key or route the answer came by, for the debug log only.
+  answerApproval(answer: ApprovalAnswer, opts?: { always?: boolean; via?: ApprovalVia }): void;
   // The mode the gate is running under: the env's when it forces one, else the session's toggle,
   // else the config's default.
   readonly autoApprove: AutoApproveMode;
@@ -602,9 +610,9 @@ export type Controller = {
   ): Promise<Message[] | null>;
   // Both sides' scrollbacks, whichever one is on screen.
   sides(): Record<Side, Message[]>;
-  // The side not on screen, and how many prompts it holds: a resumed chat seen from agent mode is
-  // an empty screen that is not an empty session.
-  offScreen(): { side: Side; turns: number };
+  // The sides not on screen that hold prompts, and how many each holds: a resumed chat or basic
+  // conversation seen from another mode is an empty screen that is not an empty session.
+  offScreen(): { side: Side; turns: number }[];
   // The file this conversation auto-saves to (#1), or null before its first save and after a
   // `newConversation`. Fixed once set, so a conversation is one entry in the resume list.
   readonly sessionPath: string | null;
@@ -709,6 +717,7 @@ export function createController(opts: {
   let shrinkEvents: TranscriptShrinkEvent[] = [];
   let unattendedDeclines: ApprovalRequest[] = [];
   let resolveApproval: ((answer: ApprovalAnswer) => void) | null = null;
+  let approvalOpenedAt = 0;
   let resolveQuestion: ((answer: QuestionAnswer | null) => void) | null = null;
   let resolveConfirm: ((choice: number | 'abort') => void) | null = null;
   // Confirms asked while one is open, shown in turn: a second over the first would orphan the
@@ -847,13 +856,14 @@ export function createController(opts: {
     // Only these two changes mean there is news to save.
     if ('messages' in next || 'status' in next) saveSoon();
   };
+  // Every side's scrollback, whichever one is on screen.
   const bothSides = (): Record<Side, Message[]> => {
     const onScreen = modeSide(snapshot.mode);
-    const other: Side = onScreen === 'chat' ? 'agent' : 'chat';
-    return { [onScreen]: snapshot.messages, [other]: stashed[other] ?? [] } as Record<
-      Side,
-      Message[]
-    >;
+    const out = {} as Record<Side, Message[]>;
+    for (const side of SIDES) {
+      out[side] = side === onScreen ? snapshot.messages : (stashed[side] ?? []);
+    }
+    return out;
   };
   const projectDir = (): string | null =>
     session ? projectHistoryDir(session.bundle.cwd, opts.historyRoot) : null;
@@ -892,8 +902,12 @@ export function createController(opts: {
     const dir = projectDir();
     if (!session || !dir || !session.getSnapshot().config.autosave) return saveChain;
     const all = bothSides();
-    const saved = { agent: forAutosave(all.agent), chat: forAutosave(all.chat) };
-    const turns = countRealTurns(saved.agent) + countRealTurns(saved.chat);
+    const saved = {
+      agent: forAutosave(all.agent),
+      chat: forAutosave(all.chat),
+      basic: forAutosave(all.basic),
+    };
+    const turns = SIDES.reduce((n, side) => n + countRealTurns(saved[side]), 0);
     // Nothing typed yet: the launch notices alone are not a session worth listing.
     if (turns === 0 || turns <= (saveHold ?? 0)) return saveChain;
     saveHold = null;
@@ -1041,9 +1055,19 @@ export function createController(opts: {
     applyModeModel();
   };
 
+  const logApproval = (
+    request: ApprovalRequest,
+    answer: ApprovalAnswer,
+    via: ApprovalVia,
+    asked: { always?: boolean; waitedMs?: number } = {},
+  ): void =>
+    debugLog(
+      `[reika:debug] ${formatApproval({ request, mode: autoApprove(), answer, via, ...asked })}`,
+    );
   const requestApproval = (request: ApprovalRequest): Promise<ApprovalAnswer> => {
     // `bypass` never reaches here: a turn in that mode runs with no gate at all.
     if (autoApproves(autoApprove(), request)) {
+      logApproval(request, true, 'auto');
       set({ approvals: counted(true) });
       return Promise.resolve(true);
     }
@@ -1051,11 +1075,13 @@ export function createController(opts: {
     // declines; the tool's own summary says why.
     if (unattended()) {
       unattendedDeclines.push(request);
+      logApproval(request, false, 'unattended');
       set({ approvals: counted(false) });
       return Promise.resolve(false);
     }
     return new Promise(resolve => {
       resolveApproval = resolve;
+      approvalOpenedAt = Date.now();
       set({ approval: request });
     });
   };
@@ -1098,8 +1124,9 @@ export function createController(opts: {
   const attachSession = (attached: Session, own: string): void => {
     session = attached;
     ownProfile = own;
-    // A session opens on the agent side; one launched in chat must hold the chat side instead.
-    if (modeSide(snapshot.mode) === 'chat') attached.switchSide('chat');
+    // A session opens on the agent side; one launched in chat or basic must hold that side instead.
+    const startSide = modeSide(snapshot.mode);
+    if (startSide !== 'agent') attached.switchSide(startSide);
     startPrPoll();
   };
   const createSession = opts.createSession ?? createRealSession;
@@ -1773,12 +1800,12 @@ export function createController(opts: {
       // git's own error is in the lines: stay put, and send no prompt.
       append(
         ...echoIfSending(),
-        ...outcome.lines.map(content => ({ role: 'system' as const, content })),
+        ...outcome.lines.map(line => ({ role: 'system' as const, ...line })),
       );
       done();
       return;
     }
-    append(...outcome.lines.map(content => ({ role: 'system' as const, content })), {
+    append(...outcome.lines.map(line => ({ role: 'system' as const, ...line })), {
       role: 'system',
       content: `Re-indexing ${outcome.path}…`,
     });
@@ -2048,10 +2075,15 @@ export function createController(opts: {
       return snapshot.confirm;
     },
     requestApproval,
-    answerApproval: (answer, { always = false } = {}) => {
+    answerApproval: (answer, { always = false, via = 'unknown' } = {}) => {
       const resolve = resolveApproval;
       if (!resolve) return;
       resolveApproval = null;
+      if (snapshot.approval) {
+        // Before the toggle below, so the line names the mode the dialog opened under.
+        const waitedMs = Date.now() - approvalOpenedAt;
+        logApproval(snapshot.approval, answer, via, { always, waitedMs });
+      }
       set({
         approval: null,
         approvals: counted(answer === true),
@@ -2184,6 +2216,7 @@ export function createController(opts: {
         promptMode: turnPromptMode(m),
         minimalPrompt: isMinimalPrompt(m),
         grindPrompt: isGrindPrompt(m),
+        basicPrompt: isBasicPrompt(m),
         allowRefine: turnRefines(m),
         calibration: session.calibration ?? 1,
       });
@@ -2343,30 +2376,34 @@ export function createController(opts: {
           `[reika:debug] session copy-of=${basename(from.path)} held-by=${resolvedClaim.pid ?? 'unknown'}`,
         );
       }
-      saveHold = countRealTurns(sides.agent) + countRealTurns(sides.chat);
+      const turnsOf = (side: Side): number => countRealTurns(sides[side] ?? []);
+      saveHold = SIDES.reduce((n, side) => n + turnsOf(side), 0);
       // Emptied first so a line the mode change prints below can be told from the old scrollback.
       // The decode rate stays: the model is the same one unless the mode change below brings another.
       set({ messages: [], ...freshMeasurements() });
-      const agentTurns = countRealTurns(sides.agent);
-      const chatTurns = countRealTurns(sides.chat);
-      // Leaving chat goes to agent, not the saved session's last mode, which could be plan or
-      // shell. Nothing is on screen to put away, so only the session's side and the mode move.
+      // A session with only one side opens on that side (#875): when the mode's own side holds no
+      // turns and exactly one other does, the mode moves there — leaving chat or basic goes to
+      // agent, not the saved session's last mode, which could be plan or shell. With turns on two
+      // other sides the mode stays where the user is and the receipt names both.
+      const mine = modeSide(snapshot.mode);
+      const filled = SIDES.filter(side => turnsOf(side) > 0);
       const switchedTo: Mode | null =
-        snapshot.mode !== 'chat' && agentTurns === 0 && chatTurns > 0
-          ? 'chat'
-          : snapshot.mode === 'chat' && chatTurns === 0 && agentTurns > 0
-            ? 'agent'
-            : null;
+        turnsOf(mine) === 0 && filled.length === 1 && filled[0] !== mine
+          ? SIDE_MODES[filled[0]]
+          : null;
       if (switchedTo) {
         session?.switchSide(modeSide(switchedTo));
         setMode(switchedTo);
       }
       const onScreen = modeSide(snapshot.mode);
-      const offScreen: Side = onScreen === 'chat' ? 'agent' : 'chat';
-      const active = sides[onScreen];
-      const other = sides[offScreen];
-      stashed = { [offScreen]: other };
-      session?.loadHistory(modelHistoryFromScrollback(active), modelHistoryFromScrollback(other));
+      stashed = {};
+      const histories: Partial<Record<Side, Message[]>> = {};
+      for (const side of SIDES) {
+        histories[side] = modelHistoryFromScrollback(sides[side] ?? []);
+        if (side !== onScreen) stashed[side] = sides[side] ?? [];
+      }
+      session?.loadHistory(histories);
+      const active = sides[onScreen] ?? [];
       // ↑ reaches what was typed in the session being continued, after this launch's own lines.
       recordHistory(...typedLines(active));
       const openedIn = session?.bundle.cwd;
@@ -2374,7 +2411,11 @@ export function createController(opts: {
         resume?.lastCwd && openedIn && resume.lastCwd !== openedIn
           ? { from: resume.lastCwd, to: openedIn }
           : null;
-      const otherNote = other.length > 0 ? ` (+ ${other.length} on the ${offScreen} side)` : '';
+      const others = SIDES.filter(side => side !== onScreen && (sides[side]?.length ?? 0) > 0);
+      const otherNote =
+        others.length > 0
+          ? ` (+ ${others.map(side => `${sides[side].length} on the ${side} side`).join(', ')})`
+          : '';
       const goneNote: Message[] =
         resume?.goneFrom && openedIn
           ? [
@@ -2412,8 +2453,10 @@ export function createController(opts: {
     },
     sides: bothSides,
     offScreen: () => {
-      const side: Side = modeSide(snapshot.mode) === 'chat' ? 'agent' : 'chat';
-      return { side, turns: countRealTurns(stashed[side] ?? []) };
+      const onScreen = modeSide(snapshot.mode);
+      return SIDES.filter(side => side !== onScreen)
+        .map(side => ({ side, turns: countRealTurns(stashed[side] ?? []) }))
+        .filter(o => o.turns > 0);
     },
     get sessionPath() {
       return sessionPath;
@@ -2481,12 +2524,22 @@ export function createController(opts: {
       if (target !== '' && target !== 'all' && target !== 'root') {
         return {
           reply:
-            'Usage: /resume (this project; chats only in chat mode), /resume all, or /resume root (manual /save files).',
+            'Usage: /resume (this project; chats only in chat mode, basics only in basic mode), /resume all, or /resume root (manual /save files).',
         };
       }
-      // A project file saved before the header counted chat turns is not listed as a chat;
-      // /resume all still has it.
-      const chatsOnly = target === '' && snapshot.mode === 'chat';
+      // A project file saved before the header counted chat or basic turns is not listed as one;
+      // /resume all still has it. In chat or basic mode the list is that mode's side only (#875,
+      // #1474).
+      const onlySide =
+        target !== ''
+          ? null
+          : snapshot.mode === 'chat'
+            ? 'chat'
+            : snapshot.mode === 'basic'
+              ? 'basic'
+              : null;
+      const label = onlySide === 'chat' ? 'chats' : onlySide === 'basic' ? 'basics' : '';
+      const ofSide = (e: SessionEntry): boolean => (onlySide === 'chat' ? !!e.chat : !!e.basic);
       let entries: SessionEntry[] = [];
       let heading = 'saved with /save';
       if (target !== 'root') {
@@ -2495,21 +2548,23 @@ export function createController(opts: {
         entries = (await listProjectSessions(session.bundle.cwd, historyRoot)).filter(
           e => e.path !== sessionPath,
         );
-        if (chatsOnly) entries = entries.filter(e => e.chat);
-        heading = chatsOnly ? 'chats in this project' : 'this project';
+        if (onlySide) entries = entries.filter(ofSide);
+        heading = onlySide ? `${label} in this project` : 'this project';
       }
-      // In chat mode the fallback is the manual saves that hold a chat (#882).
+      // In chat or basic mode the fallback is the manual saves that hold that side (#882).
       if (entries.length === 0) {
         entries = await listSessions(historyRoot, true);
-        if (chatsOnly) entries = entries.filter(e => e.chat);
+        if (onlySide) entries = entries.filter(ofSide);
         if (target !== 'root' && entries.length > 0)
-          heading = chatsOnly
-            ? 'no chats for this project — saved with /save'
+          heading = onlySide
+            ? `no ${label} for this project — saved with /save`
             : 'none for this project — saved with /save';
       }
       if (entries.length > 0) return { entries, heading };
-      if (chatsOnly) {
-        return { reply: 'No saved chats for this project. /resume all lists every session.' };
+      if (onlySide) {
+        return {
+          reply: `No saved ${label} for this project. /resume all lists every session.`,
+        };
       }
       return {
         reply:
@@ -2548,6 +2603,7 @@ export function createController(opts: {
           fetchUrls: input.answers.fetchUrls,
           images: input.images,
           pastes: input.pastes,
+          offline: s.offline,
           // A cancelled expansion can still be finishing a step; its label is no longer true.
           onStage: stage => {
             if (expanding.signal.aborted) return;
@@ -2568,9 +2624,9 @@ export function createController(opts: {
         // image the user has moved on from.
         input.onBuilt?.();
         modelText = built.modelText;
-        // Chat's history is its own, and its tools could not act on a run anyway: held for the
-        // agent side.
-        if (heldShellRuns.length > 0 && snapshot.mode !== 'chat') {
+        // Chat's and basic's histories are their own, and chat's tools could not act on a run
+        // anyway (basic has none at all): held for the agent side.
+        if (heldShellRuns.length > 0 && snapshot.mode !== 'chat' && snapshot.mode !== 'basic') {
           const budget = shellRunBudget(s.config.contextWindow);
           modelText = `${buildShellRunsBlock(heldShellRuns, budget)}\n\n${modelText}`;
           heldShellRuns = [];

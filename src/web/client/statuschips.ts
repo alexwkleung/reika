@@ -43,8 +43,9 @@ export function statusStrip(
   backgroundRunning = 0,
 ): StripItem[] {
   const items: StripItem[] = [];
-  // Where a tool can ask, as in the TUI: chat's tools never prompt, shell never runs the model.
-  const gated = s.mode !== 'chat' && s.mode !== 'shell';
+  // Where a tool can ask, as in the TUI: chat's tools never prompt, basic has no tools (#1474),
+  // and shell never runs the model.
+  const gated = s.mode !== 'chat' && s.mode !== 'basic' && s.mode !== 'shell';
   if (gated && s.autoApprove === 'bypass') {
     items.push({ kind: 'tag', text: 'bypass approvals', tone: 'bypass' });
   } else if (gated && s.autoApprove === 'safe') {

@@ -83,9 +83,15 @@ returned that have a chart, diagram or picture, sends each of those pages to the
 image, and puts the descriptions after the text, labelled by page. One read describes up to 3 new
 pages and names the rest, with the `offset` that gets them. A page is described once per session, and a
 turn describes at most `REIKA_PDF_VISION_PAGES` (30). On a local model a page can take a minute or more.
-`@report.pdf` does the same for the first 3 such pages it attaches. In a scan, only pages with a figure
-caption are described. A PDF that `fetch_url` downloaded is described only when the vision model runs
-on your machine or network.
+`@report.pdf` does the same for the first 3 such pages it attaches, and so does a PDF from a web link:
+`fetch_url`, and a link you pasted. There the descriptions come after the text the result shows, and
+only pages within that text count; pages left out name the saved PDF and the `offset` of a `read`
+on it. A repeat fetch of the same URL is served from the saved text and describes the pages it did
+not before. A hosted vision model sees a fetched PDF's pages only when you chose the link — your
+prompt asked to read it, or you confirmed the fetch in the dialog — and a `read` of the saved PDF
+follows the same rule; a link the model fetched itself, or one only fetched because of headless
+`REIKA_PASTE_FETCH=apply`, goes only to a vision model on your machine or network. In a scan, only
+pages with a figure caption are described.
 
 The same recognizer reads a scanned PDF, whether `fetch_url` downloaded it or it is on your disk
 (macOS only, since the pages are rendered with PDFKit). It takes 20 pages at a time, and `read`

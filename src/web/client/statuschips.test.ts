@@ -28,7 +28,7 @@ const state = (over: Partial<WireState> = {}): WireState => ({
   stage: null,
   modelPinned: false,
   session: null,
-  offScreen: null,
+  offScreen: [],
   workingWords: false,
   busySince: null,
   pr: null,

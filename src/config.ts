@@ -351,6 +351,7 @@ export const MODEL_MODES: readonly ModelMode[] = [
   'minimal',
   'grind',
   'chat',
+  'basic',
 ];
 
 export function isModelMode(mode: string): mode is ModelMode {
@@ -475,7 +476,7 @@ function parsePasteFetch(raw: string | undefined): PasteFetchMode {
 }
 
 // REIKA_DEFAULT_MODE picks the mode a session starts in: 'agent' (default), 'plan', 'vibe',
-// 'minimal', 'grind', or 'chat'.
+// 'minimal', 'grind', 'chat', or 'basic'.
 // An unrecognized value falls back to 'agent' — fail-open, since a startup warning would have
 // nowhere safe to go (stderr corrupts the Ink frame). REIKA_PLAN_EXPERIMENT=1 is the older,
 // narrower spelling of REIKA_DEFAULT_MODE=plan, kept as an alias; an explicit REIKA_DEFAULT_MODE
@@ -497,6 +498,8 @@ export function resolveDefaultMode(): DefaultMode {
       return 'grind';
     case 'chat':
       return 'chat';
+    case 'basic':
+      return 'basic';
     default:
       return process.env.REIKA_PLAN_EXPERIMENT === '1' ? 'plan' : 'agent';
   }

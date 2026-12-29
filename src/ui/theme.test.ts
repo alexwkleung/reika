@@ -25,6 +25,7 @@ describe('themeForLevel', () => {
       t.modeMinimal,
       t.modeGrind,
       t.modeChat,
+      t.modeBasic,
       t.modeShell,
     ];
     expect(new Set(modes).size).toBe(modes.length);

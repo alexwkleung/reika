@@ -40,7 +40,8 @@ image with no text in it, or one OCR can't read, is refused with the reason. A P
 layer, from `pdftotext` when it is installed or PDFKit on macOS; a scanned PDF goes through system OCR
 on macOS, 20 pages at a time. Charts and figures are not in that text; with `REIKA_VISION_MODEL` set on
 macOS, `read` adds the vision model's description of the ones on the pages it returned (see
-[Images](architecture.md#images)). See
+[Images](architecture.md#images)). `fetch_url` and a pasted link to a PDF do the same for up to 3
+of the pages the result shows, and a later `read` of the saved PDF continues from there. See
 [Platforms](platforms.md#what-differs-by-platform) for what each needs off macOS.
 
 ## Approvals
@@ -95,7 +96,7 @@ If the network drops mid-session, the first `fetch_url` that finds no route paus
 rest of that turn rather than letting the model retry against nothing.
 
 They are registered in **plan** and **grind** mode as well as agent and chat, under the same
-conditions. A plan or a change sometimes turns on something the repo cannot settle (a library's docs,
+conditions. Basic mode has no tools at all, so it never gets them. A plan or a change sometimes turns on something the repo cannot settle (a library's docs,
 an API's shape, an issue the request links to), and fetching or searching is only a read, so plan
 mode's "cannot change anything" guarantee still holds. In grind the alternative is `curl`, which asks on every call
 under `safe` and has no network under `bypass` or unattended. Minimal mode stays bash-only. Each mode's
@@ -128,8 +129,8 @@ command spellings.
 Two things are deliberate:
 
 - **Agent mode only.** Reika can't see inside an MCP tool, so it can't prove the tool doesn't write
-  files. Plan mode (which must not change the repo), chat (which can only read) and minimal and grind
-  (a fixed set of tools) therefore never get one.
+  files. Plan mode (which must not change the repo), chat (which can only read), basic (which has no tools)
+  and minimal and grind (a fixed set of tools) therefore never get one.
 - **Stdio only.** Remote HTTP/SSE servers are a different trust and auth question and are not supported.
 
 **Approval.** An MCP call the **model** makes goes through the same approval gate as everything else,

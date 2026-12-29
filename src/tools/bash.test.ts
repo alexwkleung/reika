@@ -786,6 +786,15 @@ describe('bashTool — sandbox composition', { timeout: 20_000 }, () => {
     expect(lead).toBe('Sandbox refused a git metadata write');
   });
 
+  it.skipIf(!sandboxWorks)(
+    'turns package download retries off when the run has no network (#1497)',
+    async () => {
+      const show = 'echo "npm=$npm_config_fetch_retries pnpm=$pnpm_config_fetch_retries"';
+      const denied = await execStream(show, { cwd: process.cwd() }, { network: false });
+      expect(denied.payload).toContain('npm=0 pnpm=0');
+    },
+  );
+
   // Through a real refusal: the git line first must not use up the one naming the setting.
   it.skipIf(!sandboxWorks)('tells the user which refusal the setting can fix', async () => {
     const repo = realpathSync(await mkdtemp(join(tmpdir(), 'bash-denialnotice-')));

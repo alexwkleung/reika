@@ -114,7 +114,13 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
       kind: 'ready',
       path,
       created: true,
-      lines: [`Worktree ${path} — new branch 1418 from origin/main at ${mainSha}.`],
+      lines: [
+        {
+          content: `Worktree created: ${path} — new branch 1418 from origin/main at ${mainSha}.`,
+          tone: 'info',
+          emphasis: 'lead',
+        },
+      ],
       back: `/cd ${repo}`,
     });
     expect(git(path, 'branch', '--show-current')).toBe('1418');
@@ -140,10 +146,10 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
 
     expect(out.kind).toBe('ready');
     if (out.kind !== 'ready') return;
-    expect(out.lines[0]).toBe(
-      `Worktree ${join(base, 'app-1418')} — new branch 1418 from origin/develop at ${sha}.`,
+    expect(out.lines[0]?.content).toBe(
+      `Worktree created: ${join(base, 'app-1418')} — new branch 1418 from origin/develop at ${sha}.`,
     );
-    expect(out.lines[1]).toMatch(
+    expect(out.lines[1]?.content).toMatch(
       /^Started from the last fetched origin\/develop, which may be behind: the fetch of origin failed \(/,
     );
     expect(git(join(base, 'app-1418'), 'rev-parse', '--short', 'HEAD')).toBe(sha);
@@ -152,7 +158,7 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
   it('starts from the local default branch when there is no remote', async () => {
     git(repo, 'remote', 'remove', 'origin');
     const out = await makeWorktree(repo, '1418');
-    expect(out.kind === 'ready' && out.lines[1]).toBe(
+    expect(out.kind === 'ready' && out.lines[1]?.content).toBe(
       'Started from the local main: the repository has no remote.',
     );
   });
@@ -176,7 +182,10 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10_000 });
     ac.abort();
 
-    expect(await making).toEqual({ kind: 'stop', lines: ['Cancelled. Nothing was created.'] });
+    expect(await making).toEqual({
+      kind: 'stop',
+      lines: [{ content: 'Cancelled. Nothing was created.' }],
+    });
     expect(existsSync(join(base, 'app-1418'))).toBe(false);
     expect(git(repo, 'branch', '--list', '1418')).toBe('');
     git(repo, 'config', '--unset', 'filter.slow.smudge');
@@ -188,7 +197,7 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     ac.abort();
     expect(await makeWorktree(repo, '1418', ac.signal)).toEqual({
       kind: 'stop',
-      lines: ['Cancelled. Nothing was created.'],
+      lines: [{ content: 'Cancelled. Nothing was created.' }],
     });
     expect(git(repo, 'branch', '--list', '1418')).toBe('');
   });
@@ -236,7 +245,10 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
       const out = await makeWorktree(cwd, '1418');
       expect(out, cwd).toMatchObject({
         kind: 'stop',
-        lines: [expect.stringContaining('cannot tell where to put the folder'), expect.any(String)],
+        lines: [
+          { content: expect.stringContaining('cannot tell where to put the folder'), tone: 'warn' },
+          { content: expect.any(String) },
+        ],
       });
       expect(git(cwd, 'branch', '--list', '1418'), cwd).toBe('');
     }
@@ -253,7 +265,10 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     const out = await makeWorktree(repo, '1418');
     expect(out.kind).toBe('ready');
     if (out.kind !== 'ready') return;
-    expect(out.lines).toContain(`Uncommitted changes stay in the old checkout (${repo}).`);
+    expect(out.lines).toContainEqual({
+      content: `Uncommitted changes stay in the old checkout (${repo}).`,
+      tone: 'warn',
+    });
     expect(existsSync(join(repo, 'wip.txt'))).toBe(true);
     expect(existsSync(join(base, 'app-1418', 'wip.txt'))).toBe(false);
   });
@@ -266,8 +281,10 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     const out = await makeWorktree(repo, '1418');
     expect(out.kind).toBe('ready');
     if (out.kind !== 'ready') return;
-    expect(out.lines.join('\n')).toMatch(/No node_modules here yet \(pnpm-lock\.yaml/);
-    expect(out.lines.join('\n')).toMatch(/nothing was installed/);
+    expect(out.lines.map(l => l.content).join('\n')).toMatch(
+      /No node_modules here yet \(pnpm-lock\.yaml/,
+    );
+    expect(out.lines.map(l => l.content).join('\n')).toMatch(/nothing was installed/);
     expect(existsSync(join(base, 'app-1418', 'node_modules'))).toBe(false);
   });
 
@@ -291,8 +308,12 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
       path: held,
       created: false,
       lines: [
-        `Switched to the existing worktree ${held} — branch fix/foo, clean.`,
-        'It may be behind the default branch — that checkout was already there.',
+        {
+          content: `Switched to worktree: ${held} — branch fix/foo, clean.`,
+          tone: 'info',
+          emphasis: 'lead',
+        },
+        { content: 'It may be behind the default branch — that checkout was already there.' },
       ],
       back: `/cd ${repo}`,
     });
@@ -307,7 +328,7 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     expect(out.kind).toBe('ready');
     if (out.kind !== 'ready') return;
     expect(out.created).toBe(false);
-    expect(out.lines[0]).toContain('branch wip, with uncommitted changes');
+    expect(out.lines[0]?.content).toContain('branch wip, with uncommitted changes');
   });
 
   it('refuses a folder that is a worktree on another branch, naming that branch', async () => {
@@ -316,10 +337,10 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     const out = await makeWorktree(repo, 'fix/foo');
     expect(out.kind).toBe('stop');
     if (out.kind !== 'stop') return;
-    expect(out.lines[0]).toBe(
+    expect(out.lines[0]?.content).toBe(
       `${join(base, 'app-fix-foo')} is already a worktree, on branch fix-foo — not branch fix/foo.`,
     );
-    expect(out.lines[1]).toContain('Nothing was created');
+    expect(out.lines[1]?.content).toContain('Nothing was created');
     expect(git(repo, 'branch', '--list', 'fix/foo')).toBe('');
   });
 
@@ -328,7 +349,12 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     const out = await makeWorktree(repo, '1418');
     expect(out).toEqual({
       kind: 'stop',
-      lines: [`${join(base, 'app-1418')} already exists and is not a worktree of this repository.`],
+      lines: [
+        {
+          content: `${join(base, 'app-1418')} already exists and is not a worktree of this repository.`,
+          tone: 'warn',
+        },
+      ],
     });
   });
 
@@ -341,8 +367,10 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     const out = await makeWorktree(repo, '1418');
     expect(out.kind).toBe('stop');
     if (out.kind !== 'stop') return;
-    expect(out.lines[0]).toContain(`Branch 1418 is listed at ${gone}, but its folder is gone`);
-    expect(out.lines[1]).toContain('git worktree prune');
+    expect(out.lines[0]?.content).toContain(
+      `Branch 1418 is listed at ${gone}, but its folder is gone`,
+    );
+    expect(out.lines[1]?.content).toContain('git worktree prune');
   });
 
   it('refuses a branch that exists with no worktree, and gives the attach command', async () => {
@@ -351,8 +379,13 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     expect(out).toEqual({
       kind: 'stop',
       lines: [
-        'Branch only-branch already exists, and no worktree has it checked out.',
-        `Attach it with: git worktree add ${join(base, 'app-only-branch')} only-branch`,
+        {
+          content: 'Branch only-branch already exists, and no worktree has it checked out.',
+          tone: 'warn',
+        },
+        {
+          content: `Attach it with: git worktree add ${join(base, 'app-only-branch')} only-branch`,
+        },
       ],
     });
   });
@@ -369,7 +402,7 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     const out = await makeWorktree(repo, 'from-remote');
     expect(out.kind).toBe('stop');
     if (out.kind !== 'stop') return;
-    expect(out.lines[0]).toBe(
+    expect(out.lines[0]?.content).toBe(
       'Branch from-remote exists on origin (as origin/from-remote) and there is no local branch.',
     );
     expect(git(repo, 'branch', '--list', 'from-remote')).toBe('');
@@ -381,7 +414,7 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     expect(out.kind).toBe('stop');
     if (out.kind !== 'stop') return;
     expect(out.lines).toHaveLength(1);
-    expect(out.lines[0]).toMatch(/^git worktree add failed — fatal: /);
+    expect(out.lines[0]?.content).toMatch(/^git worktree add failed — fatal: /);
     expect(existsSync(join(base, 'app-foo-.bar'))).toBe(false);
   });
 
@@ -391,6 +424,6 @@ describe.skipIf(runningSandboxed())('makeWorktree', () => {
     const out = await makeWorktree(plain, '1418');
     expect(out.kind).toBe('stop');
     if (out.kind !== 'stop') return;
-    expect(out.lines[0]).toMatch(/^\/worktree needs a git repository — fatal: /);
+    expect(out.lines[0]?.content).toMatch(/^\/worktree needs a git repository — fatal: /);
   });
 });

@@ -28,6 +28,7 @@ import { contentWidth, hangingWrap, wrapLines } from './layout.js';
 import { completeLiveMarkdown } from '../display/livemarkdown.js';
 import { foldedAssistantFields, foldedLiveFields } from '../display/reasoningfold.js';
 import { OUTPUT_TAIL_LINES } from '../display/commandtail.js';
+import { visionHead } from '../display/visionhead.js';
 import { fitResultLabel, resultLabel } from '../display/searchresults.js';
 import {
   elidedReadSummary,
@@ -1227,6 +1228,26 @@ function renderMessage(
           </Text>
           <Text color={theme.muted}>{noteFits ? noteText + duration : duration + noteText}</Text>
         </Text>
+        {msg.visionNotes?.length ? (
+          // What the vision model said (#1363), drawn like a command's output tail: the main model
+          // takes the description as fact, so a misreading has to be visible here. The terminal
+          // gets the short form only — a row already printed cannot be opened — and the same
+          // preview the page starts with.
+          <Box flexDirection="column" marginTop={1} marginLeft={COMMAND_MARGIN}>
+            <Text color={theme.muted}>
+              {hangingWrap(
+                visionHead(
+                  msg.visionNotes.map(n => ({
+                    ...(n.label ? { label: scrubDisplay(n.label) } : {}),
+                    text: scrubOutput(n.text),
+                  })),
+                ).text,
+                contentWidth(COMMAND_MARGIN + indent),
+                0,
+              )}
+            </Text>
+          </Box>
+        ) : null}
         {msg.diff ? (
           <Box flexDirection="column" marginTop={1} marginLeft={4}>
             <DiffView

@@ -18,7 +18,7 @@ import { EXIT, type FetchCliArgs, type SearchCliArgs } from './args.js';
 
 const MAX_RESULTS = 8;
 
-export type WebCliIo = {
+export type SearchFetchCliIo = {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
   // Tests: the search settings, the provider, the route check and the extractor, instead of the
@@ -29,7 +29,7 @@ export type WebCliIo = {
   extract?: (url: string, opts: ExtractOptions) => Promise<UrlExtraction>;
 };
 
-export async function runSearch(args: SearchCliArgs, io: WebCliIo): Promise<number> {
+export async function runSearch(args: SearchCliArgs, io: SearchFetchCliIo): Promise<number> {
   const config = io.config ?? searchSettings();
   const notice = searchPrecedenceNotice(chooseSearchBackend(config));
   if (notice) io.stderr(`${notice}\n`);
@@ -119,7 +119,7 @@ export function formatSearchResults(results: SearchResult[]): string {
     .join('\n\n');
 }
 
-export async function runFetch(args: FetchCliArgs, io: WebCliIo): Promise<number> {
+export async function runFetch(args: FetchCliArgs, io: SearchFetchCliIo): Promise<number> {
   // A URL on the command line is the user's when a person types it, but an agent's `reika fetch`
   // reaches its prompt, its search results and its model's invention alike — so the private-address
   // refusal is the default, and `--allow-private` is the one thing that says a human meant it.

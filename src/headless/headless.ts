@@ -86,6 +86,7 @@ export async function buildHeadlessInput(
   bundle: ContextBundle,
   mode: HeadlessMode,
   confirm?: (spec: ConfirmSpec) => Promise<number | null>,
+  offline?: boolean,
 ): Promise<{ modelText: string; skill?: string; notices: string[]; declinedUrls?: string[] }> {
   const notices: string[] = [];
   if (prompt.startsWith('/')) {
@@ -127,6 +128,7 @@ export async function buildHeadlessInput(
     config,
     skillRoute: match && (asked ?? auto) ? match.skill.name : undefined,
     fetchUrls,
+    offline,
   });
   notices.push(...built.notices.map(n => n.content));
   return {
@@ -275,7 +277,7 @@ async function runHeadlessTurn(
       autosave = createHeadlessAutosave(
         newSessionPath(projectHistoryDir(bundle.cwd), new Date(), processSessionStem()),
         () => session.transcript,
-        mode === 'chat' ? 'chat' : 'agent',
+        mode === 'chat' ? 'chat' : mode === 'basic' ? 'basic' : 'agent',
         meta,
         message => io.stderr(`reika: auto-save failed: ${message}\n`),
       );
@@ -327,6 +329,7 @@ async function runHeadlessTurn(
       bundle,
       mode,
       prompter ? spec => askConfirm(prompter, spec) : undefined,
+      session.offline,
     );
     for (const n of input.notices) io.stderr(`reika: ${n}\n`);
 
@@ -482,7 +485,7 @@ export function createHeadlessAutosave(
       claimSession(path);
     }
     written = true;
-    const sides: SessionSides = { agent: [], chat: [], [side]: [...msgs] };
+    const sides: SessionSides = { agent: [], chat: [], basic: [], [side]: [...msgs] };
     const header = meta(midTurn);
     chain = chain
       .then(() => writeSession(path, sides, header))

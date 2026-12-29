@@ -60,7 +60,7 @@ export function resolveTurnCommand(
 ): TurnCommand | null {
   const { mode } = ctx;
   if (name === 'implement') {
-    if (mode === 'shell' || mode === 'chat') {
+    if (mode === 'shell' || mode === 'chat' || mode === 'basic') {
       return {
         kind: 'refuse',
         content: `/implement isn't available in ${mode} mode — use it from plan mode (or agent mode) to execute a plan.`,
@@ -88,10 +88,10 @@ export function resolveTurnCommand(
     };
   }
   if (name === 'compact') {
-    // Manual compaction (#481). Not on the chat side (an isolated minibuffer is compacted by /new,
-    // not by context pressure) or shell (no model history at all); vibe routes to an agent turn
-    // the way /implement does, since its plan phase would otherwise claim the turn.
-    if (mode === 'chat' || mode === 'shell') {
+    // Manual compaction (#481). Not on the chat or basic side (an isolated minibuffer is compacted
+    // by /new, not by context pressure) or shell (no model history at all); vibe routes to an agent
+    // turn the way /implement does, since its plan phase would otherwise claim the turn.
+    if (mode === 'chat' || mode === 'shell' || mode === 'basic') {
       return { kind: 'refuse', content: `/compact isn't available in ${mode} mode.` };
     }
     return {
@@ -213,6 +213,9 @@ export function searchModeRefusal(mode: Mode): string | undefined {
   if (mode === 'shell') return `/search needs a model turn, and shell mode has none — ${elsewhere}`;
   if (mode === 'minimal')
     return `/search needs the web tools, and minimal mode carries none — ${elsewhere}`;
+  // Basic has no tools at all (#1474), so the refusal is structural rather than the provider's.
+  if (mode === 'basic')
+    return `/search needs the web tools, and basic mode has none — ${elsewhere}`;
   return undefined;
 }
 

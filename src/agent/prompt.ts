@@ -17,6 +17,10 @@ export function buildSystemPrompt(opts: {
   // Grind mode (#556). A flag on the agent prompt for minimal's reason: the loop's agent-mode
   // machinery (gates, loop ladders, compaction) must keep running unchanged under it.
   grind?: boolean;
+  // Basic mode (#1474): plain conversation, one line of system prompt and no tools. A flag on the
+  // agent prompt for minimal's and grind's reason — a conversation still wants compaction, aging
+  // and the empty-reply recovery to run as they do everywhere else.
+  basic?: boolean;
   // Whether `ask_user` is in this turn's tool list. Subagents run without it (see makeSpawnSubagent),
   // and neither the agent nor the plan prompt may point a model at a tool it does not have — the
   // same coupling the plan prompt keeps with planTools for bash (#109).
@@ -67,7 +71,19 @@ export function buildSystemPrompt(opts: {
   if (opts.grind) {
     return buildGrindPrompt(opts);
   }
+  if (opts.basic) {
+    return buildBasicPrompt();
+  }
   return buildAgentPrompt(opts);
+}
+
+// Basic mode (#1474): a plain conversation. The model gets the user's messages and one line — no
+// tools, no project context, no workspace. That omission IS the mode: it is the request shape a
+// small model or one with weak tool calling can hold, and the base #1142's roleplay mode is this
+// plus a prompt. A user-supplied prompt in place of this line is #1473's per-mode prompt option;
+// until that lands, this is fixed.
+export function buildBasicPrompt(): string {
+  return 'You are a helpful assistant. Be concise and direct.';
 }
 
 // Minimal mode (#391): the shell, and no project information at all. No projectSummary, no repoMap,

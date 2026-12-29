@@ -68,7 +68,7 @@ function drawItems(items: TranscriptItem[]): ReactNode[] {
 export const Transcript = memo(function Transcript({
   messages,
   idle,
-  offScreen = null,
+  offScreen = [],
 }: {
   messages: WireMessage[];
   idle: boolean;
@@ -85,18 +85,20 @@ export const Transcript = memo(function Transcript({
       {idle && log.held !== null ? (
         <WorkedRow durationMs={log.held.ms} interrupted={log.held.interrupted} />
       ) : null}
-      {empty && offScreen ? <OtherSideNote side={offScreen.side} /> : null}
+      {empty && offScreen.length > 0 ? <OtherSideNote sides={offScreen.map(o => o.side)} /> : null}
     </div>
   );
 });
 
-// A session's chat and its agent work are two conversations in one file, and a mode switch shows
-// one of them. Seen from the other side, an empty screen read as the session being wiped.
-function OtherSideNote({ side }: { side: 'agent' | 'chat' }) {
-  const here = side === 'chat' ? 'an agent' : 'a chat';
+// A session's chat, its basic conversation and its agent work are separate conversations in one
+// file, and a mode switch shows one of them. Seen from another side, an empty screen read as the
+// session being wiped.
+function OtherSideNote({ sides }: { sides: ('agent' | 'chat' | 'basic')[] }) {
+  const list = sides.join(' or ');
+  const here = sides.length === 1 ? (sides[0] === 'agent' ? 'an agent' : `a ${sides[0]}`) : 'a new';
   return (
     <p className="other-side-note">
-      This conversation is in {side} mode. Switch to {side} to see it, or send a message to start{' '}
+      This conversation is in {list} mode. Switch to {list} to see it, or send a message to start{' '}
       {here} conversation in this session.
     </p>
   );
