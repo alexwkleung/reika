@@ -1,7 +1,10 @@
 import { appendFile, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import type * as DefuddleModule from 'defuddle/node';
 import type * as LinkedomModule from 'linkedom';
-import type { Tool, ToolContext, ToolResult } from '../types.js';
+import type { FigureReader, Tool, ToolContext, ToolResult, VisionNote } from '../types.js';
+import { describePdfFigures, markChosenPdf } from './_pdfdescribe.js';
+import { pageLines, type PdfPage } from './_pdfread.js';
 import { WEB_USER_AGENT } from '../version.js';
 import { declineSummary } from '../approval.js';
 import { exfiltrationRisk, normalizeUrl } from './_exfil.js';
@@ -49,7 +52,11 @@ const SPILL_MIN_CHARS = 2048;
 // keyed on the URL as the model wrote it, because that is what the model repeats. Not an eviction
 // exemption (the alternative #296 proposed): the page's bytes still age out of context like any
 // other payload; what stays is the one summary line that says where they are.
-const savedPages = new Map<string, { ref: SpillRef; total: number }>();
+// A saved PDF's text carries what a repeat fetch needs to describe its figures again (#1483),
+// since the repeat is served from the `.txt` alone.
+type SavedPdf = { path: string; hash: string; pages: PdfPage[] };
+type SavedPage = { ref: SpillRef; total: number; pdf?: SavedPdf };
+const savedPages = new Map<string, SavedPage>();
 
 // Reset between tests, alongside `resetSpillDir`: a fresh spill directory means these paths point
 // at nothing, and the miss path below would recover anyway, but a test should not depend on it.
@@ -578,7 +585,19 @@ export const fetchUrlTool: Tool = {
       const full = await readFile(hit.ref.path, 'utf8').catch(() => undefined);
       if (full !== undefined) {
         ctx.fetchedUrls?.add(url);
-        return presentSaved(url, full, hit.total, hit.ref, true, canFollowLocator(ctx));
+        const figures = hit.pdf ? await pdfFigurePart(hit.pdf, full, MAX_PAYLOAD_BYTES, ctx) : null;
+        return {
+          ...presentSaved(
+            url,
+            full,
+            hit.total,
+            hit.ref,
+            true,
+            canFollowLocator(ctx),
+            figures?.part,
+          ),
+          ...figureFields(figures),
+        };
       }
       savedPages.delete(url);
     }
@@ -709,6 +728,7 @@ function presentSaved(
   ref: SpillRef,
   cached: boolean,
   locate: boolean,
+  after = '',
 ): ToolResult {
   const overCap = total > MAX_PAYLOAD_BYTES;
   const shown = overCap ? full.slice(0, MAX_PAYLOAD_BYTES) : full;
@@ -719,7 +739,7 @@ function presentSaved(
       : '';
     return {
       summary: savedSummary(url, total, cached),
-      payload: UNTRUSTED_PAGE_HEADER + shown + footer,
+      payload: UNTRUSTED_PAGE_HEADER + shown + after + footer,
     };
   }
   const footer = overCap
@@ -735,15 +755,93 @@ function presentSaved(
       `read that path with offset/limit instead of fetching the URL again.)`;
   return {
     summary: savedSummary(url, total, cached, ref.path),
-    payload: UNTRUSTED_PAGE_HEADER + shown + footer,
+    payload: UNTRUSTED_PAGE_HEADER + shown + after + footer,
   };
+}
+
+// Where a saved PDF's figures get described from: the `fetch_url` tool's context, or the paste
+// path's, which has no tool list and shows only the head of the payload. `chosenByUser` is the
+// harness's record that the user asked for this link, which is what lets a hosted vision model see
+// its pages — here and on a later `read` of the saved PDF (#1483).
+export type PdfSaveContext = {
+  cwd: string;
+  sandbox?: boolean;
+  signal?: AbortSignal;
+  ocrLangs?: string[];
+  figures?: FigureReader;
+  onProgress?: (chunk: string) => void;
+  onFigurePage?: (page: number) => void;
+  toolNames?: ReadonlySet<string>;
+  chosenByUser?: boolean;
+  // The paste path shows only this many chars of the payload; the descriptions go after the cut.
+  payloadCut?: number;
+};
+
+type FigurePart = {
+  // The description block, with the newline that separates it from the text, or ''.
+  part: string;
+  note?: string;
+  notes?: VisionNote[];
+  fresh?: boolean;
+};
+
+function figureFields(figures: FigurePart | null): Partial<ToolResult> {
+  if (!figures) return {};
+  return {
+    ...(figures.note ? { rowNote: figures.note } : {}),
+    ...(figures.notes?.length ? { visionNotes: figures.notes } : {}),
+    ...(figures.fresh ? { newFigures: true } : {}),
+  };
+}
+
+// Lines the model is shown out of `text`, so only the pages within them are described or named.
+function shownLines(text: string, limit: number): number {
+  const lines = text.slice(0, limit).split('\n');
+  return lines.length > 1 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
+}
+
+async function pdfFigurePart(
+  pdf: SavedPdf,
+  text: string,
+  textLimit: number,
+  ctx: PdfSaveContext,
+): Promise<FigurePart | null> {
+  if (!ctx.figures) return null;
+  const figures = await describePdfFigures(
+    { path: pdf.path, name: pdf.path, hash: pdf.hash, pages: pdf.pages, scan: false },
+    { first: 1, last: shownLines(text, textLimit) },
+    ctx.figures,
+    {
+      sandbox: ctx.sandbox,
+      signal: ctx.signal,
+      onProgress: ctx.onProgress,
+      ...(ctx.onFigurePage ? { onPage: ctx.onFigurePage } : {}),
+      readPath: pdf.path,
+    },
+  );
+  return {
+    part: figures.text ? `\n${figures.text}` : '',
+    note: figures.note,
+    notes: figures.notes,
+    fresh: figures.fresh,
+  };
+}
+
+// The paste's cut, with the descriptions after it: inside it they would be the first thing dropped.
+function cutForPaste(raw: string, figures: string, cut: number, textPath?: string): string {
+  const rest = textPath ? `the full text is in ${textPath}` : 'call fetch_url for the full text';
+  return raw.slice(0, cut) + (raw.length > cut ? `\n…(truncated — ${rest})` : '') + figures;
 }
 
 // A PDF is kept as a file and its text extracted beside it (#1201), so the model reads a `.txt` like
 // any saved page and never decodes the PDF itself. The text file is what the URL is cached under,
 // so a second fetch of the URL is served from it; a PDF with no text is not cached, since what
 // the model needs next is the PDF's path, which the result below carries.
-export async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): Promise<ToolResult> {
+export async function savePdf(
+  url: string,
+  pdf: Uint8Array,
+  ctx: PdfSaveContext,
+): Promise<ToolResult> {
   const size = `${Math.round(pdf.byteLength / 1024)}KB`;
   const ref = await spillBytes('fetch', pdf, 'pdf');
   if (!ref) return { summary: `Fetch failed: ${url} (a PDF, and it could not be saved)` };
@@ -774,22 +872,46 @@ export async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): P
     ? ` The text ran past ${MAX_TEXT_BYTES / 1024 / 1024}MB and was cut there.`
     : '';
   const note = `(PDF, text extracted with ${extracted.via}. Layout, figures and drawings are not in it.${textCut})\n\n`;
+  const saved: SavedPdf = {
+    path: ref.path,
+    hash: createHash('sha1').update(pdf).digest('hex'),
+    pages: pageLines(extracted.pages),
+  };
+  if (ctx.chosenByUser) await markChosenPdf(ref.path);
+  // The text the model is shown decides which pages are described and which are named as left out.
+  const textLimit =
+    ctx.payloadCut === undefined
+      ? MAX_PAYLOAD_BYTES
+      : Math.max(0, ctx.payloadCut - (UNTRUSTED_PAGE_HEADER + note).length);
+  const figures = await pdfFigurePart(saved, text, textLimit, ctx);
+  const figuresPart = figures?.part ?? '';
+  const shownFigures = ctx.payloadCut === undefined ? figuresPart : '';
   if (!textRef) {
     const shown = text.slice(0, MAX_PAYLOAD_BYTES);
+    const raw = UNTRUSTED_PAGE_HEADER + note + shown;
     return {
       summary: `Fetched ${url} (PDF, ${size}; ${total} chars of text extracted; PDF saved to ${ref.path})`,
-      payload: UNTRUSTED_PAGE_HEADER + note + shown,
+      payload:
+        ctx.payloadCut === undefined
+          ? raw + figuresPart
+          : cutForPaste(raw, figuresPart, ctx.payloadCut),
+      ...figureFields(figures),
     };
   }
-  savedPages.set(url, { ref: textRef, total });
-  const result = presentSaved(url, text, total, textRef, false, locate);
+  savedPages.set(url, { ref: textRef, total, pdf: saved });
+  const result = presentSaved(url, text, total, textRef, false, locate, shownFigures);
+  const raw =
+    UNTRUSTED_PAGE_HEADER + note + (result.payload ?? '').slice(UNTRUSTED_PAGE_HEADER.length);
   return {
     ...result,
     summary: locate
       ? `Fetched ${url} (PDF, ${size}, saved to ${ref.path}; ${total} chars of text extracted; full page saved to ${textRef.path})`
       : `Fetched ${url} (PDF, ${size}; ${total} chars of text extracted)`,
     payload:
-      UNTRUSTED_PAGE_HEADER + note + (result.payload ?? '').slice(UNTRUSTED_PAGE_HEADER.length),
+      ctx.payloadCut === undefined
+        ? raw
+        : cutForPaste(raw, figuresPart, ctx.payloadCut, textRef.path),
+    ...figureFields(figures),
   };
 }
 
@@ -800,7 +922,7 @@ export async function savePdf(url: string, pdf: Uint8Array, ctx: ToolContext): P
 async function recognizePdfBatch(
   url: string,
   scan: ScannedPdf,
-  ctx: ToolContext,
+  ctx: PdfSaveContext,
 ): Promise<ToolResult | null> {
   const first = scan.next === 0;
   // A batch is seconds to tens of seconds; without this the live row says only "Fetching…".

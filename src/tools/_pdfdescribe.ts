@@ -33,7 +33,30 @@ const known = new Map<string, KnownPages>();
 
 export function resetPdfFigures(): void {
   known.clear();
+  chosen.clear();
 }
+
+// A fetched PDF the user did choose: the harness fetched a link their prompt asked for (or the one
+// they picked in the paste dialog), so a hosted vision model may see its pages, here and on a later
+// `read`. Only the harness sets this; a PDF the model fetched itself is never in here.
+const chosen = new Set<string>();
+const MAX_CHOSEN_PDFS = 32;
+
+export async function markChosenPdf(path: string): Promise<void> {
+  const real = await realpath(path).catch(() => path);
+  chosen.delete(real);
+  chosen.add(real);
+  if (chosen.size > MAX_CHOSEN_PDFS) chosen.delete(chosen.keys().next().value!);
+}
+
+async function isChosenPdf(path: string): Promise<boolean> {
+  const real = await realpath(path).catch(() => path);
+  return chosen.has(real);
+}
+
+// Said once where the model would otherwise wonder why a PDF's charts are missing.
+export const HOSTED_FETCH_SKIP_NOTE =
+  '…(Charts and figures in this PDF were not described: the vision model is hosted, and only a link you chose sends pages to it.)';
 
 function knownPages(hash: string): KnownPages {
   const pages = known.get(hash) ?? { figure: new Map(), described: new Map() };
@@ -70,6 +93,9 @@ export async function describePdfFigures(
     onPage?: (page: number) => void;
     // For an attachment, which is made before the turn: whether the model can read the rest itself.
     attached?: { canRead: boolean };
+    // The path the next read must name, when the text shown is not the PDF's own (a fetched PDF's
+    // `.txt`, where paging would show lines but describe nothing).
+    readPath?: string;
   } = {},
 ): Promise<PdfFigures> {
   const nothing: PdfFigures = {
@@ -82,7 +108,9 @@ export async function describePdfFigures(
   };
   if (reader.budget.max <= 0) return nothing;
   // A PDF the model found on the web is not one the user chose to send to a hosted model.
-  if (!reader.local && (await isFetchedPdf(pdf.path))) return nothing;
+  if (!reader.local && (await isFetchedPdf(pdf.path)) && !(await isChosenPdf(pdf.path))) {
+    return { ...nothing, text: HOSTED_FETCH_SKIP_NOTE };
+  }
 
   const pages = pagesInWindow(pdf.pages, window);
   const cache = knownPages(pdf.hash);
@@ -143,7 +171,8 @@ export async function describePdfFigures(
         ? [`page ${skipped[0].number} has a figure that is`, 'it']
         : [`pages ${skipped.map(p => p.number).join(', ')} have figures that are`, 'them'];
     const spent = !opts.attached && reader.budget.used >= reader.budget.max;
-    let next = ` — call read with ${nextWindow(pdf.pages, skipped)} to have ${verb} described`;
+    const on = opts.readPath ? ` on ${opts.readPath}` : '';
+    let next = ` — call read${on} with ${nextWindow(pdf.pages, skipped)} to have ${verb} described`;
     if (failure) next = ` — the vision model failed: ${failure}`;
     else if (spent) next = ` — this turn's limit of ${reader.budget.max} pages is used up`;
     else if (opts.attached?.canRead === false) next = '';

@@ -105,6 +105,9 @@ export async function buildSubmitInput(
     if (vision) opts.onStage?.({ kind: 'describe-image', model: vision });
     return reader(bytes, opts.signal);
   };
+  const figures = figureReader(opts.config);
+  const onFigurePage = (name: string, page: number) =>
+    opts.onStage?.({ kind: 'describe-page', name, page });
   const expansion = await expandMentions(prompt, opts.cwd, {
     ocr,
     visionModel: vision,
@@ -112,8 +115,8 @@ export async function buildSubmitInput(
     ocrLangs: opts.config.ocrLangs,
     signal: opts.signal,
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
-    figures: figureReader(opts.config),
-    onFigurePage: (name, page) => opts.onStage?.({ kind: 'describe-page', name, page }),
+    figures,
+    onFigurePage,
     canRead: opts.mode !== 'minimal',
   });
   opts.signal?.throwIfAborted();
@@ -124,6 +127,8 @@ export async function buildSubmitInput(
     incidental: opts.fetchUrls,
     onStart: count => opts.onStage?.({ kind: 'fetch-urls', count }),
     onPdf: name => opts.onStage?.({ kind: 'read-pdf', name }),
+    figures,
+    onFigurePage,
     signal: opts.signal,
     cwd: opts.cwd,
     sandbox: opts.config.sandbox,

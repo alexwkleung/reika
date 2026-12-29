@@ -105,7 +105,7 @@ export async function readPdfText(
 }
 
 // Trailing blank pages start past the trimmed text, so they are put on its last line.
-function pageLines(pages: string[]): PdfPage[] {
+export function pageLines(pages: string[]): PdfPage[] {
   const last = Math.max(1, lineCount(pages.join('').trimEnd()) + 1);
   let line = 1;
   return pages.map((text, i) => {

@@ -16,8 +16,8 @@
 // asked about first (the TUI's confirm dialog, cf. the skill confirm #425) or, headless, left
 // alone. A link merely at the start or end of a short prompt is NOT enough (#1307): that is the
 // shape an unsubscribe or confirm link arrives in ("why did I get this email https://…").
-import type { PasteFetchMode } from '../types.js';
-import { extractUrl, parseSavedPage, savePdf } from '../tools/fetch.js';
+import type { FigureReader, PasteFetchMode } from '../types.js';
+import { extractUrl, savePdf } from '../tools/fetch.js';
 import { spillEnabled } from '../tools/_spill.js';
 import { extractUrls } from '../tools/_urls.js';
 
@@ -221,13 +221,10 @@ function pdfName(url: string): string {
   return new URL(url).pathname.split('/').pop() || url;
 }
 
-// The summary leads the block because it names the saved files, and the cut below drops the footer
-// that repeats them.
+// The summary leads the block because it names the saved files, and the cut `savePdf` made drops the
+// footer that repeats them — and puts any figure descriptions after it.
 function pdfBlock(url: string, summary: string, payload: string): string {
-  const textPath = parseSavedPage(summary)?.path;
-  const rest = textPath ? `the full text is in ${textPath}` : 'call fetch_url for the full text';
-  const cut = payload.length > MAX_PASTED_URL_CHARS ? `\n…(truncated — ${rest})` : '';
-  return `<url href="${url}">\n${summary}\n\n${payload.slice(0, MAX_PASTED_URL_CHARS)}${cut}\n</url>`;
+  return `<url href="${url}">\n${summary}\n\n${payload}\n</url>`;
 }
 
 const EMPTY: PastedUrlExpansion = { blocks: [], notices: [], fetched: [] };
@@ -247,6 +244,9 @@ export async function expandPastedUrls(
     onStart?: (count: number) => void;
     // Fired before a PDF's text is extracted: a scan goes through OCR, which takes seconds.
     onPdf?: (name: string) => void;
+    // The vision model behind figures in a fetched PDF (#1483), with the turn's page budget.
+    figures?: FigureReader;
+    onFigurePage?: (name: string, page: number) => void;
     signal?: AbortSignal;
     cwd: string;
     sandbox?: boolean;
@@ -316,12 +316,21 @@ export async function expandPastedUrls(
     }
     if (res.pdf) {
       if (opts.signal?.aborted) break;
-      opts.onPdf?.(pdfName(url));
+      const name = pdfName(url);
+      opts.onPdf?.(name);
       const saved = await savePdf(url, res.pdf, {
         cwd: opts.cwd,
         sandbox: opts.sandbox,
         ocrLangs: opts.ocrLangs,
         signal: opts.signal,
+        ...(opts.figures ? { figures: opts.figures } : {}),
+        ...(opts.onFigurePage
+          ? { onFigurePage: (page: number) => opts.onFigurePage!(name, page) }
+          : {}),
+        // A link the prompt asked for, or a human confirmed, is one the user chose: a hosted vision
+        // model may see its pages. A link only fetched because of headless `apply` is not.
+        chosenByUser: allowPrivate,
+        payloadCut: MAX_PASTED_URL_CHARS,
       });
       if (saved.payload === undefined) {
         notices.push({ text: saved.summary, tone: 'warn' });
@@ -330,6 +339,7 @@ export async function expandPastedUrls(
       blocks.push(pdfBlock(url, saved.summary, saved.payload));
       fetched.push(url);
       notices.push({ text: saved.summary, tone: 'info' });
+      if (saved.rowNote) notices.push({ text: `${name}: ${saved.rowNote}.`, tone: 'info' });
       continue;
     }
     const content = res.content.slice(0, MAX_PASTED_URL_CHARS);

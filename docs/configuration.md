@@ -209,8 +209,9 @@ window.
   reported as a failure, not replaced by the OCR text
 - **`REIKA_PDF_VISION_PAGES`** — Only with `REIKA_VISION_MODEL` set. `read` describes up to 3 new pages
   at a time until the turn has used this many; pages already described are free. Lower it when a page
-  takes long on your vision model. An `@`-mentioned PDF has its own limit of 3 pages, or this one if it
-  is lower
+  takes long on your vision model. An `@`-mentioned PDF, a pasted link to one and `fetch_url` each
+  have their own limit of 3 pages per fetch, or this one if it is lower: a fetch blocks the submit
+  until those pages are described
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
   first entry. On Linux, BCP-47 tags map to Tesseract traineddata codes (for example `en-US` →
   `eng`, `ja-JP` → `jpn`, `zh-CN`/`zh-Hans` → `chi_sim`, `zh-TW`/`zh-Hant` → `chi_tra`, `ko-KR` →
