@@ -1800,12 +1800,12 @@ export function createController(opts: {
       // git's own error is in the lines: stay put, and send no prompt.
       append(
         ...echoIfSending(),
-        ...outcome.lines.map(content => ({ role: 'system' as const, content })),
+        ...outcome.lines.map(line => ({ role: 'system' as const, ...line })),
       );
       done();
       return;
     }
-    append(...outcome.lines.map(content => ({ role: 'system' as const, content })), {
+    append(...outcome.lines.map(line => ({ role: 'system' as const, ...line })), {
       role: 'system',
       content: `Re-indexing ${outcome.path}…`,
     });
