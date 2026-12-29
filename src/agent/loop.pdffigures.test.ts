@@ -42,6 +42,8 @@ vi.mock('../tools/_pdfdescribe.js', () => ({
       skipped: [],
       note: 'described page 2',
       shown: '',
+      // #1363: what the vision model said, which rides the result to the row's preview.
+      notes: [{ label: 'Page 2', text: 'chart on page 2' }],
       fresh: h.fresh,
     };
   },
@@ -124,6 +126,7 @@ it('gives every PDF read in a turn the same page budget, and the next turn a new
   expect(next).not.toBe(first);
   expect(result.payload).toContain('described here');
   expect(result.rowNote).toBe('described page 2');
+  expect(result.visionNotes).toEqual([{ label: 'Page 2', text: 'chart on page 2' }]);
 });
 
 // Each read moves on by three pages but returns the default 300 lines, so the same lines come back

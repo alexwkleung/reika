@@ -4791,6 +4791,7 @@ async function runTurnRounds(opts: {
       let subagentFiles: ToolResult['subagentFiles'];
       let results: ToolResult['results'];
       let rowNote: ToolResult['rowNote'];
+      let visionNotes: ToolResult['visionNotes'];
       let newFigures = false;
       let exitCode: ToolResult['exitCode'];
       // How long `tool.run` took (#585), for the committed row's ` · 2m 05s`. Stamped here rather
@@ -4938,6 +4939,7 @@ async function runTurnRounds(opts: {
           subagentFiles = result.subagentFiles;
           results = result.results;
           rowNote = result.rowNote;
+          visionNotes = result.visionNotes;
           newFigures = result.newFigures === true;
           exitCode = result.exitCode;
           contentHash = result.contentHash;
@@ -5244,6 +5246,7 @@ async function runTurnRounds(opts: {
         ...(exitCode !== undefined ? { exitCode } : {}),
         ...(callDurationMs !== undefined ? { durationMs: callDurationMs } : {}),
         ...(rowNote ? { rowNote } : {}),
+        ...(visionNotes?.length ? { visionNotes } : {}),
       };
       opts.history.push(toolMsg);
       opts.onMessage(toolMsg);

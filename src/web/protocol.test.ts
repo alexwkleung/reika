@@ -78,6 +78,7 @@ const fullTool: Full<'tool'> = {
   results: [{ title: 'A', url: 'https://a.example' }],
   exitCode: 0,
   rowNote: 'described page 2',
+  visionNotes: [{ label: 'Page 2', text: 'A bar chart of latency.' }],
   durationMs: 40,
   nested: true,
 };

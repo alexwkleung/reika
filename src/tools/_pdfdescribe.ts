@@ -3,7 +3,7 @@ import { realpath, readFile, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { imageBlock } from '../agent/attachments.js';
 import { NO_FIGURE } from '../ocr/vision.js';
-import type { FigureReader } from '../types.js';
+import type { FigureReader, VisionNote } from '../types.js';
 import { hasFigureCaption, pageHasFigure, scanPdfPages } from './_pdffigures.js';
 import type { PdfPage } from './_pdfread.js';
 import { renderPdfPages } from './_pdftext.js';
@@ -52,6 +52,9 @@ export type PdfFigures = {
   note: string;
   // Only the part of `note` that went well.
   shown: string;
+  // What the vision model said, one entry a page, for the user (#1363). Includes pages described
+  // earlier in the session, which this read returns again: `note` already names them that way.
+  notes: VisionNote[];
   // Whether a page was sent to the vision model and answered, so the read returned something new.
   fresh: boolean;
 };
@@ -69,7 +72,14 @@ export async function describePdfFigures(
     attached?: { canRead: boolean };
   } = {},
 ): Promise<PdfFigures> {
-  const nothing: PdfFigures = { text: '', skipped: [], note: '', shown: '', fresh: false };
+  const nothing: PdfFigures = {
+    text: '',
+    skipped: [],
+    note: '',
+    shown: '',
+    notes: [],
+    fresh: false,
+  };
   if (reader.budget.max <= 0) return nothing;
   // A PDF the model found on the web is not one the user chose to send to a hosted model.
   if (!reader.local && (await isFetchedPdf(pdf.path))) return nothing;
@@ -79,6 +89,7 @@ export async function describePdfFigures(
   const missed = await findFigures(pdf, pages, cache, opts);
 
   const blocks: string[] = [];
+  const notes: VisionNote[] = [];
   const seen: number[] = [];
   const empty: number[] = [];
   const skipped: PdfPage[] = [];
@@ -116,6 +127,7 @@ export async function describePdfFigures(
     if (!text) continue;
     seen.push(page.number);
     blocks.push(imageBlock({ path: pdf.name, page: String(page.number) }, text));
+    notes.push({ label: `Page ${page.number}`, text });
   }
 
   const lines: string[] = [];
@@ -153,7 +165,7 @@ export async function describePdfFigures(
   ]
     .filter(Boolean)
     .join(' · ');
-  return { text: lines.join('\n'), skipped: left, note, shown, fresh };
+  return { text: lines.join('\n'), skipped: left, note, shown, notes, fresh };
 }
 
 // Just the pages the next read can describe. With the default limit each step sent the same few

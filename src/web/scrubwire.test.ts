@@ -88,6 +88,7 @@ const tool: Role<'tool'> = {
   results: [{ title: LEAK, url: LEAK }],
   exitCode: 0,
   rowNote: 'described page 2',
+  visionNotes: [{ label: `Page ${LEAK}`, text: LEAK }],
   durationMs: 1,
   nested: false,
 };

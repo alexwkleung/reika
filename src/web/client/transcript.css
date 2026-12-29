@@ -435,6 +435,44 @@
   margin-top: 0.3em;
 }
 
+/* The vision model's descriptions under a read row (#1363): the preview the terminal cuts, and on
+   the page a <details> that opens the rest. Muted, like a command's tail: it is what the model was
+   told, not what Reika is saying. */
+.vision {
+  font-size: 0.88em;
+  color: var(--reika-muted);
+}
+.vision-head {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vision summary {
+  display: block;
+  cursor: pointer;
+  list-style: none;
+}
+.vision summary::-webkit-details-marker {
+  display: none;
+}
+.vision-toggle {
+  display: block;
+  margin-top: 0.2em;
+  color: var(--reika-secondary);
+  text-decoration: underline dotted;
+}
+.vision[open] .vision-toggle {
+  display: none;
+}
+.vision-note {
+  margin-top: 0.3em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vision-label {
+  color: var(--reika-secondary);
+}
+
 .change + .change {
   margin-top: 0.8em;
 }

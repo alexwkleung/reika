@@ -155,6 +155,7 @@ export const readTool: Tool = {
       payload: (pdf ? `${pdf.note}\n` : '') + numbered + described + more,
       contentHash,
       ...(figures?.note ? { rowNote: figures.note } : {}),
+      ...(figures?.notes.length ? { visionNotes: figures.notes } : {}),
       ...(figures?.fresh ? { newFigures: true } : {}),
     };
   },
@@ -198,6 +199,10 @@ export const imageReadTool: Tool = {
       summary: `Read ${rel}: image (${mime}, ${bytes.length} bytes), described by the vision model`,
       payload: `(A vision model's description of ${rel}, not the image itself.)\n${imageBlock({ path: rel }, outcome.text)}`,
       contentHash,
+      // The same words for the user, under the row (#1363): the main model takes the description
+      // as fact, so a misreading has to be visible on screen. One image, so no label — the row
+      // names the file.
+      visionNotes: [{ text: outcome.text }],
     };
   },
 };
