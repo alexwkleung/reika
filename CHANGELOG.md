@@ -195,7 +195,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - Minimal mode is no longer told to call `fetch_url`, which it does not have, when a pasted link's page
   or PDF text was cut short, or when a pasted scan has pages still to recognize. The notes now say only
   that the text was cut, or how many pages are left, and a scan keeps the path of the text read so far,
-  which `bash` can read (#1489).
+  which `bash` can read (#1490).
 - An image path in your message now reaches the model labelled as already read. Without the label, a
   model asked to `read ./shot.png` could open the file again and wait on a second description. An
   `Attached …` line under the message now says it was attached, as it does for a pasted image (#1477).
