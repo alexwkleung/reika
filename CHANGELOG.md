@@ -346,6 +346,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - @saurabhbhoir456: OCR language tags accept `eng-US` and `zho` forms (#1302), a hint toward `grep`
   when `rg` is not installed (#1303), and pasting clipboard images on Linux and WSL (#1304)
+- @SaberElixis: the saved PDF is still named when a pasted scan's text cannot be saved (#1500)
 
 ## [0.20.0] - 2026-12-25
 

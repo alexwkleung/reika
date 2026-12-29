@@ -21,6 +21,8 @@ everyone here and anyone who uses Reika in their local AI workflow.
   `grep` when `rg` is not installed ([#1303](https://github.com/alexwkleung/reika/pull/1303)),
   and pasting clipboard images on Linux and WSL
   ([#1304](https://github.com/alexwkleung/reika/pull/1304)).
+- [@SaberElixis](https://github.com/SaberElixis): the saved PDF is still named when a pasted scan's
+  text cannot be saved ([#1500](https://github.com/alexwkleung/reika/pull/1500)).
 
 ## Reviews, reports and testing
 
