@@ -77,6 +77,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   `<script>` blocks, Astro's frontmatter included, as TypeScript/JavaScript; a mention anywhere in the
   markup counts when ranking, so a `.ts` module forty components share is no longer ranked as if
   nothing used it (#1430, #1431).
+- The debug log has a line for each approval: whether the action was flagged, the key or route that
+  answered it (`via=enter`, or `via=auto` when it ran without asking), and how long the prompt was open
+  (#1482).
 
 ### Changed
 
