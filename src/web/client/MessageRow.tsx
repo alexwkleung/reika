@@ -11,6 +11,7 @@ import {
 import { foldedAssistantFields } from '../../display/reasoningfold.js';
 import { elidedReadSummary, noticeLead, resultToolName } from '../../display/scrollbackrules.js';
 import { resultLabel } from '../../display/searchresults.js';
+import { visionHead } from '../../display/visionhead.js';
 import type { WireMessage } from '../protocol.js';
 import {
   GLYPH,
@@ -188,6 +189,35 @@ export function CommandChip({ command }: { command: NonNullable<Of<'tool'>['comm
   );
 }
 
+// What the vision model said, under the read row (#1363). The page starts with the same preview
+// the terminal draws (display/visionhead.ts) and can open it to the full text — the one thing the
+// terminal cannot do, since its row is already printed. A description that fits gets no toggle.
+function VisionNotes({ notes }: { notes: NonNullable<Of<'tool'>['visionNotes']> }) {
+  const head = visionHead(notes);
+  if (!head.text) return null;
+  // A span, since `<summary>` takes phrasing content: `.vision-head` makes it a block.
+  const preview = <span className="vision-head">{head.text}</span>;
+  if (!head.truncated) return <div className="tool-block vision">{preview}</div>;
+  return (
+    <details className="tool-block vision">
+      <summary>
+        {preview}
+        {/* Swapped by the stylesheet on [open], where the preview would sit above the very notes it
+            cut short, `…(N more described)` counting what is listed right under it. */}
+        <span className="vision-toggle vision-open-hint">full text</span>
+        <span className="vision-toggle vision-close-hint">show less</span>
+      </summary>
+      {/* The whole description, labelled as the preview labels it: `Page 9: …`. */}
+      {notes.map((n, i) => (
+        <div key={i} className="vision-note">
+          {n.label ? <span className="vision-label">{`${n.label}: `}</span> : null}
+          {n.text}
+        </div>
+      ))}
+    </details>
+  );
+}
+
 function Changes({ changes }: { changes: NonNullable<Of<'tool'>['changes']> }) {
   return (
     <div className="tool-block changes">
@@ -237,6 +267,7 @@ function ToolRow({ m, groupedReads }: { m: Of<'tool'>; groupedReads: boolean }) 
         {m.rowNote ? <span className="tool-duration">{` · ${m.rowNote}`}</span> : null}
         {duration ? <span className="tool-duration">{duration}</span> : null}
       </div>
+      {m.visionNotes?.length ? <VisionNotes notes={m.visionNotes} /> : null}
       {m.diff ? (
         <div className="tool-block">
           <DiffView diff={m.diff.text} path={m.diff.path} startLine={m.diff.startLine} />

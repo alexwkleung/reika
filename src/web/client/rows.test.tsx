@@ -230,6 +230,50 @@ describe('tool rows', () => {
     expect(t.indexOf('…(earlier output omitted)')).toBeLessThan(t.indexOf('line 99'));
   });
 
+  // #1363: the vision model's descriptions under the read row. The page shows the same preview
+  // the terminal cuts, and opens the whole text when the preview is shorter than it.
+  it('draws the vision model’s description under the row, and opens it only when it is cut', () => {
+    const short = row({
+      role: 'tool',
+      callId: 'c',
+      summary: 'Read a.pdf lines 1-300 of 692',
+      rowNote: 'described page 9',
+      visionNotes: [{ label: 'Page 9', text: 'Bar chart: May is tallest.' }],
+    });
+    expect(text(short)).toContain('Page 9: Bar chart: May is tallest.');
+    expect(short).toContain('class="tool-block vision"');
+    expect(short).not.toContain('<details');
+    // Under the summary row, not on it.
+    expect(short.indexOf('vision-head')).toBeGreaterThan(short.indexOf('tool-summary-text'));
+
+    const long = 'checkout latency '.repeat(60);
+    const cut = row({
+      role: 'tool',
+      callId: 'c',
+      summary: 'Read a.pdf lines 1-300 of 692',
+      visionNotes: [
+        { label: 'Page 9', text: long },
+        { label: 'Page 10', text: 'A diagram.' },
+      ],
+    });
+    // The preview is cut with the shared marker, and the full text is behind the toggle.
+    expect(cut).toContain('…');
+    expect(cut).toContain('<details');
+    expect(cut).toContain('full text');
+    // The collapsed hint swaps for a way back out, since open the preview is hidden by the sheet.
+    expect(cut).toContain('vision-close-hint');
+    expect(text(cut)).toContain('Page 10: A diagram.');
+    expect(text(cut)).toContain(long.trim());
+  });
+
+  it('leaves the row as it was with no description to show', () => {
+    const plain = row({ role: 'tool', callId: 'c', summary: 'Read a.ts lines 1-9 of 9' });
+    expect(
+      row({ role: 'tool', callId: 'c', summary: 'Read a.ts lines 1-9 of 9', visionNotes: [] }),
+    ).toBe(plain);
+    expect(plain).not.toContain('vision');
+  });
+
   it('draws a diff with line numbers', () => {
     const html = row({
       role: 'tool',

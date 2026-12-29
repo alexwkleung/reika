@@ -44,6 +44,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   and pictures in a PDF. Reika finds the pages that have one, and the descriptions follow the text of
   the pages that were read. `REIKA_PDF_VISION_PAGES` caps the pages per turn (30), and `0` turns it off
   (#1362).
+- A `read` row now shows the start of what the vision model said, under the row itself, for a PDF
+  page's figures and for an image file. The main model never sees the page or the picture, so a
+  misreading used to be invisible: now it is on screen. The terminal, a saved transcript and the web
+  page all show the same short preview (a few lines per description, with `…` where it was cut); the
+  web page opens it to the full text. Nothing the model is sent changes (#1481).
 - While the model writes a long tool call, the busy line says which one and how much has arrived
   (`Writing tool call: bash · 4.2k chars`), in a subagent too. Before, nothing moved until the call was
   finished, which looked like a hang (#1368).

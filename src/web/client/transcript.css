@@ -435,6 +435,53 @@
   margin-top: 0.3em;
 }
 
+/* The vision model's descriptions under a read row (#1363): the preview the terminal cuts, and on
+   the page a <details> that opens the rest. Muted, like a command's tail: it is what the model was
+   told, not what Reika is saying. */
+.vision {
+  font-size: 0.88em;
+  color: var(--reika-muted);
+}
+.vision-head {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vision summary {
+  display: block;
+  cursor: pointer;
+  list-style: none;
+}
+.vision summary::-webkit-details-marker {
+  display: none;
+}
+.vision-toggle {
+  display: block;
+  margin-top: 0.2em;
+  color: var(--reika-secondary);
+  text-decoration: underline dotted;
+}
+/* Open, the notes below say what the preview only started to: the cut preview would sit above the
+   whole descriptions, with `…(N more described)` counting the ones listed right under it. */
+.vision-close-hint {
+  display: none;
+}
+.vision[open] .vision-head,
+.vision[open] .vision-open-hint {
+  display: none;
+}
+.vision[open] .vision-close-hint {
+  display: block;
+}
+.vision-note {
+  margin-top: 0.3em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vision-label {
+  color: var(--reika-secondary);
+}
+
 .change + .change {
   margin-top: 0.8em;
 }

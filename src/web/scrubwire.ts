@@ -113,6 +113,14 @@ export function scrubMessage(msg: Message, cwd: string): WireMessage {
           text: perLine(msg.diff.text, display),
         };
       }
+      if (msg.visionNotes) {
+        own.visionNotes = msg.visionNotes.map(n => ({
+          ...n,
+          ...(n.label !== undefined ? { label: display(n.label) } : {}),
+          // The vision model's own words about a picture or a page: raw output, not harness text.
+          text: output(n.text),
+        }));
+      }
       if (msg.changes) {
         own.changes = {
           ...msg.changes,

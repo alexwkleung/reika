@@ -12,6 +12,7 @@ import {
   kFormat,
 } from '../display/format.js';
 import { foldedAssistantFields } from '../display/reasoningfold.js';
+import { visionHead } from '../display/visionhead.js';
 
 // Bump when the on-disk shape changes incompatibly. The meta record carries this so a future
 // persistent-sessions loader (which will append message records the same way) can migrate old
@@ -477,6 +478,9 @@ function renderMessageTxt(msg: Message): string | null {
         if (msg.changes.more > 0) lines.push(`    …${msg.changes.more} more files changed`);
       }
       for (const r of msg.results ?? []) lines.push(`    ${r.url}`);
+      // What the vision model said (#1363), as the terminal draws it: the .txt is the shareable
+      // copy of the screen, and the JSONL underneath keeps the whole description.
+      if (msg.visionNotes?.length) lines.push(indent(visionHead(msg.visionNotes).text, 4));
       return lines.join('\n');
     }
     case 'shell': {
@@ -574,6 +578,17 @@ function redactMessage(msg: Message, cwd: string): Message {
                 text: red(msg.command.text),
                 outputTail: red(msg.command.outputTail),
               },
+            }
+          : {}),
+        // The vision model's words about a picture of the user's screen, so the same scrub as a
+        // command's output: the JSONL and the .txt must not disagree about what leaked.
+        ...(msg.visionNotes
+          ? {
+              visionNotes: msg.visionNotes.map(n => ({
+                ...n,
+                ...(n.label !== undefined ? { label: red(n.label) } : {}),
+                text: red(n.text),
+              })),
             }
           : {}),
       };

@@ -148,6 +148,8 @@ export type Message =
       durationMs?: number;
       // See ToolResult.rowNote.
       rowNote?: string;
+      // See ToolResult.visionNotes.
+      visionNotes?: VisionNote[];
       nested?: boolean;
     }
   | { role: 'error'; content: string; nested?: boolean }
@@ -294,9 +296,18 @@ export type ToolResult = {
   // What the call did beyond its summary, drawn before the row's timer ("described page 2").
   // Display-only, like `diff`: in `summary` it would make a repeated call look like a new one.
   rowNote?: string;
+  // What the vision model said, so a misreading is visible on screen instead of only in the
+  // payload the main model takes as fact (#1363). Display-only, like `diff`: summary and payload
+  // are byte-identical with or without it. The terminal draws the start of it under the row; the
+  // page can open it to the full text.
+  visionNotes?: VisionNote[];
   // The read described PDF pages it had not described before, so it is not a re-read (loop.ts).
   newFigures?: boolean;
 };
+
+// One description the vision model gave, a PDF page or an image file (#1363). `label` names which
+// ("Page 9") where the row covers more than one; an image read is its own row, so it has none.
+export type VisionNote = { label?: string; text: string };
 
 // See ToolResult.editFailure. 'absent': old_string matches nothing in the file even ignoring
 // whitespace — no anchor line aligns anywhere. Two very different causes share this shape: the plan
