@@ -5,6 +5,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ## [Unreleased]
 
+This release is the end of year update for Reika. A handful of fixes and small QoL improvements.
+
+Lots more to come in 2027 :)
+
 ### Added
 
 - Basic mode (`/basic`, and in the Shift+Tab cycle between chat and shell): plain conversation with no
