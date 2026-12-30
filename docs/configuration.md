@@ -43,8 +43,9 @@ window.
   for the rest of the session (`/new` keeps that model, and the map applies again). Values are
   profile names or `REIKA_MODEL` models; an entry naming neither is ignored, with a line at startup.
   `shell` runs no model, so it takes no entry. See [Per-mode models](#per-mode-models)
-- **`REIKA_DEFAULT_MODE`** — Unrecognized values fall back to `agent`. `REIKA_PLAN_EXPERIMENT=1`
-  is the legacy alias for `plan`; an explicit `REIKA_DEFAULT_MODE` wins
+- **`REIKA_DEFAULT_MODE`** — Unrecognized values fall back to `agent` (or to `plan` when
+  `REIKA_PLAN_EXPERIMENT=1`, the legacy alias for `plan`, is also set); a recognized
+  `REIKA_DEFAULT_MODE` wins over both
 
 ## Context, generation and limits
 
