@@ -36,7 +36,8 @@ Skills kept for other coding agents load too, from where they already are:
 - **Project:** `<cwd>/.agents/skills/` and `<cwd>/.claude/skills/`
 
 Reika's own directories win over these on a name collision; among these, project wins over global
-and `.agents` over `.claude`. `/skills` labels each one with the directory it came from. Reika does
+and `.agents` over `.claude`. `/skills` labels each skill that came from another harness's
+directory with that directory, and marks a project skill `(project)`. Reika does
 not read `~/.claude/skills/`. To use skills kept there, link them in once:
 
 ```sh

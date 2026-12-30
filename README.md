@@ -77,7 +77,7 @@ Prefer a window to a terminal? `reika web` serves the same agent to a browser ta
 
 ## Common configuration
 
-Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that order of precedence). The full list, experimental flags, and multi-model profiles are in [docs/configuration.md](docs/configuration.md).
+Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that order of precedence) — though a project `.env` is ignored for the endpoint, key and approval keys here (and for the sandbox and MCP settings), which are read only from your shell or `~/.config/reika/.env`. The full list, experimental flags, and multi-model profiles are in [docs/configuration.md](docs/configuration.md).
 
 | Key                    | Default                    | What                                                                                  |
 | ---------------------- | -------------------------- | ------------------------------------------------------------------------------------- |

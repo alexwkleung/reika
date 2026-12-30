@@ -22,7 +22,8 @@ only the newest contiguous block of results sends its payload. [Context
 management](context.md) covers the budgets and what survives.
 
 **One system-prompt builder**, parameterized per mode, so no mode's prompt drifts from another's.
-**One `AbortController`** is shared by streaming, abort, approval and subagents. Everything speaks
+**One abort signal per turn** — one combined controller per round, so an auto-abort is
+distinguishable — is shared by streaming, approval and subagents. Everything speaks
 OpenAI-compatible HTTP, so local engines and hosted APIs take the same path.
 
 ## Context and indexing
