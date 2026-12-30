@@ -13,6 +13,7 @@
 .md ol,
 .md blockquote,
 .md pre,
+.md .md-diagram,
 .md .md-table-scroll {
   margin: 0.5em 0;
 }
