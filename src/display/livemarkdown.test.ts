@@ -57,6 +57,7 @@ describe('completeLiveMarkdown while streaming', () => {
     ['inline math', 'So \\(x_i^2 * y_j\\) and **bold \\(a^*\\) end** here.\n'],
     ['display math', 'So:\n\\[\nx = 1\n- \\frac{a}{b}\n\\]\n\nThen.\n'],
     ['dollar math', 'So:\n\n$$\nx_1 = 2\n$$\n\nThen.\n'],
+    ['single-dollar math', 'So $s^2 = \\frac{a_i}{b}$ and $x$, or $2^{10}$ here.\n'],
     ['math fence', 'So:\n\n```math\nx_1 = 2\n```\n\nThen.\n'],
     ['prices and variables', 'From $5 to $10, $HOME and $PATH, pid $$ here.\n'],
   ])('never changes what is already drawn: %s', (_, source) => {
@@ -104,6 +105,9 @@ describe('completeLiveMarkdown', () => {
     expect(completeLiveMarkdown('see \\[the docs for')).toBe('see \\[the docs for');
     expect(completeLiveMarkdown('pid $$ is the shell')).toBe('pid $$ is the shell');
     expect(completeLiveMarkdown('it costs $5 and')).toBe('it costs $5 and');
+    expect(completeLiveMarkdown('set $HOME')).toBe('set $HOME');
+    expect(completeLiveMarkdown('| 1 | $5 | 6 | 7 | 8 | 9')).toContain('$5');
+    expect(completeLiveMarkdown('so $\\frac{a}{b')).toBe('so ');
     const long = `\\(${'x + '.repeat(80)}`;
     expect(completeLiveMarkdown(long)).not.toBe('');
   });

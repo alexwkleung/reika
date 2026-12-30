@@ -38,6 +38,47 @@ describe('lexMarkdown', () => {
     }
   });
 
+  it('finds math between single dollars', () => {
+    for (const s of [
+      '$x$',
+      '$x^2$',
+      '$O(n \\log n)$',
+      '$\\alpha$',
+      '$a_i + b_i$',
+      '$2^{10}$',
+      '$2x + 1$',
+      '$0$',
+      '$dx = dy$',
+      '$s^2 = \\dfrac{\\sum (x_i - \\bar{x})^2}{n-1}$',
+    ]) {
+      expect(mathIn(`so ${s}, then`), s).toEqual([`inline ${s}`]);
+      expect(mathIn(`**so:** ${s} costs $5`), s).toEqual([`inline ${s}`]);
+    }
+    expect(mathIn('$x$ and $y$')).toEqual(['inline $x$', 'inline $y$']);
+  });
+
+  it.each([
+    'it costs $5 and $10',
+    '$1,000 to $2,000',
+    '$5/month vs $10/month',
+    'US$5 or US$6, A$7',
+    '$5M + $3M = $8M',
+    'from $5k-10k$ a year',
+    'between $5 and 7$',
+    '\\$5 and \\$x$',
+    '| $5 | $10 |\n|---|---|\n| $1 | $2 |',
+    '$HOME/a_b:$PATH',
+    '$HOME$ and $if$ and $user_id$',
+    '$?, $(cmd) $x, $@ $#',
+    '${a}-${b}, ${a} and ${b}',
+    '$scope.$apply() and $_GET, $_POST',
+    'the pattern /^a$/ or /^\\d+$/',
+    'a $x\nb$ c',
+    '`$x$` and $`x`$',
+  ])('leaves dollars alone: %s', source => {
+    expect(mathIn(source)).toEqual([]);
+  });
+
   it.each([
     'it costs $5 and $10, or $5-$10',
     '$HOME and $PATH, $1 and $2',
