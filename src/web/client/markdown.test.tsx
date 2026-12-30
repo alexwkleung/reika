@@ -196,6 +196,11 @@ describe('math', () => {
     expect(md('\\(\\text{<img src=x>} = 1\\)')).toContain('<mtext>&lt;img src=x&gt;</mtext>');
   });
 
+  it('draws single-dollar math beside a price', () => {
+    const html = md('for $5, $x^2$ is');
+    expect(html).toContain('for $5, <math display="inline"><msup>');
+  });
+
   it('leaves prices and shell variables alone', () => {
     expect(md('it costs $5 and $10, $HOME')).toContain('it costs $5 and $10, $HOME');
   });

@@ -231,9 +231,10 @@ it in an app window. It's experimental; see [Web front end](web.md).
 LaTeX in a reply is drawn as math: Unicode on one line in the terminal (`∑ᵢ₌₁ⁿ xᵢ²`,
 `(−b ± √(b² − 4ac))/(2a)`), a typeset formula on the web page.
 
-- **Delimiters:** `\(…\)` in a line of text, `\[…\]` and `$$…$$` for a formula of its own, and a
-  ` ```math ` block. A ` ```latex ` or ` ```tex ` block stays code. So does anything between single `$`
-  signs, which in a coding session are usually prices or shell variables.
+- **Delimiters:** `\(…\)` and `$…$` in a line of text, `\[…\]` and `$$…$$` for a formula of its own,
+  and a ` ```math ` block. A ` ```latex ` or ` ```tex ` block stays code.
+- **Single `$` signs** are usually prices or shell variables in a coding session, so they count as math
+  only when it is clear: `$x^2$` and `$n$` are drawn, `$5 and $10` and `$HOME:$PATH` are not.
 - **Covered:** Greek letters and common symbols, sub- and superscripts, `\frac`, `\sqrt`, `\binom`,
   sums, integrals and limits, named functions, accents, `\text`, `\mathbb`, `\mathcal`, `\mathbf`,
   matrices, `cases` and `aligned`.
