@@ -1,5 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Box } from 'ink';
 import { render } from 'ink-testing-library';
 import chalk from 'chalk';
 import { Working } from './Working.js';
@@ -232,6 +233,32 @@ describe('Working through a long turn', () => {
     });
     expect(faults).toEqual([]);
     app.unmount();
+  });
+});
+
+describe('Working in a narrow pane (#1410)', () => {
+  const level = chalk.level;
+  afterEach(() => {
+    chalk.level = level;
+  });
+
+  const label = 'Connection may be lost — no data for 45s';
+  it.each([1, 3] as const)('cuts the label at its end on one row (color level %i)', color => {
+    chalk.level = color;
+    const at = (width: number) => {
+      const app = render(
+        <Box width={width}>
+          <Working label={label} elapsed={75} />
+        </Box>,
+      );
+      const rows = plain(app.lastFrame()).split('\n').filter(Boolean);
+      app.unmount();
+      return rows;
+    };
+    expect(at(60)[0]).toContain(`${label}… · 1m 15s`);
+    const narrow = at(36);
+    expect(narrow).toHaveLength(1);
+    expect(narrow[0]).toMatch(/^\S Connection may be lost —… · 1m 15s$/);
   });
 });
 

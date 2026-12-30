@@ -20,12 +20,14 @@ function hostByEngine(
   values: Partial<Record<SearchEngine['name'], unknown | unknown[]>>,
   s?: Spy,
 ): BrowserHost {
+  let tabs = 0;
   const queues = new Map<string, unknown[]>();
   for (const [name, v] of Object.entries(values)) queues.set(name, Array.isArray(v) ? [...v] : [v]);
   return {
     async newTab(): Promise<TabHandle> {
       let engine = '';
       return {
+        targetId: `tab-${++tabs}`,
         async navigate(url: string) {
           s?.navigated.push(url);
           engine = url.includes('duckduckgo') ? 'duckduckgo' : 'brave';
@@ -45,6 +47,7 @@ function hostByEngine(
         async close() {
           if (s) s.closed++;
         },
+        async detach() {},
       };
     },
   };
@@ -392,6 +395,29 @@ describe('CdpSearchProvider', () => {
       expect(s.closed).toBe(2);
     });
 
+    // `reika search --no-wait` (#1427): the check is raised for a later run, and this one fails at
+    // once with the blocked error rather than waiting out the two minutes.
+    it('raises the window and fails at once when it is not to wait', async () => {
+      const s = spy();
+      const states: string[] = [];
+      const provider = new CdpSearchProvider(hostReturning(challengePage, s), {
+        challengeWaitMs: 60_000,
+        challengePollMs: 60_000,
+        engines: [DUCKDUCKGO],
+        waitForChallenge: false,
+      });
+      const started = Date.now();
+      await expect(
+        provider.search('q', { onChallenge: (st, engine) => states.push(`${st}:${engine}`) }),
+      ).rejects.toThrow(/bot check/);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(s.shown).toBe(1);
+      // `pending`, not `raised`: nothing is waiting on the solve, so it is left for the user.
+      expect(states).toEqual(['pending:duckduckgo']);
+      // Held open, like a timed-out check: closing it would take the challenge away.
+      expect(s.closed).toBe(1);
+    });
+
     it('keeps polling through a probe that fails mid-navigation', async () => {
       const s = spy();
       const provider = cdp(
@@ -448,6 +474,7 @@ describe('CdpSearchProvider', () => {
         async newTab(): Promise<TabHandle> {
           let probes = 0;
           return {
+            targetId: 'concurrent',
             async navigate(url: string) {
               s.navigated.push(url);
             },
@@ -465,6 +492,7 @@ describe('CdpSearchProvider', () => {
             async close() {
               s.closed++;
             },
+            async detach() {},
           };
         },
       };
@@ -474,6 +502,432 @@ describe('CdpSearchProvider', () => {
       expect(b).toHaveLength(1);
       expect(s.shown).toBe(1);
     });
+  });
+});
+
+// #1457: a run that exits leaves its challenge tab behind, and the next run — a cron job every ten
+// minutes is the case that hurts — has to find it rather than raise a second window on the same
+// check. The host owns the state file; what these tests pin is what the provider asks of it.
+describe('a challenge tab an earlier run left open', () => {
+  type Leftover = { targetId: string; engine: string; pages: unknown[] };
+  function hostWith(
+    leftovers: Leftover[],
+    fresh: unknown,
+    s: Spy,
+  ): BrowserHost & { opened: () => number; forgotten: string[]; detached: number } {
+    const forgotten: string[] = [];
+    const state = {
+      tabs: 0,
+      detached: 0,
+      live: leftovers.map(l => ({ ...l, pages: [...l.pages] })),
+    };
+    const handle = (id: string, pages: unknown[]): TabHandle => ({
+      targetId: id,
+      async navigate(url: string) {
+        s.navigated.push(url);
+      },
+      async evaluate() {
+        const v = pages.length > 1 ? pages.shift() : pages[0];
+        if (v instanceof Error) throw v;
+        return v;
+      },
+      async show() {
+        s.shown++;
+      },
+      async hide() {
+        s.hidden++;
+      },
+      async close() {
+        s.closed++;
+      },
+      async detach() {
+        state.detached++;
+      },
+    });
+    return {
+      opened: () => state.tabs,
+      forgotten,
+      get detached() {
+        return state.detached;
+      },
+      async newTab(): Promise<TabHandle> {
+        state.tabs++;
+        return handle(`new-${state.tabs}`, [fresh]);
+      },
+      async parkedTabs() {
+        return state.live.map(l => ({ engine: l.engine, tab: handle(l.targetId, l.pages) }));
+      },
+      async noteParkedTab() {},
+      async forgetParkedTab(tab: TabHandle) {
+        forgotten.push(tab.targetId);
+      },
+    };
+  }
+
+  it('reuses the tab still showing the check instead of raising another window', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old-1', engine: 'duckduckgo', pages: [challengePage] }],
+      challengePage,
+      s,
+    );
+    await expect(unsolved(host).search('q')).rejects.toThrow(/bot check/);
+    // The first pass opens its own tab to find out the engine is walled; the raised check is the
+    // leftover's, so only that one window exists (two tabs, one window, not two windows).
+    expect(host.opened()).toBe(1);
+    expect(s.shown).toBe(1);
+    // Still unsolved, so the leftover stays open for the user — and recorded under this run, not
+    // forgotten: only the first pass's own tab is closed.
+    expect(host.forgotten).not.toContain('old-1');
+    expect(s.closed).toBe(1);
+  });
+
+  it('closes the leftover once its check has been solved, and raises no window', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old-2', engine: 'duckduckgo', pages: [page(solved)] }],
+      page(results(8)),
+      s,
+    );
+    await expect(cdp(host).search('q')).resolves.toHaveLength(8);
+    // The leftover goes first — it is the one that keeps Chrome from closing.
+    expect(host.forgotten[0]).toBe('old-2');
+    expect(s.closed).toBeGreaterThanOrEqual(1);
+    expect(s.shown).toBe(0);
+  });
+
+  it('reuses a solved leftover as the tab that answers, rather than opening a fresh one', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old-3', engine: 'duckduckgo', pages: [challengePage, page(solved)] }],
+      challengePage,
+      s,
+    );
+    const out = await cdp(host).search('q');
+    expect(out.map(r => r.url)).toEqual(['https://docs.example/a']);
+    // One tab, the first pass's own: the raise ran in the leftover, and it answered.
+    expect(host.opened()).toBe(1);
+    expect(s.shown).toBe(0);
+  });
+
+  it('leaves a leftover on another engine alone, and does not reuse it', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old-4', engine: 'brave', pages: [challengePage] }],
+      page(results(8)),
+      s,
+    );
+    await cdp(host).search('q');
+    expect(host.forgotten).not.toContain('old-4');
+    expect(s.closed).toBe(1);
+    expect(host.detached).toBeGreaterThan(0);
+    expect(s.navigated[0]).toContain('duckduckgo');
+  });
+
+  it('raises a window as before when there is no leftover to reuse', async () => {
+    const s = spy();
+    const host = hostWith([], challengePage, s);
+    await expect(unsolved(host).search('q')).rejects.toThrow(/bot check/);
+    // Both passes open their own tab, as before: nothing is left over to share.
+    expect(host.opened()).toBe(2);
+    expect(s.shown).toBe(1);
+  });
+
+  // The record the exiting run leaves behind when it had to give up on a check: the next run reads
+  // it back rather than starting from nothing.
+  it('records the tab it left open so the next run can find it', async () => {
+    const s = spy();
+    const noted: string[] = [];
+    const base = hostReturning(challengePage, s);
+    const host: BrowserHost = {
+      ...base,
+      async noteParkedTab(tab, engine) {
+        noted.push(`${tab.targetId}:${engine}`);
+      },
+    };
+    await expect(unsolved(host).search('q')).rejects.toThrow(/bot check/);
+    expect(noted).toEqual(['tab-2:duckduckgo']);
+  });
+
+  it('neither reloads nor raises a leftover still on its check when nobody waits', async () => {
+    const s = spy();
+    const states: string[] = [];
+    const host = hostWith(
+      [{ targetId: 'old-nowait', engine: 'duckduckgo', pages: [challengePage] }],
+      challengePage,
+      s,
+    );
+    const provider = new CdpSearchProvider(host, {
+      ...fast,
+      engines: [DUCKDUCKGO],
+      waitForChallenge: false,
+    });
+    await expect(
+      provider.search('q', { onChallenge: state => states.push(state) }),
+    ).rejects.toThrow(/bot check/);
+    expect(states).toEqual(['pending']);
+    // The one navigation is the first pass's own tab.
+    expect(s.navigated).toHaveLength(1);
+    expect(s.shown).toBe(0);
+    expect(host.forgotten).not.toContain('old-nowait');
+  });
+
+  it('gives a leftover to one of two parallel searches, and closes it under neither', async () => {
+    const s = spy();
+    const host = hostWith(
+      [{ targetId: 'old-shared', engine: 'duckduckgo', pages: [challengePage] }],
+      challengePage,
+      s,
+    );
+    const provider = unsolved(host);
+    await Promise.allSettled([provider.search('a'), provider.search('b')]);
+    // A tab per first pass, and one more for the search that did not get the leftover.
+    expect(host.opened()).toBe(3);
+    expect(host.forgotten).not.toContain('old-shared');
+  });
+});
+
+// #1460: a check that times out on a search in this session — the two-minute wait, or `--no-wait` —
+// leaves its tab raised under this session's own pid, which the state file's live-pid rule hides
+// from every search that follows within the session. The per-turn latch makes the second one a
+// later turn's search, so without this each turn stacked another raised window and an open tab
+// kept the browser from its idle shutdown.
+describe('a check tab this session left open (#1460)', () => {
+  type TabRecord = {
+    targetId: string;
+    navigated: string[];
+    closed: boolean;
+    detached: boolean;
+    shown: number;
+  };
+  // Each tab's page is whatever `screen` says when it is read, so a test can solve a check between
+  // two searches. `onNewTab` fires after a tab is made, before anything is loaded into it.
+  function sessionHost(screen: (tab: number) => unknown, onNewTab?: () => void) {
+    const tabs: TabRecord[] = [];
+    const noted: string[] = [];
+    const host: BrowserHost = {
+      async newTab(): Promise<TabHandle> {
+        const n = tabs.length + 1;
+        const record: TabRecord = {
+          targetId: `own-${n}`,
+          navigated: [],
+          closed: false,
+          detached: false,
+          shown: 0,
+        };
+        tabs.push(record);
+        onNewTab?.();
+        return {
+          targetId: record.targetId,
+          async navigate(url: string) {
+            record.navigated.push(url);
+          },
+          async evaluate() {
+            const v = screen(n);
+            if (v instanceof Error) throw v;
+            return v;
+          },
+          async show() {
+            record.shown++;
+          },
+          async hide() {},
+          async close() {
+            record.closed = true;
+          },
+          async detach() {
+            record.detached = true;
+          },
+        };
+      },
+      async noteParkedTab(tab, engine) {
+        noted.push(`${tab.targetId}:${engine}`);
+      },
+      async forgetParkedTab() {},
+    };
+    return { host, tabs, noted };
+  }
+  const open = (tabs: TabRecord[]) => tabs.filter(t => !t.closed && !t.detached);
+
+  it('reuses the tab the first timed-out search raised instead of raising another', async () => {
+    const { host, tabs } = sessionHost(() => challengePage);
+    const provider = unsolved(host);
+    await expect(provider.search('a')).rejects.toThrow(/bot check/);
+    await expect(provider.search('b')).rejects.toThrow(/bot check/);
+    // A tab per first pass, and one tab for both raises: the second search put its check in the
+    // tab the first left up rather than beside it.
+    expect(tabs.map(t => t.targetId)).toEqual(['own-1', 'own-2', 'own-3']);
+    expect(open(tabs).map(t => t.targetId)).toEqual(['own-2']);
+  });
+
+  it('closes the tab on the next search once the check on it has been solved', async () => {
+    let solvedNow = false;
+    const { host, tabs } = sessionHost(() => (solvedNow ? page(results(8)) : challengePage));
+    const provider = unsolved(host);
+    await expect(provider.search('a')).rejects.toThrow(/bot check/);
+    const raised = tabs[1];
+    expect(raised.closed).toBe(false);
+    solvedNow = true;
+    await expect(provider.search('b')).resolves.toHaveLength(8);
+    // Closed, not reloaded: nothing was left up to come back for once the check was answered.
+    expect(raised.closed).toBe(true);
+    expect(raised.navigated).toHaveLength(1);
+  });
+
+  it('leaves a tab a parallel search is waiting on alone, and does not reload it', async () => {
+    let solvedNow = false;
+    // Armed when the second search starts waiting; disarmed as soon as the parallel one opens its
+    // own tab, so only that search's sweep sees the check as solved.
+    const { host, tabs } = sessionHost(
+      () => (solvedNow ? page(solved) : challengePage),
+      () => {
+        solvedNow = false;
+      },
+    );
+    const provider = new CdpSearchProvider(host, {
+      challengeWaitMs: 120,
+      challengePollMs: 20,
+      engines: [DUCKDUCKGO],
+    });
+    await expect(provider.search('a')).rejects.toThrow(/bot check/);
+    let parallel: Promise<unknown> | undefined;
+    const waiting = provider.search('b', {
+      onChallenge: state => {
+        if (state !== 'raised' || parallel) return;
+        // The user answers the check on the raised tab while the search is still waiting on it.
+        solvedNow = true;
+        parallel = provider.search('c').catch((e: unknown) => e);
+      },
+    });
+    await expect(waiting).rejects.toThrow(/bot check/);
+    await expect(parallel).resolves.toBeInstanceOf(SearchUnavailableError);
+    // The one raised tab is still there, never navigated again, and the parallel search's own
+    // tabs are closed: it neither closed nor reloaded the tab the other was waiting on.
+    expect(open(tabs).map(t => t.targetId)).toEqual(['own-2']);
+    expect(tabs[1].navigated).toHaveLength(1);
+    expect(tabs.slice(2).every(t => t.closed)).toBe(true);
+  });
+
+  it('does not close a tab a parallel search took up while the sweep was probing it', async () => {
+    let probes = 0;
+    let sweeping = false;
+    let finishProbe = (_page: string) => {};
+    let parallel: Promise<unknown> | undefined;
+    const { host, tabs } = sessionHost(tab => {
+      if (tab === 2 && sweeping && ++probes === 1)
+        return new Promise(resolve => {
+          finishProbe = resolve;
+        });
+      // The second search is past its own sweep here, on its first pass over the engines.
+      if (tab === 3 && !sweeping) {
+        sweeping = true;
+        parallel = provider.search('c').catch((e: unknown) => e);
+      }
+      return challengePage;
+    });
+    const provider = new CdpSearchProvider(host, {
+      challengeWaitMs: 60,
+      challengePollMs: 10,
+      engines: [DUCKDUCKGO],
+    });
+    await expect(provider.search('a')).rejects.toThrow(/bot check/);
+    let closedUnderneath: boolean | undefined;
+    const second = provider.search('b', {
+      onChallenge: () => {
+        finishProbe(page(solved));
+        setTimeout(() => {
+          closedUnderneath = tabs[1].closed;
+        }, 20);
+      },
+    });
+    await expect(second).rejects.toThrow(/bot check/);
+    await parallel;
+    expect(probes).toBeGreaterThan(1);
+    expect(closedUnderneath).toBe(false);
+  });
+
+  // DuckDuckGo behind a check while Brave says nothing matched: the check is raised, not waited on.
+  const besideAnEmptyBrave = (tabs: () => TabRecord[]) => (tab: number) =>
+    tabs()[tab - 1].navigated.at(-1)?.includes('duckduckgo')
+      ? challengePage
+      : JSON.stringify({
+          links: [],
+          anchors: 2,
+          bodyText: 'Not many great matches came back for your search',
+        });
+
+  it('keeps one tab when two parallel searches raise the same check', async () => {
+    const { host, tabs } = sessionHost(n => besideAnEmptyBrave(() => tabs)(n));
+    const provider = unsolved(host, [DUCKDUCKGO, BRAVE]);
+    await Promise.all([provider.search('a'), provider.search('b')]);
+    expect(open(tabs)).toHaveLength(1);
+    expect(tabs.filter(t => t.detached)).toHaveLength(0);
+    expect(tabs.reduce((n, t) => n + t.shown, 0)).toBe(1);
+  });
+
+  it('raises no second tab beside the one a parallel search is waiting on', async () => {
+    let braveIsEmpty = false;
+    const { host, tabs } = sessionHost(n =>
+      braveIsEmpty || tabs[n - 1].navigated.at(-1)?.includes('duckduckgo')
+        ? besideAnEmptyBrave(() => tabs)(n)
+        : page(results(1)),
+    );
+    const provider = new CdpSearchProvider(host, {
+      challengeWaitMs: 60,
+      challengePollMs: 10,
+      engines: [DUCKDUCKGO, BRAVE],
+    });
+    let parallel: Promise<unknown> | undefined;
+    await provider.search('a', {
+      onChallenge: () => {
+        braveIsEmpty = true;
+        parallel ??= provider.search('b');
+      },
+    });
+    await expect(parallel).resolves.toEqual([]);
+    expect(tabs.reduce((n, t) => n + t.shown, 0)).toBe(1);
+    expect(tabs.filter(t => !t.closed)).toHaveLength(1);
+  });
+
+  it('opens a fresh tab when the one it would reuse was just closed by the user', async () => {
+    let userClosed = false;
+    const { host, tabs } = sessionHost(
+      tab => (tab === 2 && userClosed ? new Error('CDP connection closed') : challengePage),
+      () => {
+        // The second search has swept the tab by the time it opens its own.
+        if (tabs.length === 3) userClosed = true;
+      },
+    );
+    const provider = unsolved(host);
+    await expect(provider.search('a')).rejects.toThrow(/bot check/);
+    await expect(provider.search('b')).rejects.toThrow(/bot check/);
+    expect(tabs[1].navigated).toHaveLength(1);
+    expect(tabs[3].shown).toBe(1);
+    expect(open(tabs).map(t => t.targetId)).toEqual(['own-4']);
+  });
+});
+
+describe('a page that failed to load (#1457)', () => {
+  it('fails the search instead of reading the error page as a bot check', async () => {
+    const s = spy();
+    const host = hostReturning(page(results(8)), s);
+    const base = host.newTab.bind(host);
+    const failing: BrowserHost = {
+      async newTab() {
+        const tab = await base();
+        return {
+          ...tab,
+          async navigate() {
+            throw new Error('the search page did not load (net::ERR_INTERNET_DISCONNECTED)');
+          },
+        };
+      },
+    };
+    const err = await cdp(failing)
+      .search('q')
+      .catch((e: unknown) => e);
+    expect((err as Error).message).toMatch(/did not load/);
+    expect(err).not.toBeInstanceOf(SearchUnavailableError);
+    expect(s.shown).toBe(0);
   });
 });
 

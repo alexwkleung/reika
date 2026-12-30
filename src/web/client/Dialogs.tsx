@@ -602,19 +602,23 @@ function ConfirmDialog({
   const dontSend = () => {
     // Before the answer: the line's preparation ends with it, and the box decides whether the
     // line was its own while that is still known.
-    onDontSend();
+    if (!d.sendsNothing) onDontSend();
     void a.answer({ type: 'answer', id, kind: 'confirm', choice: 'abort' });
   };
   useEscape(dontSend, a.disabled);
   return (
     <Frame
-      kicker="Before sending"
+      kicker={d.sendsNothing ? d.title : 'Before sending'}
       error={a.error}
       title={
-        <>
-          <span className="dialog-verb">{d.title}</span>
-          <span className="dialog-subtitle">{d.subtitle}</span>
-        </>
+        d.sendsNothing ? (
+          <span>{d.subtitle}</span>
+        ) : (
+          <>
+            <span className="dialog-verb">{d.title}</span>
+            <span className="dialog-subtitle">{d.subtitle}</span>
+          </>
+        )
       }
     >
       {d.details.length > 0 ? (
@@ -636,7 +640,14 @@ function ConfirmDialog({
             onPick={() => pick(i)}
           />
         ))}
-        <Quiet label="Don’t send" disabled={a.disabled} onClick={dontSend} />
+        {/* The on/off dialogs number their own Cancel row; a second one beside it says nothing. */}
+        {d.options.includes('Cancel') ? null : (
+          <Quiet
+            label={d.sendsNothing ? 'Cancel' : 'Don’t send'}
+            disabled={a.disabled}
+            onClick={dontSend}
+          />
+        )}
       </div>
     </Frame>
   );
@@ -680,7 +691,17 @@ function ModelDialog({ id, d, send }: { id: string; d: Of<'model'>; send: Send }
   );
 }
 
-function SessionDialog({ id, d, send }: { id: string; d: Of<'session'>; send: Send }) {
+function SessionDialog({
+  id,
+  d,
+  send,
+  currentCwd,
+}: {
+  id: string;
+  d: Of<'session'>;
+  send: Send;
+  currentCwd?: string | null;
+}) {
   const a = useAnswer(send);
   useEscape(
     () => void a.answer({ type: 'answer', id, kind: 'session', session: null }),
@@ -699,8 +720,8 @@ function SessionDialog({ id, d, send }: { id: string; d: Of<'session'>; send: Se
             key={e.id}
             n={i + 1}
             label={e.title ?? 'untitled'}
-            detail={sessionMeta(e, now)}
-            tag={e.chat ? 'chat' : null}
+            detail={sessionMeta(e, now, currentCwd)}
+            tag={[e.chat && 'chat', e.basic && 'basic'].filter(Boolean).join(' · ') || null}
             disabled={a.disabled}
             autoFocus={i === 0}
             onPick={() => pick(i)}
@@ -723,6 +744,8 @@ type DialogsProps = {
   send: Send;
   // Images pasted into an answer or a decline reason go up the composer's way (#1247).
   upload?: Upload;
+  // The folder the session is in: a session row from another one says which (#1426).
+  currentCwd?: string | null;
   // A confirm's "Don't send": the input box takes its line back if it was this tab's.
   onDontSend?: () => void;
 };
@@ -735,7 +758,13 @@ export function Dialogs(props: DialogsProps & { held?: boolean }) {
   );
 }
 
-function OpenDialogView({ dialogs, send, upload, onDontSend = () => {} }: DialogsProps) {
+function OpenDialogView({
+  dialogs,
+  send,
+  upload,
+  currentCwd,
+  onDontSend = () => {},
+}: DialogsProps) {
   const first = dialogs[0];
   if (!first) return null;
   const { id, dialog: d } = first;
@@ -750,6 +779,6 @@ function OpenDialogView({ dialogs, send, upload, onDontSend = () => {} }: Dialog
     case 'model':
       return <ModelDialog key={id} id={id} d={d} send={send} />;
     case 'session':
-      return <SessionDialog key={id} id={id} d={d} send={send} />;
+      return <SessionDialog key={id} id={id} d={d} send={send} currentCwd={currentCwd} />;
   }
 }

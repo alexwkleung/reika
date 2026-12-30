@@ -2,13 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../types.js';
 import type { ChatCompletionChunk } from './transport.js';
 
-const h = vi.hoisted(() => ({ chunks: [] as { after: number; delta: object }[], fail: false }));
+const h = vi.hoisted(() => ({
+  // No delta: a keep-alive comment, which reaches the client as bytes and no chunk.
+  chunks: [] as { after: number; delta?: object }[],
+  fail: false,
+  offline: false,
+}));
 vi.mock('./transport.js', () => ({
-  streamChatCompletion: () =>
+  streamChatCompletion: (opts: { onBytes?: () => void }) =>
     (async function* () {
       for (const { after, delta } of h.chunks) {
         await new Promise(resolve => setTimeout(resolve, after));
-        yield { choices: [{ delta }] } as ChatCompletionChunk;
+        opts.onBytes?.();
+        if (delta) yield { choices: [{ delta }] } as ChatCompletionChunk;
       }
       if (h.fail) {
         await new Promise(resolve => setTimeout(resolve, 1500));
@@ -16,18 +22,30 @@ vi.mock('./transport.js', () => ({
       }
     })(),
 }));
+// The real one reads this machine's interfaces; the stall callback reports what it says (#1410).
+vi.mock('../tools/_net.js', () => ({ isOffline: () => h.offline }));
 
 const { callModel } = await import('./client.js');
+
+// What the route check said at each report, parallel to the numbers `stalls` returns.
+let offlines: boolean[] = [];
+let noData: number[] = [];
 
 async function stalls(chunks: typeof h.chunks, baseURL = 'https://api.example.com/v1') {
   h.chunks = chunks;
   const seen: number[] = [];
+  offlines = [];
+  noData = [];
   const done = callModel({
     system: 's',
     history: [],
     tools: [],
     config: { baseURL, apiKey: 'x', model: 'test' } as Config,
-    onStreamStall: ms => seen.push(ms),
+    onStreamStall: (ms, offline, noDataMs) => {
+      seen.push(ms);
+      offlines.push(offline);
+      noData.push(noDataMs);
+    },
   }).catch(() => {});
   await vi.runAllTimersAsync();
   await done;
@@ -41,6 +59,7 @@ const args = (text: string) => ({
 describe('onStreamStall', () => {
   beforeEach(() => {
     h.fail = false;
+    h.offline = false;
     vi.useFakeTimers();
   });
   afterEach(() => vi.useRealTimers());
@@ -88,6 +107,28 @@ describe('onStreamStall', () => {
         'http://localhost:9931/v1',
       ),
     ).toEqual([]);
+  });
+
+  it('reports whether the machine still has a route with each silence, never with 0', async () => {
+    h.offline = true;
+    expect(
+      await stalls([
+        { after: 0, delta: { content: 'a' } },
+        { after: 2500, delta: { content: 'b' } },
+      ]),
+    ).toEqual([1000, 2000, 0]);
+    expect(offlines).toEqual([true, true, false]);
+  });
+
+  it('counts time without bytes apart from time without output (#1410)', async () => {
+    expect(
+      await stalls([
+        { after: 0, delta: { content: 'a' } },
+        { after: 2500 },
+        { after: 2000, delta: { content: 'b' } },
+      ]),
+    ).toEqual([1000, 2000, 3000, 4000, 0]);
+    expect(noData).toEqual([1000, 2000, 0, 1000, 0]);
   });
 
   it('clears when the stream dies', async () => {

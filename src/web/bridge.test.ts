@@ -67,7 +67,7 @@ function fakeSession() {
     bundle: { cwd: '/repo/app', skills: [], fileIndex: [] },
     config: cfg,
     shrink: { sheds: 0, folds: 0 },
-    lists: { agent: [], plan: [], chat: [], minimal: [], grind: [] },
+    lists: { agent: [], plan: [], chat: [], basic: [], minimal: [], grind: [] },
     getSnapshot: () => ({ config: cfg }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -208,6 +208,7 @@ describe('committed events', () => {
       expect.objectContaining({
         type: 'catalog',
         catalog: {
+          hints: expect.objectContaining({ model: '[name]' }),
           models: expect.arrayContaining([
             expect.objectContaining({ name: 'other', active: true }),
           ]),
@@ -464,7 +465,7 @@ describe('pickers', () => {
     const turns = [user('fix the parser'), { role: 'assistant', content: 'done' } as Message];
     await writeSession(
       path,
-      { agent: turns, chat: [] },
+      { agent: turns, chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date().toISOString(),
@@ -503,7 +504,7 @@ describe('pickers', () => {
     const turns = [user('fix the parser'), { role: 'assistant', content: 'done' } as Message];
     await writeSession(
       path,
-      { agent: turns, chat: [] },
+      { agent: turns, chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date().toISOString(),
@@ -563,7 +564,7 @@ describe('pickers', () => {
     const path = newSessionPath(projectHistoryDir('/repo/app', root), new Date(), 'saved');
     await writeSession(
       path,
-      { agent: [user('x')], chat: [] },
+      { agent: [user('x')], chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date().toISOString(),
@@ -598,7 +599,7 @@ describe('history drawer', () => {
     const turns = [user(prompt), { role: 'assistant', content: 'done' } as Message];
     await writeSession(
       path,
-      { agent: turns, chat: [] },
+      { agent: turns, chat: [], basic: [] },
       {
         version: TRANSCRIPT_VERSION,
         savedAt: new Date(Date.now() - ago).toISOString(),
@@ -668,6 +669,23 @@ describe('history drawer', () => {
       expect.objectContaining({ id: 'a.jsonl', current: true }),
     ]);
     expect(await resumeTo(bridge, 'a.jsonl')).toMatchObject({ ok: false, conflict: true });
+  });
+
+  it('finds a session by file name when the scope covers several directories (#1426)', async () => {
+    const one = await saved(projectHistoryDir('/repo/one', root), 'a', 'from one');
+    const two = await saved(projectHistoryDir('/repo/two', root), 'b', 'from two');
+    const { controller, bridge } = setup();
+    const listed = [one, two].map((path, i) => ({
+      path,
+      title: i === 0 ? 'from one' : 'from two',
+      savedAt: '2026-09-22T00:00:00.000Z',
+      messageCount: 2,
+    }));
+    vi.spyOn(controller, 'sessionList').mockResolvedValue(listed);
+
+    expect((await list(bridge)).entries.map(e => e.id)).toEqual(['a.jsonl', 'b.jsonl']);
+    expect(await resumeTo(bridge, 'b.jsonl')).toEqual({ ok: true });
+    expect(controller.messages[0]).toMatchObject({ content: 'from two' });
   });
 
   it('refuses an id the fresh list does not hold, and reads nothing', async () => {

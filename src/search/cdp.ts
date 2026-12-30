@@ -30,26 +30,52 @@ const MIN_USABLE_RESULTS = 3;
 const CHALLENGE_WAIT_MS = 120_000;
 const CHALLENGE_POLL_MS = 1_000;
 
+// Left-over tabs a search in this process has taken, to reuse or to close. Per process, since each
+// tool list has a provider of its own; Chrome never repeats a target id. A tab put back on its
+// check (#1460) is released so this session can take it up again on its next search.
+const claimedTabs = new Set<string>();
+
+// Synchronous, so of two parallel searches that both attached a tab exactly one gets it.
+function claimTab(tab: TabHandle): boolean {
+  if (claimedTabs.has(tab.targetId)) return false;
+  claimedTabs.add(tab.targetId);
+  return true;
+}
+
+function releaseTab(tab: TabHandle): void {
+  claimedTabs.delete(tab.targetId);
+}
+
 export type CdpProviderOptions = {
   challengeWaitMs?: number;
   challengePollMs?: number;
   engines?: readonly SearchEngine[];
+  // false: raise a check's window and fail at once instead of waiting for someone to solve it.
+  // `reika search --no-wait` (#1427) is for unattended runs, where nobody is at the desk to wait.
+  waitForChallenge?: boolean;
 };
 
 // `empty`: the engine itself said nothing matched, as against a page that yielded no links.
 type EngineAnswer = SearchResult[] | 'challenged' | 'empty';
 
+// A tab this session left open on an engine's unsolved check, with the engine it was raised for.
+type HeldTab = { tab: TabHandle; engine: SearchEngine };
+
 export class CdpSearchProvider implements SearchProvider {
   private readonly waitMs: number;
   private readonly pollMs: number;
   private readonly engines: readonly SearchEngine[];
+  private readonly waitForChallenge: boolean;
   // One challenge at a time. Parallel searches in a turn are all refused together, and the solve
   // is profile-wide: the first to hit it raises its own tab and waits, the rest wait on the same
   // promise and then simply reload — a second raised window would compete for the user's one solve.
   private challenge?: Promise<void>;
-  // A fallback engine's check raised for the user without a wait (see `park`). One at a time,
-  // and announced once: the tab is the reminder after that.
-  private parked?: { tab: TabHandle; engine: SearchEngine };
+  // The tab up on an engine's unsolved check, one per engine: waited on, raised without a wait by
+  // `park`, or timed out on (#1460). An entry stays while a search in this session holds its tab
+  // (`claimedTabs`), and is dropped when the tab closes. A second tab on the same check is closed,
+  // never kept: solving one does not clear the other, so nothing would ever close it. Raised
+  // windows are announced once: the tab is the reminder after that.
+  private parked = new Map<string, HeldTab>();
   private parkAnnounced = false;
 
   constructor(
@@ -59,6 +85,7 @@ export class CdpSearchProvider implements SearchProvider {
     this.waitMs = opts.challengeWaitMs ?? CHALLENGE_WAIT_MS;
     this.pollMs = opts.challengePollMs ?? CHALLENGE_POLL_MS;
     this.engines = opts.engines ?? ENGINE_ORDER;
+    this.waitForChallenge = opts.waitForChallenge ?? true;
   }
 
   async search(query: string, opts: SearchOptions = {}): Promise<SearchResult[]> {
@@ -69,6 +96,7 @@ export class CdpSearchProvider implements SearchProvider {
     let empty = false;
     let failure: unknown;
     await this.sweepParked(max);
+    await this.sweepLeftovers(max);
     for (const engine of this.engines) {
       try {
         const answer = await this.searchEngine(engine, query, max, opts, false);
@@ -113,32 +141,40 @@ export class CdpSearchProvider implements SearchProvider {
     allowChallenge: boolean,
   ): Promise<EngineAnswer> {
     const url = engine.searchUrl(query);
-    const tab = await this.host.newTab();
+    // A check another run raised and left open is the one to use, not a second window: a cron job
+    // would otherwise stack one up per run until someone solves it (#1457).
+    const { tab, onCheck } = allowChallenge
+      ? await this.tabForCheck(engine, max)
+      : { tab: await this.host.newTab(), onCheck: false };
     // Set when this tab is showing an unsolved check: closing it would take the challenge away
     // from the user who was just told to complete it.
     let holdOpen = false;
     try {
-      await tab.navigate(url);
+      if (!onCheck) await tab.navigate(url);
       let page = parsePage(await tab.evaluate(collectScript()));
       let picked = pickResults(page, engine, max);
 
-      if (interstitial(engine, page, picked.length)) {
+      if (onCheck || interstitial(engine, page, picked.length)) {
         if (!allowChallenge) {
           debugLog(`[cdp] ${engine.name} "${query}" -> challenge, trying the next engine`);
           return 'challenged';
         }
         const owner = !this.challenge;
         if (owner) {
-          this.challenge = this.awaitSolve(tab, engine, max, opts).finally(() => {
+          this.registerRaised(tab, engine);
+          this.challenge = this.awaitSolve(tab, engine, max, opts, onCheck).finally(() => {
             this.challenge = undefined;
           });
         }
         try {
           await this.challenge;
         } catch (e) {
-          holdOpen = owner;
+          holdOpen = owner || onCheck;
           throw e;
         }
+        // The solve is profile-wide, but another tab left up on this check still shows it.
+        const other = this.parked.get(engine.name)?.tab;
+        if (owner && other && claimTab(other)) await this.dropTab(other);
         // The solved tab has usually landed on the results by itself; the reload is for the tabs
         // that waited on it, which still show the check they never got to answer.
         await tab.navigate(url);
@@ -159,8 +195,11 @@ export class CdpSearchProvider implements SearchProvider {
       return picked.map(r => ({ ...r, source: engine.name }));
     } finally {
       // The tab closes even when extraction threw; leaking one per failed search would grow the
-      // browser's memory for the rest of the session.
-      if (!holdOpen) await tab.close();
+      // browser's memory for the rest of the session. One left on an unsolved check is kept
+      // instead (#1457, #1460): this session's next search reuses it, and the state file says the
+      // same to a run that comes after this one.
+      if (holdOpen) await this.holdParked(tab, engine);
+      else await this.dropTab(tab);
     }
   }
 
@@ -172,25 +211,32 @@ export class CdpSearchProvider implements SearchProvider {
     max: number,
     opts: SearchOptions,
   ): Promise<void> {
-    if (this.parked) return;
+    if (this.parked.has(engine.name)) return;
     try {
-      const tab = await this.host.newTab();
+      const { tab, onCheck } = await this.tabForCheck(engine, max);
       try {
-        await tab.navigate(engine.searchUrl(query));
-        const page = parsePage(await tab.evaluate(collectScript()));
-        if (!interstitial(engine, page, pickResults(page, engine, max).length)) {
-          await tab.close();
-          return;
+        if (!onCheck) {
+          await tab.navigate(engine.searchUrl(query));
+          if (!(await showsCheck(tab, engine, max))) {
+            await this.dropTab(tab);
+            return;
+          }
         }
       } catch (e) {
-        await tab.close();
+        await this.dropTab(tab);
         throw e;
       }
-      this.parked = { tab, engine };
+      // A parallel search put this check in front of the user while this tab was loading.
+      if (!this.registerRaised(tab, engine)) {
+        await this.dropTab(tab);
+        return;
+      }
+      releaseTab(tab);
+      await this.host.noteParkedTab?.(tab, engine.name);
       // Raised, or the tab is a minimized window in a second Chrome that nobody finds; not waited
       // on, since the search has its answer.
-      await tab.show().catch(() => undefined);
-      debugLog(`[cdp] ${engine.name} bot check: window raised, not waited on`);
+      if (!onCheck) await tab.show().catch(() => undefined);
+      debugLog(`[cdp] ${engine.name} bot check: left open, not waited on`);
       if (!this.parkAnnounced) opts.onChallenge?.('pending', engine.name);
       this.parkAnnounced = true;
     } catch {
@@ -198,19 +244,127 @@ export class CdpSearchProvider implements SearchProvider {
     }
   }
 
+  // Makes this the engine's one tab up on its check, held by the caller; false when another tab
+  // already is. Synchronous, so two searches cannot both register.
+  private registerRaised(tab: TabHandle, engine: SearchEngine): boolean {
+    const held = this.parked.get(engine.name);
+    if (held && held.tab.targetId !== tab.targetId) return false;
+    this.parked.set(engine.name, { tab, engine });
+    claimTab(tab);
+    return true;
+  }
+
   // A parked tab the user solved (or closed) is done: left alone it would keep the browser from
-  // its idle shutdown for good.
+  // its idle shutdown for good. A tab another search in this session holds — waiting on the check
+  // it is showing — is left for that search to put down.
   private async sweepParked(max: number): Promise<void> {
-    const parked = this.parked;
-    if (!parked) return;
-    try {
-      const page = parsePage(await parked.tab.evaluate(collectScript()));
-      if (interstitial(parked.engine, page, pickResults(page, parked.engine, max).length)) return;
-    } catch {
-      /* closed by the user, or mid-navigation after a solve */
+    for (const parked of [...this.parked.values()]) {
+      if (claimedTabs.has(parked.tab.targetId)) continue;
+      try {
+        if (await showsCheck(parked.tab, parked.engine, max)) continue;
+        debugLog(`[cdp] ${parked.engine.name} bot check has cleared; closing its tab`);
+      } catch {
+        /* closed by the user, or mid-navigation after a solve */
+      }
+      // Claimed only now: a parallel search may have taken the tab up during the probe.
+      if (claimTab(parked.tab)) await this.dropTab(parked.tab);
     }
-    this.parked = undefined;
-    await parked.tab.close().catch(() => undefined);
+  }
+
+  // A tab this session left open on the engine's check, if it still has one and no search in
+  // flight is holding it. Finished with it, this session's next search would raise another
+  // window on the same check otherwise (#1460).
+  private takeParked(engine: SearchEngine): TabHandle | undefined {
+    const parked = this.parked.get(engine.name);
+    if (!parked || !claimTab(parked.tab)) return undefined;
+    debugLog(`[cdp] ${engine.name} bot check: reusing the tab this session left open`);
+    return parked.tab;
+  }
+
+  // The tab timed out (or was raised without a wait) with an unsolved check on it. Kept here as
+  // well as recorded with the host, so the next search in this session finds it.
+  private async holdParked(tab: TabHandle, engine: SearchEngine): Promise<void> {
+    if (!this.registerRaised(tab, engine)) {
+      await this.dropTab(tab);
+      return;
+    }
+    releaseTab(tab);
+    await this.host.noteParkedTab?.(tab, engine.name).catch(() => undefined);
+  }
+
+  // The same sweep for the tabs runs that have exited left behind (#1457). One still showing its
+  // check stays where it is — the window the user needs, and what `takeLeftover` reuses when this
+  // run meets the check itself. One whose check was solved is closed: an open tab keeps Chrome from
+  // closing, and nothing is coming back for a run that is already gone.
+  private async sweepLeftovers(max: number): Promise<void> {
+    let leftovers;
+    try {
+      leftovers = (await this.host.parkedTabs?.()) ?? [];
+    } catch {
+      return;
+    }
+    for (const { tab, engine } of leftovers) {
+      const skin = engineByName(engine, this.engines);
+      if (!skin) {
+        await tab.detach().catch(() => undefined);
+        continue;
+      }
+      try {
+        if (await showsCheck(tab, skin, max)) {
+          await tab.detach().catch(() => undefined);
+          continue;
+        }
+        debugLog(`[cdp] ${skin.name} bot check from an earlier run has cleared; closing its tab`);
+      } catch {
+        /* closed by the user, or mid-navigation after a solve */
+      }
+      if (claimTab(tab)) await this.dropTab(tab);
+      else await tab.detach().catch(() => undefined);
+    }
+  }
+
+  // The tab to put a check in front of the user with. One this session already left up on the
+  // check is used first; then a left-over one an exited run left (#1457). Either comes back as it
+  // is when it still shows the check (`onCheck`): reloading it would wipe a solve in progress.
+  private async tabForCheck(
+    engine: SearchEngine,
+    max: number,
+  ): Promise<{ tab: TabHandle; onCheck: boolean }> {
+    const mine = this.takeParked(engine) ?? (await this.takeLeftover(engine));
+    if (!mine) return { tab: await this.host.newTab(), onCheck: false };
+    try {
+      return { tab: mine, onCheck: await showsCheck(mine, engine, max) };
+    } catch {
+      // The user closed it: a dead tab cannot be navigated either.
+      await this.dropTab(mine);
+      return { tab: await this.host.newTab(), onCheck: false };
+    }
+  }
+
+  // A tab an exited run left open on this engine's check, if there is one. It holds the solve the
+  // user is being asked for; a second one is a second thing to solve, and only one gets solved.
+  private async takeLeftover(engine: SearchEngine): Promise<TabHandle | undefined> {
+    let leftovers;
+    try {
+      leftovers = (await this.host.parkedTabs?.()) ?? [];
+    } catch {
+      return undefined;
+    }
+    const mine = leftovers.find(l => l.engine === engine.name && claimTab(l.tab))?.tab;
+    for (const { tab } of leftovers) if (tab !== mine) await tab.detach().catch(() => undefined);
+    if (!mine) return undefined;
+    this.registerRaised(mine, engine);
+    debugLog(`[cdp] ${engine.name} bot check: reusing the tab an earlier run left open`);
+    await this.host.noteParkedTab?.(mine, engine.name).catch(() => undefined);
+    return mine;
+  }
+
+  private async dropTab(tab: TabHandle): Promise<void> {
+    for (const [name, parked] of [...this.parked]) {
+      if (parked.tab.targetId === tab.targetId) this.parked.delete(name);
+    }
+    await this.host.forgetParkedTab?.(tab).catch(() => undefined);
+    await tab.close().catch(() => undefined);
   }
 
   // Raise the tab and poll it until the page stops looking like an interstitial. A failed probe
@@ -222,8 +376,21 @@ export class CdpSearchProvider implements SearchProvider {
     engine: SearchEngine,
     max: number,
     opts: SearchOptions,
+    alreadyRaised: boolean,
   ): Promise<void> {
-    await tab.show();
+    // An unattended run leaves a window an earlier one raised where it is: raising it again would
+    // take focus on every run of a cron job (#1457).
+    if (this.waitForChallenge || !alreadyRaised) await tab.show();
+    if (!this.waitForChallenge) {
+      // Raised and left where the user will find it, as on a timeout: one solve persists for the
+      // profile, so a later run is served. `pending`, not `raised` — nothing is waiting on it.
+      debugLog(`[cdp] ${engine.name} bot check: left open, not waited on`);
+      opts.onChallenge?.('pending', engine.name);
+      throw new SearchUnavailableError(
+        `the ${engine.name} search page served a bot check instead of results`,
+        'The search browser was challenged and this run does not wait for the check. Its window is open on the challenge — complete the check once (it persists for that profile), then run the command again.',
+      );
+    }
     opts.onChallenge?.('raised');
     debugLog(`[cdp] ${engine.name} bot check: window raised, waiting for the user`);
     const deadline = Date.now() + this.waitMs;
@@ -245,6 +412,12 @@ export class CdpSearchProvider implements SearchProvider {
     await tab.hide();
     opts.onChallenge?.('cleared');
   }
+}
+
+// A left-over tab names its engine, and a run's own engine list may be a subset: a check left on
+// an engine this run does not ask still blocks the browser from closing, so sweep it too.
+function engineByName(name: string, engines: readonly SearchEngine[]): SearchEngine | undefined {
+  return engines.find(e => e.name === name) ?? ENGINE_ORDER.find(e => e.name === name);
 }
 
 // Earlier results first, a later engine's only where they add a page not already listed.
@@ -276,6 +449,11 @@ function interstitial(engine: SearchEngine, page: PageRecord, picked: number): b
   // and a query may itself contain a check's phrasing.
   if (engine.emptyText?.test(page.bodyText)) return false;
   return challengeText(engine, page) || page.anchors < engine.minAnchors;
+}
+
+async function showsCheck(tab: TabHandle, engine: SearchEngine, max: number): Promise<boolean> {
+  const page = parsePage(await tab.evaluate(collectScript()));
+  return interstitial(engine, page, pickResults(page, engine, max).length);
 }
 
 function unavailable(

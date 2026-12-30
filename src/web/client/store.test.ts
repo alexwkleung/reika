@@ -43,10 +43,11 @@ const wireState = (over: Partial<WireState> = {}): WireState => ({
   queue: [],
   approvals: { approved: 0, declined: 0 },
   preparing: false,
+  sending: null,
   stage: null,
   modelPinned: false,
   session: null,
-  offScreen: null,
+  offScreen: [],
   workingWords: false,
   busySince: null,
   pr: null,
@@ -71,6 +72,8 @@ const live = (over: Partial<WireLive> = {}): WireLive => ({
   callProgress: null,
   rateLimitWait: 0,
   streamStall: 0,
+  streamStallOffline: false,
+  streamStallNoData: 0,
   looping: false,
   ...over,
 });
@@ -281,9 +284,12 @@ describe('foldEvent: committed events', () => {
         active: true,
       },
     ];
-    expect(fold(base, { type: 'catalog', seq: 1, catalog: { models } }).catalog).toEqual({
-      models,
-    });
+    expect(fold(base, { type: 'catalog', seq: 1, catalog: { models, hints: {} } }).catalog).toEqual(
+      {
+        models,
+        hints: {},
+      },
+    );
   });
 
   it('history replaces the list and historyAdd appends one line', () => {

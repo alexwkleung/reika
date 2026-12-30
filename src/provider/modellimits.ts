@@ -14,9 +14,9 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { classifyPrivateUrl } from '../tools/_hosts.js';
 import { API_USER_AGENT } from '../version.js';
 import { floorContextWindow, probeContextWindow } from './contextwindow.js';
+import { isLocalEngine } from './templatekwargs.js';
 
 export const MODEL_CATALOG_URL = 'https://models.dev/api.json';
 export const MODEL_CATALOG_CACHE_PATH = join(homedir(), '.config', 'reika', 'model-limits.json');
@@ -41,7 +41,7 @@ export function isCatalogEligible(baseURL: string): boolean {
   } catch {
     return false;
   }
-  return classifyPrivateUrl(baseURL) === undefined;
+  return !isLocalEngine(baseURL);
 }
 
 function positive(n: unknown): number | undefined {

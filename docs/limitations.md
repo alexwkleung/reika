@@ -44,7 +44,8 @@ What helps, in rough order:
    ([#1136](https://github.com/alexwkleung/reika/issues/1136)). To stay in agent mode,
    `REIKA_TRIGGERED_PLAN=1` (experimental, off by default; see
    [Configuration](configuration.md#loop-breaking-and-context-management)) asks for that plan
-   partway through instead, once the context starts trimming before any change. In our runs
+   partway through instead: after six distinct files are read with no change once the context is at
+   least half way to compaction, or at the first trim, whichever comes first. In our runs
    inkling-2-mini then made a change in 6 of 6 runs against 2 of 3 without it, never stopped at
    the first pause, and twice got past the first step
    ([runs](https://github.com/alexwkleung/reika/pull/1141#issuecomment-7326141894)). It doesn't
@@ -93,10 +94,9 @@ about 3% to tool output. It's worth trying with a small model on a tight window,
 
 Reika is built for coding first. Research, reading and writing work, with some limits:
 
-- **[Chat mode](usage.md#chat)** suits research and reading. It can search, read pages and PDFs, and
-  take files you `@`-mention, with a short prompt and a history kept apart from your coding
-  sessions. It can't browse or change files itself; a read-only file view is tracked in
-  [#1210](https://github.com/alexwkleung/reika/issues/1210).
+- **[Chat mode](usage.md#chat)** suits research and reading. It can search the web, read pages and
+  PDFs, and look through your files, with a short prompt and a history kept apart from your coding
+  sessions. It can't change files or run commands.
 - **[Agent mode](usage.md#agent)** has every tool: it can read a folder of notes, write and edit
   drafts, run commands and use [MCP servers](tools.md#mcp-servers), all behind the same
   [approvals](tools.md#approvals). It gives you the most to work with outside coding too. The cost

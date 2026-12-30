@@ -1,10 +1,10 @@
-// Display-only redaction of code-signing & notarization secrets that surface in
-// build output (electron-builder, codesign, notarytool, `security`). Like
+// Display-only redaction of secrets that surface in command output: API keys and tokens (`cat .env`,
+// `env`), and code-signing & notarization values (electron-builder, codesign, notarytool, `security`). Like
 // scrubPaths, this NEVER touches what's sent to the model — only the rendered
 // strings in scrollback/summary.
 //
 // Deliberately conservative and KEY-ANCHORED: we redact values attached to known
-// signing/notarization keys (or the distinctive Apple identity phrase), never a
+// names (or a format only a credential has), never a
 // blanket hex/secret sweep. A bare 40-hex token elsewhere in build output (a git
 // SHA, a build id) is left untouched — over-scrubbing legitimate output would be
 // worse than the leak it prevents.
@@ -45,6 +45,20 @@ const RULES: Array<[RegExp, string]> = [
     /(--(?:apple-id|apple-id-password|apple-api-key|apple-api-key-id|apple-api-issuer|team-id|asc-provider))([= ]+)(?!-)\S+/g,
     `$1$2${REDACTED}`,
   ],
+  // A credential-named variable in .env / `env` form: REIKA_GO_API_KEY=…, export GH_TOKEN="…". A digit
+  // is required, which every real key has and `no-key`, `your-api-key` and `process.env.X` do not.
+  // The lookaheads are bounded so a long run of near-matches stays linear.
+  [
+    /\b((?:[A-Z0-9]+_)*(?:API_?KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|TOKEN|SECRET|PASSWORD)=["']?)(?=[^\s"'`$<]{0,200}\d)[^\s"'`$<]{8,}/g,
+    `$1${REDACTED}`,
+  ],
+  // Token formats that name their issuer, wherever they appear: GitHub, Hugging Face, OpenAI-style
+  // sk-, Slack, AWS key ids, Google.
+  [
+    /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|hf_[A-Za-z0-9]{30,}|sk-(?=[\w-]{0,200}\d)[\w-]{20,400}|xox[abprs]-[\w-]{10,}|AKIA[A-Z0-9]{16}|AIza[\w-]{35})\b/g,
+    REDACTED,
+  ],
+  [/(\bAuthorization: Bearer )[\w.~+/=-]{8,}/gi, `$1${REDACTED}`],
 ];
 
 export function redactSecrets(s: string): string {

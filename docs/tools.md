@@ -13,8 +13,8 @@ The agent has these tools. Optional ones register only when their config is pres
 | `edit`                  | Strict find-and-replace of one exact match; fails if none or several                                                                                     | yes                          | —                                                                     |
 | `write`                 | Create a new file; refuses to overwrite                                                                                                                  | yes                          | —                                                                     |
 | `bash`                  | Run a shell command (streamed output, danger-pattern warnings)                                                                                           | yes                          | —                                                                     |
-| `background_task`       | Run a shell command in the background; its output arrives when it finishes                                                                               | yes (same gate as `bash`)    | agent mode (`REIKA_BACKGROUND_TASK=0` drops it)                       |
-| `subagent`              | Spawn an isolated subagent for focused exploration                                                                                                       | no (its own tools may)       | —                                                                     |
+| `background_task`       | Run a shell command in the background; its output arrives when it finishes                                                                               | yes (same gate as `bash`)    | agent and grind mode (`REIKA_BACKGROUND_TASK=0` drops it)             |
+| `subagent`              | Spawn an isolated subagent for focused exploration (a parallel variant on a hosted subagent endpoint)                                                    | no (its own tools may)       | —                                                                     |
 | `search`                | Web search (returns title + URL + snippet, up to 8)                                                                                                      | no                           | Chrome on macOS (auto), or `REIKA_CDP_SEARCH=1` / `REIKA_SEARXNG_URL` |
 | `fetch_url`             | Fetch a URL: a page's main content as markdown, a raw text file as is, a PDF's text                                                                      | only a new URL carrying data | always registered while online                                        |
 | `mcp__<server>__<tool>` | A tool offered by a configured MCP server (one row per tool; see below)                                                                                  | yes                          | `REIKA_MCP_SERVERS`                                                   |
@@ -40,7 +40,8 @@ image with no text in it, or one OCR can't read, is refused with the reason. A P
 layer, from `pdftotext` when it is installed or PDFKit on macOS; a scanned PDF goes through system OCR
 on macOS, 20 pages at a time. Charts and figures are not in that text; with `REIKA_VISION_MODEL` set on
 macOS, `read` adds the vision model's description of the ones on the pages it returned (see
-[Images](architecture.md#images)). See
+[Images](architecture.md#images)). `fetch_url` and a pasted link to a PDF do the same for up to 3
+of the pages the result shows, and a later `read` of the saved PDF continues from there. See
 [Platforms](platforms.md#what-differs-by-platform) for what each needs off macOS.
 
 ## Approvals
@@ -84,17 +85,23 @@ A search lists the addresses it returned under its row, one per line, the same l
 chooses from. A long address keeps its host and is cut short with `…`; in `reika web` the full
 address and title are in the tooltip.
 
+Both have a model-free counterpart on the command line: `reika search "<query>"` and
+`reika fetch <url>` run the same provider choice and host policy for a script or another agent, and
+are the quickest way to see whether search works or to clear a bot check without a turn (see
+[usage](usage.md#web-search-and-pages-without-the-model)).
+
 Offline, neither web tool registers: if no interface has a routable address at startup, `search` and
 `fetch_url` are left out for the session (a scrollback line says so; restart once you are back online).
 If the network drops mid-session, the first `fetch_url` that finds no route pauses both tools for the
 rest of that turn rather than letting the model retry against nothing.
 
 They are registered in **plan** and **grind** mode as well as agent and chat, under the same
-conditions. A plan or a change sometimes turns on something the repo cannot settle (a library's docs,
+conditions. Basic mode has no tools at all, so it never gets them. A plan or a change sometimes turns on something the repo cannot settle (a library's docs,
 an API's shape, an issue the request links to), and fetching or searching is only a read, so plan
 mode's "cannot change anything" guarantee still holds. In grind the alternative is `curl`, which asks on every call
 under `safe` and has no network under `bypass` or unattended. Minimal mode stays bash-only. Each mode's
-prompt mentions them only when they are actually available.
+prompt mentions them only when they are actually available. Plan (and vibe) mode also gets its
+read-only `bash` unless `REIKA_PLAN_BASH=0`; see [Read-only bash](usage.md#read-only-bash).
 
 ## MCP servers
 
@@ -105,7 +112,8 @@ back to the `initialize` handshake (`2025-11-25`, accepting any revision back to
 shows which one each server ended up on. After that it uses `tools/list` and `tools/call`.
 
 A server inherits only `HOME`, `PATH`, `SHELL`, `TERM`, `USER`, `LOGNAME`, `TMPDIR` and the locale from
-Reika's environment, never its API keys, so anything else it needs goes in its entry's `env`.
+Reika's environment (on native Windows, a fixed set of Windows variables instead), never its API
+keys, so anything else it needs goes in its entry's `env`.
 
 Every tool a server offers is added to the **agent** tool list as `mcp__<server>__<tool>` and advertised
 with the server's own description and JSON Schema, so the model calls it like any other tool. What comes
@@ -121,8 +129,8 @@ command spellings.
 Two things are deliberate:
 
 - **Agent mode only.** Reika can't see inside an MCP tool, so it can't prove the tool doesn't write
-  files. Plan mode (which must not change the repo), chat (no filesystem or shell) and minimal and grind
-  (a fixed set of tools) therefore never get one.
+  files. Plan mode (which must not change the repo), chat (which can only read), basic (which has no tools)
+  and minimal and grind (a fixed set of tools) therefore never get one.
 - **Stdio only.** Remote HTTP/SSE servers are a different trust and auth question and are not supported.
 
 **Approval.** An MCP call the **model** makes goes through the same approval gate as everything else,
@@ -158,8 +166,8 @@ exits, each server's stdin is closed and it gets two seconds to exit on its own 
 
 The file index, the repo map, `list`, `glob` and `grep` all skip paths matched by your project's
 `.gitignore` (plus `.git/info/exclude`, which worktrees share, and any nested `.gitignore` files, scoped to their own directory
-as git does). Hardcoded skip dirs (`node_modules`, `dist`, `build`, `target`, `coverage`, `out`) apply
-on top, so even projects without a `.gitignore` get sensible exclusions. A `glob` pattern that names
+as git does). Hardcoded skip dirs (`node_modules`, `dist`, `build`, `target`, `coverage`, `out`) and
+every dot-directory apply on top, so even projects without a `.gitignore` get sensible exclusions. A `glob` pattern that names
 one of those directories (`.github/**/*.yml`, `dist/**`) looks inside it, the same as setting `path`
 to it, and a `grep` or `glob` that finds nothing lists the skipped directories it did not enter.
 

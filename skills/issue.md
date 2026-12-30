@@ -1,5 +1,6 @@
 ---
 description: read a GitHub issue with gh, then work on it
+argument-hint: <number>
 triggers: work on issue, gh issue, fix issue, look at issue, issue number
 requires: gh, github
 ---

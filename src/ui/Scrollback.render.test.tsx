@@ -146,6 +146,13 @@ describe('Scrollback system-message tone', () => {
       expect(info('lead')).toContain('\u001b[36m❯ Recovering:');
       expect(info('lead')).toContain(open(theme.muted) + ' a round.');
       expect(info()).toContain(open(theme.muted) + 'Recovering: a round.');
+      const task = frameFor({
+        role: 'system',
+        tone: 'info',
+        emphasis: 'lead',
+        content: 'Background task 1 finished: npm test (exit 1, 5s)',
+      });
+      expect(task).toContain(open(theme.warning) + 'exit 1');
     } finally {
       chalk.level = prevLevel;
     }
@@ -1244,6 +1251,66 @@ describe('Scrollback command chip', () => {
   });
 });
 
+// What the vision model said, under the read's row (#1363). The main model takes the description
+// as fact, so a misreading has to be readable here. The terminal gets the short form only: a row
+// already printed cannot be opened the way the page can open it.
+describe('Scrollback vision preview', () => {
+  const readRow = (over: Partial<Extract<Message, { role: 'tool' }>>): string =>
+    frameFor({
+      role: 'tool',
+      callId: 't1',
+      summary: 'Read report.pdf lines 1-300 of 692',
+      rowNote: 'described page 9',
+      durationMs: 87_000,
+      ...over,
+    });
+
+  it('draws the start of the description under the row, at the command tail’s indent', () => {
+    const rows = readRow({
+      visionNotes: [{ label: 'Page 9', text: 'Bar chart of median checkout latency by month.' }],
+    }).split('\n');
+    const row = rows.findIndex(l => l.includes('↳'));
+    const text = rows.findIndex(l => l.includes('Page 9: Bar chart'));
+    expect(text).toBeGreaterThan(row);
+    // Two past the `↳`, which is what COMMAND_MARGIN draws the command's tail at.
+    expect(rows[text]!.indexOf('Page 9:')).toBe(rows[row]!.indexOf('↳') + 2);
+    // Under the row, not on it: the row still ends with its timer.
+    expect(rows[row]).toContain('1m 27s');
+  });
+
+  it('draws an image read’s description with no label, the row above naming the file', () => {
+    const frame = frameFor({
+      role: 'tool',
+      callId: 't1',
+      summary: 'Read shots/home.png: image (image/png, 35270 bytes), described by the vision model',
+      visionNotes: [{ text: 'A terminal screenshot: npm test failed with 3 errors.' }],
+    });
+    expect(frame).toContain('A terminal screenshot: npm test failed');
+    expect(frame).not.toContain(': A terminal screenshot');
+  });
+
+  it('cuts a long description, holds the total, and counts what it left out', () => {
+    const long = 'latency '.repeat(100);
+    const frame = frameFor({
+      role: 'tool',
+      callId: 't1',
+      summary: 'Read report.pdf lines 1-300 of 692',
+      visionNotes: Array.from({ length: 8 }, (_, i) => ({ label: `Page ${i + 1}`, text: long })),
+    });
+    expect(frame).toContain('…');
+    expect(frame).toContain('Page 3');
+    expect(frame).toContain('(5 more described)');
+    expect(frame).not.toContain('Page 4');
+    expect(frame).not.toContain('Page 8');
+  });
+
+  it('leaves the row byte-identical with no description to show', () => {
+    const plain = readRow({});
+    expect(plain).not.toContain('Page 9:');
+    expect(readRow({ visionNotes: [] })).toBe(plain);
+  });
+});
+
 // Files a bash command changed render under its chip the way an edit's diff does (#278): a path
 // line with the stat tag, then the hunks with a line-number gutter, then what was left out.
 describe('Scrollback bash tree changes', () => {
@@ -2243,6 +2310,17 @@ describe('Scrollback tool rows after an output block', () => {
   it('gaps a result that follows a diff', () => {
     const ls = lines([edit, read('r1', 'src/a.ts')]);
     expect(rowAbove(ls, '↳ src/a.ts')).toBe('');
+  });
+
+  it('gaps a read next to one that shows what the vision model said', () => {
+    const chart: Message = {
+      role: 'tool',
+      callId: 'v1',
+      summary: 'Read chart.png: image (image/png, 35270 bytes), described by the vision model',
+      visionNotes: [{ text: 'Bar chart of latency by month.' }],
+    };
+    expect(rowAbove(lines([chart, read('r1', 'src/a.ts')]), '↳ src/a.ts')).toBe('');
+    expect(rowAbove(lines([read('r1', 'src/a.ts'), chart]), '↳ Read chart.png')).toBe('');
   });
 
   it('gaps sequential edits', () => {

@@ -45,10 +45,11 @@ const session = (over: Partial<WireState> = {}): WireState => ({
   queue: [],
   approvals: { approved: 0, declined: 0 },
   preparing: false,
+  sending: null,
   stage: null,
   modelPinned: false,
   session: null,
-  offScreen: null,
+  offScreen: [],
   workingWords: false,
   busySince: null,
   pr: null,
@@ -56,6 +57,7 @@ const session = (over: Partial<WireState> = {}): WireState => ({
 });
 
 const catalog: WireCatalog = {
+  hints: { issue: '<number>', model: '[name]' },
   models: [
     {
       name: 'default',
@@ -75,6 +77,7 @@ const catalog: WireCatalog = {
 };
 
 type MountOpts = {
+  onBloom?: () => void;
   reply?: SendResult;
   completions?: (text: string) => WireCompletion;
   session?: Partial<WireState>;
@@ -115,6 +118,7 @@ async function mount(opts: MountOpts = {}) {
           waiting={over.waiting ?? opts.waiting ?? false}
           locked={over.locked ?? opts.locked ?? false}
           restoreLine={opts.restoreLine}
+          onBloom={opts.onBloom}
         />,
       ),
     );
@@ -171,6 +175,21 @@ async function mount(opts: MountOpts = {}) {
 }
 
 describe('Composer', () => {
+  it('keeps /reika to the page, and in the box while a turn runs', async () => {
+    const onBloom = vi.fn();
+    const m = await mount({ onBloom, session: { status: 'busy' } });
+    await m.type('/reika');
+    await m.press('Enter');
+    expect(onBloom).not.toHaveBeenCalled();
+    expect(m.box().value).toBe('/reika');
+    await m.render({ session: { status: 'idle' } });
+    await m.press('Enter');
+    expect(onBloom).toHaveBeenCalledTimes(1);
+    expect(m.box().value).toBe('');
+    expect(m.sent).toEqual([]);
+    await m.unmount();
+  });
+
   it('tells the server once when the box becomes a prompt (#998)', async () => {
     const m = await mount();
     await m.type('/mo');
@@ -365,6 +384,16 @@ describe('Composer', () => {
       await m.unmount();
     });
 
+    it('shows the line a wait is for, until the wait ends', async () => {
+      const m = await mount();
+      const sending = 'read ./shot.png';
+      await m.render({ session: { preparing: true, sending, stage: 'Describing image with vis' } });
+      expect(m.container.querySelector('.composer')?.textContent).toContain(`Sending${sending}`);
+      await m.render({ session: { preparing: false } });
+      expect(m.container.querySelector('.composer')?.textContent).not.toContain(sending);
+      await m.unmount();
+    });
+
     it('Escape while a line is prepared stops it and brings the line and its image back', async () => {
       const u = uploading();
       const m = await mount({ upload: u.upload });
@@ -520,6 +549,41 @@ describe('Composer', () => {
     await m.press('Escape');
     expect(m.container.querySelector('[role="listbox"]')).toBeNull();
     expect(m.sent).toEqual([]);
+    await m.unmount();
+  });
+
+  it('draws what a command takes after its space, and never sends it', async () => {
+    const m = await mount();
+    const hint = () => m.container.querySelector('.composer-hint')?.textContent ?? null;
+    await m.type('/issue');
+    expect(hint()).toBeNull();
+    await m.type('/issue ');
+    expect(hint()).toBe('<number>');
+    expect(m.box().value).toBe('/issue ');
+    expect(m.box().getAttribute('aria-description')).toBe('<number>');
+    await m.type('/issue 4');
+    expect(hint()).toBeNull();
+    expect(m.box().getAttribute('aria-description')).toBeNull();
+    await m.press('Enter');
+    expect(m.sent).toEqual([expect.objectContaining({ type: 'submit', text: '/issue 4' })]);
+    await m.unmount();
+  });
+
+  it('Enter on a full command sends it even when it wants an argument; a partial one is filled in', async () => {
+    const m = await mount({
+      completions: text => ({
+        kind: 'command',
+        partial: text,
+        items: [{ value: '/issue', display: '/issue <number>', needsArgument: true }],
+      }),
+    });
+    await m.type('/iss');
+    await m.press('Enter');
+    expect(m.box().value).toBe('/issue ');
+    expect(m.sent).toEqual([]);
+    await m.type('/issue');
+    await m.press('Enter');
+    expect(m.sent).toEqual([expect.objectContaining({ type: 'submit', text: '/issue' })]);
     await m.unmount();
   });
 

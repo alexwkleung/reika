@@ -73,7 +73,15 @@ describe('expandPastedUrls', () => {
     extractUrl.mockResolvedValue(ok('y'.repeat(20_000)));
     const r = await expandPastedUrls('https://example.com', ask);
     expect(r.blocks[0].length).toBeLessThan(9000);
-    expect(r.blocks[0]).toContain('call fetch_url for the full page');
+    expect(r.blocks[0]).toContain('…(truncated — call fetch_url for the full page)');
+  });
+
+  // #1489: minimal mode has no `fetch_url`, so the note must not send the model to call it.
+  it('says only that a long page was cut when the turn has no fetch_url', async () => {
+    extractUrl.mockResolvedValue(ok('y'.repeat(20_000)));
+    const r = await expandPastedUrls('https://example.com', { ...ask, canFetch: false });
+    expect(r.blocks[0]).toContain('…(truncated)');
+    expect(r.blocks[0]).not.toContain('fetch_url');
   });
 
   it('warns without a block when the server returns an error', async () => {

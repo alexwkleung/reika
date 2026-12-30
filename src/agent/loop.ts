@@ -25,7 +25,8 @@ import type { NativeImage } from './attachments.js';
 import { callModel } from '../provider/client.js';
 import type { ModelResponse } from '../provider/client.js';
 import { latchesFor } from '../provider/latches.js';
-import { StreamDroppedError } from '../provider/streamdropped.js';
+import { StreamDroppedError, StreamEndedShortError } from '../provider/streamdropped.js';
+import { firstUnterminatedReply, sendsStreamEnd } from '../provider/streamend.js';
 import { observeNoteSlot, reasoningCharsBehindNote } from './noteslotmonitor.js';
 import {
   PARALLEL_FRAME,
@@ -156,6 +157,8 @@ import {
   type SubagentChanges,
   buildChangedFilesNote,
   buildCoverageNote,
+  reportSummary,
+  saveReport,
   changedFilesSummary,
   changesFromHistory,
 } from './subagentreport.js';
@@ -630,8 +633,9 @@ async function runTurnRounds(opts: {
   // is over. Progress, so it drives the busy label rather than the scrollback; nothing here is
   // remembered once the wait ends.
   onRateLimitWait?: (msLeft: number) => void;
-  // A hosted reply gone quiet part-way (#1355): milliseconds of silence so far, then 0. Busy label only.
-  onStreamStall?: (quietMs: number) => void;
+  // A hosted reply gone quiet part-way (#1355): milliseconds of silence so far, then 0; whether the
+  // machine has any route out; and milliseconds since any bytes arrived (#1410). Busy label only.
+  onStreamStall?: (quietMs: number, offline: boolean, noDataMs: number) => void;
   onPhase?: (phase: 'thinking' | 'tool') => void;
   // A subagent is running under one of this turn's tool calls (#342): true when it starts, false
   // when it returns. The parent is blocked inside the call with its own assistant message already
@@ -750,6 +754,8 @@ async function runTurnRounds(opts: {
   // Grind mode (#556): an agent turn with the grind procedure prompt and grindTools(). Same shape
   // as minimalPrompt, for the same reason.
   grindPrompt?: boolean;
+  // Basic mode (#1474): an agent turn with a one-line prompt and no tools at all. Same shape again.
+  basicPrompt?: boolean;
   // Plan refinement (#46) is for plan-mode FOLLOW-UPS: the turn revises the plan the previous turn
   // wrote. False for vibe's plan phase — vibe chains its own implementation turn off the same
   // prompt, so the next vibe prompt is a NEW task whose plan merely happens to sit right after the
@@ -803,6 +809,7 @@ async function runTurnRounds(opts: {
     mode: opts.promptMode,
     minimal: opts.minimalPrompt,
     grind: opts.grindPrompt,
+    basic: opts.basicPrompt,
     ...promptGates(
       opts.tools,
       opts.config.sandbox,
@@ -1695,9 +1702,11 @@ async function runTurnRounds(opts: {
       if (
         triggeredPlanEnabled() &&
         (opts.promptMode ?? 'agent') === 'agent' &&
-        // Minimal and grind run a fixed procedure of their own; a subagent ends in a report.
+        // Minimal and grind run a fixed procedure of their own; a subagent ends in a report, and
+        // basic has no tools to read or plan with (#1474).
         !opts.minimalPrompt &&
         !opts.grindPrompt &&
+        !opts.basicPrompt &&
         !opts.reportAtCap &&
         !triggeredPlanTried &&
         !opts.signal?.aborted
@@ -2160,6 +2169,13 @@ async function runTurnRounds(opts: {
           } catch (err) {
             if (opts.signal?.aborted) throw err;
             const plain = await send(suffix, appended);
+            // A lost connection says nothing about the prefill (#1409).
+            if (err instanceof StreamDroppedError) {
+              debugLog(
+                `[reika:debug] round=${i} compaction-report prefilled reply dropped err=${String(err)}\n`,
+              );
+              return plain;
+            }
             noteLatches.assistantPrefill = true;
             debugLog(
               `[reika:debug] round=${i} compaction-report prefill rejected, latched err=${String(err)}\n`,
@@ -2561,7 +2577,7 @@ async function runTurnRounds(opts: {
       }
       return cut;
     };
-    const requestReply = (): Promise<ModelResponse> => {
+    const requestReply = (keepShortReply: boolean): Promise<ModelResponse> => {
       // After a carried tail, a reply that opens by copying its marker is thinking written as the
       // reply (#1214): routed to the reasoning handler, so it draws as thinking and the ceiling
       // above counts it. Other rounds pass through untouched.
@@ -2581,6 +2597,7 @@ async function runTurnRounds(opts: {
         onReasoningDelta,
         onOutputDelta: live && (text => live.add(text)),
         stopCallArgs,
+        keepShortReply,
         onEngineTimings: live && ((timings, prompt) => live.engine(timings, prompt)),
         onPromptProgress: opts.onPromptProgress,
         onToolCallProgress: opts.onToolCallProgress,
@@ -2670,7 +2687,7 @@ async function runTurnRounds(opts: {
     let rawResponse: ModelResponse;
     for (let retried = false; ; retried = true) {
       try {
-        rawResponse = await requestReply();
+        rawResponse = await requestReply(retried);
         break;
       } catch (e) {
         if (!(e instanceof StreamDroppedError)) throw e;
@@ -2686,7 +2703,10 @@ async function runTurnRounds(opts: {
         opts.onMessage({
           role: 'system',
           tone: 'warn',
-          content: 'Connection dropped mid-reply — asking again.',
+          content:
+            e instanceof StreamEndedShortError
+              ? 'The server ended the stream early — asking again.'
+              : 'Connection dropped mid-reply — asking again.',
         });
         roundReasoning = '';
         spinCheckedAt = 0;
@@ -2699,6 +2719,20 @@ async function runTurnRounds(opts: {
           rawResponse = { content: '', toolCalls: undefined };
           break;
         }
+      }
+    }
+    // A reply kept without a finish signal (client.ts) is said to be possibly cut off: once for an
+    // endpoint that never sends one, every time for one that does.
+    if (rawResponse.streamUnterminated) {
+      debugLog(
+        `[reika:debug] stream-unterminated round=${i} content=${rawResponse.content.length}c\n`,
+      );
+      if (sendsStreamEnd(opts.config) || firstUnterminatedReply(opts.config)) {
+        opts.onMessage({
+          role: 'system',
+          tone: 'warn',
+          content: 'Reply ended with no finish signal — it may be cut off.',
+        });
       }
     }
     const response = pendingContinuation ? reclassifyMarkerEcho(rawResponse) : rawResponse;
@@ -3583,8 +3617,21 @@ async function runTurnRounds(opts: {
     }
     // Reasons the user typed while declining this round's calls, sent after its results (below).
     const roundDeclineFeedback: string[] = [];
+    let skippedByAbort = false;
     for (const call of toolCalls) {
-      if (opts.signal?.aborted) return;
+      // Every call needs a result, or a strict API rejects each later request of the session. A
+      // parallel subagent has already run, so it reports its own below.
+      if (opts.signal?.aborted && !parallelRuns?.has(call)) {
+        const skippedMsg: Message = {
+          role: 'tool',
+          callId: call.id,
+          summary: `${call.name} not run — the user stopped the turn before it started`,
+        };
+        opts.history.push(skippedMsg);
+        opts.onMessage(skippedMsg);
+        skippedByAbort = true;
+        continue;
+      }
       // Ahead of every other gate: half a call must not prompt, count as an edit or ground a file.
       if (isCutOff(call)) {
         const cutOffMsg: Message = {
@@ -3675,6 +3722,7 @@ async function runTurnRounds(opts: {
       let subagentFiles: ToolResult['subagentFiles'];
       let results: ToolResult['results'];
       let rowNote: ToolResult['rowNote'];
+      let visionNotes: ToolResult['visionNotes'];
       let newFigures = false;
       let exitCode: ToolResult['exitCode'];
       // How long `tool.run` took (#585), for the committed row's ` · 2m 05s`. Stamped here rather
@@ -3822,6 +3870,7 @@ async function runTurnRounds(opts: {
           subagentFiles = result.subagentFiles;
           results = result.results;
           rowNote = result.rowNote;
+          visionNotes = result.visionNotes;
           newFigures = result.newFigures === true;
           exitCode = result.exitCode;
           contentHash = result.contentHash;
@@ -4128,6 +4177,7 @@ async function runTurnRounds(opts: {
         ...(exitCode !== undefined ? { exitCode } : {}),
         ...(callDurationMs !== undefined ? { durationMs: callDurationMs } : {}),
         ...(rowNote ? { rowNote } : {}),
+        ...(visionNotes?.length ? { visionNotes } : {}),
       };
       opts.history.push(toolMsg);
       opts.onMessage(toolMsg);
@@ -4159,6 +4209,7 @@ async function runTurnRounds(opts: {
         opts.onMessage({ role: 'system', tone: 'info', emphasis: 'lead', content: planCheckoff });
       }
     }
+    if (skippedByAbort) return;
     // The user's own words, as a user message rather than inside the declined call's result: in a
     // tool result even a framed quote read to lfm2.5-24b as the environment refusing ("maybe the
     // environment doesn't support it"), 0/3 on a reason asking for an answer instead of a command.
@@ -4548,18 +4599,21 @@ function makeSpawnSubagent(
       ? claimedChanges(parallel.files)
       : await subagentChanges(before, subHistory);
     const refused = parallel?.files.refused() ?? [];
+    const payload =
+      (result || '(no output)') +
+      (coverage ? `\n\n${coverage}` : '') +
+      (parallel ? `\n\n${PARALLEL_NOTE}` : '') +
+      (refused.length > 0 ? `\n\n${buildRefusedEditsNote(refused)}` : '') +
+      (changed ? `\n\n${buildChangedFilesNote(changed)}` : '');
+    const savedTo = await saveReport(
+      payload,
+      parent.tools.map(t => t.name),
+    );
     return {
       summary:
-        (usedDifferentModel
-          ? `Subagent (${subConfig.model}) completed (${result.length} chars)`
-          : `Subagent completed (${result.length} chars)`) +
+        reportSummary(result.length, usedDifferentModel ? subConfig.model : undefined, savedTo) +
         (changed ? changedFilesSummary(changed) : ''),
-      payload:
-        (result || '(no output)') +
-        (coverage ? `\n\n${coverage}` : '') +
-        (parallel ? `\n\n${PARALLEL_NOTE}` : '') +
-        (refused.length > 0 ? `\n\n${buildRefusedEditsNote(refused)}` : '') +
-        (changed ? `\n\n${buildChangedFilesNote(changed)}` : ''),
+      payload,
       ...(changed
         ? {
             subagentFiles: changed.files.map(({ path, added, removed }) => ({

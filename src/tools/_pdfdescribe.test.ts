@@ -158,6 +158,40 @@ describe('figures in a PDF read', () => {
     expect(scanned).toHaveBeenCalledTimes(1);
   });
 
+  // #1363: the descriptions ride out for the user to read under the row, labelled by page, and
+  // only for the pages that had a figure. Display-only: the model's payload and summary are the
+  // same strings with or without them.
+  it('carries each description for the user, cached pages included', async () => {
+    pdf(3);
+    figurePages = new Set([1, 2, 3]);
+    const { figures } = reader(6, page =>
+      page === 2
+        ? { ok: true, text: 'Bar chart: May is tallest, April second.' }
+        : { ok: true, text: `chart on page ${page}` },
+    );
+    const first = await read({}, figures);
+    expect(first.visionNotes).toEqual([
+      { label: 'Page 1', text: 'chart on page 1' },
+      { label: 'Page 2', text: 'Bar chart: May is tallest, April second.' },
+      { label: 'Page 3', text: 'chart on page 3' },
+    ]);
+    const again = await read({}, figures);
+    expect(again.payload).toBe(first.payload);
+    // Already described earlier in this session, and the row still says `described pages 1–3`: the
+    // preview names them again rather than going quiet on the pages the user is looking at.
+    expect(again.visionNotes).toEqual(first.visionNotes);
+  });
+
+  it('leaves the pages it did not describe out of the preview', async () => {
+    pdf(3);
+    figurePages = new Set([1, 2, 3]);
+    const { figures } = reader(1);
+    const got = await read({}, figures);
+    expect(got.visionNotes).toEqual([{ label: 'Page 1', text: 'chart on page 1' }]);
+    const failed = await read({ offset: 1, limit: 10 }, undefined);
+    expect(failed.visionNotes).toBeUndefined();
+  });
+
   it("says so when the turn's pages are used up", async () => {
     pdf(3);
     figurePages = new Set([1, 2, 3]);

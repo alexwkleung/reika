@@ -62,6 +62,16 @@ describe('aged subagent report keeps its head (#354)', () => {
     expect(lines[lines.length - 1]).toMatch(/^\(… report continues/);
   });
 
+  it('points the cut at the saved report when there is one (#1149)', () => {
+    const path = '/tmp/reika-a1b2c3/subagent-1.txt';
+    const saved = `Subagent (qwen) completed (5000 chars; full report saved to ${path}); changed 1 file: c.ts`;
+    const { aged, stats } = serialize(history(saved, REPORT));
+    expect(stats.report).toBe(1);
+    expect(aged.split('\n').at(-1)).toContain(`read ${path} for the rest`);
+    const unsaved = serialize(history('Subagent completed (5000 chars)', REPORT)).aged;
+    expect(unsaved.split('\n').at(-1)).not.toContain('for the rest');
+  });
+
   it('keeps a short report whole, under the crumb floor', () => {
     const short = 'Chain: a → b → c.\nNot covered: d.';
     const { aged, stats } = serialize(history('Subagent completed (40 chars)', short));

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { PROTOCOL_VERSION } from '../protocol.js';
 import { runningCommand } from './livecommand.js';
+import { Bloom } from './Bloom.js';
 import { Composer, type Send, type Upload } from './Composer.js';
 import { connectionNotice, type Connection } from './connection.js';
 import { Dialogs } from './Dialogs.js';
@@ -100,9 +101,10 @@ function useFollowBottom(
     // again whatever they scrolled before.
     //
     // The height is published for CSS: the Thinking window caps to the transcript viewport less its
-    // header (transcript.css), so a long thought fills the view but its title stays on screen. The
-    // main column's bottom padding sits under the last row, so it comes out of the room; the plan
-    // checklist sits under the live thought only, so its height is published on its own.
+    // header and a few rows of air above (transcript.css), so a long thought fills the view but its
+    // title stays on screen and the block never runs to the top edge. The main column's bottom
+    // padding sits under the last row, so it comes out of the room; the plan checklist sits under
+    // the live thought only, so its height is published on its own.
     const syncRoom = () => {
       const main = el.firstElementChild as HTMLElement | null;
       const cs = main && typeof getComputedStyle === 'function' ? getComputedStyle(main) : null;
@@ -173,6 +175,13 @@ export function App({
   }, [title]);
   const restoreLine = useRef<() => void>(() => {});
   const hold = useTypingHold(s.dialogs[0]?.id ?? null);
+  const [blooming, setBlooming] = useState(false);
+  const endBloom = useCallback(() => setBlooming(false), []);
+  const quiet = s.session?.status === 'idle' && !s.session.preparing && s.dialogs.length === 0;
+  // A turn or a dialog ends it, or it would start over when that closed.
+  useEffect(() => {
+    if (!quiet) setBlooming(false);
+  }, [quiet]);
   return (
     <div className="app">
       <TooltipLayer />
@@ -212,6 +221,7 @@ export function App({
       </main>
       <div className="app-controls">
         <div className="app-column">
+          {blooming && quiet ? <Bloom onDone={endBloom} /> : null}
           {/* In the controls, so it sits centred over the input box rather than at the window edge. */}
           {following ? null : (
             <button type="button" className="app-jump" onClick={jump}>
@@ -235,6 +245,7 @@ export function App({
             dialogs={s.dialogs}
             send={send}
             upload={upload}
+            currentCwd={s.session?.cwd ?? null}
             onDontSend={() => restoreLine.current()}
             held={hold.held}
           />
@@ -248,6 +259,7 @@ export function App({
             locked={s.versionMismatch !== null}
             restoreLine={restoreLine}
             onKey={hold.onKey}
+            onBloom={() => setBlooming(true)}
           />
           <StatusLine
             session={s.session}

@@ -2,11 +2,15 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import ignore from 'ignore';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { PayloadStore } from '../store/payloads.js';
 import type { Config, ContextBundle, Message, Tool, Usage } from '../types.js';
 import { noticeLead } from '../display/scrollbackrules.js';
+import { resetStreamEnd } from '../provider/streamend.js';
 import { runTurn } from './loop.js';
+
+// What each endpoint has sent before outlives a test; a reused port would carry it over.
+beforeEach(() => resetStreamEnd());
 
 // A real server and socket: the drop is undici's own error, not a scripted one.
 const bundle: ContextBundle = {
@@ -65,6 +69,13 @@ const dropped =
     send(res, delta);
     drop(res);
   };
+// A server or proxy closing the body cleanly: no error, and no finish_reason or [DONE] either.
+const short =
+  (delta: object): Reply =>
+  res => {
+    send(res, delta);
+    res.end();
+  };
 
 async function turn(replies: Reply[], extra: Partial<Parameters<typeof runTurn>[0]> = {}) {
   const bodies: string[] = [];
@@ -108,7 +119,10 @@ async function turn(replies: Reply[], extra: Partial<Parameters<typeof runTurn>[
   const notices = messages.flatMap(m =>
     m.role === 'system' && m.content.includes('asking again') ? [m.content] : [],
   );
-  return { bodies, history, usage, resets, error, notices };
+  const warns = messages.flatMap(m =>
+    m.role === 'system' && m.tone === 'warn' ? [m.content] : [],
+  );
+  return { bodies, history, usage, resets, error, notices, warns };
 }
 
 describe('a connection lost mid-reply', () => {
@@ -183,5 +197,85 @@ describe('a connection lost mid-reply', () => {
     expect(t.error).toBeUndefined();
     expect(t.bodies).toHaveLength(1);
     expect(t.history.at(-1)).toMatchObject({ role: 'assistant', interrupted: true });
+  });
+});
+
+describe('a stream closed cleanly mid-reply', () => {
+  const probe: Tool = {
+    name: 'probe',
+    description: 'probe',
+    parameters: { type: 'object', properties: {} },
+    run: async () => ({ summary: 'probed' }),
+  };
+  // A reply that ended with a finish_reason and [DONE]: this endpoint ends streams the documented
+  // way, so one that merely stops is a cut-off.
+  const called =
+    (name: string): Reply =>
+    res => {
+      send(res, call(name), 'tool_calls');
+      res.end('data: [DONE]\n\n');
+    };
+
+  it('asks again when the endpoint has ended a stream properly before', async () => {
+    const t = await turn(
+      [called('probe'), short({ content: 'half a rep' }), whole('the whole reply')],
+      { tools: [probe] },
+    );
+    expect(t.error).toBeUndefined();
+    expect(t.bodies).toHaveLength(3);
+    expect(t.bodies[2]).toBe(t.bodies[1]);
+    expect(t.history.at(-1)).toMatchObject({ role: 'assistant', content: 'the whole reply' });
+    expect(JSON.stringify(t.history)).not.toContain('half a rep');
+    expect(t.notices).toHaveLength(1);
+    expect(noticeLead(t.notices[0])).toBe('The server ended the stream early');
+  });
+
+  it('keeps the text and warns when the retry ends short too', async () => {
+    const t = await turn([called('probe'), short({ content: 'one' }), short({ content: 'two' })], {
+      tools: [probe],
+    });
+    expect(t.error).toBeUndefined();
+    expect(t.bodies).toHaveLength(3);
+    expect(t.history.at(-1)).toMatchObject({ role: 'assistant', content: 'two' });
+    expect(t.notices).toHaveLength(1);
+    expect(noticeLead(t.warns.at(-1)!)).toBe('Reply ended with no finish signal');
+  });
+
+  it('gives up when the retry ends short inside a tool call, without running it', async () => {
+    let runs = 0;
+    const counted: Tool = {
+      ...probe,
+      run: async () => {
+        runs++;
+        return { summary: 'probed' };
+      },
+    };
+    const t = await turn([called('probe'), short(call('probe')), short(call('probe'))], {
+      tools: [counted],
+    });
+    expect(runs).toBe(1);
+    expect(t.bodies).toHaveLength(3);
+    expect(t.error?.message).toContain('ended the stream part-way through the reply');
+    expect(t.notices).toHaveLength(1);
+  });
+
+  it('keeps the reply and warns on an endpoint that never sends a finish_reason or [DONE]', async () => {
+    const t = await turn([short({ content: 'maybe cut off' })]);
+    expect(t.error).toBeUndefined();
+    expect(t.bodies).toHaveLength(1);
+    expect(t.history.at(-1)).toMatchObject({ role: 'assistant', content: 'maybe cut off' });
+    expect(t.notices).toHaveLength(0);
+    expect(t.warns).toHaveLength(1);
+    expect(noticeLead(t.warns[0])).toBe('Reply ended with no finish signal');
+  });
+
+  it('warns once, not every round, on an endpoint that never sends either', async () => {
+    const t = await turn(
+      [short(call('probe')), short(call('probe')), short({ content: 'the answer' })],
+      { tools: [probe] },
+    );
+    expect(t.error).toBeUndefined();
+    expect(t.bodies).toHaveLength(3);
+    expect(t.warns).toHaveLength(1);
   });
 });

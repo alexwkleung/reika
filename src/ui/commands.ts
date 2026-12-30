@@ -4,49 +4,82 @@ import { parsePlanSteps } from '../agent/plantrack.js';
 export type CommandSpec = {
   name: string;
   desc: string;
+  // What to type after the name: `<x>` required, `[x]` when the bare command does something useful.
+  // Unset means it takes nothing.
+  args?: string;
 };
 
 export const COMMANDS: CommandSpec[] = [
   { name: 'help', desc: 'show this list' },
   { name: 'new', desc: 'reset conversation, tokens, mode' },
   { name: 'clear', desc: 'alias of /new' },
-  { name: 'cd', desc: 'change cwd (re-indexes repo map)' },
+  { name: 'cd', args: '<path>', desc: 'change cwd (re-indexes repo map)' },
+  {
+    name: 'worktree',
+    args: '<name> [prompt]',
+    desc: 'make a worktree beside the repo on branch <name>, move the session there, then send the prompt if there is one',
+  },
   { name: 'shell', desc: 'enter shell mode (raw bash, no model)' },
-  { name: 'chat', desc: 'enter chat mode (no filesystem/shell tools; isolated context)' },
+  {
+    name: 'chat',
+    args: '[prompt]',
+    desc: 'enter chat mode (reads files and the web, changes nothing; isolated context)',
+  },
+  {
+    name: 'basic',
+    args: '[prompt]',
+    desc: 'enter basic mode (plain conversation, no tools; isolated context)',
+  },
   {
     name: 'plan',
+    args: '[prompt]',
     desc: 'enter plan mode (read-only exploration; ends with a written plan — send another message to refine it)',
   },
-  { name: 'vibe', desc: 'enter vibe mode (every prompt plans first, then implements the plan)' },
+  {
+    name: 'vibe',
+    args: '[prompt]',
+    desc: 'enter vibe mode (every prompt plans first, then implements the plan)',
+  },
   {
     name: 'minimal',
+    args: '[prompt]',
     desc: 'enter minimal mode (shell only; no repo map, project summary, or AGENTS.md loaded)',
   },
   {
     name: 'grind',
+    args: '[prompt]',
     desc: 'enter grind mode (works through a verify-everything procedure; bash, read, edit)',
   },
-  { name: 'agent', desc: 'return to agent mode' },
+  {
+    name: 'agent',
+    args: '[prompt]',
+    desc: 'return to agent mode',
+  },
   {
     name: 'implement',
+    args: '[guidance]',
     desc: 'execute the plan above (from plan mode: pick agent, minimal, or grind to run it in)',
   },
   { name: 'compact', desc: 'fold older context into a recap now (compaction note, then fold)' },
   {
     name: 'model',
-    desc: 'pick a model/profile interactively (/model <name> switches directly, even to a model not in your config)',
+    args: '[name]',
+    desc: 'pick a model/profile interactively (a name switches directly, even to a model not in your config)',
   },
   {
     name: 'approvals',
-    desc: 'toggle session auto-approve (on|off; bare command opens the picker)',
+    args: '[on|off]',
+    desc: 'toggle session auto-approve (bare command opens the picker)',
   },
   {
     name: 'unattended',
-    desc: 'toggle unattended — decline instead of prompting while you are away (on|off; bare command opens the picker)',
+    args: '[on|off]',
+    desc: 'toggle unattended — decline instead of prompting while you are away (bare command opens the picker)',
   },
   {
     name: 'anon',
-    desc: 'toggle anonymized display — hides your name, email, and account slugs (on|off; bare command opens the picker)',
+    args: '[on|off]',
+    desc: 'toggle anonymized display — hides your name, email, and account slugs (bare command opens the picker)',
   },
   { name: 'cwd', desc: 'show working directory' },
   { name: 'tokens', desc: 'show token usage this session' },
@@ -57,19 +90,23 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: 'search',
+    args: '<query>',
     desc: 'search the web for a query (needs a search provider; the model runs it and answers from the results)',
   },
   {
     name: 'copy',
+    args: '[n|code]',
     desc: 'copy the last reply to the clipboard as markdown (/copy <n> for an earlier one, /copy code for the last code block)',
   },
   { name: 'stats', desc: 'show full session summary' },
   {
     name: 'save',
+    args: '[--raw]',
     desc: 'save the full conversation to ~/.config/reika/history, even mid-turn (--raw skips redaction)',
   },
   {
     name: 'resume',
+    args: '[all|root]',
     desc: 'resume a saved session — this project auto-saves as you go (chat mode: chats; all; root: the /save files)',
   },
   { name: 'exit', desc: 'exit Reika' },

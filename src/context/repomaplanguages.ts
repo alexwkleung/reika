@@ -62,6 +62,13 @@ const exportListNames: NameListPattern['names'] = (match, isImported) =>
 const singleNameUnlessImported: NameListPattern['names'] = (match, isImported) =>
   isImported(match[1]) ? [] : [match[1]];
 
+// The calls a default export is commonly wrapped in, up to the wrapped component: `memo(`,
+// `React.forwardRef<Ref, Props>(`, `connect(mapState)(`, and any of them nested. A short list, since
+// in `export default defineConfig(options)` the argument is not what the file exports.
+const WRAPPED_DEFAULT_EXPORT =
+  /^export\s+default\s+(?:(?:React\s*\.\s*)?(?:memo|forwardRef|observer)\s*(?:<[^<>()]*>\s*)?\(\s*|connect\s*(?:<[^<>()]*>\s*)?\([^()]*\)\s*\(\s*)+/
+    .source;
+
 // What can hold a bracket or comma that is not structure (comments, strings, templates, regex
 // literals), then the structure itself.
 const JS_OBJECT_TOKEN =
@@ -154,6 +161,15 @@ const JS_TS_PATTERNS: Language['patterns'] = [
   // `export default App`, where App is defined above.
   {
     re: /^export\s+default\s+(?!(?:function|class|async|null|undefined|true|false)\b)([A-Za-z_]\w*)\s*;?\s*$/gm,
+    names: singleNameUnlessImported,
+  },
+  // `export default memo(function App() {})`, then `export default memo(App)`.
+  new RegExp(`${WRAPPED_DEFAULT_EXPORT}function\\b\\s*\\*?\\s*(\\w+)`, 'gm'),
+  {
+    re: new RegExp(
+      `${WRAPPED_DEFAULT_EXPORT}(?!(?:function|class|async|null|undefined|true|false)\\b)([A-Za-z_]\\w*)\\s*[,)]`,
+      'gm',
+    ),
     names: singleNameUnlessImported,
   },
   /^export\s+(?:declare\s+)?(?:async\s+)?function\b\s*\*?\s*(\w+)/gm,

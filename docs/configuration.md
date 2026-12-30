@@ -10,10 +10,10 @@ Config sources, in precedence order (higher wins):
 
 The project `.env` belongs to whatever repo you open, so it is read narrowly: only `REIKA_*` keys,
 and never the ones that change the sandbox, approvals, endpoints, keys or MCP servers
-(`REIKA_SANDBOX`, `REIKA_SANDBOX_WRITE_PATHS`, `REIKA_AUTO_APPROVE`, `REIKA_MCP`, `REIKA_MCP_SERVERS`, `REIKA_PASTE_FETCH`,
-`REIKA_SKILL_AUTO`, `REIKA_URL_GROUNDING`, `REIKA_CDP_SEARCH`, `REIKA_CDP_PORT`,
-`REIKA_DEBUG_FILE`, `REIKA_CHROME_PATH`, `REIKA_MODE_MODELS`, `REIKA_SPILL_STATS_FILE`, and every
-key ending in `_URL` or `_API_KEY`). Set those in your shell or the
+(`REIKA_SANDBOX`, `REIKA_SANDBOX_WRITE_PATHS`, `REIKA_AUTO_APPROVE`, `REIKA_MCP`, `REIKA_MCP_SERVERS`,
+`REIKA_PASTE_FETCH`, `REIKA_PDF_VISION_PAGES`, `REIKA_SKILL_AUTO`, `REIKA_URL_GROUNDING`,
+`REIKA_CDP_SEARCH`, `REIKA_CDP_PORT`, `REIKA_DEBUG_FILE`, `REIKA_CHROME_PATH`, `REIKA_MODE_MODELS`,
+`REIKA_SPILL_STATS_FILE`, and every key ending in `_URL` or `_API_KEY`). Set those in your shell or the
 global file; Reika prints a warning naming any it ignored.
 
 The keys are grouped by area below. In each table, the **Default** column is what Reika uses when
@@ -31,7 +31,7 @@ window.
 | `REIKA_API_KEY`      | `no-key`                   | Cloud API key (any non-empty for local)                                                                                                                                                     |
 | `REIKA_PROFILES`     | _unset_                    | Comma-separated names of extra profiles, each defined by `REIKA_<NAME>_MODEL` / `_BASE_URL` / `_API_KEY` (plus optional `_MAX_TOKENS` / `_CONTEXT_WINDOW` / `_MIN_GEN_TOKENS` / `_VISION`). |
 | `REIKA_MODE_MODELS`  | _unset_                    | Model each mode runs on, as `<mode>=<model\|profile>` pairs: `plan=kimi,grind=qwen3-coder`.                                                                                                 |
-| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, or `chat` (shell isn't a launchable default).                                                                      |
+| `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, `chat` or `basic` (shell isn't a launchable default).                                                              |
 
 - **`REIKA_MODEL`** — First is the default; switch with `/model <name>`
 - **`REIKA_PROFILES`** — For a model behind a different endpoint or key. `REIKA_<NAME>_MODEL` takes
@@ -43,8 +43,9 @@ window.
   for the rest of the session (`/new` keeps that model, and the map applies again). Values are
   profile names or `REIKA_MODEL` models; an entry naming neither is ignored, with a line at startup.
   `shell` runs no model, so it takes no entry. See [Per-mode models](#per-mode-models)
-- **`REIKA_DEFAULT_MODE`** — Unrecognized values fall back to `agent`. `REIKA_PLAN_EXPERIMENT=1`
-  is the legacy alias for `plan`; an explicit `REIKA_DEFAULT_MODE` wins
+- **`REIKA_DEFAULT_MODE`** — Unrecognized values fall back to `agent` (or to `plan` when
+  `REIKA_PLAN_EXPERIMENT=1`, the legacy alias for `plan`, is also set); a recognized
+  `REIKA_DEFAULT_MODE` wins over both
 
 ## Context, generation and limits
 
@@ -82,7 +83,9 @@ window.
 | `REIKA_TYPECHECK`           | `1`                     | The post-edit typecheck: after a turn's edits Reika runs the project's own `tsc --noEmit` and sends the model back to fix errors the edits introduced. `0` turns the whole check off.                                                                                                                                                                                                                         |
 | `REIKA_REQUEST_TIMEOUT_MS`  | `0` (wait indefinitely) | How long the model server may send **nothing at all** before the request is aborted, ms.                                                                                                                                                                                                                                                                                                                      |
 
-- **`REIKA_AUTO_APPROVE`** — Leave it unset to keep `/approvals off` available as a session toggle;
+- **`REIKA_AUTO_APPROVE`** — `--yolo` (or `--bypass`) is `bypass` for one launch, and `--no-sandbox`
+  is `REIKA_SANDBOX=0`; see [Launch flags](usage.md#launch-flags). To run `bypass` on a throwaway copy
+  of the project, see [Running in a container](containers.md). Leave it unset to keep `/approvals off` available as a session toggle;
   an explicit `safe` or `bypass` overrides the toggle
 - **`REIKA_UNATTENDED`** — The model is told nobody was there to approve, so it carries on without
   the step or leaves it for you. Each turn ends with a `Declined while unattended` notice listing
@@ -92,7 +95,7 @@ window.
   the starting state; `/unattended on\|off` switches it mid-session, though whether `ask_user` is
   offered stays as it was at launch. The status bar shows an `unattended` chip
 - **`REIKA_SANDBOX`** — Writes are confined to the working directory and the temp and cache dirs.
-  Network is denied except for loopback and unflagged `git`/`gh` reads (`gh pr view`, `git fetch`),
+  Network is denied except for loopback and unflagged `git`/`gh`/`glab`/`hf` reads (`gh pr view`, `git fetch`),
   so a local model server, a test suite's own listener and the shipped `/issue` and `/review` skills
   all work. A command the danger scan flags asks you first and, once you approve it, runs
   unsandboxed, which is what lets `npm install` or `git push` work without a proxy. Under `bypass`
@@ -107,7 +110,7 @@ window.
   creates repos in a temp dir fails under the sandbox. `git worktree add` is the exception, with
   `git worktree move` and `repair`: they prompt, and run outside the sandbox once you approve them (under
   `bypass`, with no prompt, they still fail). A sandboxed command runs with
-  `REIKA_SANDBOXED=1` set, so a suite can skip those tests itself, as Reika's own does. Electron and Chromium can't start their own
+  `REIKA_SANDBOXED=1` set (the only `REIKA_*` variable any command inherits), so a suite can skip those tests itself, as Reika's own does. Electron and Chromium can't start their own
   sandbox inside this one, so a model launching one passes `--no-sandbox` (the GPU still works) and a
   temp `--user-data-dir`; Reika tells it so when a launch fails. Building a DMG writes into the
   mounted image under `/Volumes`, which stays refused unless `REIKA_SANDBOX_WRITE_PATHS` allows it.
@@ -207,8 +210,9 @@ window.
   reported as a failure, not replaced by the OCR text
 - **`REIKA_PDF_VISION_PAGES`** — Only with `REIKA_VISION_MODEL` set. `read` describes up to 3 new pages
   at a time until the turn has used this many; pages already described are free. Lower it when a page
-  takes long on your vision model. An `@`-mentioned PDF has its own limit of 3 pages, or this one if it
-  is lower
+  takes long on your vision model. An `@`-mentioned PDF, a pasted link to one and `fetch_url` each
+  have their own limit of 3 pages per fetch, or this one if it is lower: a fetch blocks the submit
+  until those pages are described
 - **`REIKA_OCR_LANGS`** — Unset uses the platform recognizer's default. Windows uses only the
   first entry. On Linux, BCP-47 tags map to Tesseract traineddata codes (for example `en-US` →
   `eng`, `ja-JP` → `jpn`, `zh-CN`/`zh-Hans` → `chi_sim`, `zh-TW`/`zh-Hant` → `chi_tra`, `ko-KR` →
@@ -242,7 +246,9 @@ window.
 | `REIKA_MAX_SEARCHES_PER_TURN` | `30`    | Cap `search` calls per user turn (prevents runaway / quota burn)                                                            |
 | `REIKA_MAX_FETCHES_PER_TURN`  | `30`    | Cap `fetch_url` calls per user turn                                                                                         |
 
-- **`REIKA_SEARXNG_URL`** — `fetch_url` is registered either way
+- **`REIKA_SEARXNG_URL`** — `fetch_url` is registered either way. The instance needs two things in its
+  own `settings.yml`: `json` in `search.formats`, and, if the engines block it, a proxy. See
+  [Setting up SearXNG](#setting-up-searxng)
 - **`REIKA_CDP_SEARCH`** — Drives a real Chrome over CDP for `search`; unset means **auto**. Three
   things to know:
   - **When it is on** — On macOS it is used whenever Chrome or Chromium is installed. Elsewhere it
@@ -256,9 +262,42 @@ window.
     binary exists. Then it starts a separate instance in the background on its own profile at
     `~/.config/reika/chrome`. It is never focused on macOS and never headless (a fresh headless
     profile is what gets challenged), and it is reused across searches and shuts down after 10 idle
-    minutes
+    minutes. A tab left open on a bot check outlives the run that raised it: it is recorded in
+    `reika-search.json` beside that profile, reused by the next run that meets the same check, and
+    closed once the check is solved
 - **`REIKA_CDP_PORT`** — An instance already listening here is reused rather than relaunched
 - **`REIKA_PASTE_FETCH`** — A link the prompt reads as a request for (the prompt is nothing but the link(s), or a read verb opens it, e.g. "summarize https://…"; the verb list is English-only) is fetched without asking; any other link gets a confirm first. `ask` (the default) asks in the TUI and leaves the link alone in headless runs. `apply` (also `1` or `true`) still asks in the TUI but fetches without asking in headless runs. `always` asks about every link, a bare one included (headless leaves them all). `off` never fetches, and any value Reika doesn't recognize, `0` included, counts as `off`, since each pasted link is an outbound request. In the dialog, `Send as typed` leaves the model free to open the link itself; `Send, but don't open the link` refuses its `fetch_url` on that link for the rest of the turn. See [Pasted URLs](skills.md#pasted-urls)
+
+### Setting up SearXNG
+
+Chrome search is the recommended option on a machine with a desktop: it is built in, needs no server,
+and search engines block it far less. On macOS it is already on if Chrome is installed; elsewhere set
+`REIKA_CDP_SEARCH=1`. Use SearXNG on a machine with no desktop, or if you already run an instance. When
+Chrome search is on, it is used instead of SearXNG, so set `REIKA_CDP_SEARCH=0` to use your instance.
+
+Reika asks the instance for JSON, which SearXNG has off by default and refuses with a `403`. Turn it on
+in the instance's `settings.yml` and restart it:
+
+```yaml
+search:
+  formats:
+    - html
+    - json
+```
+
+If the engines answer with CAPTCHAs or rate limits, give SearXNG a proxy in the same file. Several are
+used in turn, and `socks5h://` works too:
+
+```yaml
+outgoing:
+  proxies:
+    all://:
+      - http://user:pass@proxy.example.com:8080
+```
+
+Reika has no proxy setting for this because it would not help: the engines see the address SearXNG
+connects from, not Reika's. All options are in
+[SearXNG's outgoing settings](https://docs.searxng.org/admin/settings/settings_outgoing.html).
 
 ## Skills and prompts
 
@@ -302,7 +341,7 @@ window.
 - **Tools** — Every tool it finds joins the **agent** tool list as `mcp__<server>__<tool>` and
   becomes a `/<server>:<tool>` slash command; `/mcp` lists them. Agent mode only: Reika can't see
   what an MCP tool does, so plan, chat, minimal and grind never get one: each makes a promise that
-  rests on its tool list (plan can't change files, chat has no filesystem, minimal and grind have a
+  rests on its tool list (plan can't change files, chat can only read, minimal and grind have a
   fixed set of tools)
 - **Approval** — A tool call goes through the approval gate with no danger warnings: under `safe`
   it runs, under `off` it asks, and under `bypass` it runs without asking. Set `"approve": "always"`
@@ -362,7 +401,7 @@ window.
 | `REIKA_DEDUP_PAYLOADS`      | `1`               | Replaces a tool result that repeats an earlier one byte for byte (a trail of summaries like `Read A / Read A / Read A`, or two identical reads in one round) with a short stub pointing back at the first copy.                                                                                                                                                                                                                                               |
 | `REIKA_CONTEXT_NOTICE`      | `1`               | One standing line in the trailing note once the counter passes 60% of the point where older tool output starts getting summarized: how much of the limit is in use, roughly how many default read pages would cross it, and to read narrowly (`offset`/`limit`, `grep` first, `subagent` where that tool is offered) rather than re-read. Agent and grind turns, and quantized to whole tenths so its bytes change only at a band crossing. `0` turns it off. |
 | `REIKA_PREFIX_STABLE`       | `1` with a window | Keeps requests append-only between the points where context is shrunk, so the engine's prompt cache stays valid. Tool output stays in full and is collapsed in one batch at the compaction threshold instead of every round, and loop and plan nudges go in a trailing note instead of the system prompt.                                                                                                                                                     |
-| `REIKA_AGE_LOW_FRACTION`    | `0.7`             | How far below the compaction threshold each shrink sheds context under `REIKA_PREFIX_STABLE`, as a fraction (clamped to 0.3–0.95; ignored when that is off).                                                                                                                                                                                                                                                                                                  |
+| `REIKA_AGE_LOW_FRACTION`    | `0.7`             | How far below the compaction threshold each shrink sheds context under `REIKA_PREFIX_STABLE`, as a fraction; a value outside 0.3–0.95 falls back to the default 0.7, and the key is ignored when that is off.                                                                                                                                                                                                                                                 |
 | `REIKA_AGE_ARGS`            | `1`               | Lets each shrink under `REIKA_PREFIX_STABLE` also cut old tool-call arguments (an edit's text, a long shell command) down to a short stub, after the older tool output has gone. Their effect is already in the files and the results. `0` turns it off.                                                                                                                                                                                                      |
 | `REIKA_NOTE_SLOT`           | _unset_           | Where the per-round note goes under `REIKA_PREFIX_STABLE`. Unset, Reika probes a local server and moves the note onto the last tool result when the chat template would hide earlier reasoning behind it (#827). `tool` or `user` forces one.                                                                                                                                                                                                                 |
 | `REIKA_PRESERVE_THINKING`   | _unset_           | `0` stops sending `chat_template_kwargs: {preserve_thinking: true}` to local servers, reproducing an engine that ignores it. For measuring #827; leave unset.                                                                                                                                                                                                                                                                                                 |
@@ -383,10 +422,10 @@ window.
 | `REIKA_VERBATIM_ABORT`      | `1`               | Cuts a single runaway reasoning block mid-stream instead of letting it run to the `max_tokens` limit. It cuts on a self-repeat ratio that tightens as the block grows, or on an absolute length ceiling for spirals that circle without repeating words. A length cut with little repetition is carried forward like a token-limit cut (`REIKA_CONTINUE`); a degenerate one recovers by mode (plan mode writes the plan, agent mode gets a nudge).            |
 | `REIKA_REASONING_CEIL`      | `32000`           | The absolute length, in chars (≈ 8000 tokens), at which `REIKA_VERBATIM_ABORT` cuts a single reasoning block whatever its repeat ratio. A measurement knob: lower it to reach the ceiling cut in a bench run. Must be a positive integer; anything else keeps the default. Leave unset otherwise.                                                                                                                                                             |
 | `REIKA_CONTENT_SPIN`        | `1`               | Cuts a reply that repeats itself almost word for word in its visible output (ratio ≥0.8 past 16,000 chars) rather than letting it run to the `max_tokens` limit. Stricter than the reasoning cut: content is the deliverable, and a long table or switch-heavy code repeats its shape legitimately. The round is discarded and retried with a notice naming the repetition. Covers a tool call that repeats too. `0` turns it off.                            |
-| `REIKA_SELF_AWARE`          | `1`               | One line in the agent and plan prompts saying the model runs inside reika, with the paths to the shipped `docs/`, the skills directories and the saved sessions. It is scoped to questions about Reika itself, so it doesn't pull the model into those paths otherwise.                                                                                                                                                                                       |
+| `REIKA_SELF_AWARE`          | `1`               | One line in the agent and plan prompts saying the model runs inside reika, with the paths to the skills directories and the saved sessions (and to the repo's `docs/` when running from a checkout). It is scoped to questions about Reika itself, so it doesn't pull the model into those paths otherwise.                                                                                                                                                   |
 | `REIKA_CALLER_CHECK`        | `1`               | One agent-prompt rule: after changing what a function accepts, returns or throws, find and read every caller and fix any the change breaks.                                                                                                                                                                                                                                                                                                                   |
 | `REIKA_COMMIT_TRAILERS`     | `1`               | One line in the agent and grind prompts: write only the commit message or PR description, and never add attribution trailers (`Co-Authored-By:`, `Signed-off-by:`) or "Generated with …" footers, even when the history the model read carries them. Commit authorship is the user's. `0` removes the line.                                                                                                                                                   |
-| `REIKA_SPILL`               | `1`               | Saves an over-cap `grep`/`glob`/`bash` result to a temp file for the session and adds its path to what the model sees, so the part the cap drops stays reachable. The model reads the file with `read` or `grep` instead of re-running the search or command.                                                                                                                                                                                                 |
+| `REIKA_SPILL`               | `1`               | Saves an over-cap `grep`/`glob`/`bash` result, and any subagent report over 2KB, to a temp file for the session and adds its path to what the model sees, so the part the cap drops stays reachable. The model reads the file with `read` or `grep` instead of re-running the search or command.                                                                                                                                                              |
 
 - **`REIKA_COMPACTION_REPORT`** — Notes are numbered per session, and each one replaces the last;
   there is one retry if the reply carried no note. `0` goes back to a recap that only lists reads.
@@ -447,7 +486,7 @@ window.
   request about to be sent carries, and behind the trailing note under `REIKA_PREFIX_STABLE` so the
   warm prefix needs no mirror. It says where the window sits BEFORE a shed, which the harness already
   computes and until now showed only to you; the band (60%) is a guess until it is run against a
-  baseline. Plan mode has its own fill ladder on the same number, chat has no file tools, and a
+  baseline. Plan mode has its own fill ladder on the same number, chat has nothing to edit, and a
   subagent has its own report directive, so all three are left out. `0` turns it off
 - **`REIKA_PREFIX_STABLE`** — Cuts per-round prompt re-processing on llama.cpp, especially for
   SWA/hybrid-memory models, which re-process the whole prompt on any change to the part of the prompt the engine has cached. The cost
@@ -539,6 +578,7 @@ window.
 | `REIKA_INPUT_FLOOR`   | `1`     | Experimental. Keeps the input box on the terminal's bottom rows: the live frame fills the screen from startup and never gets shorter than the space it holds. `0` restores the frame that follows its content. |
 | `REIKA_BASIC_GLYPHS`  | auto    | Draws the UI with glyphs a basic console font carries (`●`, `└`, `│`, square borders, an ASCII spinner) in place of the ones it lacks (`⏺`, `↳`, `▎`, rounded borders, braille).                               |
 | `REIKA_WORKING_WORDS` | `1`     | Rotates garden, perfumery and plain verbs on the busy line ("Blooming…", "Steeping…", "Pondering…"); `0` shows "Working". The web page follows it too.                                                         |
+| `REIKA_BLOOM`         | unset   | `1` lets something bloom at startup. It has been known to answer to its name, too.                                                                                                                             |
 | `REIKA_PR_BADGE`      | `1`     | Shows the current branch's pull request in the status bar, looked up with `gh pr view`. `0` turns it off, and Reika then makes no GitHub requests of its own. The web page follows it too.                     |
 
 - **`REIKA_SYNC_OUTPUT`** — Ink paints a frame by erasing and redrawing, in three separate writes
@@ -667,7 +707,7 @@ REIKA_MODE_MODELS=plan=kimi,chat=qwen3.5-9b
 
 Each value is anything `/model <name>` accepts: a named profile, or one of `REIKA_MODEL`'s models
 (which uses the profile that serves it). The modes are `agent`, `plan`, `vibe`, `minimal`,
-`grind` and `chat`; `shell` runs no model, so it takes no entry.
+`grind`, `chat` and `basic`; `shell` runs no model, so it takes no entry.
 
 What it does, in order:
 
@@ -691,7 +731,7 @@ not remembered: the next session opens in the mode before it). When it
 does, the scrollback says so (`Resumed plan mode and profile 'kimi' (kimi-k2) from the last
 session.`). The precedence is:
 
-1. **Given at launch** — `REIKA_MODEL=x reika`, or an `export` in your shell rc. A model the shell
+1. **Given at launch** — `reika --mode plan`, `reika --profile kimi`, `REIKA_MODEL=x reika`, or an `export` in your shell rc. A model the shell
    hands Reika is what _this_ session should run, and beats everything below.
    `REIKA_DEFAULT_MODE=plan reika` names the mode instead: it picks the mode, and that mode's own
    model from the next line comes with it.
@@ -701,7 +741,7 @@ session.`). The precedence is:
 3. **The last session** — `state.json`.
 4. **`.env` files** — `REIKA_DEFAULT_MODE` / `REIKA_MODEL` there are the defaults the saved state overrides.
 
-Only the launchable modes are remembered (agent, plan, vibe, minimal, grind, chat); ending in
+Only the launchable modes are remembered (agent, plan, vibe, minimal, grind, chat, basic); ending in
 shell keeps the last mode on record. A mode's own model is never saved as a profile: it is
 read from `REIKA_MODE_MODELS` again on every launch, so removing an entry puts the session back on
 its own model rather than leaving it stuck on that mode's. A saved profile the config no longer has

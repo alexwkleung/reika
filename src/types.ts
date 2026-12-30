@@ -148,6 +148,8 @@ export type Message =
       durationMs?: number;
       // See ToolResult.rowNote.
       rowNote?: string;
+      // See ToolResult.visionNotes.
+      visionNotes?: VisionNote[];
       nested?: boolean;
     }
   | { role: 'error'; content: string; nested?: boolean }
@@ -294,9 +296,18 @@ export type ToolResult = {
   // What the call did beyond its summary, drawn before the row's timer ("described page 2").
   // Display-only, like `diff`: in `summary` it would make a repeated call look like a new one.
   rowNote?: string;
+  // What the vision model said, so a misreading is visible on screen instead of only in the
+  // payload the main model takes as fact (#1363). Display-only, like `diff`: summary and payload
+  // are byte-identical with or without it. The terminal draws the start of it under the row; the
+  // page can open it to the full text.
+  visionNotes?: VisionNote[];
   // The read described PDF pages it had not described before, so it is not a re-read (loop.ts).
   newFigures?: boolean;
 };
+
+// One description the vision model gave, a PDF page or an image file (#1363). `label` names which
+// ("Page 9") where the row covers more than one; an image read is its own row, so it has none.
+export type VisionNote = { label?: string; text: string };
 
 // See ToolResult.editFailure. 'absent': old_string matches nothing in the file even ignoring
 // whitespace — no anchor line aligns anywhere. Two very different causes share this shape: the plan
@@ -415,7 +426,7 @@ export type ToolContext = {
   fetchedUrls?: Set<string>;
   // Names of every tool in this turn's list. A tool result must not point the model at a tool it
   // does not have (the coupling the prompts keep through `canAsk`/`canSubagent`): fetch_url's
-  // spill locator says "read that path", which in chat mode — fetch_url and search only — is a
+  // spill locator says "read that path", which without `read` in the list is a
   // dead end (#377). Undefined means unknown, and a tool treats unknown as the full agent set.
   toolNames?: ReadonlySet<string>;
   // Dependency package names whose installed type surface has already been injected into a
@@ -604,14 +615,23 @@ export type VisionRoute = 'describe' | 'native';
 // What the session is currently doing: which tools and system prompt a turn gets, or (shell)
 // whether a turn reaches the model at all. Lives here rather than in ui/commands.ts because
 // messages carry it (see Message['user'].mode); ui/commands.ts re-exports it.
-export type Mode = 'agent' | 'shell' | 'chat' | 'plan' | 'vibe' | 'minimal' | 'grind';
+export type Mode = 'agent' | 'shell' | 'chat' | 'basic' | 'plan' | 'vibe' | 'minimal' | 'grind';
+
+// Which model-history side a mode lives on (agent/modes.ts `modeSide`): chat and basic each keep a
+// history of their own, and every other mode shares the agent side, which is how a plan carries
+// into its implementation.
+export type Side = 'agent' | 'chat' | 'basic';
 
 // Which mode a session starts in (REIKA_DEFAULT_MODE, or the last session's). Every mode but
 // shell: a launch that types straight into bash with no model in the loop would surprise. Chat
-// is eligible because a user who left on chat reopening on agent reads as a bug. `minimal` is eligible and is the one people are most likely to
+// and basic are eligible because a user who left on chat or basic reopening on agent reads as a
+// bug. `minimal` is eligible and is the one people are most likely to
 // LAUNCH in rather than switch to: its whole point is skipping the upfront context load, and a
 // session that starts in agent mode has already paid for it (#391).
-export type DefaultMode = Extract<Mode, 'agent' | 'plan' | 'vibe' | 'minimal' | 'grind' | 'chat'>;
+export type DefaultMode = Extract<
+  Mode,
+  'agent' | 'plan' | 'vibe' | 'minimal' | 'grind' | 'chat' | 'basic'
+>;
 
 // The modes whose turns reach the model: every mode but shell, which runs the command itself.
 // Per-mode models (REIKA_MODE_MODELS, #616) cover these and only these — a model for shell would be

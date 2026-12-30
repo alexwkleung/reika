@@ -133,7 +133,7 @@ describe('search tool — bot check left open without a wait', () => {
     expect(out.summary).toMatch(/^No results/);
     expect(out.notice?.tone).toBe('info');
     expect(out.notice?.content).toMatch(
-      /brave is asking for a bot check.*did not wait.*window that just opened/,
+      /brave is asking for a bot check.*did not wait.*search browser's window/,
     );
   });
 });

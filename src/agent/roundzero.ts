@@ -125,6 +125,7 @@ export function promptGates(
   | 'canEditByPosition'
   | 'canReadImages'
   | 'canReadPdfFigures'
+  | 'canReadFiles'
 > {
   const has = (name: string): boolean => tools.some(t => t.name === name);
   const sandboxed = sandbox && has('bash') && sandboxExecAvailable();
@@ -144,6 +145,7 @@ export function promptGates(
     ),
     canReadImages: tools.includes(imageReadTool) || tools.includes(pdfFigureReadTool),
     canReadPdfFigures: tools.includes(pdfFigureReadTool),
+    canReadFiles: has('read'),
   };
 }
 
@@ -176,6 +178,9 @@ export function buildRoundZeroPrefix(opts: {
   minimalPrompt?: boolean;
   // Grind mode (#556): the same reason as minimal — a different prompt on an agent turn.
   grindPrompt?: boolean;
+  // Basic mode (#1474): the same reason again — one line of prompt and an empty tool list on an
+  // agent turn.
+  basicPrompt?: boolean;
   // Same gate as runTurn's `allowRefine` (#46): false for vibe's plan phase. The warm prefix must
   // match round 0 to the line, and the refine line rides exactly this composition (flag-off regime)
   // — one side gating and the other deriving would be a guaranteed cache miss.
@@ -195,6 +200,7 @@ export function buildRoundZeroPrefix(opts: {
     mode: opts.promptMode,
     minimal: opts.minimalPrompt,
     grind: opts.grindPrompt,
+    basic: opts.basicPrompt,
     ...promptGates(
       opts.tools,
       opts.sandbox,

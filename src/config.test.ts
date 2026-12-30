@@ -1052,11 +1052,12 @@ describe('modeSwitchProfile (#616)', () => {
     expect(modeSwitchProfile(config, 'shell', 'go')).toBeUndefined();
   });
 
-  it('counts chat as a model mode and shell as the only one that is not', () => {
+  it('counts chat and basic as model modes and shell as the only one that is not', () => {
     expect(isModelMode('chat')).toBe(true);
+    expect(isModelMode('basic')).toBe(true);
     expect(isModelMode('shell')).toBe(false);
     expect(isModelMode('plna')).toBe(false);
-    expect(MODEL_MODES).toEqual(['agent', 'plan', 'vibe', 'minimal', 'grind', 'chat']);
+    expect(MODEL_MODES).toEqual(['agent', 'plan', 'vibe', 'minimal', 'grind', 'chat', 'basic']);
   });
 });
 

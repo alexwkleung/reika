@@ -16,6 +16,10 @@ import {
   useStdout,
   type DOMElement,
 } from 'ink';
+import { Bloom } from './Bloom.js';
+import { isBloomLine } from '../display/bloom.js';
+import { BLOOM_MIN_ROWS, BLOOM_ROWS } from './petals.js';
+import { wantsBasicGlyphs } from './glyphs.js';
 import { inputFloorEnabled, installBottomFloor } from './bottomfloor.js';
 import { Splash } from './Splash.js';
 import { liveRegionRows, pendingToolGap, Scrollback } from './Scrollback.js';
@@ -43,7 +47,7 @@ import { Confirm } from './Confirm.js';
 import { Question, questionDialogHeight, type QuestionTyping } from './Question.js';
 import { loadConfig, resolveDefaultMode } from '../config.js';
 import { loadLastState, saveLastState, startMode } from '../laststate.js';
-import { effectiveAutoApprove } from '../approval.js';
+import { effectiveAutoApprove, type ApprovalVia } from '../approval.js';
 import { debugEnabled } from '../debug.js';
 import { noteFrameState } from './framedrops.js';
 import { compactThreshold } from '../agent/compaction.js';
@@ -70,14 +74,16 @@ import {
   streamStallLabel,
 } from '../display/format.js';
 import { useContentWidth } from './layout.js';
+import { resumeCommand, type LaunchResume } from '../store/launchresume.js';
 import { ResumeSelect } from './ResumeSelect.js';
-import { loadSession, type SessionEntry, type SessionSides } from '../store/sessions.js';
+import { type SessionEntry } from '../store/sessions.js';
 import { type ModelTarget } from './models.js';
 import { nextMode } from '../agent/modes.js';
 import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../display/shellline.js';
+import { argumentHint } from '../display/commandhint.js';
 import { acceptSuggestion, type SuggestionState } from './suggest.js';
 import { buildSummary, hasActivity } from './summary.js';
-import { QueuedList, queuedRows } from './QueuedList.js';
+import { QueuedList, queuedRows, SENDING_ROWS, SendingRow } from './QueuedList.js';
 import { createController, type InputFrontEnd, type TurnFrontEnd } from '../controller.js';
 import { useLiveView } from './liveview.js';
 import { type SubmitAnswers } from '../agent/busyqueue.js';
@@ -143,8 +149,18 @@ function nextResumeSliceSize(size: number, tookMs: number): number {
 // Long enough for the rest of a split arrow sequence to arrive, short enough to read as instant.
 const ESC_STOP_DELAY_MS = 80;
 
-// `onLeave` gets the work that must finish before the process may exit.
-export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } = {}) {
+// `onLeave` gets the work that must finish before the process may exit, and the command that reopens
+// the session, null when none was saved. `launchProfile` is
+// `--profile`, and `launchResume` what `--continue` or `--resume` came to.
+export function App({
+  onLeave,
+  launchProfile,
+  launchResume,
+}: {
+  onLeave?: (work: Promise<unknown>, resume: string | null) => void;
+  launchProfile?: string;
+  launchResume?: LaunchResume;
+} = {}) {
   const { exit } = useApp();
   // What the pre-session frame says while bootstrap runs, or undefined for the usual launch where
   // there is nothing worth saying yet (#265). Only ever read in the `loading` frame: once the
@@ -184,6 +200,8 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     callProgress,
     rateLimitWait,
     streamStall,
+    streamStallOffline,
+    streamStallNoData,
   } = liveView.view;
   const streamingTool = streamingToolBlock?.output ?? '';
   const streamingToolName = streamingToolBlock?.name ?? '';
@@ -263,6 +281,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     queue,
     replaying,
     preparing,
+    sending,
     history,
     approval: pending,
     question,
@@ -276,6 +295,12 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     decodeRate,
     pr,
   } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  // A confirm opened by the controller itself (a resume's folder question, #1426) never went
+  // through `askChoice`'s initial-row reset, so the row the last dialog was left on must not carry
+  // over: closing one parks the cursor back on row 0.
+  useEffect(() => {
+    if (confirm === null) setConfirmSelected(CONFIRM_DECLINE);
+  }, [confirm]);
   // The estimate is drawn only beside the total it was taken against (#925): the real count reaches
   // this component through the snapshot, which Ink commits separately, so the commit that brings it
   // drops the estimate and the chip neither blinks out nor double-counts.
@@ -326,6 +351,9 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   // the note on the label below), and without this the picker just vanished and the app sat on a
   // stale frame until it landed.
   const [resuming, setResuming] = useState<string | null>(null);
+  // The petals (petals.ts): live rows only, never a message, so nothing is saved or sent.
+  const [blooming, setBlooming] = useState(false);
+  const endBloom = useCallback(() => setBlooming(false), []);
   // Held for the whole resume, slices included: a submit or a mode switch between two slices would
   // land its rows in the middle of the resumed scrollback, or swap it for the other side's.
   const resumingRef = useRef(false);
@@ -408,11 +436,12 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   useEffect(() => {
     // The config as loaded, which names the subagent model the splash shows.
     let loaded: Config | null = null;
-    void controller.boot({
+    const booted = controller.boot({
       cwd: process.cwd(),
       loadConfig,
       lastState: loadLastState(),
       defaultMode: resolveDefaultMode(),
+      profile: launchProfile,
       // Said before the await, because the wait is the point: a configured MCP server is the one
       // leg of bootstrap that can hold this frame for seconds (a subprocess handshake), and the
       // only one whose names are already known. No servers → nothing is painted at all (#265).
@@ -436,6 +465,30 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
         ]);
       },
     });
+    void booted.then(async s => {
+      if (!s) return;
+      if (!launchResume) {
+        if (process.env.REIKA_BLOOM === '1' && !wantsBasicGlyphs()) setBlooming(true);
+        return;
+      }
+      if (launchResume.kind === 'entry') return resumeSession(launchResume.entry);
+      // Every session here, chats included: at the shell nobody is thinking of the saved mode.
+      const list =
+        launchResume.kind === 'pick'
+          ? await controller.resumeList('all')
+          : { reply: launchResume.text };
+      if ('reply' in list) {
+        controller.append({
+          role: 'system',
+          content: list.reply,
+          tone: 'info',
+          skipAutosave: true,
+        });
+        return;
+      }
+      setResumeSelected(0);
+      setResumeSelect(list);
+    });
     // Boot runs once: the controller is created once and read live.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -446,7 +499,15 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       // MCP servers are child processes: reika leaving is what should end them (#265). The module's
       // own exit hook is the backstop for a crash; this is the orderly path.
       const closed = sessionRef.current?.mcp.close();
-      onLeave?.(Promise.allSettled([controller.saveNow(), closed]));
+      if (!onLeave) return;
+      // Before the path is read: a session's first save is what gives it a file.
+      const saved = controller.saveNow();
+      const launch = process.cwd();
+      const current = controller.session?.bundle.cwd ?? launch;
+      onLeave(
+        Promise.allSettled([saved, closed]),
+        resumeCommand(controller.sessionPath, { launch, current }),
+      );
     },
     // Runs at unmount only; the controller and `onLeave` never change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -506,7 +567,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       }
       // Interrupt anything in flight: decline a pending approval, drop an unanswered question,
       // abort a turn.
-      if (hadPending) answerApproval(false);
+      if (hadPending) answerApproval(false, 'ctrl-c');
       if (hadQuestion) {
         // Typing an answer or a note (#651): ctrl-c backs out of the field to the option list
         // instead of dropping the question. The field is live and owns the keyboard, so this is the
@@ -594,15 +655,15 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
           queueMicrotask(() => setApprovalTyping(true));
           return;
         }
-        if (sel === 0) answerApproval(true);
-        else if (sel === 1) answerApproval(false);
-        else answerApproval(true, true);
+        if (sel === 0) answerApproval(true, 'enter');
+        else if (sel === 1) answerApproval(false, 'enter');
+        else answerApproval(true, 'enter', true);
         return;
       }
       if (input === 'y' || input === 'Y') {
-        answerApproval(true);
+        answerApproval(true, 'y');
       } else if (input === 'n' || input === 'N') {
-        answerApproval(false);
+        answerApproval(false, 'n');
       }
       return;
     }
@@ -723,7 +784,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
     // raises is answerable at once.
     if (key.return) lastTypedAtRef.current = 0;
     else if (!key.escape && !isFocusKeypress(input)) lastTypedAtRef.current = Date.now();
-    // Shift+Tab cycles agent → plan → minimal → vibe → grind → chat → shell. Only while idle — mode picks the
+    // Shift+Tab cycles agent → plan → minimal → vibe → grind → chat → basic → shell. Only while idle — mode picks the
     // in-flight turn's tools and prompt, the same reason /plan et al. refuse while busy; a
     // keystroke shouldn't spam that refusal into scrollback, so it just no-ops.
     if (key.tab && key.shift) {
@@ -752,8 +813,8 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
           // Busy is not a dead key here either (#226): onSubmit queues, or runs /save on the
           // spot, exactly as it does for a submit that came through Input. An approval dialog
           // never reaches this branch — the pending handler above owns the keyboard then.
-          if (key.return && next === inputValueRef.current) {
-            void onSubmit(next);
+          if (key.return && sel.value === sug.partial) {
+            void onSubmit(inputValueRef.current);
             return;
           }
           setInputValue(next);
@@ -789,19 +850,19 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   };
 
   const loadResumedSession = async (entry: SessionEntry): Promise<void> => {
-    // Set before the first await, so the frame lands while the file is still being read.
-    setResuming(`Resuming "${entry.title ?? 'untitled'}"`);
-    let sides: SessionSides;
+    let resumed: Message[] | null;
     try {
-      sides = await loadSession(entry.path);
+      // Up while the file is still being read, but never under the folder question (#1426).
+      resumed = await controller.resumeSession(entry, () =>
+        setResuming(`Resuming "${entry.title ?? 'untitled'}"`),
+      );
     } catch (e) {
       setResuming(null);
       controller.append({ role: 'error', content: `resume failed: ${(e as Error).message}` });
       return;
     }
-    // Save whatever this session had before it is replaced.
-    await controller.saveNow();
-    const resumed = controller.loadConversation(sides, entry);
+    // Cancelled at the folder question (#1426): the conversation on screen stays as it was.
+    if (resumed === null) return;
     let size = RESUME_FIRST_SLICE;
     for (let at = 0; at < resumed.length;) {
       const slice = resumed.slice(at, at + size);
@@ -870,7 +931,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
 
   // Answers the open approval. The frame hold and the dialog's close land in one tick, so no
   // frame is drawn between them (#897).
-  const answerApproval = (answer: ApprovalAnswer, always = false): void => {
+  const answerApproval = (answer: ApprovalAnswer, via: ApprovalVia, always = false): void => {
     const req = controller.approval;
     if (!req) return;
     // Only for the call that is running: a subagent's approval names a nested call, and the
@@ -884,7 +945,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
         command: answer === true && req.tool === 'bash' ? req.preview : undefined,
       });
     }
-    controller.answerApproval(answer, { always });
+    controller.answerApproval(answer, { always, via });
   };
 
   const requestQuestion = (req: QuestionRequest): Promise<QuestionAnswer | null> => {
@@ -1155,7 +1216,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
       setInputValue(preAnswerDraftRef.current);
       setSuggestionState(null);
       setApprovalTyping(false);
-      answerApproval({ feedback: text, ...(expanded ? { expanded } : {}) });
+      answerApproval({ feedback: text, ...(expanded ? { expanded } : {}) }, 'typed');
       return;
     }
     const q = controller.question;
@@ -1180,6 +1241,15 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
           ...(text ? { notes: text, ...typed } : {}),
         });
       }
+      return;
+    }
+    // Ahead of the controller, which would record it as input history. Left out of COMMANDS and
+    // /help on purpose. Mid-turn it stays in the box: the busy spinner owns those rows.
+    if (isBloomLine(input)) {
+      if (controller.status !== 'idle') return;
+      setInputValue('');
+      setSuggestionState(null);
+      setBlooming(true);
       return;
     }
     await controller.submit(input, inputFrontEnd(), carried);
@@ -1211,7 +1281,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const prefilling = prefillLabel(promptProgress ?? undefined);
   const writingCall = callProgressLabel(callProgress);
   const rateLimited = rateLimitWait > 0 ? rateLimitLabel(rateLimitWait) : undefined;
-  const stalled = streamStallLabel(streamStall);
+  const stalled = streamStallLabel(streamStall, streamStallNoData, streamStallOffline);
   const statusWidth = useContentWidth();
   const statusProps: StatusProps = {
     model: config?.profiles[activeProfile]?.model ?? config?.model ?? '',
@@ -1248,7 +1318,8 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const dialogReservedRows =
     statusExtraRows +
     (planSteps && (mode === 'agent' || mode === 'vibe') ? planProgressRows(planSteps) : 0) +
-    queuedRows(queue.length);
+    queuedRows(queue.length) +
+    (sending === null ? 0 : SENDING_ROWS);
 
   const otherChromeRows = dialogReservedRows + suggestionRows(suggestionState);
   // Hidden under a dialog like the running row, so it never takes rows a dialog budgets for.
@@ -1259,6 +1330,25 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
   const subagentPanelRows = subagentPanel
     ? subagentProgressRows(subagentPanel.length, liveRegionRows(otherChromeRows), subagentPanelGap)
     : 0;
+
+  const bloomRows = Math.min(BLOOM_ROWS, liveRegionRows(otherChromeRows));
+  const bloomShown =
+    blooming &&
+    status === 'idle' &&
+    bloomRows >= BLOOM_MIN_ROWS &&
+    !(
+      confirm ||
+      modelSelect ||
+      resumeSelect ||
+      sending !== null ||
+      pasting ||
+      expanding ||
+      resuming
+    );
+  // Anything that takes its place ends it, or it would start over when that closed.
+  useEffect(() => {
+    if (blooming && status !== 'loading' && !bloomShown) setBlooming(false);
+  }, [blooming, status, bloomShown]);
 
   const holdActive =
     dialogHold !== null &&
@@ -1394,12 +1484,15 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
           {/* An answered approval's held rows (see dialogHold): the slack sits under the live
               stream, so the spinner, checklist and input stay put while output fills it. */}
           {heldRows !== undefined || inputFloor ? <Box ref={holdSpacerRef} flexGrow={1} /> : null}
+          {/* Under the slack, so at startup it falls through rows that were blank anyway. */}
+          {bloomShown ? <Bloom width={statusWidth} rows={bloomRows} onDone={endBloom} /> : null}
           {planSteps && (mode === 'agent' || mode === 'vibe') ? (
             <PlanProgress steps={planSteps} />
           ) : null}
           {/* Spinner and queue sit *above* any overlay, not between it and the input: the
               overlay drops its bottom border and the input its top one so the two merge into
               one frame, and anything rendered in that gap lands inside the frame. */}
+          {sending === null ? null : <SendingRow text={sending} />}
           {status === 'busy' && pending === null && question === null ? (
             <Working
               // Definite harness actions (typecheck, loop recovery) take priority over the soft spin
@@ -1497,6 +1590,7 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
               entries={resumeSelect.entries}
               selectedIndex={resumeSelected}
               heading={resumeSelect.heading}
+              currentCwd={session?.bundle.cwd}
               reservedRows={dialogReservedRows}
             />
           ) : confirm ? (
@@ -1543,6 +1637,11 @@ export function App({ onLeave }: { onLeave?: (work: Promise<unknown>) => void } 
             onSubmit={onSubmit}
             onPasteImage={onPasteImageSafely}
             onPasteText={onPasteText}
+            argumentHint={
+              approvalTyping || questionTyping !== null
+                ? null
+                : argumentHint(inputValue, controller.commandHints())
+            }
             placeholder={
               // A reason that should stop the model has to say so: "tell me the script" read as
               // run-then-tell and drew retries, "don't run anything" did not (decline-terse/-ask).

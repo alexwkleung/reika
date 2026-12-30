@@ -140,3 +140,12 @@ export function drawnWidth(text: string): number {
   }
   return width;
 }
+
+// A reply can carry escape sequences a fetched page smuggled into it, and a terminal obeys them. A
+// pipe gets the model's bytes: stdout is the reply, and a consumer decides what to do with it.
+export function terminalSafeWriter(stream: {
+  isTTY?: boolean;
+  write: (text: string) => unknown;
+}): (text: string) => void {
+  return text => void stream.write(stream.isTTY ? stripTerminalControls(text) : text);
+}

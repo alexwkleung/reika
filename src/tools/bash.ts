@@ -11,7 +11,6 @@ import {
   broadWorkdirNotice,
   isBroadWorkdir,
   networkAllowedFor,
-  SANDBOXED_ENV,
   sandboxArgv,
   sandboxFooter,
   sandboxNotice,
@@ -20,6 +19,7 @@ import {
   isGitMetadataRefusal,
   type SandboxOptions,
 } from './_sandbox.js';
+import { commandEnv } from './_commandenv.js';
 import { recordCapped } from './_spillstats.js';
 import { GH_PLAN_READ_LIST, READ_ONLY_COMMAND_LIST, isProvablyReadOnly } from './_readonly.js';
 import { withNewWorktreeNote } from './_newworktree.js';
@@ -389,7 +389,14 @@ type StopReason = 'ceiling' | 'idle' | 'abort';
 
 export type ExecContext = Pick<
   ToolContext,
-  'cwd' | 'onProgress' | 'bashTimeoutMs' | 'bashIdleMs' | 'signal' | 'toolNames'
+  | 'cwd'
+  | 'onProgress'
+  | 'bashTimeoutMs'
+  | 'bashIdleMs'
+  | 'signal'
+  | 'toolNames'
+  | 'requestApproval'
+  | 'unattended'
 >;
 
 // The cwds whose sandbox receipt has been shown. The confinement is a property of the session, so
@@ -476,12 +483,13 @@ export function execStream(
           cwd: ctx.cwd,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env, [SANDBOXED_ENV]: '1' },
+          env: commandEnv({ network: sandbox?.network ?? false }),
         })
       : spawn('/bin/sh', ['-c', command], {
           cwd: ctx.cwd,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
+          env: commandEnv(false),
         });
     if (proc.pid != null) liveGroups.add(proc.pid);
     const buffer: string[] = [];
@@ -595,6 +603,7 @@ export function execStream(
           ? sandboxFooter(command, code, rawOutput, {
               ...sandbox,
               toolNames: ctx.toolNames,
+              canApprove: ctx.requestApproval !== undefined && !ctx.unattended,
               refusedWrite,
             })
           : '');

@@ -5,6 +5,8 @@ import type { Config, ContextBundle, Message } from '../types.js';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { LaunchResume } from '../store/launchresume.js';
+import type { SessionSides } from '../store/sessions.js';
 import type * as SessionsModule from '../store/sessions.js';
 import type * as ConfigModule from '../config.js';
 import type * as LastStateModule from '../laststate.js';
@@ -103,8 +105,11 @@ function plain(frame: string | undefined): string {
   return (frame ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 }
 
-async function mountApp() {
-  const app = render(<App />);
+async function mountApp(
+  launchResume?: LaunchResume,
+  onLeave?: (work: Promise<unknown>, resume: string | null) => void,
+) {
+  const app = render(<App launchResume={launchResume} onLeave={onLeave} />);
   for (let i = 0; i < 400 && !plain(app.lastFrame()).includes('╭'); i++) await tick(25);
   if (!plain(app.lastFrame()).includes('╭')) throw new Error('App never finished loading');
   return app;
@@ -183,6 +188,95 @@ describe('session auto-save and /resume', () => {
     app.unmount();
   });
 
+  it('asks where to open a session from another folder, and ctrl-c cancels (#1426)', async () => {
+    const other = mkdtempSync(join(tmpdir(), 'reika-resume-other-'));
+    await writeSession(
+      join(projectDir, 'other.jsonl'),
+      { agent: [{ role: 'user', content: 'from elsewhere' }], chat: [], basic: [] },
+      {
+        version: 1,
+        savedAt: '2026-09-02T00:00:00.000Z',
+        model: 'test-model',
+        baseURL: CONFIG.baseURL,
+        cwd: other,
+        messageCount: 1,
+        mode: 'agent',
+      },
+    );
+    const app = await mountApp();
+    await submit(app, '/resume');
+    await waitFor(() => plain(app.lastFrame()).includes('• Resume'), 'the picker');
+    app.stdin.write('\r');
+    await waitFor(() => plain(app.lastFrame()).includes('Stay in'), 'the folder question');
+    const frame = plain(app.lastFrame());
+    expect(frame).toMatch(/Go to /);
+    expect(frame).toContain(other);
+    app.stdin.write('\x03');
+    await waitFor(() => !plain(app.lastFrame()).includes('Stay in'), 'the question closed');
+    await tick();
+    // Waiting on the user, not working: no frame has the spinner, before the question or after it.
+    const labelled = () => app.frames.some(f => plain(f).includes('Resuming "'));
+    expect(labelled()).toBe(false);
+    expect(plain(app.lastFrame())).not.toContain('Resumed "from elsewhere"');
+
+    await submit(app, '/resume');
+    await waitFor(() => plain(app.lastFrame()).includes('• Resume'), 'the picker again');
+    app.stdin.write('\r');
+    await waitFor(() => plain(app.lastFrame()).includes('Stay in'), 'the question again');
+    app.stdin.write('2');
+    await tick();
+    app.stdin.write('\r');
+    await waitFor(() => plain(app.lastFrame()).includes('Resumed "'), 'the resume');
+    expect(labelled()).toBe(true);
+    app.unmount();
+    rmSync(other, { recursive: true, force: true });
+  });
+
+  it('opens on the session --continue found, and names it on exit', async () => {
+    const first = await mountApp();
+    await submit(first, 'fix the parser');
+    await waitFor(async () => (await listSessions(projectDir)).length === 1, 'the first save');
+    first.unmount();
+    const [entry] = await listSessions(projectDir);
+
+    const onLeave = vi.fn();
+    const app = await mountApp({ kind: 'entry', entry }, onLeave);
+    await waitFor(() => plain(app.lastFrame()).includes('Resumed "fix the parser"'), 'the resume');
+    await submit(app, 'carry on');
+    expect(historiesSeen.at(-1)!.map(m => ('content' in m ? m.content : m.role))).toEqual([
+      'fix the parser',
+      're: fix the parser',
+    ]);
+    const id = entry.path.match(/([0-9a-f]{6})\.jsonl$/)![1];
+    app.unmount();
+    await waitFor(() => onLeave.mock.calls.length === 1, 'the leave');
+    // The save it hands over, or it could land in the next test's directory.
+    await onLeave.mock.calls[0][0];
+    expect(onLeave).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining(`reika --resume ${id}`),
+    );
+  });
+
+  it('opens the picker for a bare --resume, and says so when there is nothing', async () => {
+    const untouched = vi.fn();
+    (await mountApp(undefined, untouched)).unmount();
+    await waitFor(() => untouched.mock.calls.length === 1, 'the leave');
+    expect(untouched).toHaveBeenCalledWith(expect.anything(), null);
+
+    const empty = await mountApp({ kind: 'pick' });
+    await waitFor(() => plain(empty.lastFrame()).includes('No saved sessions'), 'the notice');
+    await submit(empty, 'fix the parser');
+    await waitFor(async () => (await listSessions(projectDir)).length === 1, 'the first save');
+    empty.unmount();
+
+    const app = render(<App launchResume={{ kind: 'pick' }} />);
+    await waitFor(() => plain(app.lastFrame()).includes('• Resume'), 'the picker');
+    app.stdin.write('\r');
+    await waitFor(() => plain(app.lastFrame()).includes('Resumed "fix the parser"'), 'the resume');
+    app.unmount();
+  });
+
   it('leaves a resumed project session untouched until something new happens', async () => {
     const app = await mountApp();
     await submit(app, 'fix the parser');
@@ -238,7 +332,7 @@ describe('session auto-save and /resume', () => {
     }
     await writeSession(
       join(projectHistoryDir(BUNDLE.cwd), 'long.jsonl'),
-      { agent, chat: [] },
+      { agent, chat: [], basic: [] },
       {
         version: 1,
         savedAt: '2026-09-01T00:00:00.000Z',
@@ -278,7 +372,7 @@ describe('session auto-save and /resume', () => {
     app.unmount();
   });
 
-  const saveFixture = (name: string, sides: { agent: Message[]; chat: Message[] }, at: string) =>
+  const saveFixture = (name: string, sides: SessionSides, at: string) =>
     writeSession(join(projectDir, name), sides, {
       version: 1,
       savedAt: at,
@@ -292,12 +386,12 @@ describe('session auto-save and /resume', () => {
   it('lists only chats in chat mode, tagged, and every session under /resume all', async () => {
     await saveFixture(
       'a.jsonl',
-      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [] },
+      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [], basic: [] },
       '2026-09-01T00:00:00.000Z',
     );
     await saveFixture(
       'c.jsonl',
-      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }] },
+      { agent: [], chat: [{ role: 'user', content: 'what is a monad' }], basic: [] },
       '2026-09-02T00:00:00.000Z',
     );
     const app = await mountApp();
@@ -326,6 +420,7 @@ describe('session auto-save and /resume', () => {
           { role: 'user', content: 'what is a monad', mode: 'chat' },
           { role: 'assistant', content: 'a monoid in…' },
         ],
+        basic: [],
       },
       '2026-09-02T00:00:00.000Z',
     );
@@ -361,6 +456,7 @@ describe('session auto-save and /resume', () => {
           { role: 'assistant', content: 'a monoid in…' },
         ],
         chat: [],
+        basic: [],
       },
       {
         version: 1,
@@ -399,6 +495,7 @@ describe('session auto-save and /resume', () => {
           { role: 'assistant', content: 'fixed' },
         ],
         chat: [{ role: 'user', content: 'what is a monad', mode: 'chat' }],
+        basic: [],
       },
       '2026-09-02T00:00:00.000Z',
     );
@@ -423,6 +520,7 @@ describe('session auto-save and /resume', () => {
           { role: 'assistant', content: 'fixed' },
         ],
         chat: [],
+        basic: [],
       },
       '2026-09-02T00:00:00.000Z',
     );
@@ -449,7 +547,7 @@ describe('session auto-save and /resume', () => {
   it('says so in chat mode when the project has sessions but no chats', async () => {
     await saveFixture(
       'a.jsonl',
-      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [] },
+      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [], basic: [] },
       '2026-09-01T00:00:00.000Z',
     );
     const app = await mountApp();
@@ -477,7 +575,7 @@ describe('session auto-save and /resume', () => {
   it('lists chat-mode /save files in chat mode when the project has no chats (#882)', async () => {
     await saveFixture(
       'a.jsonl',
-      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [] },
+      { agent: [{ role: 'user', content: 'fix the parser' }], chat: [], basic: [] },
       '2026-09-01T00:00:00.000Z',
     );
     const header = (savedAt: string, mode: 'agent' | 'chat', chatTurns?: number) => ({
@@ -516,7 +614,7 @@ describe('session auto-save and /resume', () => {
     const manual = join(ROOT, 'manual.jsonl');
     await writeSession(
       manual,
-      { agent: [{ role: 'user', content: 'an old manual save' }], chat: [] },
+      { agent: [{ role: 'user', content: 'an old manual save' }], chat: [], basic: [] },
       {
         version: 1,
         savedAt: '2026-09-01T00:00:00.000Z',

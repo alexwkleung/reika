@@ -1,5 +1,6 @@
 ---
 description: review a pull request, a local branch, or a commit range
+argument-hint: [pr|branch|range]
 triggers: review pr, pr review, review the pull request, pull request, code review, review branch, review my branch, review this branch, review my changes, review local changes, review the diff, review a commit, review commits, review commit range
 ---
 

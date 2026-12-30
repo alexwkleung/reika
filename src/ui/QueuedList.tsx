@@ -14,6 +14,22 @@ export function queuedRows(count: number): number {
   return 1 + (count > MAX_QUEUED_ROWS ? MAX_QUEUED_ROWS + 1 : count);
 }
 
+// The row's margin included, as `queuedRows` counts it.
+export const SENDING_ROWS = 2;
+
+/** The line being expanded before its turn starts. The box empties on Enter and the bubble lands
+ *  only once the wait is over, so without this row the prompt is nowhere on screen. */
+export function SendingRow({ text }: { text: string }) {
+  return (
+    <Box width="100%" marginTop={1}>
+      <Text wrap="truncate-end">
+        <Text color={theme.queued}>{'sending › '}</Text>
+        <Text>{scrubOutput(queuedPreview({ content: text }))}</Text>
+      </Text>
+    </Box>
+  );
+}
+
 /** Ephemeral list of messages waiting for the current turn to finish.
  *  Sits directly above the input where the eye already is; disappears the
  *  moment the queue drains (scrollback receipts keep the record).

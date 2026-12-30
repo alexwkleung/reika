@@ -15,6 +15,7 @@ import type {
 import type { ConfirmSpec } from '../ui/dialogspecs.js';
 import type { ModelTarget } from '../ui/models.js';
 import { isPasteMarker, type PastedText } from '../display/pastes.js';
+import type { CommandHints } from '../display/commandhint.js';
 import type { SuggestionState } from '../ui/suggest.js';
 import type { Approvals } from '../ui/summary.js';
 
@@ -27,7 +28,9 @@ import type { Approvals } from '../ui/summary.js';
 // 4: scrubbed on the server (#990): a delta's `drop`, the /resume dialog by id, no user `display`.
 // 5: `typing`, the box becoming a prompt, so the server can warm the engine's cache (#998).
 // 6: images: `POST /upload` answers a `WireUpload`, `submit.images` names them, `discard` (#979).
-export const PROTOCOL_VERSION = 6;
+// 7: the catalog's `hints`, what each slash command takes.
+// 8: basic mode (#1474): `offScreen` is a list of the sides holding prompts, not one side.
+export const PROTOCOL_VERSION = 8;
 
 // Spelled out rather than imported from the mode module; a test holds it to MODE_CYCLE.
 export const WIRE_MODES = [
@@ -37,6 +40,7 @@ export const WIRE_MODES = [
   'vibe',
   'grind',
   'chat',
+  'basic',
   'shell',
 ] as const satisfies readonly Mode[];
 
@@ -51,7 +55,8 @@ export const MODE_DETAILS: Record<Mode, string> = {
   minimal: 'shell only, no repo context',
   vibe: 'plans first, then implements',
   grind: 'slow, checks its own work',
-  chat: 'no file or shell tools',
+  chat: 'reads files, changes nothing',
+  basic: 'plain talk, no tools',
   shell: 'commands run in your folder',
 };
 
@@ -138,12 +143,15 @@ export type WireState = {
   preparing: boolean;
   // What a submit is waiting on before its turn starts, e.g. "Fetching 1 pasted link".
   stage: string | null;
+  // The line that wait is for, drawn until its bubble lands.
+  sending: string | null;
   modelPinned: boolean;
   // The current session's id (its file name), null before its first save and after a `/new`.
   session: string | null;
-  // The other side of this conversation, when it holds prompts: the page says where they are
-  // rather than showing an empty screen as an empty session. Null when that side is empty.
-  offScreen: { side: 'agent' | 'chat'; turns: number } | null;
+  // The other sides of this conversation that hold prompts (chat and basic each keep one, and the
+  // agent side covers every other mode): the page says where they are rather than showing an empty
+  // screen as an empty session. Empty when none.
+  offScreen: { side: 'agent' | 'chat' | 'basic'; turns: number }[];
   // The busy line rotates the TUI's working verbs (REIKA_WORKING_WORDS, default on).
   workingWords: boolean;
   // The PR the checked-out branch is attached to, as the TUI's status bar shows it.
@@ -190,9 +198,10 @@ export function wireState(
     approvals: snap.approvals,
     preparing: snap.preparing,
     stage,
+    sending: snap.sending,
     modelPinned: controller.modelPinned,
     session: controller.sessionPath === null ? null : sessionId(controller.sessionPath),
-    offScreen: offScreen.turns > 0 ? { ...offScreen } : null,
+    offScreen: offScreen.map(o => ({ ...o })),
     workingWords: cfg?.workingWords === true,
     pr: snap.pr ? { ...snap.pr } : null,
   };
@@ -220,12 +229,15 @@ export function sameCatalog(a: WireCatalog, b: WireCatalog): boolean {
   return sameJson(a, b);
 }
 
-// What the mode and model pills offer. `models` carries each target's base URL, as the model
+// What the mode and model pills offer, and what each slash command takes. `models` carries each target's base URL, as the model
 // picker's dialog does.
-export type WireCatalog = { models: ModelTarget[] };
+export type WireCatalog = { models: ModelTarget[]; hints: CommandHints };
 
 export function wireCatalog(controller: Controller): WireCatalog {
-  return { models: controller.modelTargets().map(t => ({ ...t })) };
+  return {
+    models: controller.modelTargets().map(t => ({ ...t })),
+    hints: controller.commandHints(),
+  };
 }
 
 // A completion list, or null for none. `partial` is the tail of the text an item replaces.
@@ -238,8 +250,13 @@ export type WireUpload = { id: string; chars: number | null };
 // Which upload an `[Image N]` in the text is.
 export type SubmittedImage = { marker: string; id: string };
 
-// What the history drawer lists. No path: `id` is what a `resume` names.
-export type WireSessionEntry = Omit<SessionEntry, 'path'> & { id: string; current?: true };
+// What the history drawer lists. No path: `id` is what a `resume` names. The repo's shared git
+// dir and the path inside the checkout stay on the server (#1426); only the session's folder goes
+// out, scrubbed, so a row from another worktree can say which one.
+export type WireSessionEntry = Omit<SessionEntry, 'path' | 'repo' | 'rel'> & {
+  id: string;
+  current?: true;
+};
 
 // `total` counts every match, of which `entries` holds the newest. `autosave` is false when the
 // project list is empty because nothing is saved, which the drawer says.
@@ -251,7 +268,7 @@ export type WireSessionList = {
 };
 
 export function wireSessionEntry(entry: SessionEntry, current: boolean): WireSessionEntry {
-  const { path, ...rest } = entry;
+  const { path, repo: _repo, rel: _rel, ...rest } = entry;
   return { ...rest, id: sessionId(path), ...(current ? { current: true as const } : {}) };
 }
 
@@ -275,6 +292,8 @@ export type WireDialog =
       accept?: string;
       // The row `n` moves to, when that is not row 0.
       decline?: number;
+      // No prompt waits on the answer: cancelling is "Cancel", not "Don't send".
+      sendsNothing?: true;
       initial: number;
     }
   | { kind: 'model'; targets: ModelTarget[] }
@@ -308,6 +327,7 @@ export function confirmDialog(spec: ConfirmSpec, initial = 0): WireDialog {
     options: [...spec.options],
     ...(spec.accept !== undefined ? { accept: spec.accept } : {}),
     ...(spec.decline !== undefined ? { decline: spec.decline.index } : {}),
+    ...(spec.sendsNothing ? { sendsNothing: true as const } : {}),
     initial,
   };
 }

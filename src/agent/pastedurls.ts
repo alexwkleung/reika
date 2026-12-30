@@ -16,8 +16,8 @@
 // asked about first (the TUI's confirm dialog, cf. the skill confirm #425) or, headless, left
 // alone. A link merely at the start or end of a short prompt is NOT enough (#1307): that is the
 // shape an unsubscribe or confirm link arrives in ("why did I get this email https://…").
-import type { PasteFetchMode } from '../types.js';
-import { extractUrl, parseSavedPage, savePdf } from '../tools/fetch.js';
+import type { FigureReader, PasteFetchMode } from '../types.js';
+import { extractUrl, savePdf } from '../tools/fetch.js';
 import { spillEnabled } from '../tools/_spill.js';
 import { extractUrls } from '../tools/_urls.js';
 
@@ -27,7 +27,7 @@ const MAX_PASTED_URLS = 2;
 
 // Tighter than the tool's 64KB payload cap. This content lands in the *user message*, which the
 // fit-to-window payload cap in toolcall.ts doesn't truncate, so an unbounded page could crowd out
-// the task on a small window. The model can call `fetch_url` for the rest.
+// the task on a small window. A turn with `fetch_url` can call it for the rest.
 const MAX_PASTED_URL_CHARS = 8000;
 
 // ---- Shape gate (#448): is the URL what the prompt is about? ----------------------------------
@@ -221,13 +221,10 @@ function pdfName(url: string): string {
   return new URL(url).pathname.split('/').pop() || url;
 }
 
-// The summary leads the block because it names the saved files, and the cut below drops the footer
-// that repeats them.
+// The summary leads the block because it names the saved files, and the cut `savePdf` made drops the
+// footer that repeats them — and puts any figure descriptions after it.
 function pdfBlock(url: string, summary: string, payload: string): string {
-  const textPath = parseSavedPage(summary)?.path;
-  const rest = textPath ? `the full text is in ${textPath}` : 'call fetch_url for the full text';
-  const cut = payload.length > MAX_PASTED_URL_CHARS ? `\n…(truncated — ${rest})` : '';
-  return `<url href="${url}">\n${summary}\n\n${payload.slice(0, MAX_PASTED_URL_CHARS)}${cut}\n</url>`;
+  return `<url href="${url}">\n${summary}\n\n${payload}\n</url>`;
 }
 
 const EMPTY: PastedUrlExpansion = { blocks: [], notices: [], fetched: [] };
@@ -247,12 +244,19 @@ export async function expandPastedUrls(
     onStart?: (count: number) => void;
     // Fired before a PDF's text is extracted: a scan goes through OCR, which takes seconds.
     onPdf?: (name: string) => void;
+    // The vision model behind figures in a fetched PDF (#1483). Each link gets its own page budget.
+    figures?: FigureReader;
+    onFigurePage?: (name: string, page: number) => void;
+    // Whether the turn has `read`: minimal mode does not. Unset counts as yes.
+    canRead?: boolean;
+    // Whether the turn has `fetch_url`: minimal mode does not. Unset counts as yes. The notes that
+    // name the tool — the cut page here, a PDF's text cut and a scan's pages still unrecognized —
+    // drop the sentence without it (#1489).
+    canFetch?: boolean;
     signal?: AbortSignal;
     cwd: string;
     sandbox?: boolean;
     ocrLangs?: string[];
-    // False in chat, which has no tool to open a saved file with, so no path is named (#377).
-    canOpenFiles?: boolean;
   },
 ): Promise<PastedUrlExpansion> {
   if (opts.mode === 'off') return EMPTY;
@@ -318,13 +322,25 @@ export async function expandPastedUrls(
     }
     if (res.pdf) {
       if (opts.signal?.aborted) break;
-      opts.onPdf?.(pdfName(url));
+      const name = pdfName(url);
+      opts.onPdf?.(name);
       const saved = await savePdf(url, res.pdf, {
         cwd: opts.cwd,
         sandbox: opts.sandbox,
         ocrLangs: opts.ocrLangs,
         signal: opts.signal,
-        ...(opts.canOpenFiles === false ? { toolNames: new Set<string>() } : {}),
+        ...(opts.figures
+          ? { figures: { ...opts.figures, budget: { used: 0, max: opts.figures.budget.max } } }
+          : {}),
+        ...(opts.onFigurePage
+          ? { onFigurePage: (page: number) => opts.onFigurePage!(name, page) }
+          : {}),
+        // A link the prompt asked for, or a human confirmed, is one the user chose: a hosted vision
+        // model may see its pages. A link only fetched because of headless `apply` is not.
+        chosenByUser: allowPrivate,
+        payloadCut: MAX_PASTED_URL_CHARS,
+        attached: { canRead: opts.canRead !== false },
+        canFetch: opts.canFetch !== false,
       });
       if (saved.payload === undefined) {
         notices.push({ text: saved.summary, tone: 'warn' });
@@ -333,13 +349,16 @@ export async function expandPastedUrls(
       blocks.push(pdfBlock(url, saved.summary, saved.payload));
       fetched.push(url);
       notices.push({ text: saved.summary, tone: 'info' });
+      if (saved.rowNote) notices.push({ text: `${name}: ${saved.rowNote}.`, tone: 'info' });
       continue;
     }
     const content = res.content.slice(0, MAX_PASTED_URL_CHARS);
     const truncated = res.content.length > MAX_PASTED_URL_CHARS;
     blocks.push(
       `<url href="${url}">\n${content || '(no extractable content)'}${
-        truncated ? '\n…(truncated — call fetch_url for the full page)' : ''
+        truncated
+          ? `\n…(truncated${opts.canFetch === false ? '' : ' — call fetch_url for the full page'})`
+          : ''
       }\n</url>`,
     );
     fetched.push(url);

@@ -411,6 +411,12 @@ describe('skills shipped in skills/', () => {
     }
   });
 
+  it('hints what each shipped skill takes', async () => {
+    const hints = new Map((await shipped()).map(s => [s.name, s.meta['argument-hint']]));
+    expect(hints.get('issue')).toBe('<number>');
+    expect(hints.get('review')).toBe('[pr|branch|range]');
+  });
+
   // `/review` also takes a local branch or commit range, which needs neither gh nor a GitHub
   // remote, so it must load wherever reika runs; `/issue` has no such path and stays gated.
   it('gates issue on gh and a github remote, and leaves review ungated', async () => {

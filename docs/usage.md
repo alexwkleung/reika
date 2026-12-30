@@ -15,7 +15,8 @@ the mode and model you ended the last one in (see
 | `minimal` | Shell only, with no repo map or project context loaded upfront               | The context window is small and you want as much of it as possible left for the task           |
 | `vibe`    | Plans first, then implements the plan, on every prompt                       | You want to watch a model take a task end to end on its own; not the mode for best quality     |
 | `grind`   | Agent turns run a fixed, careful procedure: define done, test, review        | A harder change where checking the work is worth about 3× the time; a larger window helps      |
-| `chat`    | Plain conversation with a separate history; web tools only                   | A question that doesn't need the repo                                                          |
+| `chat`    | Conversation with a separate history; reads files, no changes                | A question that doesn't need the repo                                                          |
+| `basic`   | Plain conversation: no tools at all, and a separate history                  | A small model, or one with weak tool calling, that should just talk                            |
 | `shell`   | Your input runs as a shell command, and the output joins the agent's context | You want to run something yourself and have the model see the result                           |
 
 Each mode also shows a tag in the status bar while it is active.
@@ -26,7 +27,8 @@ The default. Your input goes to the model, and the model can call tools.
 
 ### Plan
 
-Read-only exploration. The model gets only `read`/`list`/`grep`/`glob`, a read-only `bash`, and the
+Read-only exploration. The model gets only `read`/`list`/`grep`/`glob`, `ask_user` (unless
+`REIKA_ASK=0`), a read-only `bash` (unless `REIKA_PLAN_BASH=0`), and the
 web tools (`fetch_url` when online, plus `search` when a provider is configured). With no `edit` or
 `write`, it can't change anything. It explores, then writes a numbered, file-specific plan.
 
@@ -35,12 +37,19 @@ History is **shared** with agent mode, so the flow is: `/plan`, the model writes
 asks which mode should carry it out: agent (preselected, so Enter alone is enough), minimal or grind.
 The session stays in that mode afterwards.
 
+Text after a mode command is that mode's first prompt, so `/plan add a dark mode` switches and starts
+the plan in one line, and the same goes for `/agent`, `/minimal`, `/vibe`, `/grind`, `/chat` and `/basic`. The
+text expands like a typed prompt (`@` files, pasted text, images, pasted links), and `/plan <text>`
+while already in plan mode just sends it. A skill works there too: `/plan /issue 14` runs the skill in
+plan mode. `/shell` is the exception: it takes no prompt, and says so
+rather than dropping the text (use `!<command>` to run one line from any other mode).
+
 A turn that writes a plan ends with `Plan ready — /implement to execute it, or switch to /agent,
 /minimal or /grind and start.` in the scrollback, with the first words tinted so it stands out as the
 next step. The line only appears when it's useful: a plan turn that ends in prose without steps
 doesn't get one, and neither does vibe's plan phase, which Reika implements on its own.
 
-`REIKA_DEFAULT_MODE=plan` (or the legacy `REIKA_PLAN_EXPERIMENT=1`) starts the session in plan mode.
+`reika --mode plan`, `REIKA_DEFAULT_MODE=plan` (or the legacy `REIKA_PLAN_EXPERIMENT=1`) start the session in plan mode.
 `/agent` returns.
 
 #### Refining a plan
@@ -114,8 +123,10 @@ looking around that takes a pipeline, which `read`/`grep`/`glob`/`list` can't do
 `find`, `wc -l`. A strict allowlist decides what runs:
 
 - Only listed inspection commands and pipelines of them run, plus a fixed set of GitHub reads
-  (`gh issue|pr view/list/diff/checks/status`, `gh repo|run|workflow|release view/list`, `gh search`,
-  and `gh api` as a GET that isn't `graphql`), so a plan can be based on the issue or PR it answers.
+  (`gh pr view|list|diff|checks|status`, `gh issue view|list|status`,
+  `gh repo|run|workflow|release view|list`, `gh label list`,
+  `gh search issues|prs|repos|code|commits`, and `gh api` as a GET that isn't `graphql`), so a plan
+  can be based on the issue or PR it answers.
   A `timeout N` in front of a command is allowed, and the command after it is what gets checked.
 - `pr checkout`, clones, downloads, `--web` and `--watch` stay out.
 - Redirection, command substitution, `awk`, any `sed` other than a range print
@@ -137,7 +148,7 @@ opening a URL that carries data, as in agent mode. Offline, neither is available
 
 The plan prompt only mentions them when they're available, and the running list of what the model has
 examined includes its searches and URLs alongside files and commands, so a model that looked something
-up isn't told it has examined nothing. With `REIKA_URL_GROUNDING` on, the check when a plan is written
+up isn't told it has examined nothing. With `REIKA_URL_GROUNDING=1`, the check when a plan is written
 is a backstop: a URL the plan names without having fetched it still gets verified.
 
 ### Vibe
@@ -178,9 +189,21 @@ being asked, written down for one that might not.
 
 ### Chat
 
-`/chat` is plain conversation with the model. It has no filesystem or shell tools, only `fetch_url`
-and, when a provider is configured, `search` (neither when offline). Its history is kept separate
-from agent mode, so switching back and forth leaves each side's history as it was.
+`/chat` is plain conversation with the model, with a short prompt and no project context loaded. It can
+look things up but not change anything: `read`, `list`, `grep` and `glob` for your files, plus
+`fetch_url` and, when a provider is configured, `search` (neither when offline). There is no shell.
+Ask it about a folder of notes or papers and it finds the files itself; a long web page or PDF it
+fetched can be read past the first part. Its history is kept separate from agent mode, so switching
+back and forth leaves each side's history as it was.
+
+### Basic
+
+`/basic` is plain conversation: no tools at all, one line of system prompt, and a history of its own
+(separate from chat as well as from agent). The request carries the conversation and nothing else, so
+it is the mode for a small model, for one with weak or no tool calling, and as a base for
+conversation-only modes. `@`-mentioned files, pasted images and large pastes still expand, because
+you asked for them; a pasted link is left as typed rather than fetched, since the mode makes no web
+request. `/compact` is refused here as it is in chat (use `/new`), and the prompt is fixed for now.
 
 ### Shell
 
@@ -188,11 +211,11 @@ from agent mode, so switching back and forth leaves each side's history as it wa
 scrollback.
 
 To run a single command without leaving the mode you're in, start the line with `!`, as in
-`! git status`. The prompt changes to `$` while you type it. It works in every mode but chat, and it
+`! git status`. The prompt changes to `$` while you type it. It works in every mode but chat and basic, and it
 is the same as a line in shell mode: no model, no approval, and no terminal input, so an editor or a
 password prompt won't work. While a turn runs, it waits in the queue like any other line.
 
-The model sees what you ran along with your next prompt, from any mode but chat: each command, its
+The model sees what you ran along with your next prompt, from any mode but chat or basic: each command, its
 exit status, and the end of its output. That's up to 4KB per run on a large context window and about
 1KB on a 16k one, with room for two runs in total, newest first, so an older run may come through as
 just its command line. Output that gets cut is saved to a temp file the model can read. `/new` drops
@@ -231,7 +254,101 @@ point where Reika starts trimming, which is below the model's window. A server t
 cache or prefill time gets a line without them. A subagent's rounds are indented under its parent's.
 
 It only reads the log, so it can't slow down or change the session, and ctrl-c stops the watching, not
-the session. A log written to `REIKA_DEBUG_FILE` isn't listed.
+the session. A log written to `REIKA_DEBUG_FILE` isn't listed. `--raw` leaves out the per-frame
+`stream-frame` lines, `--list` shows the 15 most recent sessions plus every running one, and with no
+session running it exits 1 and names the last one to follow.
+
+## Web search and pages without the model
+
+Two commands do what the `search` and `fetch_url` tools do, with no model, no turn and no
+`REIKA_MODEL` needed. They're for scripts, other harnesses, and for checking that search works or
+clearing a bot check without spending a turn on it.
+
+```sh
+reika search "cargo audit advisory"        # numbered title, URL and snippet for each result
+reika fetch https://doc.rust-lang.org/std/ # the page's readable text, and nothing else
+```
+
+Results go to stdout and everything else — notices, errors, the bot check — goes to stderr, so
+`reika search … > results.txt` is safe. `--json` prints the same thing for a script: `{ "query",
+"results": [{ "title", "url", "snippet" }] }` for a search, `{ "url", "content" }` for a page.
+
+| Exit status | Meaning                                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`         | the results, or the page's text                                                                                                             |
+| `1`         | nothing there: the engine answered and nothing matched, or the page has no readable text                                                    |
+| `2`         | bad arguments                                                                                                                               |
+| `3`         | blocked or refused: a bot check nobody cleared, no browser, every engine refused; a page that isn't text (a PDF, say), or a private address |
+| `4`         | the search or the fetch itself failed: network down, SearXNG not answering, an HTTP error, no search provider configured                    |
+
+A refused search is never exit `1`: a script that retries with a reworded query against a bot check
+would retry against a wall ([#236](https://github.com/alexwkleung/reika/issues/236)).
+
+**Bot checks work as they do in a session.** The browser window opens on the check, the search waits
+up to two minutes for someone to solve it, and then the same search finishes. `--no-wait` is for an
+unattended run: the window still opens on the check, and the command fails with exit `3` at once.
+One solve persists for that profile, so the next run is served.
+
+**A private address needs `--allow-private`.** `reika fetch http://localhost:3000/` is refused by
+default, and so is a public name that resolves to a private or loopback address, or a redirect onto
+one: a typed URL is a person's request, but an agent's `reika fetch` can as easily carry its prompt,
+a search result or its own invention. `--allow-private` says a human meant it.
+
+**A page is printed whole, up to 5MB.** Past that you get its start only, with a note on stderr.
+
+**What it doesn't do.** It isn't `fetch_url`: no saved copy of the page, no per-turn budget, no
+untrusted-content header, no PDF text and no OCR — a PDF is refused with its type named. Both
+commands pick a search provider and apply the host rules exactly as the tools do, so
+`REIKA_SEARXNG_URL` and `REIKA_CDP_SEARCH` decide what runs (and a SearXNG instance shadowed by
+Chrome is named on stderr). For the same reason a one-shot `reika search` drives the same Chrome as
+a session, which opens with the command and closes when it exits — back-to-back calls each start it
+again. It stays open if it was already running, or while a bot check is unsolved
+([#1457](https://github.com/alexwkleung/reika/issues/1457)). The profile is on disk, so the cookies
+and the solved checks survive.
+
+Neither command is a way around the sandbox: `reika` is not one of the commands a model's shell keeps
+the network for, so a sandboxed `bash` call running either one is denied the network. Both also ask for
+approval first, as `curl` does, and an approved one runs outside the sandbox.
+
+## Launch flags
+
+Shortcuts for settings you'd pick per launch. These work with `reika`, `reika -p` and `reika web`
+(after the word `web`), apply to that launch only, and beat the matching environment variable, which
+still works on its own.
+
+| Flag                 | Same as                                                                                                                                               |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--yolo`, `--bypass` | `REIKA_AUTO_APPROVE=bypass`: nothing asks. The sandbox stays on, so on macOS installs, `git push` and other commands that need the network still fail |
+| `--no-sandbox`       | `REIKA_SANDBOX=0`: shell commands run unsandboxed. `reika --yolo --no-sandbox` leaves nothing between the model and your machine                      |
+| `--mode <mode>`      | `REIKA_DEFAULT_MODE=<mode>`: `agent`, `plan`, `vibe`, `minimal`, `grind`, `chat` or `basic`                                                           |
+| `--profile <name>`   | No variable. Opens on that profile and stays on it across mode switches, like a `/model` pick, but the next launch doesn't remember it                |
+
+### Reopening a session
+
+```sh
+reika -c                  # or --continue: this project's latest session
+reika --resume            # or -r: pick from this project's sessions
+reika --resume 8d90ed     # that exact session
+```
+
+When you exit, the last line printed is the command that reopens the session you were in
+(`Resume this session: reika --resume 8d90ed`), so two terminals in one project don't get mixed up. It
+isn't printed when nothing was saved (an empty session, or
+`REIKA_AUTOSAVE=0`). The id is the end of the session's file name; if two share one, Reika lists both and
+takes the full name.
+
+These behave like `/resume`: the history comes back, and the mode and model are the ones a launch would
+open on, so `--mode` and `--profile` combine with them. A session that holds only a chat (or only a basic
+conversation) opens in that mode, and one with no chat opens in agent mode if you were in chat. `reika web` takes `-c` and
+`--resume <id>` (its History pane is the list), and `-p` takes neither. If the session was last open in
+another folder that still exists, Reika asks whether to go to that folder or stay in the current one
+(ctrl-c cancels the resume); a folder that has been deleted opens the session where you are, with a
+line saying so.
+
+Opening a session that another Reika already has open is fine: this one continues in a copy, which
+loads the history (all of it apart from a turn the other one is running right now), saves its turns
+to a file of its own, and says so in the scrollback. Before, both wrote to the one file and the last to
+save lost the other's turns.
 
 ## Headless mode
 
@@ -243,7 +360,7 @@ stand-in when debugging.
 ```sh
 reika -p "summarize what this repo does"
 echo "explain src/agent/loop.ts" | reika -p          # prompt from stdin
-reika -p --mode plan "how would you add X"           # agent (default) | plan | vibe | minimal | grind | chat
+reika -p --mode plan "how would you add X"           # agent (default) | plan | vibe | minimal | grind | chat | basic
 reika -p --profile kimi "review this diff"           # run on a named profile
 reika -p --json "count the tests" | jq '.[-1].content'   # every message the turn appended
 reika -p --stream "explain the build"                # print the reply as it is generated
@@ -308,50 +425,56 @@ it won't sit waiting for you.
 
 In the terminal. The web page has its own, listed in [Web front end](web.md).
 
-| Key             | What                                                                                              |
-| --------------- | ------------------------------------------------------------------------------------------------- |
-| Enter           | Send. While a turn runs, the line is queued and sent when it ends.                                |
-| Ctrl+J          | New line. Shift+Enter does the same where the terminal sends it, as does a trailing `\`.          |
-| ↑ / ↓           | Move between the lines of the box; past the first or last line, the lines you sent.               |
-| Esc             | Stop the running turn, from an empty box.                                                         |
-| Ctrl+C          | Stop the running turn; on a typed line, clear it (↑ brings it back); twice on an empty box, exit. |
-| Shift+Tab       | Cycle the mode (agent → plan → minimal → vibe → grind → chat → shell).                            |
-| Ctrl+V / Alt+V  | Paste an image: its text is read out and attached. Alt+V in Windows Terminal, which keeps Ctrl+V. |
-| Ctrl+A / Ctrl+E | Start / end of the line.                                                                          |
-| Ctrl+B / Ctrl+F | Back / forward one character.                                                                     |
-| Alt+← / Alt+→   | Back / forward one word (Alt+B / Alt+F too).                                                      |
-| Ctrl+W / Alt+D  | Delete the word before / after the cursor.                                                        |
-| Ctrl+U / Ctrl+K | Delete to the start / end of the box.                                                             |
-| Ctrl+D          | Delete the character under the cursor.                                                            |
+| Key                | What                                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------- |
+| Enter              | Send. While a turn runs, the line is queued and sent when it ends.                                        |
+| Ctrl+J             | New line. Shift+Enter does the same where the terminal sends it, as does a trailing `\`.                  |
+| ↑ / ↓              | Move between the lines of the box; past the first or last line, the lines you sent.                       |
+| Esc                | Stop the running turn, from an empty box.                                                                 |
+| Ctrl+C             | Stop the running turn; on a typed line, clear it (↑ brings it back); twice on an empty box, exit.         |
+| Shift+Tab          | Cycle the mode (agent → plan → minimal → vibe → grind → chat → basic → shell); ignored while a turn runs. |
+| Ctrl+V / Alt+V     | Paste an image: its text is read out and attached. Alt+V in Windows Terminal, which keeps Ctrl+V.         |
+| Ctrl+A / Ctrl+E    | Start / end of the line.                                                                                  |
+| Ctrl+← / Ctrl+→    | Jump to the start / end of the line.                                                                      |
+| Ctrl+B / Ctrl+F    | Back / forward one character.                                                                             |
+| Alt+← / Alt+→      | Back / forward one word (Alt+B / Alt+F too).                                                              |
+| Ctrl+W / Alt+D     | Delete the word before / after the cursor.                                                                |
+| Ctrl+U / Ctrl+K    | Delete to the start / end of the current line (at the line edge, the line break too).                     |
+| Ctrl+D / Fn+Delete | Delete the character under the cursor.                                                                    |
 
 ## Slash commands
 
-Type `/` in the input to see suggestions. Highlights:
+Type `/` in the input to see suggestions. A command that takes an argument shows it there, and dimmed in
+the input box (terminal and web page) after you type a space: `<path>` is required, `[name]` is optional. An MCP command's
+hint comes from the tool's schema: `<query>` when it takes one string field, `{"owner": …, "repo": …}` when it takes JSON
+(the required fields alone, or `<json>` / `[json]`, when the whole schema is too wide for the row). The hint goes away once you
+type, and is never sent. A command with a second argument hints it after the next space: `/worktree 1418 ` shows `[prompt]`. Highlights:
 
-| Command                                                                   | What                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/help`                                                                   | List all commands                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `/new` / `/clear`                                                         | Reset conversation, tokens, mode                                                                                                                                                                                                                                                                                                                                                                                   |
-| `/cd <path>`                                                              | Change cwd (re-indexes repo map). Tilde works.                                                                                                                                                                                                                                                                                                                                                                     |
-| `/shell` / `/chat` / `/plan` / `/vibe` / `/minimal` / `/grind` / `/agent` | Switch modes (shell / chat / plan / vibe / minimal / grind / back to agent)                                                                                                                                                                                                                                                                                                                                        |
-| `/implement [guidance]`                                                   | From plan mode: pick agent, minimal or grind (agent preselected), switch to it and execute the plan above (optional guidance)                                                                                                                                                                                                                                                                                      |
-| `/compact`                                                                | Compact older context now, without a prompt: the model writes a compaction note, then older turns fold into the recap it feeds. Folds number across manual and automatic compaction alike.                                                                                                                                                                                                                         |
-| `/model [name]`                                                           | Pick a model or profile (bare command opens the picker; a name switches directly, even to a model not in your config)                                                                                                                                                                                                                                                                                              |
-| `/cwd` / `/tokens`                                                        | Show the working directory / this session's token usage                                                                                                                                                                                                                                                                                                                                                            |
-| `/approvals [on\|off]`                                                    | Show or toggle session auto-approve (bare command opens the on/off/cancel picker). An explicit `REIKA_AUTO_APPROVE=safe` or `bypass` still wins.                                                                                                                                                                                                                                                                   |
-| `/unattended [on\|off]`                                                   | Show or toggle unattended (bare command opens the on/off/cancel picker): anything that would prompt is declined and listed at turn end, and questions go unanswered. `REIKA_UNATTENDED=1` sets the starting state.                                                                                                                                                                                                 |
-| `/anon [on\|off]`                                                         | Show or toggle anonymized display (bare command opens the on/off/cancel picker): hides your name, email and account slugs in the scrollback and saved transcripts. `REIKA_ANON=1` sets the starting state.                                                                                                                                                                                                         |
-| `/stats`                                                                  | Full session summary (duration, turns, tools, files modified, approvals)                                                                                                                                                                                                                                                                                                                                           |
-| `/copy [n\|code]`                                                         | Copy the last reply to the clipboard as the markdown the model wrote, without the frame, markers and wrap breaks a terminal selection picks up. `/copy 2` copies the reply before it, `/copy code` the last code block. Uses `pbcopy`, `wl-copy`, `xclip`/`xsel` or PowerShell, and the terminal's own clipboard (OSC 52) over SSH or when none is found.                                                          |
-| `/save [--raw]`                                                           | Save the full conversation to `~/.config/reika/history` (`.jsonl` + `.txt`). Secrets are redacted; `--raw` keeps them verbatim.                                                                                                                                                                                                                                                                                    |
-| `/resume [all\|root]`                                                     | Resume a saved session of this project — each session auto-saves as it runs. In chat mode the list holds only chats, falling back to the `/save` files made in chat mode; `all` lists every session, and every list tags a session holding a chat with `chat`. A session that holds only a chat opens in chat mode, and one with no chat opened from chat mode opens in agent mode. `root` lists the `/save` files |
-| `/mcp`                                                                    | List the MCP servers this session started and every tool they offer, as the `/<server>:<tool>` commands below                                                                                                                                                                                                                                                                                                      |
-| `/<server>:<tool> [args]`                                                 | Call an MCP tool yourself, without a model turn: JSON arguments (`/gh:search {"q":"x"}`), or the bare string when the tool takes exactly one. Output lands as a shell-style block and never enters the conversation                                                                                                                                                                                                |
-| `/skills`                                                                 | List available skills (loaded from skill dirs at startup)                                                                                                                                                                                                                                                                                                                                                          |
-| `/search <query>`                                                         | Search the web for the query: the model runs one `search` and answers from the results. Needs a provider (Chrome, found automatically on macOS, or `REIKA_SEARXNG_URL`; `REIKA_CDP_SEARCH=1` elsewhere); without one it says which setting is missing                                                                                                                                                              |
-| `/exit` / `/quit`                                                         | Exit (prints session summary first)                                                                                                                                                                                                                                                                                                                                                                                |
-| `! <command>`                                                             | Run one shell command and stay in the current mode, in any mode but chat. See [Shell](#shell).                                                                                                                                                                                                                                                                                                                     |
-| `@<path>`                                                                 | Outside shell mode, inlines a file as context (a PDF as its text), up to 50,000 characters; the rest is cut, with a note to the model saying how much. A binary file (a zip, a database) is left out, and a line says so. Tab autocomplete from the file index.                                                                                                                                                    |
+| Command                                                                                                                                             | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/help`                                                                                                                                             | List all commands                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `/new` / `/clear`                                                                                                                                   | Reset conversation, tokens, mode                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `/cd <path>`                                                                                                                                        | Change cwd (re-indexes repo map). Tilde works.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `/worktree <name> [prompt]`                                                                                                                         | Make a worktree `../<repo>-<name>` on a new branch `<name>` from the remote's default branch, then move the session into it, as `/cd` does (no model call; a slash in the name is a dash in the folder). It runs `git fetch` first and uses the last fetched copy when that fails; ctrl-c cancels. A prompt after the name is sent from the new worktree, and may be a skill command (`/worktree 1418 /issue 1418`). An existing worktree with that branch is switched to; a branch or folder alone is refused, naming what is in the way. Shell mode does not send the prompt, and a submodule, bare repository or separate git dir is refused. The receipt names the base and its commit, says what was left in the old checkout, and ends with the `/cd` back |
+| `/shell` / `/chat [prompt]` / `/basic [prompt]` / `/plan [prompt]` / `/vibe [prompt]` / `/minimal [prompt]` / `/grind [prompt]` / `/agent [prompt]` | Switch modes (shell / chat / basic / plan / vibe / minimal / grind / back to agent). A prompt after the name is sent as that mode's first message; `/shell` takes none and says so                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `/implement [guidance]`                                                                                                                             | Execute the plan above (optional guidance). From plan mode, pick agent, minimal or grind (agent preselected) and the session switches to it; in agent, minimal or grind it runs in the mode you are in, and chat, basic and shell refuse it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `/compact`                                                                                                                                          | Compact older context now, without a prompt: the model writes a compaction note, then older turns fold into the recap it feeds. Folds number across manual and automatic compaction alike. Refused in chat, basic and shell mode; in vibe it runs as one agent turn.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `/model [name]`                                                                                                                                     | Pick a model or profile (bare command opens the picker; a name switches directly, even to a model not in your config)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `/cwd` / `/tokens`                                                                                                                                  | Show the working directory / this session's token usage                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `/approvals [on\|off]`                                                                                                                              | Show or toggle session auto-approve (bare command opens the on/off/cancel picker). An explicit `REIKA_AUTO_APPROVE=safe` or `bypass` still wins: the bare command then shows that forced setting instead of a picker, and `on`/`off` says the toggle has no effect.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `/unattended [on\|off]`                                                                                                                             | Show or toggle unattended (bare command opens the on/off/cancel picker): anything that would prompt is declined and listed at turn end, and questions go unanswered. `REIKA_UNATTENDED=1` sets the starting state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `/anon [on\|off]`                                                                                                                                   | Show or toggle anonymized display (bare command opens the on/off/cancel picker): hides your name, email and account slugs in the scrollback and saved transcripts. `REIKA_ANON=1` sets the starting state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `/stats`                                                                                                                                            | Full session summary (duration, turns, tools, files modified, approvals)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `/copy [n\|code]`                                                                                                                                   | Copy the last reply to the clipboard as the markdown the model wrote, without the frame, markers and wrap breaks a terminal selection picks up. `/copy 2` copies the reply before it, `/copy code` the last code block. Uses `pbcopy`, `wl-copy`, `xclip`/`xsel` or PowerShell, and the terminal's own clipboard (OSC 52) over SSH or when none is found.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `/save [--raw]`                                                                                                                                     | Save the full conversation to `~/.config/reika/history` (`.jsonl` + `.txt`). Secrets are redacted; `--raw` keeps them verbatim.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `/resume [all\|root]`                                                                                                                               | Resume a saved session of this project — each session auto-saves as it runs. In chat mode the list holds only chats, and in basic mode only basics, each falling back to the `/save` files made in that mode; `all` lists every session, and every list tags a session holding a chat with `chat` and one holding a basic conversation with `basic`. A session that holds only a chat opens in chat mode, and one with no chat opened from chat mode opens in agent mode. `root` lists the `/save` files                                                                                                                                                                                                                                                         |
+| `/mcp`                                                                                                                                              | List the MCP servers this session started and every tool they offer, as the `/<server>:<tool>` commands below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `/<server>:<tool> [args]`                                                                                                                           | Call an MCP tool yourself, without a model turn: JSON arguments (`/gh:search {"q":"x"}`), or the bare string when the tool takes exactly one. Output lands as a shell-style block and never enters the conversation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `/skills`                                                                                                                                           | List available skills (loaded from skill dirs at startup)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `/search <query>`                                                                                                                                   | Search the web for the query: the model runs one `search` and answers from the results. Needs a provider (Chrome, found automatically on macOS, or `REIKA_SEARXNG_URL`; `REIKA_CDP_SEARCH=1` elsewhere); without one it says which setting is missing. Refused in shell, minimal and basic mode, and in vibe it runs as one agent turn                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `/exit` / `/quit`                                                                                                                                   | Exit (prints session summary first)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `! <command>`                                                                                                                                       | Run one shell command and stay in the current mode, in any mode but chat and basic. See [Shell](#shell).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `@<path>`                                                                                                                                           | Outside shell mode, inlines a file as context (a PDF as its text), up to 50,000 bytes; the rest is cut, with a note to the model saying how much. A binary file (a zip, a database) is left out, and a line says so. Tab autocomplete from the file index.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 ## Session transcripts
 
@@ -380,7 +503,7 @@ shared transcript carries them without a screenshot of the footer:
 ```
 # turns:    7
 # tokens:   1.3M↑ 34k↓ (session total, 900k from cache)
-# ctx:      45k/128k (35%)
+# ctx:      45k/128k (40% of 113k)
 # cache:    89% of the last prompt (40k)
 ```
 

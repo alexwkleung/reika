@@ -41,6 +41,7 @@ function fakeBridge(connectEvents: ServerEvent[] = []) {
       handled.push(message);
       return result;
     },
+    resumeAtLaunch: vi.fn(async () => {}),
     close: vi.fn(),
   };
   return {

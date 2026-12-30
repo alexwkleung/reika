@@ -15,8 +15,10 @@ import {
   type WireCatalog,
   type WireState,
 } from '../protocol.js';
+import { isBloomLine } from '../../display/bloom.js';
 import { isLargePaste, type PastedText } from '../../display/pastes.js';
 import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../../display/shellline.js';
+import { argumentHint } from '../../display/commandhint.js';
 import { isTypingEdge } from './typingedge.js';
 import type { Mode } from '../../types.js';
 import {
@@ -143,6 +145,7 @@ export function Composer({
   locked,
   restoreLine,
   onKey,
+  onBloom,
 }: {
   send: Send;
   // Absent: images are refused with a line saying so, as before uploads existed.
@@ -158,6 +161,8 @@ export function Composer({
   restoreLine?: MutableRefObject<() => void>;
   // Each key typed in the box, so a dialog opening mid-word can wait (usetypinghold.ts).
   onKey?: (key: string) => void;
+  // The easter egg (display/bloom.ts): the page's own, so it is never submitted.
+  onBloom?: () => void;
 }) {
   const mode = session?.mode ?? 'agent';
   // A line being prepared stops like a turn: its image may be with a vision model, which has no
@@ -241,6 +246,7 @@ export function Composer({
   // The placeholder changes with the turn ("Queue a message · Esc stops") and may wrap differently,
   // and a narrower window rewraps the text: both change the height the box needs.
   const tokens = composerTokens(text, isShellShortcut(text, mode));
+  const hint = waiting || locked ? null : argumentHint(text, catalog?.hints ?? {});
   const placeholder = placeholderFor(mode, busy, locked, upload ? PASTE_KEY : null);
   useLayoutEffect(fitBox, [placeholder]);
   useEffect(() => {
@@ -319,6 +325,16 @@ export function Composer({
   const sending = useRef(false);
   const submit = async (value: string): Promise<void> => {
     if (sending.current || locked) return;
+    if (onBloom && isBloomLine(value)) {
+      // Left in the box mid-turn, as the TUI leaves it.
+      if (switchBlocked(session, waiting)) return;
+      closeCompletion();
+      setError(null);
+      setRecall(notRecalling);
+      setText('');
+      onBloom();
+      return;
+    }
     if (attached.stillReading()) {
       setError('An image is still being read.');
       return;
@@ -411,11 +427,11 @@ export function Composer({
     if (!completion) return;
     const item = completion.list.items[index];
     if (!item) return;
-    const next = acceptCompletion(text, item.value, completion.list.partial);
+    const next = acceptCompletion(text, item, completion.list.partial);
     closeCompletion();
     // Enter on a line the list would leave as it is sends it, as the TUI does: a fully typed
     // command costs one Enter, not two.
-    if (fromEnter && next === text) {
+    if (fromEnter && item.value === completion.list.partial) {
       void submit(text);
       return;
     }
@@ -560,6 +576,14 @@ export function Composer({
           ))}
         </ol>
       ) : null}
+      {session?.sending ? (
+        <div className="composer-queue">
+          <div className="composer-queued">
+            <span className="composer-tag composer-tag-queued">Sending</span>
+            <span className="composer-queued-text">{session.sending}</span>
+          </div>
+        </div>
+      ) : null}
       {session?.stage ? (
         <div className="composer-stage" role="status">
           <span className="composer-spinner" aria-hidden="true" />
@@ -629,6 +653,8 @@ export function Composer({
                   <span key={i}>{seg.text}</span>
                 ),
               )}
+              {/* What the command takes: drawn only here, so it is never part of the message. */}
+              {hint ? <span className="composer-hint">{hint}</span> : null}
               {/* A trailing newline lays out a line only when something follows it. */}
               {'\u200b'}
             </div>
@@ -636,6 +662,7 @@ export function Composer({
               ref={box}
               className="composer-input"
               aria-label="Message"
+              aria-description={hint ?? undefined}
               aria-autocomplete="list"
               aria-controls={completion ? listId : undefined}
               aria-activedescendant={completion ? `${listId}-${completion.selected}` : undefined}

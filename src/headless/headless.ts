@@ -1,7 +1,7 @@
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { loadConfig, resolveDefaultMode } from '../config.js';
-import { startProfiles } from '../laststate.js';
+import { launchProfiles } from '../laststate.js';
 import {
   buildTranscriptMeta,
   saveTranscript,
@@ -17,6 +17,8 @@ import {
   writeSession,
   type SessionSides,
 } from '../store/sessions.js';
+import { repoPlace } from '../context/gitdir.js';
+import { claimSession } from '../store/sessionlock.js';
 import { createSession, type SessionEvents } from '../session.js';
 import { buildSubmitInput, skillToConfirm, urlsToConfirm } from '../agent/submitinput.js';
 import { sandboxWritePathLines } from '../agent/launchnotices.js';
@@ -25,7 +27,6 @@ import { matchSkill, shouldAutoInject } from '../skills/skillmatch.js';
 import { autoApproves } from '../approval.js';
 import { budgetWarning } from '../context/bundlesize.js';
 import { formatElapsed, toolLabel } from '../display/format.js';
-import { stripTerminalControls } from '../ui/termtext.js';
 import { debugLog, processSessionStem } from '../debug.js';
 import { callMcpTool, findMcpCommand, parseMcpArgs } from '../mcp/tools.js';
 import {
@@ -85,6 +86,7 @@ export async function buildHeadlessInput(
   bundle: ContextBundle,
   mode: HeadlessMode,
   confirm?: (spec: ConfirmSpec) => Promise<number | null>,
+  offline?: boolean,
 ): Promise<{ modelText: string; skill?: string; notices: string[]; declinedUrls?: string[] }> {
   const notices: string[] = [];
   if (prompt.startsWith('/')) {
@@ -126,6 +128,7 @@ export async function buildHeadlessInput(
     config,
     skillRoute: match && (asked ?? auto) ? match.skill.name : undefined,
     fetchUrls,
+    offline,
   });
   notices.push(...built.notices.map(n => n.content));
   return {
@@ -133,26 +136,6 @@ export async function buildHeadlessInput(
     skill: built.skill,
     notices,
     ...(built.declinedUrls ? { declinedUrls: built.declinedUrls } : {}),
-  };
-}
-
-// `--profile` is the user naming the profile outright, so it outranks a launch REIKA_MODEL and the
-// mode's own model alike (#710). Matched case-insensitively like /model; a name no profile defines
-// keeps the run going on the profile it would have used anyway, and says so — passed through raw,
-// it reached the session as a profile nothing defines and lost the default's probed window.
-export function headlessProfile(
-  config: Config,
-  mode: HeadlessMode,
-  named?: string,
-): { profile: string; notice?: string } {
-  const fallback = startProfiles(config, mode, {}).profile;
-  if (named === undefined) return { profile: fallback };
-  const key = named.toLowerCase();
-  if (config.profiles[key]) return { profile: key };
-  const known = Object.keys(config.profiles).join(', ');
-  return {
-    profile: fallback,
-    notice: `no profile named "${named}" (defined: ${known}); using "${fallback}"`,
   };
 }
 
@@ -187,15 +170,6 @@ export function formatRunSummary(run: {
     ...(sessionPath ? [`session ${sessionPath}`] : []),
   ];
   return parts.join(' · ');
-}
-
-// A reply can carry escape sequences a fetched page smuggled into it, and a terminal obeys them. A
-// pipe gets the model's bytes: stdout is the reply, and a consumer decides what to do with it.
-export function terminalSafeWriter(stream: {
-  isTTY?: boolean;
-  write: (text: string) => unknown;
-}): (text: string) => void {
-  return text => void stream.write(stream.isTTY ? stripTerminalControls(text) : text);
 }
 
 export async function runHeadless(args: HeadlessArgs, io: HeadlessIo): Promise<number> {
@@ -239,7 +213,7 @@ async function runHeadlessTurn(
   // with its own model in REIKA_MODE_MODELS runs that one, `--mode` or not. Headless has no /model
   // and no saved state — its env is the whole answer — so an empty state is the whole of #365 here.
   const mode: HeadlessMode = args.mode ?? resolveDefaultMode();
-  const chosen = headlessProfile(loaded, mode, args.profile);
+  const chosen = launchProfiles(loaded, mode, {}, args.profile);
   if (chosen.notice) io.stderr(`reika: ${chosen.notice}\n`);
   const profile = chosen.profile;
   const stream = args.stream ? createStreamPrinter(io, args.json) : null;
@@ -286,12 +260,15 @@ async function runHeadlessTurn(
   // moment to exit before `process.exit` would kill it outright (#594).
   try {
     const { config, bundle } = session;
+    // Where the folder sits in its repo, for a resume from any worktree (#1426).
+    const place = await repoPlace(bundle.cwd);
     const meta = (midTurn: boolean): TranscriptMeta =>
       buildTranscriptMeta({
         msgs: session.transcript,
         model: config.model,
         baseURL: config.baseURL,
         cwd: bundle.cwd,
+        ...(place ? { repo: place.repo, rel: place.rel } : {}),
         mode,
         status: tracked.status(session),
         midTurn,
@@ -300,7 +277,7 @@ async function runHeadlessTurn(
       autosave = createHeadlessAutosave(
         newSessionPath(projectHistoryDir(bundle.cwd), new Date(), processSessionStem()),
         () => session.transcript,
-        mode === 'chat' ? 'chat' : 'agent',
+        mode === 'chat' ? 'chat' : mode === 'basic' ? 'basic' : 'agent',
         meta,
         message => io.stderr(`reika: auto-save failed: ${message}\n`),
       );
@@ -352,6 +329,7 @@ async function runHeadlessTurn(
       bundle,
       mode,
       prompter ? spec => askConfirm(prompter, spec) : undefined,
+      session.offline,
     );
     for (const n of input.notices) io.stderr(`reika: ${n}\n`);
 
@@ -499,9 +477,15 @@ export function createHeadlessAutosave(
     const msgs = messages();
     // An MCP command or a turn that never reached its user echo is not a session worth listing.
     if (countRealTurns(msgs) === 0) return chain;
-    if (!written) debugLog(`[reika:debug] session file=${basename(path)}`);
+    if (!written) {
+      debugLog(`[reika:debug] session file=${basename(path)}`);
+      // A headless run never resumes anything, so it cannot lose turns to another process — but a
+      // TUI `reika -c` started while this one is still running would open this file and rewrite
+      // it. The marker says it is still being written; the exit handler gives it back (#1444).
+      claimSession(path);
+    }
     written = true;
-    const sides: SessionSides = { agent: [], chat: [], [side]: [...msgs] };
+    const sides: SessionSides = { agent: [], chat: [], basic: [], [side]: [...msgs] };
     const header = meta(midTurn);
     chain = chain
       .then(() => writeSession(path, sides, header))

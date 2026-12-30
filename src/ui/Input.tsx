@@ -43,6 +43,7 @@ export function Input({
   disabled,
   mode,
   placeholder,
+  argumentHint,
   suggesting,
   history,
   attachedAbove,
@@ -58,6 +59,8 @@ export function Input({
   disabled: boolean;
   mode: Mode;
   placeholder?: string;
+  // Drawn muted after the buffer, never part of it: what the typed slash command takes.
+  argumentHint?: string | null;
   // True while an approval popup is shown directly above: the popup omits its
   // bottom border and we omit our top border + top margin, so the two boxes
   // merge into one continuous frame (the prompt reads as part of the input
@@ -114,7 +117,9 @@ export function Input({
   const cursorRef = useRef(cursor);
   cursorRef.current = cursor;
 
-  const idlePrompt = mode === 'shell' ? '$ ' : mode === 'chat' ? '? ' : '> ';
+  // `? ` is the conversation modes' (chat and basic, #1474): both talk to the model rather than
+  // work on the folder, so neither gets the work prompt.
+  const idlePrompt = mode === 'shell' ? '$ ' : mode === 'chat' || mode === 'basic' ? '? ' : '> ';
   const promptText = disabled ? '…  ' : idlePrompt;
 
   // Remembered column for vertical (Up/Down) motion, so walking through a short
@@ -438,6 +443,12 @@ export function Input({
   const columns = bufferWidth(stdout.columns, promptText);
   const wrapped = useMemo(() => wrapBuffer(view.text, view.cursor, columns), [view, columns]);
 
+  // Dropped rather than wrapped when it does not fit, so it never changes the box's height.
+  const hint =
+    argumentHint && !disabled && stringWidth(value + argumentHint) <= columns ? argumentHint : null;
+  // As over the placeholder, the cursor sits on the hint's first character.
+  const cursorOnHint = hint !== null && cursor === value.length;
+
   // marginX={-1} pulls the frame out to the terminal's edge columns, past the App's paddingX={1}:
   // a box-drawing line runs down the centre of its cell, so a border sharing a column with the
   // status text below starts half a cell right of the text's ink and reads as a box that's a
@@ -471,7 +482,15 @@ export function Input({
           )}
         </Box>
       ) : (
-        <Text>{renderWithCursor(wrapped.text, wrapped.cursor, !disabled && blinkOn)}</Text>
+        <Text>
+          {cursorOnHint
+            ? value
+            : renderWithCursor(wrapped.text, wrapped.cursor, !disabled && blinkOn)}
+          {cursorOnHint && blinkOn ? `${INVERSE_ON}${hint[0]}${INVERSE_OFF}` : null}
+          {hint ? (
+            <Text color={theme.muted}>{cursorOnHint && blinkOn ? hint.slice(1) : hint}</Text>
+          ) : null}
+        </Text>
       )}
     </Box>
   );

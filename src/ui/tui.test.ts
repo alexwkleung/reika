@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { exitOnceLeft } from './tui.js';
+import { exitOnceLeft, resumeLine } from './tui.js';
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+describe('resumeLine', () => {
+  it('is a line of its own, ending in the command and a newline for the shell prompt', () => {
+    const plain = resumeLine('reika --resume 8d90ed').replace(/\x1b\[[\d;]*m/g, '');
+    expect(plain).toBe('\nResume this session: reika --resume 8d90ed\n');
+  });
+});
 
 describe('exitOnceLeft', () => {
   it('holds the exit for the save and the MCP shutdown, and for nothing else', async () => {

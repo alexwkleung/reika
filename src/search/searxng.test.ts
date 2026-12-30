@@ -157,7 +157,9 @@ describe('SearxngProvider — blocked engines are a failure, not an empty result
     const provider = new SearxngProvider('http://localhost:8888');
     const err = await provider.search('q').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SearchUnavailableError);
-    expect((err as SearchUnavailableError).remedy).toMatch(/REIKA_CDP_SEARCH=1/);
+    expect((err as SearchUnavailableError).remedy).toMatch(
+      /REIKA_CDP_SEARCH=1.*outgoing\.proxies in its settings\.yml/,
+    );
   });
 
   // #392: the instance itself unreachable is a provider condition — one host, and rewording the

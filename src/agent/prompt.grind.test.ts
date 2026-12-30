@@ -151,7 +151,7 @@ describe('grind mode routing', () => {
     expect(isGrindPrompt('grind')).toBe(true);
     expect(isGrindPrompt('agent')).toBe(false);
     expect(isMinimalPrompt('grind')).toBe(false);
-    const lists = { agent: 'A', plan: 'P', chat: 'C', minimal: 'M', grind: 'G' };
+    const lists = { agent: 'A', plan: 'P', chat: 'C', basic: 'B', minimal: 'M', grind: 'G' };
     expect(turnTools('grind', lists)).toBe('G');
   });
 

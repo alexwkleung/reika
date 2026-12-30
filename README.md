@@ -20,7 +20,7 @@
 
 ![Reika fixing a retry helper and its test with a local model](docs/demo.gif)
 
-<sup>A real local run of Qwen3.6 35B A3B (Unsloth UD-IQ2_M) via llama.cpp, sped up 3×. The model fixes its own indentation, adds a test for the delays, and the tests pass on the first run.</sup>
+<sup>A real local run of Qwen4 35B A3B (Unsloth UD-IQ2_XXS) via llama.cpp. The recording is played back at 3× speed. The model makes the change, adds an optional cap on the delay that wasn't asked for, writes two tests, and they pass on the first run.</sup>
 
 Reika is a coding agent CLI for local and hosted models. It was designed around small local models first (8B–35B, often at Q2–Q4, on a 16–64k context window), so it is careful with context, fails gracefully, and tells you when it's stuck. It doesn't make a small model smarter, but it makes working with one less frustrating.
 
@@ -31,7 +31,7 @@ It gets used and tested on both small local models and large hosted ones. In tes
 - **Context discipline.** Old tool output collapses to one-line summaries, the engine's prompt cache is kept valid, and before older turns are folded away the model writes down what it found.
 - **Loop breaking.** Repeated reads and runaway reasoning are caught and answered in escalating steps, ending in an honest stop instead of a 30-minute spiral.
 - **Checks on the model's work.** Edits to unread files go back for a read first, TypeScript edits are typechecked, and plan progress is tracked from what actually happened.
-- **A mode for the job.** Agent mode does the work by default; plan, grind, minimal and chat are there when a task calls for them (see [Modes](#modes)).
+- **A mode for the job.** Agent mode does the work by default; plan, grind, minimal, chat and basic are there when a task calls for them (see [Modes](#modes)).
 - **Safe by default.** Dangerous commands still prompt, and on macOS shell commands run in a kernel sandbox. No telemetry.
 - **Extensible.** Stdio MCP servers add tools, and Markdown skills become slash commands, with `/issue` and `/review` built in.
 - **Built for slow local engines.** It waits out long prefills, handles models without a native tool-call template, and shows decode speed, context fill and cache hits in the status bar.
@@ -77,7 +77,7 @@ Prefer a window to a terminal? `reika web` serves the same agent to a browser ta
 
 ## Common configuration
 
-Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that order of precedence). The full list, experimental flags, and multi-model profiles are in [docs/configuration.md](docs/configuration.md).
+Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that order of precedence) — though a project `.env` is ignored for the endpoint, key and approval keys here (and for the sandbox and MCP settings), which are read only from your shell or `~/.config/reika/.env`. The full list, experimental flags, and multi-model profiles are in [docs/configuration.md](docs/configuration.md).
 
 | Key                    | Default                    | What                                                                                  |
 | ---------------------- | -------------------------- | ------------------------------------------------------------------------------------- |
@@ -90,7 +90,7 @@ Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that or
 
 ## Modes
 
-`Shift+Tab` cycles through the modes, or switch with a slash command. The next session opens in the mode and model you ended the last one in.
+`Shift+Tab` cycles through the modes, or switch with a slash command. The next session opens in the mode and model you ended the last one in, and `reika -c` reopens the last session itself.
 
 | Mode      | What it does                                                                 |
 | --------- | ---------------------------------------------------------------------------- |
@@ -99,15 +99,16 @@ Set these in your shell, a project `.env`, or `~/.config/reika/.env` (in that or
 | `minimal` | Shell only, with no repo map or project context loaded upfront               |
 | `vibe`    | Plans first, then implements the plan, on every prompt                       |
 | `grind`   | Agent turns run a fixed, careful procedure: define done, test, review        |
-| `chat`    | Plain conversation with a separate history; web tools only                   |
+| `chat`    | Conversation with a separate history; reads files, no changes                |
+| `basic`   | Plain conversation: no tools at all, and a separate history                  |
 | `shell`   | Your input runs as a shell command, and the output joins the agent's context |
 
 `reika -p "<prompt>"` runs a single turn headless and prints the reply, for scripts and other harnesses. See [docs/usage.md](docs/usage.md) for modes in detail, headless flags, and every slash command.
 
 ## Safety and privacy
 
-- **Approvals** default to `safe`: ordinary edits and commands run on their own, but a dangerous command (`rm -rf`, a force push, a package install, `curl`) or a write outside the project still asks you first. `bypass` can only be set at launch, never mid-session.
-- **Sandbox** (macOS, on by default): model-chosen shell commands can write only inside the project, temp, and cache directories, and have no network apart from loopback and read-only `git`/`gh`. A command you explicitly approve runs unsandboxed. `REIKA_SANDBOX=0` turns it off.
+- **Approvals** default to `safe`: ordinary edits and commands run on their own, but a dangerous command (`rm -rf`, a force push, a package install, `curl`) or a write outside the project still asks you first. `reika --yolo` skips every prompt; it can only be set at launch, never mid-session.
+- **Sandbox** (macOS, on by default): model-chosen shell commands can write only inside the project, temp, and cache directories, and have no network apart from loopback and read-only `git`/`gh`/`glab`/`hf`. A command you explicitly approve runs unsandboxed. `reika --no-sandbox` (or `REIKA_SANDBOX=0`) turns it off.
 - **No telemetry.** Your code goes to the model server you configure and nowhere else: with a local server it never leaves your machine, and with a cloud API it goes to that provider. The only other requests are the web tools (when the model uses one or you paste a link), shell commands the model runs that reach the network, a `gh` lookup of your branch's pull request for the status bar (if `gh` is installed; `REIKA_PR_BADGE=0` turns it off), a download of the public models.dev catalog to look up context limits (hosted endpoints only, and never with your data), and whatever the MCP servers you configure do on their own. [Privacy and data](docs/privacy.md) lists every request and every file Reika writes.
 
 Found a way around one of these? Report it privately; see [SECURITY.md](SECURITY.md).
@@ -130,6 +131,9 @@ The same pages are on the website, [reikacode.com](https://reikacode.com).
 | [Troubleshooting](docs/troubleshooting.md)       | Common problems by the message you see, and how to get a debug log                          |
 | [Limitations](docs/limitations.md)               | Where a model still struggles, what helps, and what the harness can't do                    |
 | [Architecture and caveats](docs/architecture.md) | How the harness works                                                                       |
+| [Context management](docs/context.md)            | How the window is divided, what is shed or folded as it fills, and what survives            |
+| [Building on Reika](docs/building-on-reika.md)   | For harness builders: which modules lift out, and the decisions that were measured          |
+| [How defaults are decided](docs/defaults.md)     | How an experiment becomes a default, and the evidence behind each one                       |
 | [Privacy and data](docs/privacy.md)              | Every network request Reika makes, every file it writes, and how to turn each one off       |
 | [Contributing](CONTRIBUTING.md)                  | Scripts, design philosophy, a pointer to `AGENTS.md`, and external contributor guidelines   |
 | [Changelog](CHANGELOG.md)                        | What changed in each release                                                                |

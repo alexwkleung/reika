@@ -98,6 +98,12 @@ mock answer the `toolcall` case with a `tool_calls` delta plus `finish_reason: '
 and pick a command whose output is self-evident in the frame (`seq 1 20000` — the last line
 is the assertion). Expect the mock log to show three requests: `warm`, `toolcall`, `final`.
 
+## Real Chrome for search and CDP checks
+
+Real Chrome is available for these too: launch it with
+`--headless=new --no-sandbox --user-data-dir=<temp dir>` (its own sandbox cannot start inside
+reika's), and try it before reporting that there is no browser.
+
 ## Driving the web page
 
 `src/web/client/`'s render tests run in jsdom, which has no layout: they check what is drawn,

@@ -996,6 +996,12 @@ describe('recap narrative and ranges (#247)', () => {
       ...call('c2', 'grep', { path: 'src', pattern: 'x' }, 'Found 2 matches for /x/'),
       ...call('c3', 'edit', { path: 'gone.ts' }, 'Edit failed: old_string not found in gone.ts.'),
       ...call('c4', 'read', { path: 'real.ts' }, 'Read real.ts lines 1-9 of 9'),
+      ...call(
+        'c5',
+        'write',
+        { path: 'skipped.ts' },
+        'write not run — the user stopped the turn before it started',
+      ),
       ...filler(4),
     ];
     compactHistory(history, RW, 1, 0);
@@ -1004,6 +1010,7 @@ describe('recap narrative and ranges (#247)', () => {
     expect(line).toContain('real.ts (lines 1-9)');
     expect(line).not.toContain('src');
     expect(line).not.toContain('gone.ts');
+    expect(line).not.toContain('skipped.ts');
   });
 
   it('does not attribute a harness nudge to the user (#287)', () => {

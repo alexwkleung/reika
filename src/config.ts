@@ -91,6 +91,17 @@ export function setAtLaunch(name: string): boolean {
   return launchEnvKeys.has(name);
 }
 
+// The search settings alone. `reika search` (#1427) runs with no model, so `loadConfig` — which
+// requires REIKA_MODEL — cannot be what reads them. Same keys the session's config reads, so the
+// command picks the provider and the browser port by the same rule the tools do.
+export function searchSettings(): Pick<Config, 'searxngUrl' | 'cdpSearch' | 'cdpPort'> {
+  return {
+    searxngUrl: emptyToUndefined(process.env.REIKA_SEARXNG_URL),
+    cdpSearch: parseCdpSearch(process.env.REIKA_CDP_SEARCH),
+    cdpPort: parseIntOrUndef(process.env.REIKA_CDP_PORT),
+  };
+}
+
 export function loadConfig(): Config {
   // REIKA_MODEL is a comma-separated list of models served by the default base URL.
   // The first is the active default; any extras become switchable auto-profiles (see
@@ -171,9 +182,7 @@ export function loadConfig(): Config {
     pdfVisionPages: limit('REIKA_PDF_VISION_PAGES', PDF_VISION_PAGES, 0),
     visionWithOcr: process.env.REIKA_VISION_OCR !== '0',
     vision,
-    searxngUrl: emptyToUndefined(process.env.REIKA_SEARXNG_URL),
-    cdpSearch: parseCdpSearch(process.env.REIKA_CDP_SEARCH),
-    cdpPort: parseIntOrUndef(process.env.REIKA_CDP_PORT),
+    ...searchSettings(),
     profiles,
     ...parseModeModels(process.env.REIKA_MODE_MODELS, profiles, models),
     projectEnvNotice: projectEnvNotice(ignoredProjectEnvKeys),
@@ -342,6 +351,7 @@ export const MODEL_MODES: readonly ModelMode[] = [
   'minimal',
   'grind',
   'chat',
+  'basic',
 ];
 
 export function isModelMode(mode: string): mode is ModelMode {
@@ -466,7 +476,7 @@ function parsePasteFetch(raw: string | undefined): PasteFetchMode {
 }
 
 // REIKA_DEFAULT_MODE picks the mode a session starts in: 'agent' (default), 'plan', 'vibe',
-// 'minimal', 'grind', or 'chat'.
+// 'minimal', 'grind', 'chat', or 'basic'.
 // An unrecognized value falls back to 'agent' — fail-open, since a startup warning would have
 // nowhere safe to go (stderr corrupts the Ink frame). REIKA_PLAN_EXPERIMENT=1 is the older,
 // narrower spelling of REIKA_DEFAULT_MODE=plan, kept as an alias; an explicit REIKA_DEFAULT_MODE
@@ -488,6 +498,8 @@ export function resolveDefaultMode(): DefaultMode {
       return 'grind';
     case 'chat':
       return 'chat';
+    case 'basic':
+      return 'basic';
     default:
       return process.env.REIKA_PLAN_EXPERIMENT === '1' ? 'plan' : 'agent';
   }

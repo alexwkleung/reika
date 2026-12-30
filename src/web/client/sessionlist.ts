@@ -16,9 +16,15 @@ export function savedAgo(savedAt: string, now: number): string {
   return savedAt.slice(0, 10);
 }
 
-export function sessionMeta(entry: WireSessionEntry, now: number): string {
+export function sessionMeta(
+  entry: WireSessionEntry,
+  now: number,
+  currentCwd?: string | null,
+): string {
   const msgs = `${entry.messageCount} ${entry.messageCount === 1 ? 'msg' : 'msgs'}`;
-  return [savedAgo(entry.savedAt, now), msgs, entry.model].filter(Boolean).join(' · ');
+  // A session from another folder says which (#1426): `/resume` lists the whole repo's sessions.
+  const where = entry.cwd && entry.cwd !== currentCwd ? entry.cwd : undefined;
+  return [savedAgo(entry.savedAt, now), msgs, entry.model, where].filter(Boolean).join(' · ');
 }
 
 export function sessionTitle(entry: WireSessionEntry): string {

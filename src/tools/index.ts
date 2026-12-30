@@ -15,7 +15,7 @@ import { askUserTool } from './ask.js';
 import { fetchUrlTool } from './fetch.js';
 import { createSearchTool } from './search.js';
 import { SearxngProvider } from '../search/searxng.js';
-import { CdpSearchProvider } from '../search/cdp.js';
+import { CdpSearchProvider, type CdpProviderOptions } from '../search/cdp.js';
 import { platform } from 'node:os';
 import { ChromeHost, findChrome } from '../search/_chrome.js';
 import type { SearchProvider } from '../search/types.js';
@@ -163,10 +163,25 @@ export function grindTools(config?: Config, opts: ToolListOptions = {}): Tool[] 
   return tools;
 }
 
-// Tools available in chat mode — knowledge-only, no filesystem or shell access.
+// Chat mode (#1210): look things up, in the user's files or on the web, and change nothing. `read`
+// also makes a long fetched page reachable past the cap, since fetch_url names its saved copy only
+// to a model that has it (#377). No bash, unlike plan mode: the four tools cover a folder of notes.
 export function chatTools(config?: Config, opts: ToolListOptions = {}): Tool[] {
-  return webTools(config, opts);
+  return [readToolFor(config), listTool, grepTool, globTool, ...webTools(config, opts)];
 }
+
+// Basic mode (#1474): plain conversation, and NOTHING else — not even `ask_user`, whose dialog
+// would be a tool call in a request that has none. The empty list IS the mode: no tool definitions
+// in the request, so no tokens spent on them and no chance of a needless call. What a model can be
+// pointed at is read off this list (`promptGates`), so every agent-prompt clause gated on a tool
+// drops out on its own.
+export function basicTools(): Tool[] {
+  return [];
+}
+
+// The settings `chooseSearchBackend` and `makeSearchProvider` read, rather than all of `Config`:
+// `reika search` (#1427) has no model and so no config, and picks a provider by the same rule.
+export type SearchConfig = Pick<Config, 'searxngUrl' | 'cdpSearch' | 'cdpPort'>;
 
 export type SearchBackend = 'cdp' | 'searxng';
 export type SearchChoice = {
@@ -194,7 +209,7 @@ const systemProbe: SearchProbe = {
 // would pop up and take focus on a search nobody opted into. Detection is an access check on a few
 // fixed paths — nothing launches until the first search.
 export function chooseSearchBackend(
-  config?: Config,
+  config?: SearchConfig,
   probe: SearchProbe = systemProbe,
 ): SearchChoice {
   const mode = config?.cdpSearch ?? 'off';
@@ -210,11 +225,13 @@ export function chooseSearchBackend(
 }
 
 export function makeSearchProvider(
-  config?: Config,
+  config?: SearchConfig,
   probe: SearchProbe = systemProbe,
+  cdp: CdpProviderOptions = {},
 ): SearchProvider | undefined {
   const { backend } = chooseSearchBackend(config, probe);
-  if (backend === 'cdp') return new CdpSearchProvider(new ChromeHost({ port: config?.cdpPort }));
+  if (backend === 'cdp')
+    return new CdpSearchProvider(new ChromeHost({ port: config?.cdpPort }), cdp);
   if (backend === 'searxng' && config?.searxngUrl) return new SearxngProvider(config.searxngUrl);
   return undefined;
 }

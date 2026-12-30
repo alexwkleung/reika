@@ -107,6 +107,31 @@ describe('expandMentions', () => {
     expect(out.notices).toEqual([]);
   });
 
+  it('says an attached image was already read, and by what', async () => {
+    await writeFile(join(cwd, 'shot.png'), 'PNGBYTES', 'utf8');
+    const ocr = async () => ok('boom');
+    const described = await expandMentions('read ./shot.png', cwd, { ocr, visionModel: 'vis' });
+    expect(described.augmented).toBe(
+      "(reika already read this image for this message. Below is a vision model's description of it, not the image itself. Reading it again gives nothing new unless the file changes.)\n" +
+        '<image path="./shot.png">\nboom\n</image>\n\nread ./shot.png',
+    );
+    const recognized = await expandMentions('read ./shot.png', cwd, { ocr });
+    expect(recognized.augmented).toContain('the text system OCR recognized in it');
+    expect(recognized.augmented).not.toContain('vision model');
+    expect(described.receipts).toEqual(['Attached ./shot.png — 4 chars described by vis.']);
+    expect(recognized.receipts).toEqual(['Attached ./shot.png — 4 chars read from the image.']);
+  });
+
+  it('does not mention reading again to a turn with no read tool', async () => {
+    await writeFile(join(cwd, 'shot.png'), 'PNGBYTES', 'utf8');
+    const out = await expandMentions('what is @shot.png', cwd, {
+      ocr: async () => ok('boom'),
+      canRead: false,
+    });
+    expect(out.augmented).toContain('already read this image');
+    expect(out.augmented).not.toContain('Reading it again');
+  });
+
   it('picks up a bare dropped path so drag-and-drop works without an @', async () => {
     await writeFile(join(cwd, 'shot.png'), 'PNGBYTES', 'utf8');
     const out = await expandMentions(`look at ${cwd}/shot.png`, cwd, {

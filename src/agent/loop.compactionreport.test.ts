@@ -35,6 +35,7 @@ const h = vi.hoisted(() => ({
     maxTokens?: number;
   }[],
   rejectPrefill: false,
+  dropPrefill: false,
   rejectAll: false,
   // Stream each reply's content in pieces this long; 0 sends it as one delta.
   chunk: 0,
@@ -56,6 +57,9 @@ vi.mock('../provider/client.js', () => ({
       if (opts.assistantPrefill && h.rejectPrefill) {
         throw new Error('chat/completions failed: 400 Bad Request — final message must be user');
       }
+      if (opts.assistantPrefill && h.dropPrefill) {
+        throw new StreamEndedShortError('http://localhost');
+      }
       const next = h.scripted.shift() ?? { content: 'done', toolCalls: undefined };
       const step = h.chunk || next.content?.length || 1;
       for (let at = 0; next.content && at < next.content.length; at += step) {
@@ -76,6 +80,7 @@ vi.mock('../provider/client.js', () => ({
   ),
 }));
 
+const { StreamEndedShortError } = await import('../provider/streamdropped.js');
 const { runTurn } = await import('./loop.js');
 
 const retryNotices = (messages: Message[]): string[] =>
@@ -462,6 +467,7 @@ describe('the note round starts the reply on a local engine (#806)', () => {
     h.scripted.length = 0;
     h.captured.length = 0;
     h.rejectPrefill = false;
+    h.dropPrefill = false;
     h.rejectAll = false;
     h.chunk = 0;
     resetEndpointLatches();
@@ -627,6 +633,14 @@ describe('the note round starts the reply on a local engine (#806)', () => {
     await fold();
     expect(h.captured[0].assistantPrefill).toBeUndefined();
     expect(latchesFor(makeConfig()).assistantPrefill).toBe(true);
+  });
+
+  it('does not latch when the prefilled reply was only cut off', async () => {
+    h.dropPrefill = true;
+    h.scripted.push({ content: 'Established: plain note' }, { content: 'final' });
+    const history = await fold();
+    expect(recapOf(history)).toContain('Established: plain note');
+    expect(latchesFor(makeConfig()).assistantPrefill).toBe(false);
   });
 
   it('does not latch on a failure the plain request shares', async () => {

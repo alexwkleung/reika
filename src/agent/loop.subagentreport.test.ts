@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ignore from 'ignore';
@@ -18,6 +18,7 @@ import {
   SUBAGENT_REPORT_DIRECTIVE,
   SUBAGENT_REPORT_FRAME,
 } from './subagentreport.js';
+import { resetSpillDir } from '../tools/_spill.js';
 import { runningSandboxed } from '../tools/_sandbox.js';
 
 // Subagent bounded return (#340), driven through the real runTurn with a scripted model: the last
@@ -807,5 +808,63 @@ describe('changed-file hand-back (#1137)', () => {
     const msg = await delegate([readResponse('a.ts'), final('Report: read a')]);
     expect(msg.summary).toMatch(/^Subagent completed \(\d+ chars\)$/);
     expect(msg.payload).not.toContain('the subagent changed');
+  });
+});
+
+// #1149: the parent's copy of a report is cut at serialization, so the whole of it goes to a file.
+describe('a long report is saved for the parent to page (#1149)', () => {
+  let cwd: string;
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'reika-subspill-'));
+    h.scripted.length = 0;
+    h.captured.length = 0;
+    h.stream.length = 0;
+    resetSpillDir();
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(cwd, { recursive: true, force: true });
+  });
+
+  const LONG = Array.from({ length: 200 }, (_, i) => `${i}. finding in src/f${i}.ts`).join('\n');
+
+  async function delegate(
+    report: string,
+    tools: Tool[] = [readTool, subagentTool],
+    config: Partial<Config> = {},
+  ): Promise<Message & { role: 'tool' }> {
+    const history: Message[] = [];
+    h.scripted.push(subagentResponse('trace src/missing.ts'), final(report), final('done'));
+    await runTurn({
+      userInput: 'go',
+      history,
+      bundle: makeBundle(cwd),
+      config: makeConfig(config),
+      tools,
+      payloads: new PayloadStore(),
+      onMessage: () => {},
+    });
+    return history.find(m => m.role === 'tool') as Message & { role: 'tool' };
+  }
+
+  it('saves the report with its notes, names the file in the summary, and leaves the payload whole', async () => {
+    const msg = await delegate(LONG, undefined, { subagentModel: 'other' });
+    const path = /^Subagent \(other\) completed \(\d+ chars; full report saved to (\S+)\)$/.exec(
+      msg.summary,
+    )?.[1];
+    expect(path).toBeDefined();
+    expect(await readFile(path!, 'utf8')).toBe(msg.payload);
+    expect(msg.payload).toContain(LONG);
+    expect(msg.payload).toContain('did not read src/missing.ts');
+  });
+
+  it('names no file for a short report, with spill off, or when the parent cannot read', async () => {
+    const plain = /^Subagent completed \(\d+ chars\)$/;
+    expect((await delegate('Report: short')).summary).toMatch(plain);
+    expect((await delegate(LONG, [grepTool, subagentTool])).summary).toMatch(plain);
+    vi.stubEnv('REIKA_SPILL', '0');
+    const off = await delegate(LONG);
+    expect(off.summary).toMatch(plain);
+    expect(off.payload).toContain(LONG);
   });
 });

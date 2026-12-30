@@ -1007,6 +1007,56 @@ describe('sandboxFooter', () => {
   const curlConnect =
     "curl: (7) Failed to connect to example.com port 443 after 5 ms: Couldn't connect to server\n";
 
+  describe('a package download the sandbox refused (#1497)', () => {
+    // As pnpm 12.8.1 and npm print it under the profile.
+    const pnpm = [
+      'Lockfile is up to date, resolution step is skipped',
+      'Error: ERR_PNPM_TARBALL_FETCH_TARBALL',
+      '',
+      '  × installing dependencies',
+      '  ├─▶ Failed to fetch https://registry.npmjs.org/@types/estree/-/estree-',
+      '  │   1.0.9.tgz: error sending request: client error (Connect): tcp connect',
+      '  │   error: Operation not permitted (os error 1)',
+      '  ╰─▶ Operation not permitted (os error 1)',
+      '',
+    ].join('\n');
+    const npm = [
+      'npm error code EPERM',
+      'npm error errno EPERM',
+      'npm error FetchError: request to https://registry.npmjs.org/picomatch failed, reason: ',
+      '',
+    ].join('\n');
+
+    it('names the install that asks first, even when a pipe hid the exit status', () => {
+      for (const code of [0, 1]) {
+        const footer = sandboxFooter('pnpm run typecheck 2>&1 | head -60', code, pnpm, {
+          ...denied,
+          canApprove: true,
+        });
+        expect(footer).toContain('Run `pnpm install --frozen-lockfile` as its own bash call');
+        expect(footer).not.toContain('ask the user to run');
+      }
+    });
+
+    it('sends the user to run it where nobody can approve one', () => {
+      const footer = sandboxFooter('pnpm run typecheck', 1, pnpm, denied);
+      expect(footer).toContain('Ask the user to run `pnpm install --frozen-lockfile`');
+      expect(footer).not.toContain('as its own bash call');
+    });
+
+    it('replaces the general network line for npm', () => {
+      const footer = sandboxFooter('make setup', 1, npm, { ...denied, canApprove: true });
+      expect(footer).toContain('Run `npm install` as its own bash call');
+      expect(footer).not.toContain('DNS or host error');
+    });
+
+    it('stays out of a run that had the network, and of other pnpm errors', () => {
+      expect(sandboxFooter('pnpm run x', 1, pnpm, { network: true })).toBe('');
+      const missing = 'Error: ERR_PNPM_NO_SCRIPT\n\n  × Missing script: x\n';
+      expect(sandboxFooter('pnpm run x', 1, missing, denied)).toBe('');
+    });
+  });
+
   it('stays silent on success and on a signal death', () => {
     expect(sandboxFooter('curl https://x.example', 0, curlDns, denied)).toBe('');
     expect(sandboxFooter('curl https://x.example', null, curlDns, denied)).toBe('');

@@ -7,6 +7,7 @@ import { displayCwd, scrubDisplay, scrubOutput } from '../ui/scrub.js';
 import type { SuggestionState } from '../ui/suggest.js';
 import {
   wireMessage,
+  type WireCatalog,
   type WireDialog,
   type WireLive,
   type WireMessage,
@@ -112,6 +113,14 @@ export function scrubMessage(msg: Message, cwd: string): WireMessage {
           text: perLine(msg.diff.text, display),
         };
       }
+      if (msg.visionNotes) {
+        own.visionNotes = msg.visionNotes.map(n => ({
+          ...n,
+          ...(n.label !== undefined ? { label: display(n.label) } : {}),
+          // The vision model's own words about a picture or a page: raw output, not harness text.
+          text: output(n.text),
+        }));
+      }
       if (msg.changes) {
         own.changes = {
           ...msg.changes,
@@ -140,6 +149,7 @@ export function scrubState(state: WireState): WireState {
     error: state.error === null ? null : display(state.error),
     cwd: state.cwd === null ? null : displayCwd(state.cwd),
     queue: state.queue.map(q => ({ ...q, content: scrubOutput(q.content, cwd) })),
+    sending: state.sending === null ? null : scrubOutput(state.sending, cwd),
     // The link carries the owner's handle, and a scrubbed href is a broken one.
     pr: state.pr && isAnon() ? { number: state.pr.number, state: state.pr.state } : state.pr,
   };
@@ -163,17 +173,35 @@ export function scrubDialog(dialog: WireDialog, cwd: string): WireDialog {
       // Model names and base URLs, as the TUI's picker shows them.
       return dialog;
     case 'session':
-      return { ...dialog, entries: dialog.entries.map(e => scrubLeaves(e, display)) } as WireDialog;
+      return {
+        ...dialog,
+        entries: dialog.entries.map(e => ({
+          ...(scrubLeaves(e, display) as object),
+          // A bare folder label, scrubbed like the page's own cwd chip (#1426).
+          ...(e.cwd !== undefined ? { cwd: displayCwd(e.cwd) } : {}),
+        })),
+      } as WireDialog;
   }
 }
 
 export function scrubSessionList(list: WireSessionList, cwd: string): WireSessionList {
   return {
     ...list,
-    entries: list.entries.map(e =>
-      e.title === undefined ? e : { ...e, title: scrubDisplay(e.title, cwd) },
-    ),
+    entries: list.entries.map(e => ({
+      ...e,
+      ...(e.title === undefined ? {} : { title: scrubDisplay(e.title, cwd) }),
+      ...(e.cwd === undefined ? {} : { cwd: displayCwd(e.cwd) }),
+    })),
   };
+}
+
+// A skill's hint is its author's text.
+export function scrubCatalog(catalog: WireCatalog, cwd: string): WireCatalog {
+  const hints = Object.entries(catalog.hints).map(([name, hint]) => [
+    name,
+    scrubDisplay(hint, cwd),
+  ]);
+  return { ...catalog, hints: Object.fromEntries(hints) };
 }
 
 // The inserted value stays raw: it goes back into the box and is sent again.

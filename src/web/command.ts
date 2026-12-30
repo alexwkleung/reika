@@ -10,47 +10,12 @@ import { PACKAGE_ROOT } from '../version.js';
 import { clientAssets } from './assets.js';
 import { createWebBridge } from './bridge.js';
 import { startWebServer } from './server.js';
+import { resumeCommand, type LaunchResume } from '../store/launchresume.js';
+import type { WebArgs } from './webargs.js';
 import { openWindow, type OpenedWindow } from './window.js';
 
 // `reika web` (#584): one controller, the bridge and the local server in front of it. Ink-free, so
 // cli.tsx can load it without React.
-
-export type WebArgs = { port: number; window: boolean; help: boolean };
-
-export const WEB_USAGE = `usage: reika web [--port <n>] [--window]   serve the agent to a browser tab on this machine (experimental)
-
-  --port <n>    listen on this port (default: a free one)
-  --window      open it in an app window (Chrome, Edge, Brave or Chromium); closing the
-                window stops reika. Without one of those, a tab in the default browser
-  -h, --help    show this
-
-Prints a link that works once and for ten minutes; open it in a browser. Press Enter for a new
-link (a second tab, or after it expires). ctrl-c stops the server.`;
-
-// Null unless the first word is `web`, so every other command line falls through to the TUI and
-// headless parsers. Throws on what it does not know, as parseHeadlessArgs does.
-export function parseWebArgs(argv: string[]): WebArgs | null {
-  if (argv[0] !== 'web') return null;
-  const args: WebArgs = { port: 0, window: false, help: false };
-  for (let i = 1; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--port') {
-      const value = argv[++i];
-      const n = Number(value);
-      if (value === undefined || !/^\d+$/.test(value) || !(n >= 1 && n <= 65535)) {
-        throw new Error(`--port needs a whole number from 1 to 65535\n${WEB_USAGE}`);
-      }
-      args.port = n;
-    } else if (a === '--window') {
-      args.window = true;
-    } else if (a === '-h' || a === '--help') {
-      args.help = true;
-    } else {
-      throw new Error(`unexpected argument ${a}\n${WEB_USAGE}`);
-    }
-  }
-  return args;
-}
 
 // The sign-in link as the terminal prints it, in the TUI's link color: an OSC 8 hyperlink where the
 // terminal takes one, underlined because it clicks (renderLink's rule, ui/markdown.ts), and plain
@@ -72,6 +37,8 @@ export type WebIo = {
   // Injected so a test never reads or writes the developer's ~/.config/reika/state.json.
   loadLastState: () => LastState;
   saveLastState: (state: LastState) => void;
+  // What `--continue` or `--resume <id>` came to.
+  resume?: LaunchResume;
   defaultMode?: () => Mode;
   createSession?: typeof createSession;
   // The built page's directory; dist/web/ from source and from the bundle alike, since
@@ -118,6 +85,16 @@ function waitUntilNotBusy(controller: ReturnType<typeof createController>): Prom
   });
 }
 
+function settledWithin(work: Promise<void>, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 // A number is a failure before anything listened (boot, or the port): exit with it.
 export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | number> {
   const controller = createController({
@@ -132,11 +109,21 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
     loadConfig: io.loadConfig,
     lastState: io.loadLastState(),
     defaultMode: (io.defaultMode ?? resolveDefaultMode)(),
+    profile: args.profile,
   });
   if (!session) {
     io.stderr(`reika: ${controller.getSnapshot().error ?? 'could not start the session'}\n`);
     await controller.session?.mcp.close();
     return 1;
+  }
+
+  if (io.resume?.kind === 'notice') {
+    controller.append({
+      role: 'system',
+      content: io.resume.text,
+      tone: 'info',
+      skipAutosave: true,
+    });
   }
 
   let resolveDone!: (code: number) => void;
@@ -145,6 +132,7 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
   // Set once listening; onExit comes from a tab, so only after that.
   let server: Awaited<ReturnType<typeof startWebServer>> | null = null;
   let win: OpenedWindow | null = null;
+  let launchResume: Promise<void> | null = null;
 
   const bridge = createWebBridge(controller, { onExit: () => void shutdown(0) });
 
@@ -197,10 +185,18 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
         const running = controller.status === 'busy';
         controller.stop();
         if (running) await waitUntilNotBusy(controller);
+        // It swaps the conversation, so the save must not run in the middle of it.
+        if (launchResume) await settledWithin(launchResume, ABORT_SETTLE_MS);
         // A failed save must not leave the MCP servers running.
         await controller.saveNow().catch(() => {});
         await session!.mcp.close();
         await closingWindow;
+        const command = resumeCommand(
+          controller.sessionPath,
+          { launch: io.cwd, current: session!.bundle.cwd },
+          'reika web',
+        );
+        if (command) io.stdout(`Resume this session: ${command}\n`);
       } finally {
         resolveDone(code);
       }
@@ -220,6 +216,16 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
     await session.mcp.close();
     io.stderr(`reika: could not listen on port ${args.port}: ${(e as Error).message}\n`);
     return 1;
+  }
+
+  // Before the link is out, so no tab can send a line into the conversation being replaced, and
+  // not awaited: a session from another worktree asks which folder on the page (#1426), and until
+  // that is answered the terminal must still take ctrl-c and Enter.
+  if (io.resume?.kind === 'entry') {
+    launchResume = bridge.resumeAtLaunch(io.resume.entry).catch((e: unknown) => {
+      io.stderr(`reika: could not resume: ${(e as Error).message}\n`);
+      void shutdown(1);
+    });
   }
 
   const header = `reika web (experimental) — ${session.config.model} in ${session.bundle.cwd}`;

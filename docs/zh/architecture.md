@@ -2,13 +2,13 @@
 
 > 本页是[英文页面](../architecture.md)的简体中文译文。英文为准，译文可能滞后。
 
-<!-- translated-from: d21b04a -->
+<!-- translated-from: 3b408d7 -->
 
 [← README](../../README.md)
 
 ## 一轮交互如何组织
 
-**只初始化一次。** 仓库映射、文件索引、项目摘要、`AGENTS.md` 和当前工作目录（cwd）在启动时构建一次，并在整个会话中保持稳定，使推理引擎的提示词前缀缓存能在多轮交互间保留。只有 `/cd` 会重新执行初始化。
+**只初始化一次。** 仓库映射、文件索引、项目摘要、`AGENTS.md` 和当前工作目录（cwd）在启动时构建一次，并在整个会话中保持稳定，使推理引擎的提示词前缀缓存能在多轮交互间保留。只有 `/cd` 和 `/worktree` 会重新执行初始化。
 
 **仓库映射。** 每个源文件占一行，列出其导出的定义，并按相关性排序，让仓库中其他文件依赖的文件优先纳入 `REIKA_REPO_MAP_BUDGET`。它按语言使用正则表达式，而不是解析器，覆盖 TypeScript/JavaScript（导出）、Python、Go、Rust、Java/C#、Kotlin、Swift、C/C++/Objective-C、Ruby、PHP、Lua、shell、Dart、Scala、Elixir、Zig、OpenSCAD、SQL 和 Terraform。Vue、Svelte 和 Astro 组件按其 `<script>` 块（Astro 还包括其 frontmatter）读取，并以文件名命名。
 
@@ -19,11 +19,11 @@
 ## 上下文与索引
 
 - **启动扫描有上限**，按广度优先进行：仓库映射最多读取 4,000 个目录中的 3,000 个源文件，文件索引保留 10,000 个路径，嵌套 `.gitignore` 的查找在 2,000 个目录后停止。超过这些上限的目录树，例如用户主目录或 monorepo，会在约一秒内启动，但生成的是优先覆盖浅层的映射，而非完整映射。因此，应从项目根目录运行 Reika，以获得完整覆盖。
-- **索引不会自动更新。** 文件索引、仓库映射、`list`、`glob` 和 `grep` 都会跳过被忽略的路径（见[工具](../tools.md#gitignore-is-respected)），但在 Reika 外部修改的文件，在运行 `/cd .` 重新建立索引前仍不可见。
+- **索引不会自动更新。** 文件索引、仓库映射、`list`、`glob` 和 `grep` 都会跳过被忽略的路径（见[工具](../tools.md#gitignore-is-respected)），但在 Reika 外部修改的文件，在运行 `/cd .` 重新建立索引前仍不可见。（`/worktree <name>` 也会以同样的方式为新检出重新建立索引。）
 
 ## 审批
 
-审批默认设为 `safe`：普通编辑和命令会自动执行；匹配危险模式的命令（`rm -rf`、`rm -f`、强制推送、`git reset --hard` / `checkout --` / `stash drop`、任何软件包安装或卸载、`npx`、`curl`/`wget`、`pkill`/`killall` 等），以及任何写入项目外部的操作，都必须先确认。这相当于带有约束的 yolo 模式，放行的操作都可通过 git 恢复。`/approvals off`（或 `REIKA_AUTO_APPROVE=off`）要求确认每个操作；如要完全关闭提示，`REIKA_AUTO_APPROVE=bypass`（或 `yolo`）会直接运行危险命令，不再询问。
+审批默认设为 `safe`：普通编辑和命令会自动执行；匹配危险模式的命令（`rm -rf`、`rm -f`、强制推送、`git reset --hard` / `checkout --` / `stash drop`、任何软件包安装或卸载、`npx`、`curl`/`wget`、`pkill`/`killall` 等），以及任何写入项目外部的操作，都必须先确认。这相当于带有约束的 yolo 模式，放行的操作都可通过 git 恢复。`/approvals off`（或 `REIKA_AUTO_APPROVE=off`）要求确认每个操作；如要完全关闭提示，`reika --yolo`（或 `REIKA_AUTO_APPROVE=bypass`）会直接运行危险命令，不再询问。
 
 ## 子智能体
 
@@ -31,7 +31,7 @@
 
 - 总会返回结果：预算内的最后一轮强制生成报告。
 - 报告末尾列出任务中要求、但尚未读取的文件，让父智能体可以把剩余部分交给第二个子智能体，而不是自己读取。
-- 每轮交互最多分派 3 轮子智能体，每轮最多 4 个。较早的报告会保留开头部分（记录执行过程），而不是像普通 payload 那样缩减为字节数。
+- 每轮交互最多分派 4 轮子智能体，每轮最多 8 个。较早的报告会保留开头部分（记录执行过程），而不是像普通 payload 那样缩减为字节数。
 
 ## 终端
 

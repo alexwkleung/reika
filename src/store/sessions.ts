@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { open, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { repoPlace, type RepoPlace } from '../context/gitdir.js';
 import { sessionStem } from '../debug.js';
 import type { Message } from '../types.js';
 import { deriveTitle, serializeJsonl, summarizeModels, type TranscriptMeta } from './transcript.js';
@@ -35,34 +36,52 @@ export function newSessionPath(
   return join(dir, `${stem}.jsonl`);
 }
 
-// Chat mode keeps its own history (see the mode table in AGENTS.md), so a file carries both sides:
-// the agent side's messages, then this marker, then the chat side's. Absent when chat was never
-// used, which leaves the file readable as an ordinary transcript.
-const CHAT_SEGMENT = { segment: 'chat' };
+// Chat and basic each keep a history of their own (see the mode table in AGENTS.md), so a file
+// carries every side: the agent side's messages, then an optional marker and the chat side's, then
+// an optional marker and the basic side's. A marker is absent when its side was never used, which
+// leaves an agent-only file readable as an ordinary transcript.
+const SIDE_SEGMENTS = { chat: { segment: 'chat' }, basic: { segment: 'basic' } } as const;
+type SideSegment = (typeof SIDE_SEGMENTS)[keyof typeof SIDE_SEGMENTS];
 
-export type SessionSides = { agent: Message[]; chat: Message[] };
+export type SessionSides = { agent: Message[]; chat: Message[]; basic: Message[] };
+
+const ISOLATED_SIDES = ['chat', 'basic'] as const;
 
 export function serializeSession(sides: SessionSides, meta: TranscriptMeta): string {
-  const count = { ...meta, messageCount: sides.agent.length + sides.chat.length };
+  const count = {
+    ...meta,
+    messageCount: sides.agent.length + sides.chat.length + sides.basic.length,
+  };
   const body = serializeJsonl(sides.agent, count, { redact: false });
-  if (sides.chat.length === 0) return body;
-  // The header's title is derived from the agent side; a session spent in chat takes the chat's.
-  // `modes` covers the agent side only, so the chat side is counted here (#875): without it a
-  // chat-only file read as an empty timeline, and a listing could not tell it held a chat.
-  // `modelRuns` has the same limit, so the chat side's go beside it, numbered from its own turn 1.
+  const extras = ISOLATED_SIDES.filter(side => sides[side].length > 0);
+  if (extras.length === 0) return body;
+  // The header's title is derived from the agent side; a session spent in chat or basic takes the
+  // first one those sides give (a bare `/chat` leaves rows but no title). `modes` covers the agent
+  // side only, so each isolated side is counted here (#875): without it a chat-only file read as an
+  // empty timeline, and a listing could not tell it held a chat. `modelRuns` has the same limit, so
+  // each side's go beside it, numbered from its own turn 1.
   const nl = body.indexOf('\n');
   const header = JSON.parse(body.slice(0, nl)) as { title?: string };
-  const chatTitle = header.title === undefined ? deriveTitle(sides.chat) : undefined;
+  const sideTitle =
+    header.title ?? extras.map(side => deriveTitle(sides[side])).find(t => t !== undefined);
   const chatTurns = countRealTurns(sides.chat);
-  const chatModelRuns = summarizeModels(sides.chat);
+  const basicTurns = countRealTurns(sides.basic);
+  const chatModelRuns = sides.chat.length > 0 ? summarizeModels(sides.chat) : [];
+  const basicModelRuns = sides.basic.length > 0 ? summarizeModels(sides.basic) : [];
   const head = JSON.stringify({
     ...header,
-    ...(chatTitle !== undefined ? { title: chatTitle } : {}),
+    ...(sideTitle !== undefined ? { title: sideTitle } : {}),
     ...(chatTurns > 0 ? { chatTurns } : {}),
+    ...(basicTurns > 0 ? { basicTurns } : {}),
     ...(chatModelRuns.length > 0 ? { chatModelRuns } : {}),
+    ...(basicModelRuns.length > 0 ? { basicModelRuns } : {}),
   });
-  const chat = sides.chat.map(m => JSON.stringify(m)).join('\n');
-  return `${head}${body.slice(nl)}${JSON.stringify(CHAT_SEGMENT)}\n${chat}\n`;
+  let out = `${head}${body.slice(nl)}`;
+  for (const side of extras) {
+    const lines = sides[side].map(m => JSON.stringify(m)).join('\n');
+    out += `${JSON.stringify(SIDE_SEGMENTS[side])}\n${lines}\n`;
+  }
+  return out;
 }
 
 // Written whole each time rather than appended: `messages` is not append-only (a chat round trip
@@ -92,6 +111,16 @@ export type SessionEntry = {
   // The file holds a chat: a counted chat side, or (root only) a /save made in chat mode before
   // /save wrote the count (#882), whose turn count the header does not carry.
   chat?: true;
+  // Real basic-mode turns in the file (#1474), and whether the file holds a basic conversation —
+  // the same pair as `chatTurns`/`chat`, so a basic-only session lists in basic mode.
+  basicTurns?: number;
+  basic?: true;
+  // The folder the session last saved in, and where that folder sat in its repo (#1426). `repo`
+  // and `rel` are absent outside a git repo, and from files written before the header carried
+  // them (a listing derives them from `cwd` when that folder still exists).
+  cwd?: string;
+  repo?: string;
+  rel?: string;
 };
 
 // Newest first. Only the header line is read — a session with its tool payloads can run to
@@ -111,20 +140,114 @@ export async function listSessions(dir: string, root = false): Promise<SessionEn
   for (const name of names) {
     const path = join(dir, name);
     const meta = await readHeader(path);
-    if (!meta || typeof meta.savedAt !== 'string') continue;
-    const chatTurns =
-      typeof meta.chatTurns === 'number' && meta.chatTurns > 0 ? meta.chatTurns : undefined;
-    entries.push({
-      path,
-      ...(typeof meta.title === 'string' ? { title: meta.title } : {}),
-      savedAt: meta.savedAt,
-      messageCount: typeof meta.messageCount === 'number' ? meta.messageCount : 0,
-      ...(typeof meta.model === 'string' ? { model: meta.model } : {}),
-      ...(chatTurns !== undefined ? { chatTurns } : {}),
-      ...(chatTurns !== undefined || (root && meta.mode === 'chat') ? { chat: true as const } : {}),
-    });
+    const entry = meta ? entryFromHeader(path, meta, root) : null;
+    if (entry) entries.push(entry);
   }
+  return sortEntries(entries);
+}
+
+function entryFromHeader(
+  path: string,
+  meta: Record<string, unknown>,
+  root: boolean,
+): SessionEntry | null {
+  if (typeof meta.savedAt !== 'string') return null;
+  const chatTurns =
+    typeof meta.chatTurns === 'number' && meta.chatTurns > 0 ? meta.chatTurns : undefined;
+  const basicTurns =
+    typeof meta.basicTurns === 'number' && meta.basicTurns > 0 ? meta.basicTurns : undefined;
+  return {
+    path,
+    ...(typeof meta.title === 'string' ? { title: meta.title } : {}),
+    savedAt: meta.savedAt,
+    messageCount: typeof meta.messageCount === 'number' ? meta.messageCount : 0,
+    ...(typeof meta.model === 'string' ? { model: meta.model } : {}),
+    ...(chatTurns !== undefined ? { chatTurns } : {}),
+    ...(chatTurns !== undefined || (root && meta.mode === 'chat') ? { chat: true as const } : {}),
+    ...(basicTurns !== undefined ? { basicTurns } : {}),
+    ...(basicTurns !== undefined || (root && meta.mode === 'basic')
+      ? { basic: true as const }
+      : {}),
+    ...(typeof meta.cwd === 'string' ? { cwd: meta.cwd } : {}),
+    ...(typeof meta.repo === 'string' ? { repo: meta.repo } : {}),
+    ...(typeof meta.rel === 'string' ? { rel: meta.rel } : {}),
+  };
+}
+
+function sortEntries(entries: SessionEntry[]): SessionEntry[] {
   return entries.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+}
+
+// Where a header's session ran (#1426): the repo and path inside its checkout it recorded, or for
+// a file saved before the header carried them, what its `cwd` still names on disk. A folder that
+// is gone gives null rather than a guess from its name.
+export async function sessionPlaceOf(
+  meta: Record<string, unknown>,
+  lookup: (cwd: string) => Promise<RepoPlace | null> = repoPlace,
+): Promise<RepoPlace | null> {
+  if (typeof meta.repo === 'string') {
+    return { repo: meta.repo, rel: typeof meta.rel === 'string' ? meta.rel : '' };
+  }
+  if (typeof meta.cwd !== 'string') return null;
+  return lookup(meta.cwd);
+}
+
+// The project's sessions, widened to the whole repo (#1426): every worktree's sessions are listed
+// from any of them, including worktrees already deleted, since a session keeps the repo it ran in
+// in its header. Outside a git repo this is just the folder's own list, as it always was. Matching
+// is on the repo plus the path inside the checkout, so two monorepo packages stay apart. The
+// folder's own history dir is always listed whole: a session that `/cd`'d to another repo keeps
+// its file here while its header names the other one, and the exit line says to resume it here.
+export async function listProjectSessions(
+  cwd: string,
+  root = ROOT_HISTORY_DIR,
+): Promise<SessionEntry[]> {
+  const place = await repoPlace(cwd);
+  const ownDir = projectHistoryDir(cwd, root);
+  if (!place) return listSessions(ownDir);
+  const projects = join(root, 'projects');
+  let names: string[];
+  try {
+    names = (await readdir(projects, { withFileTypes: true }))
+      .filter(e => e.isDirectory())
+      .map(e => e.name);
+  } catch {
+    return [];
+  }
+  const places = new Map<string, Promise<RepoPlace | null>>();
+  const lookup = (dir: string): Promise<RepoPlace | null> => {
+    let found = places.get(dir);
+    if (!found) {
+      found = repoPlace(dir);
+      places.set(dir, found);
+    }
+    return found;
+  };
+  const entries: SessionEntry[] = [];
+  for (const name of names) {
+    const dir = join(projects, name);
+    let files: string[];
+    try {
+      files = (await readdir(dir)).filter(n => n.endsWith('.jsonl'));
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      const path = join(dir, file);
+      const meta = await readHeader(path);
+      if (!meta) continue;
+      const at = await sessionPlaceOf(meta, lookup);
+      const samePlace = at !== null && at.repo === place.repo && at.rel === place.rel;
+      if (!samePlace && dir !== ownDir) continue;
+      const entry = entryFromHeader(path, meta, false);
+      if (entry) entries.push({ ...entry, ...at });
+    }
+  }
+  return sortEntries(entries);
+}
+
+export async function readSessionHeader(path: string): Promise<Record<string, unknown> | null> {
+  return readHeader(path);
 }
 
 const HEADER_READ_BYTES = 64 * 1024;
@@ -149,34 +272,42 @@ async function readHeader(path: string): Promise<Record<string, unknown> | null>
 
 export async function loadSession(path: string): Promise<SessionSides> {
   const lines = (await readFile(path, 'utf8')).split('\n').filter(l => l.trim().length > 0);
-  const sides: SessionSides = { agent: [], chat: [] };
+  const sides: SessionSides = { agent: [], chat: [], basic: [] };
   let side: Message[] = sides.agent;
   let marked = false;
   // Line 0 is the meta header.
   for (const line of lines.slice(1)) {
-    const rec = JSON.parse(line) as Message | typeof CHAT_SEGMENT;
+    const rec = JSON.parse(line) as Message | SideSegment;
     if ('segment' in rec) {
       marked = true;
-      side = sides.chat;
+      side = rec.segment === 'basic' ? sides.basic : sides.chat;
       continue;
     }
     side.push(rec);
   }
-  // A /save made in chat mode writes the chat scrollback through the plain transcript serializer,
-  // so it carries no segment marker (#880). Its prompts are what say so, not the header's `mode`:
-  // an auto-save taken right after Shift+Tab into chat is agent-only, unmarked, with `mode: "chat"`
-  // in its header too. Reading the prompts also fixes the chat saves made before this rule.
-  if (!marked && isChatOnly(sides.agent)) {
-    sides.chat = sides.agent;
-    sides.agent = [];
+  // A /save made in chat or basic mode writes that side's scrollback through the plain transcript
+  // serializer, so it carries no segment marker (#880). Its prompts are what say so, not the
+  // header's `mode`: an auto-save taken right after Shift+Tab into chat is agent-only, unmarked,
+  // with `mode: "chat"` in its header too. Reading the prompts also fixes the saves made before
+  // this rule.
+  if (!marked) {
+    const only = soleIsolatedSide(sides.agent);
+    if (only) {
+      sides[only] = sides.agent;
+      sides.agent = [];
+    }
   }
   return sides;
 }
 
-// Every prompt was sent in chat mode — the session stamps each user message with its mode.
-function isChatOnly(messages: Message[]): boolean {
-  const prompts = messages.filter(m => m.role === 'user' && !m.meta);
-  return prompts.length > 0 && prompts.every(m => m.role === 'user' && m.mode === 'chat');
+// Every prompt was sent in one isolated mode — the session stamps each user message with its mode.
+function soleIsolatedSide(messages: Message[]): (typeof ISOLATED_SIDES)[number] | null {
+  const prompts = messages.filter(
+    (m): m is Extract<Message, { role: 'user' }> => m.role === 'user' && !m.meta,
+  );
+  const mode = prompts[0]?.mode;
+  if (!prompts.length || (mode !== 'chat' && mode !== 'basic')) return null;
+  return prompts.every(m => m.mode === mode) ? mode : null;
 }
 
 // The model-facing history a resumed session continues from, rebuilt from its scrollback: what
@@ -185,27 +316,76 @@ function isChatOnly(messages: Message[]): boolean {
 // message a fold removed — so a long session re-compacts on its first turn, which costs one fold
 // against a cache that is cold on resume anyway.
 export function modelHistoryFromScrollback(messages: Message[]): Message[] {
-  return messages.filter(m => {
-    switch (m.role) {
-      case 'user':
-        return !m.meta;
-      case 'assistant':
-        return !m.nested && !m.compactionNote && !m.discarded;
-      case 'tool':
-        return !m.nested;
-      default:
-        return false;
-    }
-  });
+  return answerUnfinishedCalls(
+    messages.filter(m => {
+      switch (m.role) {
+        case 'user':
+          return !m.meta;
+        case 'assistant':
+          return !m.nested && !m.compactionNote && !m.discarded;
+        case 'tool':
+          return !m.nested;
+        default:
+          return false;
+      }
+    }),
+  );
 }
 
-// The header for a /save. In chat mode the saved scrollback is the chat side, so it carries the
-// chat count the listing filters on (#882) — counted here rather than in buildTranscriptMeta,
+// What a call the save left without a result is answered with (#1452). Not a silent drop and not a
+// "did nothing": a bash call may have run and changed files before the process died. Nor "it ran":
+// a call queued behind a slow one in its round never started, and the file cannot say which it was.
+export const UNFINISHED_CALL_RESULT =
+  'No result: the session was saved before this call finished. It may not have started, or it may have run and changed files; its outcome is unknown.';
+
+// A strict OpenAI-compatible API rejects a request whose assistant message names a call no `tool`
+// message answers — a 400, and one that would repeat on every later prompt of the session, since
+// the unanswered call stays in the history (#1452). Auto-save rewrites the file at most every 3s
+// mid-turn and the assistant message is committed before its tools run, so the file can sit in
+// that state for as long as a slow command takes; a kill, or a second Reika continuing the file in
+// a copy (#1451), then resumes it. Every call left without a result gets UNFINISHED_CALL_RESULT,
+// placed with its own round's results. Matching is per call and per round: a round can be partly
+// answered, and provider-issued ids repeat across rounds (`call_0` for every single-call round on
+// llama.cpp), so a later round's result must not answer an earlier round's call.
+function answerUnfinishedCalls(history: Message[]): Message[] {
+  const placeholders = new Map<number, Message[]>();
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i];
+    if (m.role !== 'assistant' || !m.toolCalls?.length) continue;
+    // Results follow their round contiguously, up to the next assistant message.
+    const answered = new Set<string>();
+    let at = i;
+    for (let j = i + 1; j < history.length && history[j].role !== 'assistant'; j++) {
+      const n = history[j];
+      if (n.role !== 'tool') continue;
+      answered.add(n.callId);
+      at = j;
+    }
+    for (const call of m.toolCalls) {
+      if (answered.has(call.id)) continue;
+      const list = placeholders.get(at) ?? [];
+      list.push({ role: 'tool', callId: call.id, summary: UNFINISHED_CALL_RESULT });
+      placeholders.set(at, list);
+    }
+  }
+  if (placeholders.size === 0) return history;
+  const out: Message[] = [];
+  for (let i = 0; i < history.length; i++) {
+    out.push(history[i]);
+    const extra = placeholders.get(i);
+    if (extra) out.push(...extra);
+  }
+  return out;
+}
+
+// The header for a /save. In chat or basic mode the saved scrollback is that side, so it carries
+// the count the listing filters on (#882) — counted here rather than in buildTranscriptMeta,
 // whose auto-save callers pass the agent side under whatever mode is current.
 export function saveHeader(meta: TranscriptMeta, msgs: Message[]): TranscriptMeta {
-  if (meta.mode !== 'chat') return meta;
-  const chatTurns = countRealTurns(msgs);
-  return chatTurns > 0 ? { ...meta, chatTurns } : meta;
+  if (meta.mode !== 'chat' && meta.mode !== 'basic') return meta;
+  const turns = countRealTurns(msgs);
+  if (turns <= 0) return meta;
+  return meta.mode === 'chat' ? { ...meta, chatTurns: turns } : { ...meta, basicTurns: turns };
 }
 
 // Real prompts and shell commands — what makes a scrollback worth a file, as opposed to the

@@ -1,8 +1,11 @@
+import type { CommandHints } from '../display/commandhint.js';
 import { COMMANDS } from './commands.js';
 
 export type Suggestion = {
   value: string;
   display: string;
+  // The command does nothing without an argument, so accepting it leaves room to type one.
+  needsArgument?: boolean;
 };
 
 export type SuggestionState = {
@@ -13,13 +16,35 @@ export type SuggestionState = {
 
 const MAX_FILE_SUGGESTIONS = 8;
 
-export type SkillEntry = { name: string; description: string };
+// A slash command that is neither a built-in nor a mode: a skill, or an MCP tool (#265). Both are
+// completed and hinted the same way.
+export type SkillEntry = {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  // The hint says what to type, not whether the command needs it: `<number>` does, `[pr]` does not.
+  // A JSON hint whose fields are required has no bracket to say so, so the entry carries it.
+  needsArgument?: boolean;
+};
 
 // A switchable /model argument: the profile key the command accepts plus the
 // model it resolves to (shown when the key alone doesn't say — named profiles,
 // 'default'). Structurally a subset of models.ts's ModelTarget so App can pass
 // those straight through.
 export type ModelSuggestTarget = { name: string; model: string; group?: string };
+
+function commandSuggestion(
+  name: string,
+  description: string,
+  args?: string,
+  needsArgument = args?.startsWith('<') ?? false,
+): Suggestion {
+  return {
+    value: `/${name}`,
+    display: `/${name}${args ? ` ${args}` : ''}  —  ${description}`,
+    ...(needsArgument ? { needsArgument: true } : {}),
+  };
+}
 
 export function computeSuggestions(
   value: string,
@@ -29,17 +54,13 @@ export function computeSuggestions(
 ): SuggestionState | null {
   if (value.startsWith('/') && !value.includes(' ') && !value.includes('\n')) {
     const partial = value.slice(1).toLowerCase();
-    const builtIns = COMMANDS.filter(c => c.name.startsWith(partial)).map(c => ({
-      value: `/${c.name}`,
-      display: `/${c.name}  —  ${c.desc}`,
-    }));
+    const builtIns = COMMANDS.filter(c => c.name.startsWith(partial)).map(c =>
+      commandSuggestion(c.name, c.desc, c.args),
+    );
     const builtInNames = new Set(COMMANDS.map(c => c.name));
     const skillItems = skills
       .filter(s => !builtInNames.has(s.name) && s.name.startsWith(partial))
-      .map(s => ({
-        value: `/${s.name}`,
-        display: `/${s.name}  —  ${s.description}`,
-      }));
+      .map(s => commandSuggestion(s.name, s.description, s.argumentHint, s.needsArgument));
     const items: Suggestion[] = [...builtIns, ...skillItems];
     if (items.length === 0) return null;
     return { kind: 'command', items, partial: value };
@@ -94,7 +115,19 @@ export function computeSuggestions(
 }
 
 export function acceptSuggestion(value: string, selected: Suggestion, partial: string): string {
-  return value.slice(0, value.length - partial.length) + selected.value;
+  const accepted = value.slice(0, value.length - partial.length) + selected.value;
+  return selected.needsArgument ? `${accepted} ` : accepted;
+}
+
+// Every command's hint, for both input boxes. A built-in shadows a skill of its name, hint or not;
+// an MCP command carries a colon, which no built-in or skill name does, so none can collide.
+export function commandHints(commands: SkillEntry[]): CommandHints {
+  const builtIns = new Set(COMMANDS.map(c => c.name));
+  const hints: CommandHints = {};
+  for (const c of COMMANDS) if (c.args) hints[c.name] = c.args;
+  for (const c of commands)
+    if (c.argumentHint && !builtIns.has(c.name)) hints[c.name] = c.argumentHint;
+  return hints;
 }
 
 function matchFiles(files: string[], partial: string): string[] {
