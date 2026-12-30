@@ -75,13 +75,8 @@ function draw(node: MathNode, tight: boolean): string {
       const base = isAtomic(node.base) ? draw(node.base, tight) : `(${draw(node.base, tight)})`;
       return base + script(node.sub, SUBSCRIPTS, '_') + script(node.sup, SUPERSCRIPTS, '^');
     }
-    case 'accent': {
-      const body = draw(node.body, tight);
-      // A combining mark sits on one character; over several it would mark each of them.
-      return [...body].length === 1
-        ? (body + COMBINING[node.mark]).normalize('NFC')
-        : `${node.mark}(${body})`;
-    }
+    case 'accent':
+      return accentedLetter(node, tight) ?? `${node.mark}(${draw(node.body, tight)})`;
     case 'fenced':
       return node.open + draw(node.body, tight) + node.close;
     case 'boxed':
@@ -92,6 +87,13 @@ function draw(node: MathNode, tight: boolean): string {
       return node.open || node.close ? node.open + body + node.close : `[${body}]`;
     }
   }
+}
+
+// `ȳ`, but null for x̄, which Unicode has only as a letter and a combining mark: some terminal fonts
+// (Meslo's Nerd Font build) draw that mark in a column of its own, beside the letter.
+function accentedLetter(node: MathNode & { kind: 'accent' }, tight: boolean): string | null {
+  const letter = (draw(node.body, tight) + COMBINING[node.mark]).normalize('NFC');
+  return [...letter].length === 1 ? letter : null;
 }
 
 function sequence(nodes: MathNode[], tight: boolean): string {
@@ -143,6 +145,7 @@ function roleOf(node: MathNode): string {
   if (node.kind === 'scripts') return roleOf(node.base);
   if (node.kind === 'operator') return /^[a-z]/.test(node.text) ? 'word' : node.role;
   if (node.kind === 'function') return 'word';
+  if (node.kind === 'accent') return accentedLetter(node, true) ? 'group' : 'word';
   if (node.kind === 'fenced') return node.open ? 'open-group' : 'group';
   // `\text{if }` carries its own spaces; `needsGap` never doubles one.
   if (node.kind === 'text') return 'text';

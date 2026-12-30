@@ -72,7 +72,14 @@ function draw(node: MathNode): ReactNode {
         under ? 'munder' : 'mover',
         under ? null : { accent: 'true' },
         draw(node.body),
-        el('mo', { stretchy: String(node.body.kind === 'row') }, MARKS[node.mark]),
+        el(
+          'mo',
+          {
+            className: under ? undefined : 'md-math-mark',
+            stretchy: String(node.body.kind === 'row'),
+          },
+          MARKS[node.mark],
+        ),
       );
     }
     case 'fenced':

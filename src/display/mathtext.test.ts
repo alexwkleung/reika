@@ -21,7 +21,9 @@ describe('mathToText', () => {
     [tex`\left( \frac{a}{b} \right)^2 = -1`, '(a/b)² = −1'],
     [tex`a \equiv b \pmod{n}`, 'a ≡ b (mod n)'],
     [tex`f'(x), A^T, 90^\circ`, 'f′(x), Aᵀ, 90°'],
-    [tex`\hat{x} \in \mathbb{R}^n`, 'x̂ ∈ ℝⁿ'],
+    [tex`\hat{y} \in \mathbb{R}^n`, 'ŷ ∈ ℝⁿ'],
+    [tex`\bar{x} = \frac{1}{n}\sum_{i=1}^{n} x_i`, 'bar(x) = 1/n ∑ᵢ₌₁ⁿ xᵢ'],
+    [tex`2\vec{v} + \overline{AB}`, '2 vec(v) + bar(AB)'],
     [tex`\sqrt[3]{x+1}`, '∛(x + 1)'],
     [tex`\text{loss} = 5\%`, 'loss = 5%'],
     [tex`\boxed{42}`, '42'],
@@ -33,6 +35,11 @@ describe('mathToText', () => {
   it('keeps the TeX spelling of a script Unicode has no letter for', () => {
     expect(text('x_b')).toBe('x_b');
     expect(text('x_{bc}')).toBe('x_(bc)');
+  });
+
+  it('never uses a combining mark, which some terminal fonts draw beside its letter', () => {
+    for (const mark of ['hat', 'bar', 'vec', 'dot', 'ddot', 'tilde', 'underline'])
+      for (const letter of 'xyzavnXAR') expect(text(`\\${mark}{${letter}}`)).not.toMatch(/\p{M}/u);
   });
 
   it('gives each aligned row a line, lined up at the first &', () => {

@@ -79,6 +79,10 @@ h2.md-heading {
   scrollbar-width: thin;
   scrollbar-color: var(--reika-rule) transparent;
 }
+/* Chrome sets an accent right on its letter, where a bar runs into the top of an x. */
+.md-math-mark {
+  padding-bottom: 0.1em;
+}
 .md-math-bold {
   font-weight: 700;
 }
