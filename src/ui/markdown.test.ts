@@ -737,3 +737,39 @@ describe('openFenceBefore', () => {
     expect(openFenceBefore('```\ncode\n`````\n', 15)).toBe('');
   });
 });
+
+describe('math', () => {
+  const plain = (source: string, width = 60) => stripAnsi(renderMarkdown(source, width));
+
+  it('draws inline math in the line and display math indented on its own', () => {
+    expect(plain('Take \\(x_i^2\\) now.\n\\[\n\\frac{a}{b} = 1\n\\]\nDone.')).toBe(
+      'Take xᵢ² now.\n\n  a/b = 1\n\nDone.',
+    );
+  });
+
+  it('shows math it cannot parse exactly as written', () => {
+    expect(plain('Take \\(\\foo{x}\\) now.')).toBe('Take \\(\\foo{x}\\) now.');
+    expect(plain('\\[\n\\foo{x}\n\\]')).toBe('\\[\n\\foo{x}\n\\]');
+  });
+
+  it('wraps a long formula inside its indent', () => {
+    const rows = plain(`$$${Array(20).fill('x_1').join(' + ')}$$`, 40).split('\n');
+    expect(rows.length).toBeGreaterThan(1);
+    for (const row of rows) {
+      expect(row).toMatch(/^ {2}\S/);
+      expect(stringWidth(row)).toBeLessThanOrEqual(40);
+    }
+  });
+
+  it('lines up the rows of an aligned block', () => {
+    expect(plain('$$\n\\begin{aligned} a &= b \\\\ &= c \\end{aligned}\n$$')).toBe(
+      '  a = b\n    = c',
+    );
+  });
+
+  it('keeps a plan step on one line', () => {
+    expect(
+      stripAnsi(renderInlineMarkdown('do \\(\\begin{aligned} a &= b \\\\ &= c \\end{aligned}\\)')),
+    ).toBe('do a = b; = c');
+  });
+});

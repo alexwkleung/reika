@@ -67,6 +67,44 @@ h2.md-heading {
   white-space: pre;
   tab-size: 4;
 }
+/* The browser's own math font; a long formula scrolls like a table instead of widening the page. */
+.md math {
+  font-size: 1.08em;
+}
+.md math[display='block'] {
+  margin: 0.6em 0;
+  padding: 0.15em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--reika-rule) transparent;
+}
+/* Chrome sets an accent right on its letter, where a bar runs into the top of an x. */
+.md-math-mark {
+  padding-bottom: 0.1em;
+}
+.md-math-bold {
+  font-weight: 700;
+}
+.md-math-boxed {
+  border: 1px solid var(--reika-secondary);
+  padding: 0.2em 0.35em;
+}
+.md-math-cases mtd,
+.md-math-aligned mtd {
+  text-align: left;
+}
+/* The columns of an aligned block are halves of one line, so no gap between them. */
+.md-math-aligned mtd {
+  padding-left: 0;
+  padding-right: 0;
+}
+.md-math-aligned mtd:nth-child(odd) {
+  text-align: right;
+}
+.md-math-aligned mtr > mtd:only-child {
+  text-align: left;
+}
 .md-quote {
   border-left: 2px solid var(--reika-muted);
   padding-left: 0.8em;

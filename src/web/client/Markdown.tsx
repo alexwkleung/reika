@@ -1,8 +1,10 @@
-import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
+import type { MarkedToken, Token, Tokens } from 'marked';
 import { memo, type ReactNode } from 'react';
 import { groupHtmlTags, type HtmlFormat, type HtmlNode } from '../../display/htmltags.js';
 import { completeLiveMarkdown } from '../../display/livemarkdown.js';
+import { lexInlineMarkdown, lexMarkdown, type MathToken } from '../../display/mathtokens.js';
 import { highlightCode } from './highlight.js';
+import { MathFormula } from './MathFormula.js';
 import './markdown.css';
 
 // Markdown from marked's TOKENS to React elements, never from its HTML output: every string in a
@@ -87,8 +89,14 @@ function format(kind: HtmlFormat, children: ReactNode[], key: string): ReactNode
   }
 }
 
-function span(token: MarkedToken, key: string, oneLine: boolean): ReactNode {
+function span(token: MarkedToken | MathToken, key: string, oneLine: boolean): ReactNode {
   switch (token.type) {
+    case 'math':
+      return token.tree ? (
+        <MathFormula key={key} tree={token.tree} display={token.display && !oneLine} />
+      ) : (
+        token.raw
+      );
     case 'text':
       return token.tokens ? (
         <span key={key}>{inline(token.tokens, key, oneLine)}</span>
@@ -148,8 +156,21 @@ function listItem(item: Tokens.ListItem, key: string): ReactNode {
   );
 }
 
-function block(token: MarkedToken, key: string, tight: boolean, lead?: ReactNode): ReactNode {
+function block(
+  token: MarkedToken | MathToken,
+  key: string,
+  tight: boolean,
+  lead?: ReactNode,
+): ReactNode {
   switch (token.type) {
+    case 'math':
+      return token.tree ? (
+        <MathFormula key={key} tree={token.tree} display />
+      ) : (
+        <pre key={key} className="md-code">
+          <code>{token.raw.trim()}</code>
+        </pre>
+      );
     case 'space':
       return null;
     case 'paragraph':
@@ -248,7 +269,7 @@ function blocks(tokens: Token[], key: string, tight = false): ReactNode[] {
 
 function lex(text: string): Token[] | null {
   try {
-    return Lexer.lex(text);
+    return lexMarkdown(text);
   } catch {
     return null;
   }
@@ -269,7 +290,7 @@ export const Markdown = memo(function Markdown({
 // One line of inline markdown (a plan step): code spans and emphasis, no blocks.
 export function InlineMarkdown({ text }: { text: string }) {
   try {
-    return <>{inline(Lexer.lexInline(text), 'i', true)}</>;
+    return <>{inline(lexInlineMarkdown(text), 'i', true)}</>;
   } catch {
     return <>{text}</>;
   }

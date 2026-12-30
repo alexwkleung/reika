@@ -3,6 +3,14 @@
 User-facing changes in each release: fixes, changed behavior or defaults, new or renamed config
 keys, commands and tools. Reika is 0.x, so a minor version may change behavior and config.
 
+## [Unreleased]
+
+### Added
+
+- Math in a reply is drawn as math: `\(…\)`, `\[…\]`, `$$…$$` and ` ```math ` blocks become
+  Unicode in the terminal (`∑ᵢ₌₁ⁿ xᵢ²`) and typeset formulas on the web page. LaTeX outside the
+  supported subset is shown as written, and so is anything between single `$` signs (#1509).
+
 ## [0.21.0] - 2026-12-30
 
 This release is the end of year update for Reika. A handful of fixes and small QoL improvements.

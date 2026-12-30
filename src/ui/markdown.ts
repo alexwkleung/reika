@@ -1,10 +1,12 @@
 import chalk from 'chalk';
-import { Lexer, type MarkedToken, type Token, type Tokens } from 'marked';
+import type { MarkedToken, Token, Tokens } from 'marked';
 import stringWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
 import { supportsHyperlink } from './hyperlinks.js';
 import { groupHtmlTags, type HtmlFormat, type HtmlNode } from '../display/htmltags.js';
 import { supplyTableDelimiters } from '../display/livemarkdown.js';
+import { mathToText } from '../display/mathtext.js';
+import { lexInlineMarkdown, lexMarkdown, type MathToken } from '../display/mathtokens.js';
 import { theme, themeChalk } from './theme.js';
 import { highlightCode } from './highlight.js';
 import { drawnWidth, sanitizeTerminalText } from './termtext.js';
@@ -28,6 +30,9 @@ const TAB_WIDTH = 2;
 
 // Left indent of a code block in a reasoning render.
 const REASONING_CODE_INDENT = 2;
+
+// Left indent of a formula on a line of its own.
+const MATH_INDENT = 2;
 
 // Narrowest a nested block wraps at, however deep it sits: below this a line holds a word or two.
 const MIN_PROSE_WIDTH = 20;
@@ -100,8 +105,28 @@ function renderReasoningCode(code: string, ctx: Ctx): string {
     .join('\n');
 }
 
-function renderStyledBlock(token: MarkedToken, ctx: Ctx): string {
+// Indented, so a formula on a line of its own stands apart from the prose; a wrapped one hangs.
+function renderMathBlock(token: MathToken, ctx: Ctx): string {
+  if (!token.tree) return wrapCode(token.raw.trim(), ctx);
+  const width = Math.max(MIN_PROSE_WIDTH, ctx.width - MATH_INDENT);
+  return mathToText(token.tree)
+    .split('\n')
+    .flatMap(line => {
+      // The wrap drops leading spaces, which line an aligned row up with the one above.
+      const lead = ' '.repeat(MATH_INDENT + /^ */.exec(line)![0].length);
+      return wrapStyledRows(
+        line.trimStart(),
+        Math.max(1, width + MATH_INDENT - lead.length),
+        true,
+      ).map(row => lead + row);
+    })
+    .join('\n');
+}
+
+function renderStyledBlock(token: MarkedToken | MathToken, ctx: Ctx): string {
   switch (token.type) {
+    case 'math':
+      return renderMathBlock(token, ctx);
     case 'paragraph':
       return wrapProse(renderInline(token.tokens, ctx), ctx);
     // A tight list item's body: a paragraph in all but name.
@@ -316,8 +341,10 @@ function paintFormat(format: HtmlFormat, body: string, ctx: Ctx): string {
   }
 }
 
-function renderSpan(token: MarkedToken, ctx: Ctx): string {
+function renderSpan(token: MarkedToken | MathToken, ctx: Ctx): string {
   switch (token.type) {
+    case 'math':
+      return token.tree ? mathToText(token.tree).replace(/\n\s*/g, '; ') : token.raw;
     // A soft line break is a space: prose reflows at the block's width, not the model's.
     case 'text':
       return token.tokens
@@ -386,7 +413,7 @@ function renderDocument(content: string, ctx: Ctx): string {
     // as zero columns, so the live block's row budget — the guard that keeps the dynamic frame
     // under the viewport — undercounts every one of those lines, and the terminal expands them to
     // eight columns anyway. Same defect as the bash chip (issue #154).
-    return renderBlocks(Lexer.lex(sanitizeMarkdownSource(content)), ctx).trimEnd();
+    return renderBlocks(lexMarkdown(sanitizeMarkdownSource(content)), ctx).trimEnd();
   } catch {
     return content;
   }
@@ -409,7 +436,7 @@ function sanitizeMarkdownSource(content: string): string {
 // spans return to the wrapping Ink <Text> color afterwards instead of resetting to the default.
 export function renderInlineMarkdown(text: string): string {
   try {
-    const line = renderInline(Lexer.lexInline(text), {
+    const line = renderInline(lexInlineMarkdown(text), {
       width: Infinity,
       listDepth: 0,
       reasoning: false,

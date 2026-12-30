@@ -54,6 +54,11 @@ describe('completeLiveMarkdown while streaming', () => {
     ['plain fence', 'Look:\n\n```\na **b `c\n```\n\nDone.\n'],
     ['literal markers', 'Run src/*.ts, 2 * 3, ~5, snake_case and a_b_c here.\n'],
     ['entity', 'a &amp; b\n'],
+    ['inline math', 'So \\(x_i^2 * y_j\\) and **bold \\(a^*\\) end** here.\n'],
+    ['display math', 'So:\n\\[\nx = 1\n- \\frac{a}{b}\n\\]\n\nThen.\n'],
+    ['dollar math', 'So:\n\n$$\nx_1 = 2\n$$\n\nThen.\n'],
+    ['math fence', 'So:\n\n```math\nx_1 = 2\n```\n\nThen.\n'],
+    ['prices and variables', 'From $5 to $10, $HOME and $PATH, pid $$ here.\n'],
   ])('never changes what is already drawn: %s', (_, source) => {
     let drawn: string[] = [];
     for (let end = 1; end <= source.length; end++) {
@@ -91,6 +96,16 @@ describe('completeLiveMarkdown', () => {
     expect(completeLiveMarkdown('see [the docs](https://ex')).toBe('see the docs');
     expect(completeLiveMarkdown('see [**the do')).toBe('see **the do**');
     expect(completeLiveMarkdown('see [docs](http://x.y) now')).toBe('see [docs](http://x.y) now');
+  });
+
+  it('hides math until it closes, but not prose behind an opener that is not math', () => {
+    expect(completeLiveMarkdown('so \\(x_i + ')).toBe('so ');
+    expect(completeLiveMarkdown('**so** \\(x_i\\) an')).toBe('**so** \\(x_i\\) an');
+    expect(completeLiveMarkdown('see \\[the docs for')).toBe('see \\[the docs for');
+    expect(completeLiveMarkdown('pid $$ is the shell')).toBe('pid $$ is the shell');
+    expect(completeLiveMarkdown('it costs $5 and')).toBe('it costs $5 and');
+    const long = `\\(${'x + '.repeat(80)}`;
+    expect(completeLiveMarkdown(long)).not.toBe('');
   });
 
   it('never adds to code', () => {

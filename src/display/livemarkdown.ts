@@ -1,13 +1,22 @@
+import { arrivingMathFenceIndex, arrivingMathIndex, mathAt } from './mathtokens.js';
+
 // Finishes the markup a live stream has opened but not closed yet, so a span is styled from its
 // first letter: `**the loo` parses as `**the loo**`. Hiding the opener until its closer arrived
 // drew the span plain and then restyled it in front of the user. Only a marker that is still
-// ambiguous is held back, never a word. For live text only; a committed message renders as written.
+// ambiguous is held back, never a word, apart from math, which has nothing to show until it closes.
+// For live text only; a committed message renders as written.
 export function completeLiveMarkdown(text: string): string {
   const lineStart = text.lastIndexOf('\n') + 1;
   const before = text.slice(0, lineStart);
   const line = text.slice(lineStart);
+  const mathFence = arrivingMathFenceIndex(text);
+  if (mathFence !== -1 && !endsInsideFence(text.slice(0, mathFence))) {
+    return text.slice(0, mathFence);
+  }
   if (FENCE_ARRIVING.test(line)) return before;
   if (endsInsideFence(before)) return text;
+  const math = arrivingMathIndex(text, text.lastIndexOf('\n\n') + 1);
+  if (math !== -1) return completeLiveMarkdown(text.slice(0, math));
   const [above = '', aboveThat = ''] = before.split('\n').slice(-3, -1).reverse();
   const row = TABLE_ROW.test(line) ? completeTableRow(line, TABLE_ROW.test(above)) : line;
   // Nothing to draw under a header yet: its delimiter row is due, or the next row's text is held.
@@ -124,7 +133,9 @@ function closeInline(text: string): string {
     const ch = text[i]!;
     if (ch === '\\') {
       if (i === text.length - 1) return finishSpans(text.slice(0, i), open, link);
-      i += 2;
+      i += mathAt(text.slice(i), text[i - 1])?.raw.length ?? 2;
+    } else if (ch === '$') {
+      i += mathAt(text.slice(i), text[i - 1])?.raw.length ?? 1;
     } else if (ch === '`') {
       const run = /^`+/.exec(text.slice(i))![0];
       const from = i + run.length;

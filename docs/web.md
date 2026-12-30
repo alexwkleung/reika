@@ -83,6 +83,9 @@ and `reika web -c` opens on the project's latest session.
   New conversation is `/new`. Both wait until no prompt is running. On a wide window, history is a
   collapsible pane beside the chat; on a narrow one it opens over the page.
 
+Math is typeset by the browser. The [delimiters and the subset](usage.md#math-in-replies) are the
+terminal's.
+
 ## Not yet
 
 - **More than one session per server.** The page drives one conversation, and opening a saved one
