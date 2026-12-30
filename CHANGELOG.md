@@ -349,6 +349,12 @@ Lots more to come in 2027 :)
 - On the web page, the working word (`Blooming…`) keeps changing through a long turn. It used to stick
   after a status such as `Processing context 40%` had replaced it (#1389).
 
+### Contributors
+
+- @saurabhbhoir456: OCR language tags accept `eng-US` and `zho` forms (#1302), a hint toward `grep`
+  when `rg` is not installed (#1303), and pasting clipboard images on Linux and WSL (#1304)
+- @SaberElixis: the saved PDF is still named when a pasted scan's text cannot be saved (#1500)
+
 ## [0.20.0] - 2026-12-25
 
 This release contains lots of small QoL changes and fixes.
