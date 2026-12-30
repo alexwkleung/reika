@@ -179,3 +179,24 @@ describe('safeHref and InlineMarkdown', () => {
     expect(html).toBe('Edit it then <strong>run test</strong>');
   });
 });
+
+describe('math', () => {
+  it('builds MathML, inline and display', () => {
+    expect(md('Take \\(x_i^2\\) now')).toContain(
+      '<math display="inline"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup></math>',
+    );
+    expect(md('\\[\n\\frac{a}{b}\n\\]')).toContain(
+      '<math display="block"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>',
+    );
+    expect(md('$$\\sum_{i}^n x$$')).toContain('<munderover><mo>∑</mo>');
+  });
+
+  it('shows math it cannot parse as written, and markup inside math as text', () => {
+    expect(md('Take \\(\\foo{x}\\) now')).toContain('Take \\(\\foo{x}\\) now');
+    expect(md('\\(\\text{<img src=x>} = 1\\)')).toContain('<mtext>&lt;img src=x&gt;</mtext>');
+  });
+
+  it('leaves prices and shell variables alone', () => {
+    expect(md('it costs $5 and $10, $HOME')).toContain('it costs $5 and $10, $HOME');
+  });
+});

@@ -226,6 +226,20 @@ runs that haven't been sent yet.
 `reika web` serves the same session to a browser tab on this machine, and `reika web --window` opens
 it in an app window. It's experimental; see [Web front end](web.md).
 
+## Math in replies
+
+LaTeX in a reply is drawn as math: Unicode on one line in the terminal (`∑ᵢ₌₁ⁿ xᵢ²`,
+`(−b ± √(b² − 4ac))/(2a)`), a typeset formula on the web page.
+
+- **Delimiters:** `\(…\)` in a line of text, `\[…\]` and `$$…$$` for a formula of its own, and a
+  ` ```math ` block. A ` ```latex ` or ` ```tex ` block stays code. So does anything between single `$`
+  signs, which in a coding session are usually prices or shell variables.
+- **Covered:** Greek letters and common symbols, sub- and superscripts, `\frac`, `\sqrt`, `\binom`,
+  sums, integrals and limits, named functions, accents, `\text`, `\mathbb`, `\mathcal`, `\mathbf`,
+  matrices, `cases` and `aligned`.
+- A formula that uses anything else is shown exactly as the model wrote it. `/copy` always copies the
+  LaTeX.
+
 ## Watching a session
 
 `reika debug` follows a running session's debug log from a second terminal and says in plain words how
