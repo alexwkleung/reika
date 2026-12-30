@@ -9,7 +9,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - Math in a reply is drawn as math: `\(…\)`, `\[…\]`, `$$…$$` and ` ```math ` blocks become
   Unicode in the terminal (`∑ᵢ₌₁ⁿ xᵢ²`) and typeset formulas on the web page. LaTeX outside the
-  supported subset is shown as written, and so is anything between single `$` signs.
+  supported subset is shown as written, and so is anything between single `$` signs (#1509).
 
 ## [0.21.0] - 2026-12-30
 
