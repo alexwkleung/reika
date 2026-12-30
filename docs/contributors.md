@@ -4,8 +4,16 @@
 
 [← README](../README.md)
 
-Reika is built and maintained by one developer, and several people have made it better. A huge thank you to
+Reika is built and maintained by one developer, with help from area maintainers, and several people
+have made it better. A huge thank you to
 everyone here and anyone who uses Reika in their local AI workflow.
+
+## Area maintainers
+
+An area maintainer is the contact for one part of Reika and reviews the issues and pull requests in
+it. Final merges stay with [@alexwkleung](https://github.com/alexwkleung).
+
+- [@CoolCoder54323](https://github.com/CoolCoder54323): Linux OCR.
 
 ## Code and documentation
 
