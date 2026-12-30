@@ -100,7 +100,7 @@ docs:
 
 <DemoToggle
   terminal-alt="Reika fixing a retry helper and its test with a local model"
-  terminal-caption="A real local run of Qwen3.6 35B A3B (Unsloth UD-IQ2_M) via llama.cpp, sped up 3×. The model fixes its own indentation, adds a test for the delays, and the tests pass on the first run."
+  terminal-caption="A real local run of Qwen4 35B A3B (Unsloth UD-IQ2_XXS) via llama.cpp. The recording is played back at 3× speed. The model makes the change, adds an optional cap on the delay that wasn't asked for, writes two tests, and they pass on the first run."
   web-alt="The same task in reika web: Reika fixing a retry helper and its test with a local model"
-  web-caption="A real local run of Qwen3.6 35B A3B (Unsloth UD-IQ2_M) via llama.cpp, sped up 3×. The model makes the change, writes five tests for the delays, and they pass on the first run."
+  web-caption="A real local run of Qwen4 35B A3B (Unsloth UD-IQ2_XXS) via llama.cpp. The recording is played back at 3× speed. The model makes the change, writes three tests for the delays, and they pass on the first run."
 />

@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- The link preview (docs/public/social-preview.png), 1280x640. Edit the words, sizes or pictures
+     here and open this file in a browser to see it; then write the PNG with
+       node docs/demo/record.mjs preview
+     banner-shot.png is the terminal picture. `record.mjs banner` records a new one. -->
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Reika link preview</title>
+  <style>
+    body {
+      margin: 0;
+      width: 1280px;
+      height: 640px;
+      position: relative;
+      overflow: hidden;
+      background: radial-gradient(720px 260px at 50% 0, #281b27, #141114);
+    }
+    .logo {
+      position: absolute;
+      left: 80px;
+      top: 76px;
+      width: 233px;
+      height: 89px;
+    }
+    .tagline {
+      position: absolute;
+      right: 80px;
+      top: 89px;
+      margin: 0;
+      text-align: right;
+      font:
+        23px/31px Helvetica,
+        Arial,
+        sans-serif;
+      color: #cfc3cf;
+    }
+    .tagline b {
+      color: #efe3ef;
+    }
+    .window {
+      position: absolute;
+      left: 79px;
+      top: 186px;
+      width: 1122px;
+      height: 368px;
+      display: flex;
+      flex-direction: column;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #141414;
+      box-shadow:
+        0 0 0 1px #3a2f39,
+        0 18px 50px #0008;
+    }
+    .bar {
+      flex: none;
+      height: 26px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding-left: 13px;
+      background: #232023;
+    }
+    .bar i {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #4a414a;
+    }
+    .shot {
+      display: block;
+      margin: auto 0;
+    }
+  </style>
+  <body>
+    <img class="logo" src="../assets/reika-dark.svg" alt="Reika" />
+    <p class="tagline">
+      A coding agent CLI for local and hosted models,<br />
+      <b>designed around small local models first.</b>
+    </p>
+    <main class="window">
+      <div class="bar"><i></i><i></i><i></i></div>
+      <img class="shot" src="banner-shot.png" alt="" />
+    </main>
+  </body>
+</html>
