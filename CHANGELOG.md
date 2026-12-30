@@ -11,7 +11,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   Unicode in the terminal (`∑ᵢ₌₁ⁿ xᵢ²`) and typeset formulas on the web page. LaTeX outside the
   supported subset is shown as written, and so are prices and shell variables (#1509, #1513).
 - `reika web` draws Mermaid flowcharts and sequence diagrams in a reply as pictures, with the source a
-  click away. Other diagram types stay code blocks (#1510).
+  click away. Other diagram types stay code blocks (#1514).
 
 ## [0.21.0] - 2026-12-30
 
