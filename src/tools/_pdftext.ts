@@ -196,7 +196,10 @@ const RENDER_SCRIPT = [
   '    const rep = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation);',
   '    const png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());',
   '    const file = argv[3] + "-p" + (i + 1) + ".png";',
-  '    if (!png.writeToFileAtomically(file, true)) throw new Error("could not write " + file);',
+  // Not atomically: an atomic write stages in macOS's per-user temp folder, which does not follow
+  // TMPDIR while the sandbox profile allows Node's os.tmpdir(), which does, so a custom TMPDIR gets
+  // the write refused (#1521). These images are one run's own, read only after the script exits.
+  '    if (!png.writeToFileAtomically(file, false)) throw new Error("could not write " + file);',
   '    files.push(file);',
   '  }',
   '  return JSON.stringify({ total: Number(doc.pageCount), files: files });',

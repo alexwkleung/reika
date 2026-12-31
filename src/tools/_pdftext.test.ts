@@ -225,5 +225,30 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())(
       expect(result).toMatchObject({ ok: true, next: null });
       if (result.ok) expect(result.pages[0]).toContain('Pin 1 is 3V3 power');
     });
+
+    // macOS's per-user temp folder, where an atomic write stages, does not follow TMPDIR, but the
+    // sandbox profile allows Node's os.tmpdir(), which does: with both set the write was refused and
+    // no page rendered (#1521).
+    it('renders a page with the sandbox on when TMPDIR is a custom folder', async () => {
+      const custom = await mkdtemp(join(tmpdir(), 'reika-custom-tmpdir-'));
+      const saved = process.env.TMPDIR;
+      process.env.TMPDIR = custom;
+      try {
+        const rendered = await renderPdfPages(scan, 2, 1, {
+          dir: scanDir,
+          name: 'scan',
+          sandbox: true,
+        });
+        expect(rendered).toMatchObject({ total: 3 });
+        if ('files' in rendered) {
+          expect(rendered.files).toHaveLength(1);
+          await rm(rendered.files[0], { force: true });
+        }
+      } finally {
+        if (saved === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = saved;
+        await rm(custom, { recursive: true, force: true });
+      }
+    });
   },
 );

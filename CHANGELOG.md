@@ -30,6 +30,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   counted as a source of the final message; a file over 25MB the server did not declare as a PDF is
   called a file rather than a PDF; and a PDF with a `%PDF-` header a little into the file is read
   instead of refused, by `read` and an `@` mention too (#1515, #1518).
+- A scanned PDF is read again when `TMPDIR` is a folder of your own with the sandbox on (the macOS
+  default): rendering a page staged its image in a temp folder the sandbox does not allow. `read`,
+  an `@` mention and a figure description of a scan were affected too (#1521, #1533).
 
 ## [0.21.0] - 2026-12-30
 
