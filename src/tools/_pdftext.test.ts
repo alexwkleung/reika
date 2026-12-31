@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { extractPdfText, ocrPdfPages } from './_pdftext.js';
+import { extractPdfText, ocrPdfPages, runConfined } from './_pdftext.js';
 import type { OcrProvider } from '../ocr/types.js';
 import { runningSandboxed } from './_sandbox.js';
 
@@ -160,6 +160,17 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())(
         detail: 'PDFKit: aborted',
         stopped: true,
       });
+    });
+
+    // The render timeout is the turn giving up, not the PDF being unreadable: the caller keeps the
+    // scan and retries the same batch, so the flag has to survive the spawn timeout too.
+    it('marks a timed-out render as stopped', async () => {
+      const run = await runConfined('/bin/sleep', ['5'], {
+        dir: scanDir,
+        sandbox: false,
+        timeoutMs: 200,
+      });
+      expect(run).toEqual({ failure: 'timed out after 0.2s', stopped: true });
     });
 
     // The render script prints its file list only at the end, so a run that fails partway leaves

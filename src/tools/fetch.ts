@@ -276,6 +276,12 @@ async function readPdfCapped(
           ? `the PDF download was still running after ${ceilingMs / 60_000} minutes, at ${of()}`
           : `the PDF download was stopped at ${of()}`,
   });
+  // A declared PDF's header may sit anywhere in the first 1,024 bytes, so until that many have
+  // arrived the body cannot be judged. Stopped by the idle or ceiling bound before then with no
+  // header in what arrived, it is a body that is not a PDF rather than a PDF that stalled: refuse
+  // it the way the 5-byte check did, rather than report a network stall for a mis-declared file.
+  const stopped = () =>
+    why && declaredPdf && !checked && !isPdfMagic(Buffer.concat(chunks), true) ? null : givenUp();
   // Cancelling the read as well as aborting the request: the body ends at once whatever is under
   // it. A cancelled read reports done, so the loop's exit checks the signal before trusting it.
   const cancel = () => void reader.cancel().catch(() => {});
@@ -303,14 +309,14 @@ async function readPdfCapped(
     }
   } catch (e) {
     if (!controller.signal.aborted) throw e;
-    return givenUp();
+    return stopped();
   } finally {
     clearTimeout(idle);
     clearTimeout(ceiling);
     controller.signal.removeEventListener('abort', cancel);
     progress.end();
   }
-  if (controller.signal.aborted) return givenUp();
+  if (controller.signal.aborted) return stopped();
   const all = Buffer.concat(chunks);
   return isPdfMagic(all, declaredPdf) ? all : null;
 }
@@ -588,9 +594,11 @@ export const fetchUrlTool: Tool = {
     // while the session lives, but fail-open is the rule) falls through to an ordinary fetch.
     const scan = spilling ? scannedPdfs.get(url) : undefined;
     if (scan) {
-      ctx.fetchedUrls?.add(url);
       const next = await recognizePdfBatch(url, scan, ctx);
-      if (next) return next;
+      if (next) {
+        if (next.payload !== undefined) ctx.fetchedUrls?.add(url);
+        return next;
+      }
     }
     const hit = spilling ? savedPages.get(url) : undefined;
     if (hit) {
@@ -980,6 +988,9 @@ async function recognizePdfBatch(
   ctx: PdfSaveContext,
 ): Promise<ToolResult | null> {
   const first = scan.next === 0;
+  // A stored scan with `next` 0 is a first batch that was stopped last time: it is reported like a
+  // later batch rather than falling back to `savePdf`'s "no text layer" answer.
+  const stored = scannedPdfs.get(url) === scan;
   // A batch is seconds to tens of seconds; without this the live row says only "Fetching…".
   ctx.onProgress?.('Scanned PDF with no text layer; rendering pages for OCR…\n');
   const ocr = await ocrPdfPages(scan.pdf.path, scan.next, {
@@ -994,12 +1005,32 @@ async function recognizePdfBatch(
   });
   ctx.onProgress?.('\n');
   if (!ocr.ok) {
-    if (first) return null;
     // A cancelled or timed-out batch keeps the scan, so the next fetch retries the same pages from
     // the saved PDF and does not throw away the ones already recognized. A batch that failed on its
     // own is dropped instead: a PDF this machine cannot render would otherwise be offered again on
-    // every fetch.
-    if (!ocr.stopped) scannedPdfs.delete(url);
+    // every fetch. The first batch has no pages yet, but the PDF is already on disk, so a stopped
+    // one keeps its entry too and the retry reads it back with no new request.
+    const fresh = first && !stored;
+    if (!ocr.stopped) {
+      if (fresh) return null;
+      scannedPdfs.delete(url);
+    } else {
+      scannedPdfs.set(url, scan);
+    }
+    if (fresh) {
+      const locate = canFollowLocator(ctx);
+      const saved = locate ? `; PDF saved to ${scan.pdf.path}` : '';
+      const retry =
+        ctx.canFetch === false
+          ? ''
+          : ' Call fetch_url on the same URL again to recognize its pages: it reads the saved PDF and sends no request.';
+      return {
+        summary: `Fetch failed: ${url} (OCR of the scanned PDF failed: ${ocr.detail}${saved})`,
+        payload:
+          `(This is a scanned PDF and OCR failed before any page was read (${ocr.detail}).` +
+          `${locate ? ` The PDF is saved to ${scan.pdf.path}.` : ''}${retry})`,
+      };
+    }
     return { summary: `Fetch failed: ${url} (OCR of the scanned PDF failed: ${ocr.detail})` };
   }
   const last = ocr.from + ocr.pages.length;
@@ -1050,13 +1081,14 @@ async function recognizePdfBatch(
       : textPath
         ? `\n\n(Showing ${MAX_PAYLOAD_BYTES} of ${trimmed.length} chars of this batch. Every page ` +
           `recognized so far is in ${textPath} — read that path with offset/limit to page through ` +
-          'it, or grep it to narrow. Do not re-run this fetch to see the rest.)'
+          'it, or grep it to narrow. Do not re-run this fetch for the rest of this batch.)'
         : scan.text
           ? `\n\n(Showing ${MAX_PAYLOAD_BYTES} of ${trimmed.length} chars of this batch. The rest ` +
             'is not reachable in this mode — work from the head shown above. Do not re-run this ' +
-            'fetch to see it.)'
+            'fetch for the rest of this batch.)'
           : `\n\n(Showing ${MAX_PAYLOAD_BYTES} of ${trimmed.length} chars of this batch. The rest ` +
-            'could not be saved — work from the head shown above.)';
+            'could not be saved — work from the head shown above. Do not re-run this fetch for ' +
+            'the rest of this batch.)';
   const pdfLocation = locate ? `, saved to ${scan.pdf.path}` : '';
   const textLocation = textPath ? `; full page saved to ${textPath}` : '';
   const where = `${pdfLocation}; OCR ${span} of ${ocr.total}${textLocation}`;

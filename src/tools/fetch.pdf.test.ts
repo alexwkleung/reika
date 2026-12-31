@@ -352,6 +352,42 @@ describe('fetch_url on a PDF (#1201)', () => {
       expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps the scan when the first batch is cancelled, so the next fetch reads the saved PDF', async () => {
+      ocrPdfPages
+        .mockResolvedValueOnce({
+          ok: false,
+          reason: 'failed',
+          detail: 'PDFKit: aborted',
+          stopped: true,
+        })
+        .mockResolvedValueOnce(batch(0, 20, 45));
+      const url = 'https://example.com/scan.pdf';
+      const first = await fetchUrlTool.run({ url }, { cwd: '/tmp' });
+      const pdfPath = pathAfter(first.summary, 'saved to');
+      expect(first.summary).toContain('OCR of the scanned PDF failed: PDFKit: aborted');
+      expect(first.payload).toContain(`The PDF is saved to ${pdfPath}.`);
+      const retried = await fetchUrlTool.run({ url }, { cwd: '/tmp' });
+      expect(ocrPdfPages).toHaveBeenLastCalledWith(pdfPath, 0, expect.anything());
+      expect(retried.summary).toContain('OCR pages 1–20 of 45');
+      expect(retried.payload).toContain('--- page 1 ---\nscanned text 1');
+      // From the saved PDF, not a second request.
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not record the URL as a source of a new turn when the batch fails', async () => {
+      ocrPdfPages
+        .mockResolvedValueOnce(batch(0, 20, 30))
+        .mockResolvedValueOnce({ ok: false, reason: 'failed', detail: 'PDFKit: boom' });
+      const url = 'https://example.com/scan.pdf';
+      const firstTurn = new Set<string>();
+      await fetchUrlTool.run({ url }, { cwd: '/tmp', fetchedUrls: firstTurn });
+      expect([...firstTurn]).toEqual([url]);
+      const laterTurn = new Set<string>();
+      const failed = await fetchUrlTool.run({ url }, { cwd: '/tmp', fetchedUrls: laterTurn });
+      expect(failed.summary).toContain('OCR of the scanned PDF failed: PDFKit: boom');
+      expect([...laterTurn]).toEqual([]);
+    });
+
     it('says how much of a cut batch was shown, and where the rest is', async () => {
       const page = 'x'.repeat(70 * 1024);
       ocrPdfPages.mockResolvedValueOnce({ ok: true, total: 1, from: 0, pages: [page], next: null });
@@ -361,7 +397,7 @@ describe('fetch_url on a PDF (#1201)', () => {
       const batchChars = `--- page 1 ---\n${page}`.length;
       expect(result.payload).toContain(`Showing 65536 of ${batchChars} chars of this batch`);
       expect(result.payload).toContain(text);
-      expect(result.payload).toContain('Do not re-run this fetch to see the rest.');
+      expect(result.payload).toContain('Do not re-run this fetch for the rest of this batch.');
     });
 
     it('narrates the batch in the live area, page by page', async () => {
@@ -468,6 +504,25 @@ describe('fetch_url downloading a PDF slowly (#1207)', () => {
     const { result } = await run(20_000);
     expect(result.summary).toBe(
       'Fetch failed: https://example.com/manual.pdf (the PDF download stalled: no data for 15s after 0.0 MB of 2.0 MB)',
+    );
+  });
+
+  // A declared PDF whose bytes hold no header and then stall is not a PDF, not a stalled PDF: the
+  // 1,024-byte window must not turn a body that fails the 5-byte check into a 15s timeout (#1515).
+  it('still refuses a body with no PDF header when it stalls before the window is full', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00]));
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/pdf' } },
+      ),
+    );
+    const { result } = await run(20_000);
+    expect(result.summary).toBe(
+      'Fetch failed: https://example.com/manual.pdf (not a text page (content-type application/pdf) — nothing to extract)',
     );
   });
 
