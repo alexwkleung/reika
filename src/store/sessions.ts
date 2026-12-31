@@ -225,17 +225,15 @@ export async function listProjectSessions(
   // Every project directory on disk is listed: a session's header is the only thing that says which
   // repo it ran in. So the picker's wait is one read per session ever saved — done one at a time it
   // was ~100ms on a machine with a thousand of them, which is the lag between `/resume` and the
-  // picker. The directories are read together and the headers through mapLimit (#338), over a
-  // small first window, so the same listing lands in a fraction of that.
-  const dirs = await Promise.all(
-    names.map(async name => {
-      const dir = join(projects, name);
-      const files = (await readdir(dir).catch(() => [] as string[])).filter(n =>
-        n.endsWith('.jsonl'),
-      );
-      return { dir, files };
-    }),
-  );
+  // picker. Both the directories and the headers go through mapLimit (#338), over a small first
+  // window, so the same listing lands in a fraction of that.
+  const dirs = await mapLimit(names, HEADER_CONCURRENCY, async name => {
+    const dir = join(projects, name);
+    const files = (await readdir(dir).catch(() => [] as string[])).filter(n =>
+      n.endsWith('.jsonl'),
+    );
+    return { dir, files };
+  });
   const jobs = dirs.flatMap(({ dir, files }) => files.map(file => ({ dir, file })));
   const entries = await mapLimit(jobs, HEADER_CONCURRENCY, async ({ dir, file }) => {
     const path = join(dir, file);
@@ -257,7 +255,8 @@ export async function readSessionHeader(path: string): Promise<Record<string, un
 // A header is a few hundred bytes in practice, so the first read takes a small window and widens
 // it (up to the ceiling) only while the line has no newline in it yet — a long title or a list of
 // model runs can push one past 4KB. Reading the full 64KB every time cost more in the copy than
-// the header did, over a thousand sessions in a listing.
+// the header did, over a thousand sessions in a listing. The buffer is left uninitialized
+// (`allocUnsafe`) because only the `bytesRead` bytes are ever decoded.
 const HEADER_READ_BYTES = 64 * 1024;
 const HEADER_FIRST_BYTES = 4 * 1024;
 // Header reads in flight at once. A listing opens one file per session, which is an input property
