@@ -363,7 +363,7 @@ describe('BackgroundTasks.alreadyRunning', () => {
     expect(tasks.alreadyRunning('npm test', '/repo')).toBeUndefined();
   });
 
-  it('keeps the command it was given for the receipt, not the normalized key', async () => {
+  it('quotes the command it was given in the refusal, not the key', async () => {
     const tasks = new BackgroundTasks();
     let finish!: () => void;
     tasks.start('sh  test.sh', () => new Promise(r => (finish = () => r({ summary: 'ok' }))));

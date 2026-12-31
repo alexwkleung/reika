@@ -32,20 +32,27 @@ export function commandRunKey(command: string, cwd?: string): string {
   // right about, so the fallback keeps the whole command and only collapses whitespace, as before.
   const scan = scanQuotes(trimmed);
   if (scan.uncertain || scan.heredocOperator) return plain;
-  const wrappers = stripOutputWrappers(trimmed);
+  const wrappers = stripOutputWrappers(trimmed, scan.substitutions);
   const body = stripCwdPrefix(wrappers, cwd);
   return scriptAliasKey(body).replace(/\s+/g, ' ').trim();
 }
 
 // The same shape as `maskShellData`, but with blanked data kept as a word character so token
-// boundaries still fall where the shell puts them.
-function structure(raw: string, masked: string): string {
-  let out = '';
+// boundaries still fall where the shell puts them, and with `$(…)` and backtick regions blanked
+// too: a `|` or `;` inside one belongs to the inner command, not to this pipeline, so
+// `echo $(ls | tail -1)` is never cut at that pipe.
+function structure(
+  raw: string,
+  masked: string,
+  substitutions: readonly { start: number; end: number }[],
+): string {
+  const out: string[] = [];
   for (let i = 0; i < raw.length; i++) {
     const m = masked[i] ?? raw[i]!;
-    out += m === ' ' && raw[i] !== ' ' ? DATA : m;
+    out.push(m === ' ' && raw[i] !== ' ' ? DATA : m);
   }
-  return out;
+  for (const s of substitutions) for (let i = s.start; i < s.end; i++) out[i] = DATA;
+  return out.join('');
 }
 
 // Where a command's last pipeline begins: after the last `;`, newline, `&&`, `||` or lone `&` the
@@ -73,8 +80,9 @@ export function lastPipelineStart(masked: string): number {
 const TAIL_REDIRECT_RE = /\d*>&\d+$|(?:\d*|&)>>?\s*\/dev\/null$/;
 
 // Commands whose only effect is to reshape the text arriving on stdin. Only ever read as the stage
-// AFTER a pipe, so `cat f`, `grep -r pat .` and `sort -o out f` (which does work of their own) are
-// never mistaken for one.
+// AFTER a pipe, so `cat f` and `grep -r pat .` are never read as one. The stage's own words are not
+// read, so `| sort -o out` or `| tail -20 > out` keys like the display stage it is named after: one
+// refusal more than strictly needed, which is the direction the duplicate check errs in.
 const DISPLAY_PIPES = new Set([
   'tail',
   'head',
@@ -114,8 +122,11 @@ function trailingDisplayPipe(struct: string): number {
 // Cut the trailing `2>&1`, `> /dev/null` and `| tail -20` wrappers off a run, repeatedly so
 // `npm test 2>&1 | tail -20 | cat` comes back as `npm test`. Nothing is cut when what would be
 // left is empty, and anything after the wrapper (`| tail && make`) is not a wrapper.
-function stripOutputWrappers(command: string): string {
-  const struct = structure(command, maskShellData(command));
+function stripOutputWrappers(
+  command: string,
+  substitutions: readonly { start: number; end: number }[],
+): string {
+  const struct = structure(command, maskShellData(command), substitutions);
   let end = command.length;
   for (;;) {
     while (end > 0 && /\s/.test(command[end - 1]!)) end--;

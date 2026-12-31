@@ -35,6 +35,11 @@ describe('commandRunKey', () => {
     expect(commandRunKey('grep -r pat .')).toBe('grep -r pat .');
     // A quoted `|` is data, not a wrapper.
     expect(commandRunKey(`sh test.sh "--filter|tail"`)).toBe('sh test.sh "--filter|tail"');
+    // A `|` inside `$(…)` or backticks belongs to the inner command, never to this pipeline.
+    expect(commandRunKey('echo $(ls | tail -1)')).toBe('echo $(ls | tail -1)');
+    expect(commandRunKey('echo `ls | tail -1`')).toBe('echo `ls | tail -1`');
+    expect(commandRunKey('echo $(ls | tail -1) | tail -5')).toBe('echo $(ls | tail -1)');
+    expect(commandRunKey('echo $(ls | tail -1)')).not.toBe(commandRunKey('echo $(ls | head -1)'));
   });
 
   it('drops a `cd <cwd> &&` prefix only when the directory is the project cwd', () => {

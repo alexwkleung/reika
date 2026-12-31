@@ -185,6 +185,7 @@ export class BackgroundTasks {
   // manager's spelling — and nothing more, so it never refuses a different command that only looks
   // alike (#1519). `cwd` is the project directory, needed to read a `cd … &&` prefix.
   alreadyRunning(command: string, cwd?: string): string | undefined {
+    if (this.running.size === 0) return undefined;
     const key = commandRunKey(command, cwd);
     const same = [...this.running.values()].find(t => commandRunKey(t.command, cwd) === key);
     if (!same) return undefined;
