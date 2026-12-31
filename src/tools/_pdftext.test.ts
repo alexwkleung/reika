@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -147,6 +147,7 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())(
         ok: false,
         reason: 'failed',
         detail: 'aborted',
+        stopped: true,
       });
     });
 
@@ -157,7 +158,29 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())(
         ok: false,
         reason: 'failed',
         detail: 'PDFKit: aborted',
+        stopped: true,
       });
+    });
+
+    // The render script prints its file list only at the end, so a run that fails partway leaves
+    // images no caller has a name for (#1515). A directory at the second page's path makes the
+    // script fail after page 1 is written.
+    it('deletes the page images a render that failed partway left behind', async () => {
+      const blocker = join(scanDir, 'scan-p2.png');
+      await mkdir(blocker);
+      try {
+        const result = await ocrPdfPages(scan, 0, {
+          ocr: async () => ({ ok: true, text: 'x' }),
+          batch: 2,
+        });
+        expect(result).toMatchObject({ ok: false, reason: 'failed' });
+        const images = (await readdir(scanDir, { withFileTypes: true }))
+          .filter(e => e.isFile() && e.name.endsWith('.png'))
+          .map(e => e.name);
+        expect(images).toEqual([]);
+      } finally {
+        await rm(blocker, { recursive: true, force: true });
+      }
     });
 
     it('reads a rendered page with system OCR', async ctx => {

@@ -141,6 +141,12 @@ export const PDF_DOWNLOAD_TIMINGS = {
 };
 
 const PDF_CONTENT_TYPE = /^application\/((x-)?pdf|octet-stream)\b/i;
+// The types that outright say PDF. Only under one of these is the header looked for past byte 0,
+// and only one of them makes a too-large body "a PDF" in the refusal (#1515).
+const DECLARED_PDF_TYPE = /^application\/(x-)?pdf\b/i;
+// How far in `%PDF-` may sit. Readers accept junk before the header (some producers write a BOM or
+// a newline ahead of it) and extract the whole file, so a declared PDF is searched this far in.
+const PDF_HEADER_WINDOW = 1024;
 
 // Content types fetch_url reads at all. A PDF, image or archive run through the parser came back
 // as mojibake that read to the model as the page — refused with the type named instead, so the
@@ -225,15 +231,16 @@ async function readBodyCapped(res: Response): Promise<{ text: string; cut: boole
   }
 }
 
-// The body's bytes, or null when they do not open with the PDF magic, or 'too-large' past
-// MAX_PDF_BYTES, or `stalled` with the reason the download was given up on. A declared length over
-// the limit is refused before a byte is read; the magic is checked on the first chunk, so an
+// The body's bytes, or null when they do not hold the PDF magic, or 'too-large' past MAX_PDF_BYTES,
+// or `stalled` with the reason the download was given up on. A declared length over the limit is
+// refused before a byte is read; the magic is checked once enough of the body has arrived, so an
 // `octet-stream` that is not a PDF is dropped there too. Owns the request's abort from here: the
 // caller has cleared its 15s timer, and this arms the idle bound and the ceiling instead.
 async function readPdfCapped(
   res: Response,
   controller: AbortController,
   onProgress?: (chunk: string) => void,
+  declaredPdf = false,
 ): Promise<Uint8Array | null | 'too-large' | { stalled: string }> {
   const declared = Number(res.headers?.get?.('content-length'));
   if (declared > MAX_PDF_BYTES) {
@@ -244,7 +251,7 @@ async function readPdfCapped(
   if (!reader) {
     const all = new Uint8Array(await res.arrayBuffer());
     if (all.byteLength > MAX_PDF_BYTES) return 'too-large';
-    return isPdfMagic(all) ? all : null;
+    return isPdfMagic(all, declaredPdf) ? all : null;
   }
   const { idleMs, ceilingMs, progressAfterMs } = PDF_DOWNLOAD_TIMINGS;
   const started = Date.now();
@@ -281,9 +288,9 @@ async function readPdfCapped(
       idle = setTimeout(() => giveUp('idle'), idleMs);
       chunks.push(value);
       bytes += value.byteLength;
-      if (!checked && bytes >= 5) {
+      if (!checked && bytes >= (declaredPdf ? PDF_HEADER_WINDOW : 5)) {
         checked = true;
-        if (!isPdfMagic(Buffer.concat(chunks))) {
+        if (!isPdfMagic(Buffer.concat(chunks), declaredPdf)) {
           await reader.cancel().catch(() => {});
           return null;
         }
@@ -305,7 +312,7 @@ async function readPdfCapped(
   }
   if (controller.signal.aborted) return givenUp();
   const all = Buffer.concat(chunks);
-  return isPdfMagic(all) ? all : null;
+  return isPdfMagic(all, declaredPdf) ? all : null;
 }
 
 // `Downloading PDF (24.0 MB): 10% 20% 30%`, or `Downloading PDF: 2 MB 4 MB` with no declared length.
@@ -337,8 +344,11 @@ function downloadProgress(
   };
 }
 
-function isPdfMagic(bytes: Uint8Array): boolean {
-  return Buffer.from(bytes.subarray(0, 5)).toString('latin1') === '%PDF-';
+// An `octet-stream` has to open with the magic: nothing else vouches for the bytes. A declared PDF
+// is read the way viewers read it, with `%PDF-` anywhere in the header window.
+function isPdfMagic(bytes: Uint8Array, declaredPdf = false): boolean {
+  if (!declaredPdf) return Buffer.from(bytes.subarray(0, 5)).toString('latin1') === '%PDF-';
+  return Buffer.from(bytes.subarray(0, PDF_HEADER_WINDOW)).includes('%PDF-');
 }
 
 export type UrlExtraction =
@@ -470,10 +480,11 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
       }
       const type = res.headers?.get?.('content-type') ?? '';
       if (type && !TEXT_CONTENT_TYPE.test(type)) {
+        const declaredPdf = DECLARED_PDF_TYPE.test(type);
         let pdf: Awaited<ReturnType<typeof readPdfCapped>> = null;
         if (opts.keepPdf && PDF_CONTENT_TYPE.test(type)) {
           clearTimeout(timer);
-          pdf = await readPdfCapped(res, controller, opts.onProgress);
+          pdf = await readPdfCapped(res, controller, opts.onProgress, declaredPdf);
         }
         if (typeof pdf === 'object' && pdf !== null && 'stalled' in pdf) {
           return { ok: false, reached: true, error: pdf.stalled };
@@ -484,8 +495,9 @@ export async function extractUrl(url: string, opts: ExtractOptions = {}): Promis
           return {
             ok: false,
             reached: true,
+            // An `octet-stream` is only a PDF in our hope: a 30MB zip said "a PDF" until now.
             error:
-              `a PDF over the ${MAX_PDF_BYTES / 1024 / 1024}MB limit${size}, not downloaded. ` +
+              `${declaredPdf ? 'a PDF' : 'a file'} over the ${MAX_PDF_BYTES / 1024 / 1024}MB limit${size}, not downloaded. ` +
               'Its text cannot be read from part of the file',
           };
         }
@@ -660,9 +672,14 @@ export const fetchUrlTool: Tool = {
       return { summary: `Fetch failed: ${url} (${result.error})` };
     }
     // Record the URL only on success so the loop can stamp it as a source on
-    // the final assistant message. Failed fetches don't contribute.
+    // the final assistant message. Failed fetches don't contribute, and a PDF that never reached
+    // the disk (nothing to cite it from) is a failed fetch.
+    if (result.pdf) {
+      const saved = await savePdf(url, result.pdf, ctx);
+      if (saved.payload !== undefined) ctx.fetchedUrls?.add(url);
+      return saved;
+    }
     ctx.fetchedUrls?.add(url);
-    if (result.pdf) return savePdf(url, result.pdf, ctx);
     const full = result.content;
     const total = result.extractedChars;
     const overCap = total > MAX_PAYLOAD_BYTES;
@@ -978,7 +995,11 @@ async function recognizePdfBatch(
   ctx.onProgress?.('\n');
   if (!ocr.ok) {
     if (first) return null;
-    scannedPdfs.delete(url);
+    // A cancelled or timed-out batch keeps the scan, so the next fetch retries the same pages from
+    // the saved PDF and does not throw away the ones already recognized. A batch that failed on its
+    // own is dropped instead: a PDF this machine cannot render would otherwise be offered again on
+    // every fetch.
+    if (!ocr.stopped) scannedPdfs.delete(url);
     return { summary: `Fetch failed: ${url} (OCR of the scanned PDF failed: ${ocr.detail})` };
   }
   const last = ocr.from + ocr.pages.length;
@@ -1018,7 +1039,24 @@ async function recognizePdfBatch(
           ? ''
           : ` Call fetch_url on the same URL again to recognize the next ${Math.min(OCR_PAGE_BATCH, rest)}: it reads the saved PDF and sends no request.`
       }${textPath ? ` Every page recognized so far is in ${textPath}.` : ''})`;
-  const shown = batch.trimEnd().slice(0, MAX_PAYLOAD_BYTES);
+  const trimmed = batch.trimEnd();
+  const shown = trimmed.slice(0, MAX_PAYLOAD_BYTES);
+  // A batch over the cap used to end mid-page with no word about it: say how much was shown, as a
+  // saved text page does, and where the rest is. The paste path makes its own cut further down, so
+  // only `fetch_url` gets this one.
+  const cutFooter =
+    trimmed.length <= MAX_PAYLOAD_BYTES || ctx.payloadCut !== undefined
+      ? ''
+      : textPath
+        ? `\n\n(Showing ${MAX_PAYLOAD_BYTES} of ${trimmed.length} chars of this batch. Every page ` +
+          `recognized so far is in ${textPath} — read that path with offset/limit to page through ` +
+          'it, or grep it to narrow. Do not re-run this fetch to see the rest.)'
+        : scan.text
+          ? `\n\n(Showing ${MAX_PAYLOAD_BYTES} of ${trimmed.length} chars of this batch. The rest ` +
+            'is not reachable in this mode — work from the head shown above. Do not re-run this ' +
+            'fetch to see it.)'
+          : `\n\n(Showing ${MAX_PAYLOAD_BYTES} of ${trimmed.length} chars of this batch. The rest ` +
+            'could not be saved — work from the head shown above.)';
   const pdfLocation = locate ? `, saved to ${scan.pdf.path}` : '';
   const textLocation = textPath ? `; full page saved to ${textPath}` : '';
   const where = `${pdfLocation}; OCR ${span} of ${ocr.total}${textLocation}`;
@@ -1027,7 +1065,7 @@ async function recognizePdfBatch(
     // The footer stays outside the paste's cut: it says how many pages are not recognized yet.
     payload:
       ctx.payloadCut === undefined
-        ? UNTRUSTED_PAGE_HEADER + note + shown + footer
+        ? UNTRUSTED_PAGE_HEADER + note + shown + cutFooter + footer
         : cutForPaste(UNTRUSTED_PAGE_HEADER + note + shown, footer, {
             cut: ctx.payloadCut,
             textPath: scan.text?.path,

@@ -13,6 +13,16 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - `reika web` draws Mermaid flowcharts and sequence diagrams in a reply as pictures, with the source a
   click away. Other diagram types stay code blocks (#1514).
 
+### Fixed
+
+- `fetch_url` on a PDF no longer drops work or misreports it: a scanned PDF whose OCR batch was
+  cancelled or timed out keeps its progress and retries those pages from the saved PDF on the next
+  fetch; a batch longer than the tool cap says how much was shown and where the rest is; page images
+  from a render that fails partway are deleted straight after; a PDF that could not be saved is not
+  counted as a source of the final message; a file over 25MB the server did not declare as a PDF is
+  called a file rather than a PDF; and a PDF with a `%PDF-` header a little into the file is read
+  instead of refused (#1515).
+
 ## [0.21.0] - 2026-12-30
 
 This release is the end of year update for Reika. A handful of fixes and small QoL improvements.

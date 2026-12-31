@@ -1,5 +1,6 @@
-import { readFile, rm } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSpillDir } from './_spill.js';
 import { fetchUrlTool, parseSavedPage, resetSavedPages, UNTRUSTED_PAGE_HEADER } from './fetch.js';
@@ -124,6 +125,51 @@ describe('fetch_url on a PDF (#1201)', () => {
     expect(extractPdfText).not.toHaveBeenCalled();
   });
 
+  it('finds the header past the first byte when the server declared a PDF (#1515)', async () => {
+    extractPdfText.mockResolvedValue({
+      ok: true,
+      text: 'Pin 1\n',
+      pages: ['Pin 1\n'],
+      via: 'pdftotext',
+      cut: false,
+    });
+    // A leading newline: pdftotext and PDFKit both read the file, and readers accept the header
+    // a little further in.
+    const shifted = Buffer.concat([Buffer.from('\n'), PDF]);
+    respond(shifted, 'application/pdf');
+    const accepted = await fetchUrlTool.run({ url: 'https://example.com/1.pdf' }, { cwd: '/tmp' });
+    const pdfPath = pathAfter(accepted.summary, 'saved to');
+    expect(await readFile(pdfPath)).toEqual(shifted);
+
+    // An octet-stream has only the magic to vouch for it, so it still has to open with it.
+    respond(shifted, 'application/octet-stream');
+    const refused = await fetchUrlTool.run({ url: 'https://example.com/2.pdf' }, { cwd: '/tmp' });
+    expect(refused.summary).toContain('not a text page (content-type application/octet-stream)');
+  });
+
+  it('does not record the URL as a source when the PDF could not be saved (#1515)', async () => {
+    respond(PDF, 'application/pdf');
+    const gone = await mkdtemp(join(tmpdir(), 'reika-gone-'));
+    await rm(gone, { recursive: true, force: true });
+    const tmp = process.env.TMPDIR;
+    process.env.TMPDIR = gone;
+    try {
+      const fetchedUrls = new Set<string>();
+      const result = await fetchUrlTool.run(
+        { url: 'https://example.com/a.pdf' },
+        { cwd: '/tmp', fetchedUrls },
+      );
+      expect(result.summary).toBe(
+        'Fetch failed: https://example.com/a.pdf (a PDF, and it could not be saved)',
+      );
+      expect([...fetchedUrls]).toEqual([]);
+      expect(extractPdfText).not.toHaveBeenCalled();
+    } finally {
+      if (tmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = tmp;
+    }
+  });
+
   it('keeps the PDF and names it when no text comes out', async () => {
     respond(PDF, 'application/pdf');
     ocrPdfPages.mockResolvedValue({ ok: false, reason: 'unavailable', detail: 'needs macOS' });
@@ -173,6 +219,17 @@ describe('fetch_url on a PDF (#1201)', () => {
     expect(result.summary).toContain('a PDF over the 25MB limit (40MB), not downloaded');
     expect(result.summary).not.toContain('saved to');
     expect(extractPdfText).not.toHaveBeenCalled();
+  });
+
+  it('calls an octet-stream over the limit a file, since the server never said PDF (#1515)', async () => {
+    respond(PDF, 'application/octet-stream', {
+      'content-length': String(30 * 1024 * 1024),
+    });
+    const result = await fetchUrlTool.run({ url: 'https://example.com/a.zip' }, { cwd: '/tmp' });
+    expect(result.summary).toBe(
+      'Fetch failed: https://example.com/a.zip (a file over the 25MB limit (30MB), not downloaded. ' +
+        'Its text cannot be read from part of the file)',
+    );
   });
 
   it('refuses a PDF that streams past the limit with no length declared', async () => {
@@ -266,6 +323,45 @@ describe('fetch_url on a PDF (#1201)', () => {
       expect(second.summary).toBe(
         `Fetch failed: ${url} (OCR of the scanned PDF failed: PDFKit: boom)`,
       );
+    });
+
+    it('keeps the scan when a batch is cancelled, so the next fetch retries the same pages', async () => {
+      ocrPdfPages
+        .mockResolvedValueOnce(batch(0, 20, 45))
+        .mockResolvedValueOnce({
+          ok: false,
+          reason: 'failed',
+          detail: 'PDFKit: aborted',
+          stopped: true,
+        })
+        .mockResolvedValueOnce(batch(20, 20, 45));
+      const url = 'https://example.com/scan.pdf';
+      const pdfPath = pathAfter(
+        (await fetchUrlTool.run({ url }, { cwd: '/tmp' })).summary,
+        'saved to',
+      );
+      const cancelled = await fetchUrlTool.run({ url }, { cwd: '/tmp' });
+      expect(cancelled.summary).toBe(
+        `Fetch failed: ${url} (OCR of the scanned PDF failed: PDFKit: aborted)`,
+      );
+      const retried = await fetchUrlTool.run({ url }, { cwd: '/tmp' });
+      expect(ocrPdfPages).toHaveBeenLastCalledWith(pdfPath, 20, expect.anything());
+      expect(retried.summary).toContain('OCR pages 21–40 of 45');
+      expect(retried.payload).toContain('--- page 21 ---\nscanned text 21');
+      // From the saved PDF, not a second request.
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('says how much of a cut batch was shown, and where the rest is', async () => {
+      const page = 'x'.repeat(70 * 1024);
+      ocrPdfPages.mockResolvedValueOnce({ ok: true, total: 1, from: 0, pages: [page], next: null });
+      const url = 'https://example.com/scan.pdf';
+      const result = await fetchUrlTool.run({ url }, { cwd: '/tmp' });
+      const text = parseSavedPage(result.summary)!.path;
+      const batchChars = `--- page 1 ---\n${page}`.length;
+      expect(result.payload).toContain(`Showing 65536 of ${batchChars} chars of this batch`);
+      expect(result.payload).toContain(text);
+      expect(result.payload).toContain('Do not re-run this fetch to see the rest.');
     });
 
     it('narrates the batch in the live area, page by page', async () => {
