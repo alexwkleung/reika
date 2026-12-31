@@ -18,7 +18,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - Resuming a conversation on the web page no longer locks the page while it loads: the server
   sends the transcript a chunk at a time, the tab hands the main thread back between chunks, the
   transcript render is deferred behind input, and rows off screen are skipped by the browser, so a
-  large session stays usable and the input box answers while it draws.
+  large session stays usable and the input box answers while it draws (#1524).
 - `fetch_url` on a PDF no longer drops work or misreports it: a scanned PDF whose OCR batch was
   cancelled or timed out keeps its progress and retries those pages from the saved PDF on the next
   fetch (a second timeout in a row gives it up); a batch longer than the tool cap says how much was shown and where the rest is; page images
