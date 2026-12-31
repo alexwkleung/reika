@@ -6,6 +6,7 @@ import {
   type ClientMessage,
   type WireCatalog,
   type WireCompletion,
+  type WireMessage,
   type WireState,
 } from '../protocol.js';
 import { PASTE_LINE_THRESHOLD as n } from '../../display/pastes.js';
@@ -78,6 +79,7 @@ const catalog: WireCatalog = {
 
 type MountOpts = {
   onBloom?: () => void;
+  messages?: WireMessage[];
   reply?: SendResult;
   completions?: (text: string) => WireCompletion;
   session?: Partial<WireState>;
@@ -119,6 +121,7 @@ async function mount(opts: MountOpts = {}) {
           locked={over.locked ?? opts.locked ?? false}
           restoreLine={opts.restoreLine}
           onBloom={opts.onBloom}
+          messages={over.messages ?? opts.messages}
         />,
       ),
     );
@@ -187,6 +190,27 @@ describe('Composer', () => {
     expect(onBloom).toHaveBeenCalledTimes(1);
     expect(m.box().value).toBe('');
     expect(m.sent).toEqual([]);
+    await m.unmount();
+  });
+
+  it('blooms for the bare name before a conversation, and sends it otherwise', async () => {
+    const onBloom = vi.fn();
+    const m = await mount({ onBloom });
+    const enter = async () => {
+      await m.type('reika');
+      await m.press('Enter');
+    };
+    await enter();
+    expect(onBloom).toHaveBeenCalledTimes(1);
+    expect(m.sent).toEqual([]);
+    await m.render({ messages: [{ role: 'user', content: 'name the package' }] });
+    await enter();
+    await m.render({ session: { mode: 'shell' } });
+    await enter();
+    await m.render({ session: { status: 'busy' } });
+    await enter();
+    expect(onBloom).toHaveBeenCalledTimes(1);
+    expect(m.sent).toHaveLength(3);
     await m.unmount();
   });
 

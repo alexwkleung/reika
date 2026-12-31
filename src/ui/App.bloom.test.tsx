@@ -35,7 +35,7 @@ const BUNDLE: ContextBundle = {
   projectSummary: '',
   repoMap: '',
   instructions: '',
-  cwd: '/tmp/app-bloom-test',
+  cwd: '/nonexistent/app-bloom-test',
   hash: 'deadbeef',
   fileIndex: [],
   ignore: { ignores: () => false } as unknown as ContextBundle['ignore'],
@@ -60,8 +60,12 @@ vi.mock('../laststate.js', async () => {
 });
 vi.mock('./pr.js', () => ({ resolvePr: async () => null }));
 
-const runTurn = vi.fn(async () => {});
-vi.mock('../agent/loop.js', () => ({ runTurn: () => runTurn() }));
+type TurnOpts = { onMessage: (m: unknown) => void; userInput: string };
+// The real loop's first act: the prompt's own row, which is what says a conversation has begun.
+const runTurn = vi.fn(async (opts: TurnOpts) => {
+  opts.onMessage({ role: 'user', content: opts.userInput });
+});
+vi.mock('../agent/loop.js', () => ({ runTurn: (opts: TurnOpts) => runTurn(opts) }));
 
 const { App } = await import('./App.js');
 
@@ -82,7 +86,7 @@ async function mountApp() {
 function inputLine(app: { lastFrame: () => string | undefined }): string {
   const rows = plain(app.lastFrame())
     .split('\n')
-    .filter(l => l.includes('│') && l.includes('> '));
+    .filter(l => l.includes('│') && /[>$] /.test(l));
   return rows[rows.length - 1] ?? '';
 }
 
@@ -107,7 +111,10 @@ const blooming = (app: { lastFrame: () => string | undefined }): boolean =>
     .some(row => row.trim() !== '' && GRASS.test(row));
 
 describe('/reika', () => {
-  beforeEach(() => runTurn.mockClear());
+  // Braces: vitest runs a function a hook returns, and mockClear returns the mock.
+  beforeEach(() => {
+    runTurn.mockClear();
+  });
   afterEach(() => vi.unstubAllEnvs());
 
   it('blooms above the input, then leaves nothing behind', async () => {
@@ -144,6 +151,32 @@ describe('/reika', () => {
     app.stdin.write('\x1b[O');
     await tick(900);
     expect(blooming(app)).toBe(true);
+    app.unmount();
+  });
+
+  it('answers to the bare name only until the conversation begins', async () => {
+    const app = await mountApp();
+    await submit(app, 'Reika');
+    await tick(900);
+    expect(blooming(app)).toBe(true);
+    expect(runTurn).not.toHaveBeenCalled();
+    await submit(app, 'name the package');
+    await vi.waitFor(() => expect(runTurn).toHaveBeenCalledTimes(1));
+    await tick(200);
+    await submit(app, 'reika');
+    await vi.waitFor(() => expect(runTurn).toHaveBeenCalledTimes(2));
+    await tick(900);
+    expect(blooming(app)).toBe(false);
+    app.unmount();
+  }, 15_000);
+
+  it('runs the bare name as a command in shell mode', async () => {
+    const app = await mountApp();
+    await submit(app, '/shell');
+    // BUNDLE's folder does not exist, so this never starts a real reika.
+    await submit(app, 'reika');
+    await vi.waitFor(() => expect(plain(app.lastFrame())).toContain('$ reika'));
+    expect(blooming(app)).toBe(false);
     app.unmount();
   });
 

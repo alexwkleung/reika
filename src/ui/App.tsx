@@ -17,7 +17,7 @@ import {
   type DOMElement,
 } from 'ink';
 import { Bloom } from './Bloom.js';
-import { isBloomLine } from '../display/bloom.js';
+import { isBloomLine, isBloomName } from '../display/bloom.js';
 import { BLOOM_MIN_ROWS, BLOOM_ROWS } from './petals.js';
 import { wantsBasicGlyphs } from './glyphs.js';
 import { inputFloorEnabled, installBottomFloor } from './bottomfloor.js';
@@ -354,6 +354,11 @@ export function App({
   // The petals (petals.ts): live rows only, never a message, so nothing is saved or sent.
   const [blooming, setBlooming] = useState(false);
   const endBloom = useCallback(() => setBlooming(false), []);
+  const startBloom = (): void => {
+    setInputValue('');
+    setSuggestionState(null);
+    setBlooming(true);
+  };
   // Held for the whole resume, slices included: a submit or a mode switch between two slices would
   // land its rows in the middle of the resumed scrollback, or swap it for the other side's.
   const resumingRef = useRef(false);
@@ -1247,9 +1252,20 @@ export function App({
     // /help on purpose. Mid-turn it stays in the box: the busy spinner owns those rows.
     if (isBloomLine(input)) {
       if (controller.status !== 'idle') return;
-      setInputValue('');
-      setSuggestionState(null);
-      setBlooming(true);
+      startBloom();
+      return;
+    }
+    // An ordinary prompt anywhere the petals could not be drawn, or it would vanish unanswered.
+    const now = controller.getSnapshot();
+    if (
+      !carried &&
+      now.status === 'idle' &&
+      !now.preparing &&
+      !pasting &&
+      bloomRows >= BLOOM_MIN_ROWS &&
+      isBloomName(input, now.mode, now.messages)
+    ) {
+      startBloom();
       return;
     }
     await controller.submit(input, inputFrontEnd(), carried);
