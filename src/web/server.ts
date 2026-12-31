@@ -11,6 +11,9 @@ import { MAX_IMAGE_BYTES, parseClientMessage, UPLOAD_TYPES, type ServerEvent } f
 export const MAX_STREAMS = 32;
 export const MAX_OTHER_CONNECTIONS = 32;
 export const MAX_STREAM_BUFFER_BYTES = 8 * 1024 * 1024;
+// How much sent text earns the comments that make Safari deliver the end of it, and when they go.
+export const BURST_NUDGE_CHARS = 256 * 1024;
+export const BURST_NUDGE_MS = [30, 120, 500, 1500];
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 export const DEFAULT_HEARTBEAT_MS = 15_000;
 export const TOKEN_BYTES = 32;
@@ -293,10 +296,25 @@ export async function startWebServer(
         return;
       }
       res.write(frame);
+      nudgeAfter(frame);
+    };
+    // Safari hands a page the first 1MB of a burst and holds the rest until more bytes arrive, so a
+    // long conversation stayed blank until the next heartbeat. A few comments behind a big one are
+    // what release it; more than one, since the first can land in the same held read.
+    let burst = 0;
+    let nudges: NodeJS.Timeout[] = [];
+    const nudgeAfter = (frame: string): void => {
+      burst += frame.length;
+      if (burst < BURST_NUDGE_CHARS) return;
+      burst = 0;
+      for (const t of nudges) clearTimeout(t);
+      nudges = BURST_NUDGE_MS.map(ms => setTimeout(() => res.destroyed || res.write(': \n\n'), ms));
+      for (const t of nudges) t.unref();
     };
 
-    const snapshot = bridge.connect(after);
-    res.write(snapshot.map(eventFrame).join(''));
+    const snapshot = bridge.connect(after).map(eventFrame).join('');
+    res.write(snapshot);
+    nudgeAfter(snapshot);
     // Same tick as connect, so no event can land between the snapshot and the subscription.
     const unsubscribe = bridge.subscribe(event => write(eventFrame(event)));
     const heartbeat = setInterval(() => write(': ping\n\n'), heartbeatMs);
@@ -306,6 +324,7 @@ export async function startWebServer(
       res,
       stop: () => {
         clearInterval(heartbeat);
+        for (const t of nudges) clearTimeout(t);
         unsubscribe();
         if (streams.delete(entry)) notify(opts.onStreamCount, streams.size);
       },

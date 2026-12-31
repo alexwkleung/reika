@@ -1,9 +1,10 @@
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode, type RefObject } from 'react';
 import { toolVerb } from '../../display/format.js';
 import type { WireMessage, WireState } from '../protocol.js';
 import { GLYPH, WorkedRow } from './blocks.js';
 import { MessageRow } from './MessageRow.js';
 import { buildTranscriptLog, type TranscriptItem } from './transcriptlog.js';
+import { useRowWindow } from './rowwindow.js';
 
 function isNestedItem(item: TranscriptItem): boolean {
   return item.kind === 'message' && 'nested' in item.message && !!item.message.nested;
@@ -69,19 +70,25 @@ export const Transcript = memo(function Transcript({
   messages,
   idle,
   offScreen = [],
+  conversation = 0,
+  scroller,
 }: {
   messages: WireMessage[];
   idle: boolean;
   offScreen?: WireState['offScreen'];
+  // Changes when another conversation replaces this one (store.ts `replaced`).
+  conversation?: number;
+  scroller?: RefObject<HTMLElement | null>;
 }) {
   const log = useMemo(() => buildTranscriptLog(messages), [messages]);
+  const start = useRowWindow(log.items, conversation, scroller);
   const empty = useMemo(
     () => !messages.some(m => (m.role === 'user' && !m.meta) || m.role === 'shell'),
     [messages],
   );
   return (
     <div className="transcript">
-      {drawItems(log.items)}
+      {drawItems(start === 0 ? log.items : log.items.slice(start))}
       {idle && log.held !== null ? (
         <WorkedRow durationMs={log.held.ms} interrupted={log.held.interrupted} />
       ) : null}

@@ -106,7 +106,12 @@ describe('the transcript lands in the commit of the update that carries it', () 
     const fold = await mountApp();
     fold(
       { type: 'hello', seq: 0, version: PROTOCOL_VERSION },
-      { type: 'reset', seq: 0, messages: [{ role: 'user', content: 'first question' }] },
+      {
+        type: 'reset',
+        seq: 0,
+        messages: [{ role: 'user', content: 'first question' }],
+        more: true,
+      },
       { type: 'messages', seq: 0, messages: [{ role: 'assistant', content: 'first answer' }] },
       live('streaming'),
     );

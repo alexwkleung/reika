@@ -15,9 +15,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
-- Resuming a conversation on the web page no longer locks the page for long while it loads: the server
-  sends the transcript a chunk at a time, the tab hands the main thread back between chunks,
-  and rows off screen are skipped by the browser (#1524).
+- Opening a long conversation on the web page is quick and lands on its last message, in Safari
+  too: only the newest rows are drawn, and older ones are added as you scroll up. The browser's own
+  find (cmd-F) sees only the rows drawn so far (#1524).
 - `fetch_url` on a PDF no longer drops work or misreports it: a scanned PDF whose OCR batch was
   cancelled or timed out keeps its progress and retries those pages from the saved PDF on the next
   fetch (a second timeout in a row gives it up); a batch longer than the tool cap says how much was shown and where the rest is; page images

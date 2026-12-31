@@ -358,8 +358,9 @@ export type CommittedEvent =
   // A conversation replaced whole: the `reset` carries its first rows, and each `messages` after it
   // the next chunk (bridge.ts, RESET_CHUNK_MESSAGES). One event holding the whole transcript was a
   // single task on the tab: parse it, fold it and draw every row before it could paint.
-  | { type: 'reset'; seq: number; messages: WireMessage[] }
-  | { type: 'messages'; seq: number; messages: WireMessage[] }
+  // `more` says another chunk follows: a tab holds them and swaps the conversation in on the last.
+  | { type: 'reset'; seq: number; messages: WireMessage[]; more?: true }
+  | { type: 'messages'; seq: number; messages: WireMessage[]; more?: true }
   | { type: 'state'; seq: number; state: WireState }
   | { type: 'dialog'; seq: number; id: string; dialog: WireDialog }
   | { type: 'resolved'; seq: number; id: string; outcome: 'answered' | 'cancelled' }

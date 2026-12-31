@@ -16,6 +16,8 @@ export type OpenDialog = { id: string; dialog: WireDialog };
 
 export type ClientState = {
   messages: WireMessage[];
+  // The chunks of a replacement conversation taken so far; null when none is arriving.
+  incoming: WireMessage[] | null;
   session: WireState | null;
   // The model list the pills offer, and input history for ↑/↓, shared by every tab.
   catalog: WireCatalog | null;
@@ -48,6 +50,7 @@ export function resumeSeq(state: ClientState): number | null {
 
 export const initialClientState: ClientState = {
   messages: [],
+  incoming: null,
   session: null,
   catalog: null,
   history: [],
@@ -81,19 +84,22 @@ function applyCommitted(state: ClientState, event: CommittedEvent): ClientState 
   switch (event.type) {
     case 'message':
       return { ...next, messages: [...base.messages, event.message] };
-    case 'messages':
-      // The rest of a `reset`'s conversation, a chunk at a time (bridge.ts): the transcript is
-      // drawn as the chunks land instead of in one render that holds the page for as long as it
-      // takes to build every row.
-      return { ...next, messages: [...base.messages, ...event.messages] };
     case 'reset':
+    case 'messages': {
+      // Held until the last chunk (`more`), so the page swaps conversations once: drawn as they
+      // land, the view chased a bottom that kept moving.
+      const rows =
+        event.type === 'reset' ? event.messages : [...(base.incoming ?? []), ...event.messages];
+      if (event.more) return { ...next, incoming: rows };
       // Messages only: dialogs close by their own `resolved`, and live is sent on its own.
       // A reconnect's snapshot redraws the same conversation, so a reader scrolled up keeps their place.
       return {
         ...next,
-        messages: event.messages,
+        messages: rows,
+        incoming: null,
         replaced: isSnapshotEvent(base, event.seq) ? base.replaced : base.replaced + 1,
       };
+    }
     case 'state':
       return { ...next, session: event.state };
     case 'dialog': {
@@ -130,6 +136,7 @@ function foldCommitted(state: ClientState, event: CommittedEvent): ClientState {
     const staged: ClientState = {
       ...state,
       pending: null,
+      incoming: null,
       dialogs: [],
       live: null,
       lastSeq: event.seq,

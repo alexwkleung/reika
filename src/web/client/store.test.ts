@@ -146,7 +146,7 @@ describe('foldEvent: a snapshot', () => {
     const mid = fold(
       before,
       { type: 'hello', seq: 5, version: PROTOCOL_VERSION },
-      { type: 'reset', seq: 5, messages: [user('b')] },
+      { type: 'reset', seq: 5, messages: [user('b')], more: true },
       { type: 'messages', seq: 5, messages: [user('c')] },
       { type: 'state', seq: 5, state: wireState({ mode: 'plan' }) },
       { type: 'dialog', seq: 5, id: 'd4', dialog: approval },
@@ -183,7 +183,7 @@ describe('foldEvent: a snapshot', () => {
     const partial = fold(
       before,
       { type: 'hello', seq: 10, version: PROTOCOL_VERSION },
-      { type: 'reset', seq: 10, messages: [user('x1')] },
+      { type: 'reset', seq: 10, messages: [user('x1')], more: true },
       { type: 'messages', seq: 10, messages: [user('x2')] },
     );
     // A new hello (what resumeFrom's null asks for mid-snapshot) replaces the staged fold cleanly.
@@ -351,16 +351,27 @@ describe('foldEvent: committed events', () => {
     expect(fold(s, { type: 'history', seq: 3, entries: ['fresh'] }).history).toEqual(['fresh']);
   });
 
-  it('messages appends the rest of a reset, a chunk at a time', () => {
-    const s = fold(
+  it('holds the chunks of a new conversation and swaps it in whole on the last', () => {
+    const mid = fold(
       base,
-      { type: 'reset', seq: 1, messages: [user('one')] },
-      { type: 'messages', seq: 2, messages: [user('two'), user('three')] },
-      { type: 'messages', seq: 3, messages: [user('four')] },
+      { type: 'reset', seq: 1, messages: [user('one')], more: true },
+      { type: 'messages', seq: 2, messages: [user('two'), user('three')], more: true },
     );
+    // The old conversation stays drawn, and a dropped stream resumes at the next chunk.
+    expect(mid.messages).toBe(base.messages);
+    expect(mid.replaced).toBe(base.replaced);
+    expect(resumeSeq(mid)).toBe(2);
+    const s = fold(mid, { type: 'messages', seq: 3, messages: [user('four')] });
     expect(s.messages).toEqual([user('one'), user('two'), user('three'), user('four')]);
-    // Only the reset replaces the conversation: the chunks draw where the last one stopped.
     expect(s.replaced).toBe(base.replaced + 1);
+    expect(s.incoming).toBeNull();
+  });
+
+  it('a snapshot taken halfway through a new conversation drops the held chunks', () => {
+    const mid = fold(base, { type: 'reset', seq: 1, messages: [user('half')], more: true });
+    const s = fold(mid, ...snapshot(9, { messages: [user('whole')] }));
+    expect(s.messages).toEqual([user('whole')]);
+    expect(s.incoming).toBeNull();
   });
 
   it('an event this page does not know is taken for its seq and changes nothing else', () => {

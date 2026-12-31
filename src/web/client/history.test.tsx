@@ -150,6 +150,16 @@ async function mount(opts: Opts = {}) {
 }
 
 describe('History as a drawer', () => {
+  it('marks a session just opened from the page state, before the list is read again', async () => {
+    const h = await mount({ state: { session: 'b.jsonl' } });
+    await h.open();
+    const marked = () => h.rows().findIndex(r => r.getAttribute('aria-current') === 'true');
+    expect(marked()).toBe(0);
+    // The list still says `b` is current: only the state has moved.
+    await h.render({ session: 'a.jsonl' });
+    expect(marked()).toBe(1);
+  });
+
   it('asks for the project list when opened, marking the session you are in', async () => {
     const h = await mount();
     expect(h.q('.history')).toBeNull();

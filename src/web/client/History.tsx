@@ -96,6 +96,7 @@ const SessionRows = memo(function SessionRows({
   pending,
   now,
   cwd,
+  current,
   onResume,
 }: {
   entries: WireSessionEntry[] | undefined;
@@ -103,12 +104,15 @@ const SessionRows = memo(function SessionRows({
   pending: string | null;
   now: number;
   cwd: string | null | undefined;
+  // The open session's id as the page's own state has it, which a resume changes at once; the
+  // list's mark waits for the list to be read again. Undefined: go by the list.
+  current: string | null | undefined;
   onResume: (id: string) => void;
 }) {
   return (
     <ul className="history-list" aria-label="Sessions" aria-busy={entries === undefined}>
       {entries?.map(entry => {
-        const isCurrent = entry.current === true;
+        const isCurrent = current === undefined ? entry.current === true : entry.id === current;
         const reason = isCurrent ? 'The session you are in' : blocked;
         return (
           <li key={entry.id}>
@@ -425,6 +429,7 @@ export const History = memo(function History({
         pending={pending}
         now={now}
         cwd={session?.cwd}
+        current={scope === 'project' ? session?.session : undefined}
         onResume={onResume}
       />
       <label className="history-scope">
