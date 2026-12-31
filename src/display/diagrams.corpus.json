@@ -22,7 +22,8 @@
       "  end",
       "  M --> R(Reply)"
     ],
-    "labels": ["harness", "Prompt", "Model", "tool call", "Tool", "Reply"]
+    "labels": ["harness", "Prompt", "Model", "tool call", "Tool", "Reply"],
+    "terminal": "source"
   },
   {
     "name": "flowchart with odd labels",
@@ -59,5 +60,178 @@
       "  end"
     ],
     "labels": ["A", "B", "ask", "found", "result", "missing", "error"]
+  },
+  {
+    "name": "flowchart with every shape and line that is drawn",
+    "type": "flowchart",
+    "source": [
+      "---",
+      "title: Release",
+      "---",
+      "flowchart LR",
+      "  A([Tag]) -.->|if clean| B[[Build]]",
+      "  B ==> C{{Sign?}}",
+      "  B --o D[(Cache)]",
+      "  C --x E>Reject]",
+      "  C ---|then| F(((Ship)))",
+      "  F <--> G[/Notify/]"
+    ],
+    "labels": [
+      "Release",
+      "Tag",
+      "if clean",
+      "Build",
+      "Sign?",
+      "Cache",
+      "Reject",
+      "then",
+      "Ship",
+      "Notify"
+    ]
+  },
+  {
+    "name": "flowchart in two parts",
+    "type": "flowchart",
+    "source": ["flowchart TD", "  A[One] --> B[Two]", "  C[Three] -->|next| D[Four]"],
+    "labels": ["One", "Two", "Three", "next", "Four"]
+  },
+  {
+    "name": "flowchart whose branches meet",
+    "type": "flowchart",
+    "source": [
+      "flowchart TD",
+      "  A[Ask] --> B[Left]",
+      "  A --> C[Right]",
+      "  B --> D[Join]",
+      "  C --> D"
+    ],
+    "labels": ["Ask", "Left", "Right", "Join"]
+  },
+  {
+    "name": "sequence with numbers, notes and every block",
+    "type": "sequence",
+    "source": [
+      "sequenceDiagram",
+      "  title Checkout",
+      "  autonumber",
+      "  actor U as Shopper",
+      "  participant S as Shop",
+      "  participant B as Bank",
+      "  Note left of U: has a cart",
+      "  U->>+S: pay",
+      "  par charge",
+      "    S-)B: card",
+      "  and receipt",
+      "    S--)U: email",
+      "  end",
+      "  critical settle",
+      "    B->S: funds",
+      "  option declined",
+      "    B--xS: refusal",
+      "  end",
+      "  opt loyal",
+      "    S<<->>U: points",
+      "  end",
+      "  break out of stock",
+      "    S->>U: sorry",
+      "  end",
+      "  Note right of B: nightly batch",
+      "  Note over U,B: all done",
+      "  S-->>-U: thanks"
+    ],
+    "labels": [
+      "Checkout",
+      "Shopper",
+      "Shop",
+      "Bank",
+      "has a cart",
+      "pay",
+      "charge",
+      "card",
+      "receipt",
+      "email",
+      "settle",
+      "funds",
+      "declined",
+      "refusal",
+      "loyal",
+      "points",
+      "out of stock",
+      "sorry",
+      "nightly batch",
+      "all done",
+      "thanks"
+    ]
+  },
+  {
+    "name": "sequence with a named group",
+    "type": "sequence",
+    "source": [
+      "sequenceDiagram",
+      "  box Backend",
+      "    participant A as Api",
+      "    participant D as Store",
+      "  end",
+      "  A->>D: read"
+    ],
+    "labels": ["Backend", "Api", "Store", "read"],
+    "terminal": "source"
+  },
+  {
+    "name": "sequence with a participant that comes and goes",
+    "type": "sequence",
+    "source": [
+      "sequenceDiagram",
+      "  A->>B: start",
+      "  create participant W as Worker",
+      "  B->>W: spawn",
+      "  destroy W",
+      "  B-xW: stop"
+    ],
+    "labels": ["A", "B", "start", "Worker", "spawn", "stop"],
+    "terminal": "source"
+  },
+  {
+    "name": "flowchart with a loop back",
+    "type": "flowchart",
+    "source": [
+      "flowchart LR",
+      "  A[Prompt] --> B{Tool needed?}",
+      "  B -- yes --> C[Call tool]",
+      "  C --> A",
+      "  B -- no --> D[Reply]"
+    ],
+    "labels": ["Prompt", "Tool needed?", "yes", "Call tool", "no", "Reply"]
+  },
+  {
+    "name": "flowchart with loops, merges and labels on both",
+    "type": "flowchart",
+    "source": [
+      "flowchart TD",
+      "  User[User request] --> Router{Route}",
+      "  Router -->|simple| Small[Small model]",
+      "  Router -->|complex| Big[Large model]",
+      "  Router -->|unknown| Ask[Ask the user]",
+      "  Ask -.->|retry| Router",
+      "  Small --> Check{Good enough?}",
+      "  Check -->|no| Big",
+      "  Check -->|yes| Reply[Send it]",
+      "  Big --> Reply"
+    ],
+    "labels": [
+      "User request",
+      "Route",
+      "simple",
+      "complex",
+      "unknown",
+      "Small model",
+      "Large model",
+      "Ask the user",
+      "retry",
+      "Good enough?",
+      "no",
+      "yes",
+      "Send it"
+    ]
   }
 ]

@@ -23,3 +23,34 @@ export function parseDiagram(source: string): DiagramModel | null {
     return null;
   }
 }
+
+// A label as plain text, for a front end that cannot take Pele's drawn one: `<br>` is a line break,
+// other tags and icon names go, and entities are read, both HTML's and the `#35;` Mermaid spells
+// them with (which the parser hands over between two placeholders).
+export function labelText(text: string, isMarkdown = false): string {
+  const plain = text
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?[a-z][^<>]*>/gi, '')
+    .replace(/\bfa[a-z]?:fa-[\w-]+\s*/g, '')
+    .replace(/ﬂ°°(\d+)¶ß/g, '&#$1;')
+    .replace(/ﬂ°(\w+)¶ß/g, '&$1;')
+    .replace(/&(?:#(\d{1,7})|(\w+));/g, (entity, code: string | undefined, name: string) =>
+      code ? codePoint(Number(code), entity) : (ENTITIES[name] ?? entity),
+    );
+  return isMarkdown
+    ? plain.replace(/(?<!\w)(\*\*|__|\*|_)(?=\S)(.+?)(?<=\S)\1(?!\w)/g, '$2')
+    : plain;
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+};
+
+function codePoint(code: number, otherwise: string): string {
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : otherwise;
+}

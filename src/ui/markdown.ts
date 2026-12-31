@@ -3,10 +3,12 @@ import type { MarkedToken, Token, Tokens } from 'marked';
 import stringWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
 import { supportsHyperlink } from './hyperlinks.js';
+import { isDiagramFence } from '../display/diagramfence.js';
 import { groupHtmlTags, type HtmlFormat, type HtmlNode } from '../display/htmltags.js';
 import { supplyTableDelimiters } from '../display/livemarkdown.js';
 import { mathToText } from '../display/mathtext.js';
 import { lexInlineMarkdown, lexMarkdown, type MathToken } from '../display/mathtokens.js';
+import { diagramToText } from './diagramtext.js';
 import { theme, themeChalk } from './theme.js';
 import { highlightCode } from './highlight.js';
 import { drawnWidth, sanitizeTerminalText } from './termtext.js';
@@ -137,7 +139,7 @@ function renderStyledBlock(token: MarkedToken | MathToken, ctx: Ctx): string {
     // Flush with the prose, no fence lines. The info string's first word is the language: a
     // ```ts title="x" fence is TypeScript, not an unknown language.
     case 'code':
-      return wrapCode(highlightCode(token.text, token.lang?.split(/\s/)[0] ?? ''), ctx);
+      return renderDiagram(token, ctx) ?? renderCode(token, ctx);
     case 'hr':
       return chalk.dim('─'.repeat(Math.min(40, proseWidth(ctx))));
     case 'blockquote':
@@ -151,6 +153,16 @@ function renderStyledBlock(token: MarkedToken | MathToken, ctx: Ctx): string {
     default:
       return '';
   }
+}
+
+function renderCode(token: Tokens.Code, ctx: Ctx): string {
+  return wrapCode(highlightCode(token.text, token.lang?.split(/\s/)[0] ?? ''), ctx);
+}
+
+// Null when the fence is no diagram, is still streaming, or cannot be drawn at this width: its
+// source is shown instead.
+function renderDiagram(token: Tokens.Code, ctx: Ctx): string | null {
+  return isDiagramFence(token.lang, token.raw) ? diagramToText(token.text, proseWidth(ctx)) : null;
 }
 
 // Only outermost list takes the block tab, so a child bullet sits at its parent's text column

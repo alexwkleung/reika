@@ -241,6 +241,39 @@ LaTeX in a reply is drawn as math: Unicode on one line in the terminal (`∑ᵢ�
 - A formula that uses anything else is shown exactly as the model wrote it. `/copy` always copies the
   LaTeX.
 
+## Diagrams in replies
+
+A ` ```mermaid ` block holding a flowchart or a sequence diagram is drawn with box characters in
+the terminal once the block is complete:
+
+```text
+     ┌──────┐
+     │ Read │
+     └───┬──┘
+         │
+         ▼
+   ┌──────────┐
+   < Changed? >
+   └─────┬────┘
+    ┌────┴────┐
+   yes       no
+    ▼         ▼
+┌──────┐  ╭──────╮
+│ Edit │  │ Stop │
+└──────┘  ╰──────╯
+```
+
+- **Flowcharts** are drawn with their loops and merging branches routed around the boxes. One with a
+  subgraph, or with so many links that one finds no way through, is shown as its source.
+- **Sequence diagrams** are drawn with their notes, numbers and `loop`/`alt`/`par` blocks. One with a
+  named `box`, or a participant created or destroyed part-way, is shown as its source.
+- **Width.** Labels wrap to fit the pane, and a flowchart may be turned from across to down. A diagram
+  that still does not fit is shown as its source.
+
+Other diagram types stay code blocks, as does a diagram in a Thinking block. The
+[web page](web.md) draws every flowchart and sequence diagram as a picture. The terminal
+does not show the source of a drawn diagram; `/copy` copies the reply with it.
+
 ## Watching a session
 
 `reika debug` follows a running session's debug log from a second terminal and says in plain words how

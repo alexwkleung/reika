@@ -12,6 +12,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   supported subset is shown as written, and so are prices and shell variables (#1509, #1513).
 - `reika web` draws Mermaid flowcharts and sequence diagrams in a reply as pictures, with the source a
   click away. Other diagram types stay code blocks (#1514).
+- The terminal draws Mermaid flowcharts and sequence diagrams as box-drawing text. One with a
+  subgraph, or too wide for the pane, is shown as its source (#1526).
 
 ### Fixed
 
