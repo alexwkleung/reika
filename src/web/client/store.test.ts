@@ -7,7 +7,7 @@ import {
   type WireMessage,
   type WireState,
 } from '../protocol.js';
-import { foldEvent, initialClientState, type ClientState } from './store.js';
+import { foldEvent, initialClientState, resumeSeq, type ClientState } from './store.js';
 
 function deepFreeze<T>(value: T): T {
   if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
@@ -137,22 +137,71 @@ describe('foldEvent: a snapshot', () => {
     expect(s.snapshotSeq).toBeNull();
   });
 
-  it('replaces the dialogs and live of an earlier connection, and keeps the transcript for the reset', () => {
+  it('stages a snapshot and publishes its messages, dialogs and live together at its live', () => {
     const before = fold(
       initialClientState,
       ...snapshot(1, { messages: [user('a')], dialogs: [['d1', question]] }),
       { type: 'live', now: 0, live: live({ content: 'streaming' }) },
     );
-    const hello = fold(before, { type: 'hello', seq: 5, version: PROTOCOL_VERSION });
-    expect(hello.dialogs).toEqual([]);
-    expect(hello.live).toBeNull();
-    expect(hello.messages).toBe(before.messages);
-    const after = fold(
-      hello,
-      ...snapshot(5, { messages: [user('b')], dialogs: [['d4', approval]] }).slice(1),
+    const mid = fold(
+      before,
+      { type: 'hello', seq: 5, version: PROTOCOL_VERSION },
+      { type: 'reset', seq: 5, messages: [user('b')], more: true },
+      { type: 'messages', seq: 5, messages: [user('c')] },
+      { type: 'state', seq: 5, state: wireState({ mode: 'plan' }) },
+      { type: 'dialog', seq: 5, id: 'd4', dialog: approval },
     );
-    expect(after.messages).toEqual([user('b')]);
+    // Nothing drawn changes halfway, and lastSeq stays behind what a snapshot-less replay expects.
+    expect(mid.messages).toBe(before.messages);
+    expect(mid.dialogs).toBe(before.dialogs);
+    expect(mid.live).toBe(before.live);
+    expect(mid.session).toBe(before.session);
+    expect(mid.lastSeq).toBe(1);
+    expect(mid.replaced).toBe(before.replaced);
+    expect(mid.snapshotSeq).toBe(5);
+    expect(mid.pending?.messages).toEqual([user('b'), user('c')]);
+    expect(resumeSeq(mid)).toBeNull();
+
+    const after = fold(mid, { type: 'live', now: 0, live: live({ content: 'new turn' }) });
+    expect(after.messages).toEqual([user('b'), user('c')]);
     expect(after.dialogs.map(d => d.id)).toEqual(['d4']);
+    expect(after.session?.mode).toBe('plan');
+    expect(after.live?.content).toBe('new turn');
+    expect(after.lastSeq).toBe(5);
+    expect(after.replaced).toBe(before.replaced);
+    expect(after.snapshotSeq).toBeNull();
+    expect(after.pending).toBeNull();
+    expect(resumeSeq(after)).toBe(5);
+  });
+
+  it('drops an unfinished snapshot rather than committing it or appending onto its partial rows', () => {
+    const before = fold(initialClientState, ...snapshot(3, { messages: [user('a')] }), {
+      type: 'message',
+      seq: 4,
+      message: user('b'),
+    });
+    const partial = fold(
+      before,
+      { type: 'hello', seq: 10, version: PROTOCOL_VERSION },
+      { type: 'reset', seq: 10, messages: [user('x1')], more: true },
+      { type: 'messages', seq: 10, messages: [user('x2')] },
+    );
+    // A new hello (what resumeFrom's null asks for mid-snapshot) replaces the staged fold cleanly.
+    const retaken = fold(partial, ...snapshot(10, { messages: [user('fresh')] }));
+    expect(retaken.messages).toEqual([user('fresh')]);
+    expect(retaken.lastSeq).toBe(10);
+
+    // And a committed event from a replay that skipped hello drops `pending` and folds on `before`.
+    const replayed = fold(partial, { type: 'message', seq: 11, message: user('after') });
+    expect(replayed.messages).toEqual([user('a'), user('b'), user('after')]);
+    expect(replayed.pending).toBeNull();
+    expect(replayed.snapshotSeq).toBeNull();
+    expect(replayed.lastSeq).toBe(11);
+    // A stale committed event mid-snapshot still drops `pending` cleanly, leaving seq fields coherent.
+    const stale = fold(partial, { type: 'message', seq: 2, message: user('old') });
+    expect(stale.pending).toBeNull();
+    expect(stale.snapshotSeq).toBeNull();
+    expect(stale.messages).toBe(before.messages);
   });
 
   it('is taken from a server that restarted with lower seqs', () => {
@@ -300,6 +349,29 @@ describe('foldEvent: committed events', () => {
     );
     expect(s.history).toEqual(['one', 'two']);
     expect(fold(s, { type: 'history', seq: 3, entries: ['fresh'] }).history).toEqual(['fresh']);
+  });
+
+  it('holds the chunks of a new conversation and swaps it in whole on the last', () => {
+    const mid = fold(
+      base,
+      { type: 'reset', seq: 1, messages: [user('one')], more: true },
+      { type: 'messages', seq: 2, messages: [user('two'), user('three')], more: true },
+    );
+    // The old conversation stays drawn, and a dropped stream resumes at the next chunk.
+    expect(mid.messages).toBe(base.messages);
+    expect(mid.replaced).toBe(base.replaced);
+    expect(resumeSeq(mid)).toBe(2);
+    const s = fold(mid, { type: 'messages', seq: 3, messages: [user('four')] });
+    expect(s.messages).toEqual([user('one'), user('two'), user('three'), user('four')]);
+    expect(s.replaced).toBe(base.replaced + 1);
+    expect(s.incoming).toBeNull();
+  });
+
+  it('a snapshot taken halfway through a new conversation drops the held chunks', () => {
+    const mid = fold(base, { type: 'reset', seq: 1, messages: [user('half')], more: true });
+    const s = fold(mid, ...snapshot(9, { messages: [user('whole')] }));
+    expect(s.messages).toEqual([user('whole')]);
+    expect(s.incoming).toBeNull();
   });
 
   it('an event this page does not know is taken for its seq and changes nothing else', () => {

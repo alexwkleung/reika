@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { access } from 'node:fs/promises';
 import type { Controller, InputFrontEnd } from '../controller.js';
 import { sniffKnownImageMime } from '../ocr/vision.js';
 import type { ImageAttachment } from '../agent/attachments.js';
@@ -68,6 +69,20 @@ import {
 // Enough for a tab that dropped for a minute mid-turn to catch up on rows; one gone longer gets a
 // snapshot, which costs a reset rather than a replay.
 export const MAX_LOG_EVENTS = 2000;
+
+// A conversation replaced whole — a resume, /new, a reconnect's snapshot — goes out a chunk at a
+// time: the `reset` carries its first rows, each `messages` after it the next. One event holding a
+// whole transcript was a single unbroken task on the tab, parsing, folding and drawing every row of
+// it before it could paint, and on a long session that froze the page with the composer in it.
+// Small enough that one chunk's render is a frame's work, large enough that a long conversation is
+// dozens of frames rather than thousands.
+export const RESET_CHUNK_MESSAGES = 25;
+
+const fileExists = (path: string): Promise<boolean> =>
+  access(path).then(
+    () => true,
+    () => false,
+  );
 
 export type WebBridge = {
   // A snapshot (hello, reset, state, every open dialog, live) for a fresh tab or one whose
@@ -209,11 +224,24 @@ export function createWebBridge(
     seq,
     message: wire(m),
   });
-  const resetEvent = (seq: number, all: Message[]): CommittedEvent => ({
-    type: 'reset',
-    seq,
-    messages: all.map(wire),
-  });
+  // A conversation replaced whole, as the events that carry it: the `reset` with its first rows and
+  // a `messages` chunk each after that (RESET_CHUNK_MESSAGES). `next` hands out the seq of each, so
+  // a replayed log has one seq per chunk and a snapshot gives them all its own.
+  const conversationEvents = (all: Message[], next: () => number): CommittedEvent[] => {
+    const out: CommittedEvent[] = [];
+    let at = 0;
+    do {
+      const end = at + RESET_CHUNK_MESSAGES;
+      out.push({
+        type: at === 0 ? 'reset' : 'messages',
+        seq: next(),
+        messages: all.slice(at, end).map(wire),
+        ...(end < all.length ? { more: true as const } : {}),
+      });
+      at = end;
+    } while (at < all.length);
+    return out;
+  };
   let messages = controller.messages;
   let state: WireState = scrubbedState();
   const scrubbedCatalog = (): WireCatalog => scrubCatalog(wireCatalog(controller), cwd());
@@ -235,6 +263,13 @@ export function createWebBridge(
 
   // A resume is reading its file: a submit now would land in the conversation it is replacing.
   let resuming = false;
+  // The part of a resume that swaps the conversation, and the conversation last sent (sync).
+  let loading = false;
+  let sentConversation = controller.conversation;
+  // The entries the drawer last listed: a click names one of them, and listing a project again
+  // reads the header of every session it has.
+  let listed: { scope: SessionScope; cwd: string | undefined; entries: SessionEntry[] } | null =
+    null;
   // Uploads by id, per session rather than per tab: a POST is not tied to a stream. Freed once a
   // line that names them is built, by a `discard`, by age, and by a new conversation, a resume and
   // close. `claimed` holds one for a line still asking its questions: a cancelled line hands it
@@ -393,11 +428,15 @@ export function createWebBridge(
       }
     }
   };
-  const commit = (make: (seq: number) => CommittedEvent): void => {
-    const event = make(++lastSeq);
+  const record = (event: CommittedEvent): void => {
     log.push(event);
     while (log.length > maxLogEvents) droppedThrough = log.shift()!.seq;
     emit(event);
+  };
+  const commit = (make: (seq: number) => CommittedEvent): void => record(make(++lastSeq));
+  // A conversation replaced whole: one event per chunk, each on its own seq, so the log replays it.
+  const commitReset = (all: Message[]): void => {
+    for (const event of conversationEvents(all, () => ++lastSeq)) record(event);
   };
 
   const scrubbedLive = (): ServerEvent => {
@@ -495,6 +534,10 @@ export function createWebBridge(
     try {
       do {
         dirty = false;
+        // A resume empties the conversation before it fills it (loadConversation), and a tab sent
+        // the empty one painted it: nothing is sent until the rows are in.
+        if (loading && controller.conversation !== sentConversation) return;
+        sentConversation = controller.conversation;
         followSession();
         // A typed `/new` or a `/resume` picker reaches the controller without passing here.
         if (controller.conversation !== uploadConversation) {
@@ -509,7 +552,7 @@ export function createWebBridge(
           log.length = 0;
           droppedThrough = lastSeq;
           catchUpStreams(true);
-          commit(seq => resetEvent(seq, messages));
+          commitReset(messages);
           state = scrubbedState();
           commit(seq => stateEvent(seq, state));
           for (const entry of dialogs.values()) {
@@ -521,10 +564,13 @@ export function createWebBridge(
         if (next !== messages) {
           const prev = messages;
           messages = next;
-          if (startsWithByIdentity(next, prev)) {
+          // Rows filling an empty transcript are another conversation, not a run of new rows: sent
+          // one event each, a tab drew the load row by row.
+          const filled = prev.length === 0 && next.length > RESET_CHUNK_MESSAGES;
+          if (!filled && startsWithByIdentity(next, prev)) {
             for (const m of next.slice(prev.length)) commit(seq => messageEvent(seq, m));
           } else {
-            commit(seq => resetEvent(seq, next));
+            commitReset(next);
           }
         }
         syncDialogs();
@@ -619,8 +665,9 @@ export function createWebBridge(
   // The filter reads the titles as the tab draws them: matched raw, it would say what `/anon` hid.
   const sessionsReply = async (scope: SessionScope, filter = ''): Promise<WireSessionList> => {
     const all = await controller.sessionList(scope);
+    listed = { scope, cwd: cwd(), entries: all };
     const current = controller.sessionPath;
-    const listed = scrubSessionList(
+    const reply = scrubSessionList(
       {
         scope,
         entries: all.map(e => wireSessionEntry(e, e.path === current)),
@@ -631,19 +678,24 @@ export function createWebBridge(
     );
     const needle = filter.trim().toLowerCase();
     const matched = needle
-      ? listed.entries.filter(e => (e.title ?? 'untitled').toLowerCase().includes(needle))
-      : listed.entries;
-    return { ...listed, entries: matched.slice(0, MAX_LISTED_SESSIONS), total: matched.length };
+      ? reply.entries.filter(e => (e.title ?? 'untitled').toLowerCase().includes(needle))
+      : reply.entries;
+    return { ...reply, entries: matched.slice(0, MAX_LISTED_SESSIONS), total: matched.length };
   };
 
-  // The drawer names a session by its file name; the file opened is one this list has just found,
+  // The drawer names a session by its file name; the file opened is one this server listed,
   // so a tab's id is never read as a path. `resuming` is set before the first await: a second
   // resume, from this tab or another, is refused rather than interleaved with this one.
   const resumeById = async (scope: SessionScope, id: string): Promise<HandleResult> => {
     resuming = true;
     try {
-      const entries = await controller.sessionList(scope);
-      const picked = entries.find(e => sessionId(e.path) === id);
+      const named = (entries: SessionEntry[]) => entries.find(e => sessionId(e.path) === id);
+      let picked =
+        listed?.scope === scope && listed.cwd === cwd() ? named(listed.entries) : undefined;
+      // Not listed yet, or deleted since: the directory is read again before it is refused.
+      if (!picked || !(await fileExists(picked.path))) {
+        picked = named(await controller.sessionList(scope));
+      }
       if (!picked) {
         return { ok: false, error: 'that session is no longer listed', conflict: true };
       }
@@ -718,16 +770,27 @@ export function createWebBridge(
   // A resume cancelled at the folder question (#1426) leaves the conversation alone and is not a
   // failure the tab is shown an error for.
   const resume = async (entry: SessionEntry): Promise<'loaded' | 'cancelled' | 'failed'> => {
-    let rows: Message[] | null;
     try {
-      rows = await controller.resumeSession(entry);
+      return (await loadSession(entry, rows => rows)) ? 'loaded' : 'cancelled';
     } catch (e) {
       controller.append({ role: 'error', content: `resume failed: ${(e as Error).message}` });
       return 'failed';
     }
-    if (rows === null) return 'cancelled';
-    controller.replace(rows);
-    return 'loaded';
+  };
+
+  const loadSession = async (
+    entry: SessionEntry,
+    arrange: (rows: Message[]) => Message[],
+  ): Promise<boolean> => {
+    loading = true;
+    try {
+      const rows = await controller.resumeSession(entry);
+      if (rows) controller.replace(arrange(rows));
+      return rows !== null;
+    } finally {
+      loading = false;
+      sync();
+    }
   };
 
   type AnswerMessage = Extract<ClientMessage, { type: 'answer' }>;
@@ -936,7 +999,9 @@ export function createWebBridge(
     // Every snapshot event carries the newest seq, so a tab that reconnects with any seq it was
     // sent here is replayed exactly what came after the snapshot.
     helloEvent(lastSeq),
-    resetEvent(lastSeq, messages),
+    // The conversation as chunks, all on that seq. A tab folds a snapshot aside until its closing
+    // `live`, so one dropped halfway was never taken and is sent whole again on reconnect.
+    ...conversationEvents(messages, () => lastSeq),
     stateEvent(lastSeq, state),
     catalogEvent(lastSeq, catalog),
     // The user's own lines, raw as the TUI's box holds them: a recalled one is sent again.
@@ -1069,8 +1134,7 @@ export function createWebBridge(
       try {
         // Printed for this launch, so they stay, under the resumed rows.
         const notices = controller.messages;
-        const rows = await controller.resumeSession(entry);
-        if (rows) controller.replace([...rows, ...notices]);
+        await loadSession(entry, rows => [...rows, ...notices]);
       } finally {
         resuming = false;
         scheduleDrain();

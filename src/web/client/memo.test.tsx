@@ -2,6 +2,7 @@ import { parseHTML } from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION, type ServerEvent } from '../protocol.js';
 import type * as MessageRowModule from './MessageRow.js';
+import type * as TooltipModule from './Tooltip.js';
 
 // react-dom's client renderer on a linkedom document: the one test here that needs updates, which
 // renderToStaticMarkup cannot show.
@@ -20,6 +21,21 @@ vi.mock('./MessageRow.js', async importOriginal => {
     return <real.MessageRow {...props} />;
   });
   return { MessageRow: Counted };
+});
+
+// Counts executions of History's own body, not a wrapper around it: the rail's show button calls
+// `tip('Show history', …)` once per render and nothing below History does. A non-memoised History
+// re-executes on every App render; a memoised one does not.
+const history = vi.hoisted(() => ({ renders: 0 }));
+vi.mock('./Tooltip.js', async importOriginal => {
+  const real = await importOriginal<typeof TooltipModule>();
+  return {
+    ...real,
+    tip: (text: Parameters<typeof real.tip>[0], opts?: Parameters<typeof real.tip>[1]) => {
+      if (text === 'Show history') history.renders++;
+      return real.tip(text, opts);
+    },
+  };
 });
 
 describe('committed rows are memoised', () => {
@@ -52,7 +68,6 @@ describe('committed rows are memoised', () => {
         { role: 'assistant', content: 'two' },
       ],
     });
-    expect(renders.rows).toBe(2);
     await send({
       type: 'live',
       now: 0,
@@ -79,10 +94,14 @@ describe('committed rows are memoised', () => {
         looping: false,
       },
     });
+    const historyAfterSnapshot = history.renders;
     await send({ type: 'delta', channel: 'content', text: ' more' });
     expect(renders.rows).toBe(2);
+    // The sidebar is not redrawn by any of it: only a change to the session itself reaches it.
+    expect(history.renders).toBe(historyAfterSnapshot);
     await send({ type: 'message', seq: 1, message: { role: 'system', content: 'three' } });
     expect(renders.rows).toBe(3);
+    expect(history.renders).toBe(historyAfterSnapshot);
     expect(document.querySelectorAll('.row').length).toBeGreaterThanOrEqual(3);
     await act(async () => root.unmount());
   });

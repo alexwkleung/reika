@@ -10,7 +10,7 @@ import { createHolder } from './holder.js';
 import { browserTokenStore, signIn } from './link.js';
 import { applyPalette } from './palettevars.js';
 import { sendMessage, uploadImage, type SendResult, type UploadResult } from './send.js';
-import { foldEvent, initialClientState, type ClientState } from './store.js';
+import { foldEvent, initialClientState, resumeSeq, type ClientState } from './store.js';
 
 // Wiring only: sign in, stream, fold into the holder, render.
 
@@ -40,7 +40,7 @@ async function start(): Promise<void> {
   token = result.token;
   openEventStream({
     token: result.token,
-    resumeFrom: () => state.get().lastSeq,
+    resumeFrom: () => resumeSeq(state.get()),
     onEvent: event => {
       const receivedAt = Date.now();
       state.update(s => foldEvent(s, event, receivedAt));

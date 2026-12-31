@@ -65,6 +65,63 @@ export const STALL_MS = 45_000;
 
 export const MAX_BACKOFF_MS = 10_000;
 
+// How long one task may spend folding frames before the stream hands the thread back to the page.
+export const FRAME_BUDGET_MS = 8;
+
+// A task that runs after the browser has had its turn: `scheduler.yield` where it exists (it keeps
+// this stream's backlog ahead of anything queued behind it), else a MessageChannel task, which is
+// not clamped the way a nested `setTimeout(0)` is.
+function yieldToMain(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (typeof scheduler?.yield === 'function') return scheduler.yield();
+  return new Promise(resolve => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+}
+
+export type DrainOptions = {
+  // How long one task may spend folding before the thread goes back to the page.
+  budgetMs?: number;
+  now?: () => number;
+  yieldTo?: () => Promise<void>;
+  // True once the tab has let the stream go: the rest of the burst is dropped.
+  stopped?: () => boolean;
+};
+
+// Dispatches one read's frames. A conversation being redrawn arrives as a burst of them (bridge.ts
+// sends it a chunk at a time), and folding the whole burst in one task is what froze the page: past
+// the budget the thread goes back to the browser, which paints the rows it has and takes input
+// before the next chunk is folded.
+export async function drainFrames(
+  frames: SseFrame[],
+  onEvent: (event: ServerEvent) => void,
+  opts: DrainOptions = {},
+): Promise<void> {
+  const budget = opts.budgetMs ?? FRAME_BUDGET_MS;
+  const now = opts.now ?? (() => performance.now());
+  const yieldTo = opts.yieldTo ?? yieldToMain;
+  let since = now();
+  for (const frame of frames) {
+    if (opts.stopped?.()) return;
+    let event: ServerEvent;
+    try {
+      event = JSON.parse(frame.data) as ServerEvent;
+    } catch {
+      continue;
+    }
+    onEvent(event);
+    if (now() - since >= budget) {
+      await yieldTo();
+      since = now();
+    }
+  }
+}
+
 export function backoffMs(attempt: number): number {
   return Math.min(MAX_BACKOFF_MS, 500 * 2 ** attempt);
 }
@@ -150,16 +207,8 @@ export function openEventStream(opts: EventStreamOptions): EventStream {
         armStall(controller);
         const parsed = parseSseChunk(rest, decoder.decode(value, { stream: true }));
         rest = parsed.rest;
-        for (const frame of parsed.frames) {
-          let event: ServerEvent;
-          try {
-            event = JSON.parse(frame.data) as ServerEvent;
-          } catch {
-            continue;
-          }
-          if (closed) return;
-          opts.onEvent(event);
-        }
+        await drainFrames(parsed.frames, opts.onEvent, { stopped: () => closed });
+        if (closed) return;
       }
     } catch {
       // Falls through to the reconnect: an abort, a reset socket or a refused stream.

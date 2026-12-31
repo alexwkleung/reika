@@ -37,6 +37,12 @@ function useFramed<T>(holder: Holder<T>, schedule: FrameScheduler): T {
   return useSyncExternalStore(subscribe, holder.get, holder.get);
 }
 
+// Wheel events of one flick come closer together than this.
+const COAST_GAP_MS = 150;
+// How long before a conversation lands a wheel still counts as moving: drawing it can hold the
+// flick's later events back this long.
+const COAST_RECENT_MS = 600;
+
 // Follows the bottom while the reader is there (follow.ts decides). The transcript scrolls inside
 // its own element, so that is what is measured and moved.
 function useFollowBottom(
@@ -49,6 +55,53 @@ function useFollowBottom(
   // Where the last scroll left the view, ours included: a scroll event compares against it to
   // tell the reader's move up from a row arriving.
   const lastTop = useRef(0);
+  // A trackpad flick goes on scrolling after the fingers lift, and nothing on the page can stop it:
+  // carried into a conversation just opened, it left the view partway up. The transcript does not
+  // scroll until the flick runs out, or the reader starts another: a flick only slows, so one that speeds up is new.
+  const lastWheel = useRef(-Infinity);
+  const held = useRef(false);
+  const holdCoasting = useCallback((): (() => void) => {
+    const el = scroller.current;
+    if (!el || performance.now() - lastWheel.current > COAST_RECENT_MS) return () => {};
+    // Speed, not size: events held up behind a slow frame arrive as one large one.
+    let speed = Infinity;
+    let at = 0;
+    let faster = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
+    const release = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      el.removeEventListener('wheel', onWheel);
+      el.style.overflowY = '';
+      el.style.scrollbarGutter = '';
+      held.current = false;
+    };
+    const onWheel = (e: WheelEvent) => {
+      const next = at === 0 ? Infinity : Math.abs(e.deltaY) / Math.max(8, e.timeStamp - at);
+      at = e.timeStamp;
+      faster = next > speed * 2 + 0.5 ? faster + 1 : 0;
+      // Twice running, since one uneven gap between events reads as a burst of speed.
+      if (faster === 2) return release();
+      if (faster === 0) speed = next;
+      clearTimeout(timer);
+      timer = setTimeout(release, COAST_GAP_MS);
+    };
+    // From the second frame: a timer set now would run out during the first paint, ahead of the
+    // wheel events queued behind it.
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        timer ??= setTimeout(release, COAST_GAP_MS);
+      });
+    });
+    el.addEventListener('wheel', onWheel, { passive: true });
+    // Inline, since React owns the class. The gutter stays, or a classic scrollbar's width would
+    // move the column.
+    el.style.overflowY = 'hidden';
+    el.style.scrollbarGutter = 'stable';
+    held.current = true;
+    return release;
+  }, [scroller]);
   const toBottom = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
@@ -91,7 +144,8 @@ function useFollowBottom(
     // A wheel turned up lets go before its scroll lands: a row arriving in between would otherwise
     // be followed, putting the view back at the bottom under the reader's wheel.
     const onWheel = (e: WheelEvent) => {
-      if (!isScrollUpWheel(e, el.scrollTop)) return;
+      lastWheel.current = performance.now();
+      if (held.current || !isScrollUpWheel(e, el.scrollTop)) return;
       settle(nextFollow(followingRef.current, { type: 'scroll-up-intent' }));
     };
     // A narrower window rewraps the rows, and taller controls shorten the transcript. The column is
@@ -140,8 +194,11 @@ function useFollowBottom(
   // scrolled the last one. Following again also holds the end while its rows are still drawing.
   // Before paint, so its first frame is not drawn at the old conversation's scroll position.
   useLayoutEffect(() => {
-    if (replaced > 0) apply({ type: 'jump' });
-  }, [replaced, apply]);
+    if (replaced === 0) return;
+    const release = holdCoasting();
+    apply({ type: 'jump' });
+    return release;
+  }, [replaced, apply, holdCoasting]);
   return { following, jump: () => apply({ type: 'jump' }) };
 }
 
@@ -160,6 +217,9 @@ export function App({
 }) {
   const s = useFramed(state, schedule);
   const c = useFramed(connection, schedule);
+  // Never deferred (`useDeferredValue`): every streamed delta restarts a deferred render, so a long
+  // transcript stayed blank for as long as a reply streamed, and a finished reply vanished for a
+  // frame between its live text clearing and its row landing (#1524).
   const notice = connectionNotice(c);
   const version =
     s.versionMismatch !== null
@@ -207,7 +267,13 @@ export function App({
         aria-label="Transcript"
       >
         <div className="app-column app-main">
-          <Transcript messages={s.messages} idle={!busy} offScreen={s.session?.offScreen} />
+          <Transcript
+            messages={s.messages}
+            idle={!busy}
+            offScreen={s.session?.offScreen}
+            conversation={s.replaced}
+            scroller={scroller}
+          />
           {s.live ? (
             <LiveTurn
               live={s.live}

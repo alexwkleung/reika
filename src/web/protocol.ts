@@ -30,7 +30,8 @@ import type { Approvals } from '../ui/summary.js';
 // 6: images: `POST /upload` answers a `WireUpload`, `submit.images` names them, `discard` (#979).
 // 7: the catalog's `hints`, what each slash command takes.
 // 8: basic mode (#1474): `offScreen` is a list of the sides holding prompts, not one side.
-export const PROTOCOL_VERSION = 8;
+// 9: a conversation is redrawn in chunks: `reset` carries its first rows, `messages` the rest.
+export const PROTOCOL_VERSION = 9;
 
 // Spelled out rather than imported from the mode module; a test holds it to MODE_CYCLE.
 export const WIRE_MODES = [
@@ -354,7 +355,12 @@ export type WireLive = Omit<LiveTurn, 'usage'>;
 export type CommittedEvent =
   | { type: 'hello'; seq: number; version: number }
   | { type: 'message'; seq: number; message: WireMessage }
-  | { type: 'reset'; seq: number; messages: WireMessage[] }
+  // A conversation replaced whole: the `reset` carries its first rows, and each `messages` after it
+  // the next chunk (bridge.ts, RESET_CHUNK_MESSAGES). One event holding the whole transcript was a
+  // single task on the tab: parse it, fold it and draw every row before it could paint.
+  // `more` says another chunk follows: a tab holds them and swaps the conversation in on the last.
+  | { type: 'reset'; seq: number; messages: WireMessage[]; more?: true }
+  | { type: 'messages'; seq: number; messages: WireMessage[]; more?: true }
   | { type: 'state'; seq: number; state: WireState }
   | { type: 'dialog'; seq: number; id: string; dialog: WireDialog }
   | { type: 'resolved'; seq: number; id: string; outcome: 'answered' | 'cancelled' }
@@ -387,6 +393,11 @@ export function messageEvent(seq: number, message: Message): CommittedEvent {
 
 export function resetEvent(seq: number, messages: Message[]): CommittedEvent {
   return { type: 'reset', seq, messages: messages.map(wireMessage) };
+}
+
+// The rest of a reset's conversation, a chunk at a time.
+export function messagesEvent(seq: number, messages: Message[]): CommittedEvent {
+  return { type: 'messages', seq, messages: messages.map(wireMessage) };
 }
 
 export function stateEvent(seq: number, state: WireState): CommittedEvent {

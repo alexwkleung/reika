@@ -9,7 +9,12 @@ import { TRANSCRIPT_VERSION } from '../store/transcript.js';
 import type { Config, Message, Mode, Profile } from '../types.js';
 import { clearIdentity, setIdentity } from '../ui/identity.js';
 import { compactThreshold } from '../agent/compaction.js';
-import { createWebBridge, MAX_PENDING_UPLOADS, WEB_HELP_KEYS } from './bridge.js';
+import {
+  createWebBridge,
+  MAX_PENDING_UPLOADS,
+  RESET_CHUNK_MESSAGES,
+  WEB_HELP_KEYS,
+} from './bridge.js';
 import {
   MAX_LISTED_SESSIONS,
   sessionId,
@@ -154,6 +159,74 @@ describe('committed events', () => {
       { type: 'message', seq: 2, message: note('b') },
       { type: 'message', seq: 3, message: note('c') },
     ]);
+  });
+
+  it('redraws a long conversation in chunks: the reset first, then a messages event each', () => {
+    const { controller, events } = setup();
+    controller.append(user('seed'));
+    const all = Array.from({ length: RESET_CHUNK_MESSAGES * 2 + 3 }, (_, i) => user(`m${i}`));
+    events.length = 0;
+    controller.replace(all);
+    expect(types(events)).toEqual(['reset', 'messages', 'messages']);
+    // Each chunk on its own seq, so the log replays the conversation from any chunk a tab took.
+    expect(committed(events).map(e => (e as { seq: number }).seq)).toEqual([2, 3, 4]);
+    const sent = events.flatMap(e =>
+      e.type === 'reset' || e.type === 'messages' ? e.messages : [],
+    );
+    expect(sent).toEqual(all);
+    // Every chunk but the last says another follows, so a tab swaps the conversation in once.
+    expect(events.map(e => 'more' in e && e.more)).toEqual([true, true, false]);
+    expect((events[0] as { messages: unknown[] }).messages).toHaveLength(RESET_CHUNK_MESSAGES);
+  });
+
+  it('sends rows that fill an empty transcript in chunks', () => {
+    const { controller, events } = setup();
+    controller.append(user('seed'));
+    const all = Array.from({ length: RESET_CHUNK_MESSAGES * 2 }, (_, i) => user(`m${i}`));
+    events.length = 0;
+    controller.replace([]);
+    controller.replace(all);
+    expect(types(events)).toEqual(['reset', 'reset', 'messages']);
+  });
+
+  it('sends a block of rows added mid-conversation as rows, not as another conversation', () => {
+    const { controller, events } = setup();
+    controller.append(user('seed'));
+    const added = Array.from({ length: RESET_CHUNK_MESSAGES + 5 }, (_, i) => note(`n${i}`));
+    events.length = 0;
+    controller.replace([...controller.messages, ...added]);
+    expect(new Set(types(events))).toEqual(new Set(['message']));
+  });
+
+  it('sends the rest of a chunked redraw to a tab that reconnects midway through it', () => {
+    const { controller, bridge, events } = setup();
+    controller.append(user('seed'));
+    events.length = 0;
+    const all = Array.from({ length: RESET_CHUNK_MESSAGES + 2 }, (_, i) => user(`m${i}`));
+    controller.replace(all);
+    const [reset, rest] = committed(events) as { seq: number; messages?: unknown[] }[];
+    // A tab that took the reset and dropped before the next chunk is sent just what follows.
+    expect(types(bridge.connect(reset!.seq))).toEqual(['messages', 'live']);
+    expect((bridge.connect(reset!.seq)[0] as { messages: unknown[] }).messages).toEqual(
+      rest!.messages,
+    );
+  });
+
+  it('chunks a snapshot too, all on its own seq', () => {
+    const { controller, bridge } = setup();
+    controller.replace(Array.from({ length: RESET_CHUNK_MESSAGES + 2 }, (_, i) => user(`m${i}`)));
+    const snapshot = bridge.connect();
+    expect(types(snapshot)).toEqual([
+      'hello',
+      'reset',
+      'messages',
+      'state',
+      'catalog',
+      'history',
+      'live',
+    ]);
+    const seqs = committed(snapshot).map(e => (e as { seq: number }).seq);
+    expect(new Set(seqs).size).toBe(1);
   });
 
   it('sends one reset for /new, a switch across the chat boundary and a replace', async () => {
@@ -686,6 +759,31 @@ describe('history drawer', () => {
     expect((await list(bridge)).entries.map(e => e.id)).toEqual(['a.jsonl', 'b.jsonl']);
     expect(await resumeTo(bridge, 'b.jsonl')).toEqual({ ok: true });
     expect(controller.messages[0]).toMatchObject({ content: 'from two' });
+  });
+
+  it('sends a resumed conversation once, never the empty one the controller loads it into', async () => {
+    await saved(project(), 'a', 'fix the parser');
+    const { controller, bridge, events } = setup();
+    controller.append(user('old'));
+    events.length = 0;
+    expect(await resumeTo(bridge, 'a.jsonl')).toEqual({ ok: true });
+    const resets = events.filter(e => e.type === 'reset');
+    expect(resets).toHaveLength(1);
+    expect(resets[0]!.messages[0]).toMatchObject({ content: 'fix the parser' });
+    expect(types(events)).not.toContain('message');
+  });
+
+  it('opens a listed session without listing again, and lists again for one deleted since', async () => {
+    await saved(project(), 'a', 'one');
+    const gone = await saved(project(), 'b', 'two');
+    const { controller, bridge } = setup();
+    await list(bridge);
+    const listing = vi.spyOn(controller, 'sessionList');
+    expect(await resumeTo(bridge, 'a.jsonl')).toEqual({ ok: true });
+    expect(listing).not.toHaveBeenCalled();
+    await rm(gone);
+    expect(await resumeTo(bridge, 'b.jsonl')).toMatchObject({ ok: false, conflict: true });
+    expect(listing).toHaveBeenCalledTimes(1);
   });
 
   it('refuses an id the fresh list does not hold, and reads nothing', async () => {

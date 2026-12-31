@@ -6,6 +6,7 @@ import { MAX_IMAGE_BYTES, type ClientMessage, type ServerEvent } from './protoco
 import {
   LINK_CODE_TTL_MS,
   MAX_MESSAGE_BYTES,
+  BURST_NUDGE_CHARS,
   MAX_STREAMS,
   startWebServer,
   type WebServer,
@@ -1011,6 +1012,15 @@ describe('/events', () => {
     expect(frames(text)).toEqual([`id: 5\ndata: ${JSON.stringify(resolved)}`]);
     s.destroy();
     await waitFor(() => fake.listeners.size === 0);
+  });
+
+  it('follows a large burst with comments, which make Safari deliver the end of it', async () => {
+    const big = 'x'.repeat(BURST_NUDGE_CHARS);
+    const event = { type: 'reset', seq: 1, messages: [{ role: 'user', content: big }] };
+    const { server } = await start(fakeBridge([event as unknown as ServerEvent]));
+    const s = await openStream(server.port, '/events', bearer(server.token));
+    await s.until(t => t.endsWith('\n\n: \n\n'));
+    s.destroy();
   });
 
   it('sends a heartbeat comment', async () => {
