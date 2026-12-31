@@ -34,6 +34,18 @@ export const BLOOM_LINES = [
 // A line that is this and nothing else is the front end's own: it is never sent or recorded.
 export const isBloomLine = (line: string): boolean => line.trim() === '/reika';
 
+// The bare name blooms too, but only where it cannot mean anything else: in shell mode it is a
+// command, and once a conversation has begun it can be the answer to what the model just asked.
+export const isBloomName = (
+  line: string,
+  mode: string | undefined,
+  messages: readonly { role: string; meta?: boolean }[],
+): boolean =>
+  line.trim().toLowerCase() === 'reika' &&
+  mode !== undefined &&
+  mode !== 'shell' &&
+  !messages.some(m => m.role === 'assistant' || (m.role === 'user' && !m.meta));
+
 // Seconds: the last petal lands, its line is out in full, everything starts to go, nothing is left.
 export const BLOOM_TIMES = { landed: 2.7, typed: 3.3, leaving: 5, over: 5.5 } as const;
 

@@ -326,6 +326,7 @@ export function App({
             restoreLine={restoreLine}
             onKey={hold.onKey}
             onBloom={() => setBlooming(true)}
+            messages={s.messages}
           />
           <StatusLine
             session={s.session}

@@ -13,9 +13,10 @@ import {
   WIRE_MODES,
   type ClientMessage,
   type WireCatalog,
+  type WireMessage,
   type WireState,
 } from '../protocol.js';
-import { isBloomLine } from '../../display/bloom.js';
+import { isBloomLine, isBloomName } from '../../display/bloom.js';
 import { isLargePaste, type PastedText } from '../../display/pastes.js';
 import { isShellShortcut, SHELL_SHORTCUT_IMAGE_REFUSAL } from '../../display/shellline.js';
 import { argumentHint } from '../../display/commandhint.js';
@@ -146,6 +147,7 @@ export function Composer({
   restoreLine,
   onKey,
   onBloom,
+  messages = [],
 }: {
   send: Send;
   // Absent: images are refused with a line saying so, as before uploads existed.
@@ -163,6 +165,8 @@ export function Composer({
   onKey?: (key: string) => void;
   // The easter egg (display/bloom.ts): the page's own, so it is never submitted.
   onBloom?: () => void;
+  // The conversation on screen: once it has begun, the bare name is a prompt like any other.
+  messages?: readonly WireMessage[];
 }) {
   const mode = session?.mode ?? 'agent';
   // A line being prepared stops like a turn: its image may be with a vision model, which has no
@@ -325,9 +329,11 @@ export function Composer({
   const sending = useRef(false);
   const submit = async (value: string): Promise<void> => {
     if (sending.current || locked) return;
-    if (onBloom && isBloomLine(value)) {
+    const blocked = switchBlocked(session, waiting);
+    const named = !blocked && isBloomName(value, session?.mode, messages);
+    if (onBloom && (named || isBloomLine(value))) {
       // Left in the box mid-turn, as the TUI leaves it.
-      if (switchBlocked(session, waiting)) return;
+      if (blocked) return;
       closeCompletion();
       setError(null);
       setRecall(notRecalling);
