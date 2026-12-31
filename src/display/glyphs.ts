@@ -18,6 +18,9 @@ export type Glyphs = {
   brand: string;
   spinner: readonly string[];
   border: 'round' | 'single';
+  // A dotted line in a diagram, across and down.
+  dash: string;
+  dashDown: string;
 };
 
 export const unicodeGlyphs: Glyphs = {
@@ -34,6 +37,8 @@ export const unicodeGlyphs: Glyphs = {
   brand: '✿',
   spinner: BRAILLE_SPINNER,
   border: 'round',
+  dash: '╌',
+  dashDown: '┆',
 };
 
 export const basicGlyphs: Glyphs = {
@@ -49,4 +54,6 @@ export const basicGlyphs: Glyphs = {
   brand: '*',
   spinner: ['|', '/', '-', '\\'],
   border: 'single',
+  dash: '-',
+  dashDown: ':',
 };

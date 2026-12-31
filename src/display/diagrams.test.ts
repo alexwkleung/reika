@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isDiagramFence } from './diagramfence.js';
 import samples from './diagrams.corpus.json' with { type: 'json' };
-import { parseDiagram } from './diagrams.js';
+import { labelText, parseDiagram } from './diagrams.js';
 
 describe('isDiagramFence', () => {
   it('takes a closed mermaid fence only', () => {
@@ -30,5 +30,26 @@ describe('parseDiagram', () => {
     ['nothing', ''],
   ])('refuses %s', (_, source) => {
     expect(parseDiagram(source)).toBeNull();
+  });
+});
+
+describe('labelText', () => {
+  const labelOf = (label: string) => {
+    const model = parseDiagram(`flowchart TD\n  A["${label}"]`);
+    if (model?.type !== 'flowchart') throw new Error('not a flowchart');
+    const node = model.nodes.get('A')!;
+    return labelText(node.text!, node.labelType === 'markdown');
+  };
+
+  it.each([
+    ['one<br/>two<br>three', 'one\ntwo\nthree'],
+    ['<b>bold</b> a < b', 'bold a < b'],
+    ['fa:fa-car Car', 'Car'],
+    ['#quot;q#quot; #35;1 &amp; #9829;', '"q" #1 & ♥'],
+    ['a #bogus; b', 'a &bogus; b'],
+    ['snake_case_name **x**', 'snake_case_name **x**'],
+    ['`**bold** and _it_ in snake_case_name`', 'bold and it in snake_case_name'],
+  ])('reads %j', (label, text) => {
+    expect(labelOf(label)).toBe(text);
   });
 });

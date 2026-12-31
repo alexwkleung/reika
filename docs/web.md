@@ -85,7 +85,7 @@ and `reika web -c` opens on the project's latest session.
 
 A ` ```mermaid ` block holding a flowchart or a sequence diagram is drawn as a picture once the block
 is complete, with a **Show source** button under it. Any other kind of Mermaid diagram, or one with a
-syntax error, stays a code block. The terminal shows them all as code.
+syntax error, stays a code block. The terminal [draws most of them as text](usage.md#diagrams-in-replies).
 
 Math is typeset by the browser. The [delimiters and the subset](usage.md#math-in-replies) are the
 terminal's.

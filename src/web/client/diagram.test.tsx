@@ -27,7 +27,7 @@ function drawnText(svg: string): string {
 }
 
 describe('drawDiagram', () => {
-  // The terminal's renderer is to pass this same list (#1511).
+  // The terminal's renderer passes this same list (ui/diagramtext.test.ts).
   it.each(samples)('keeps every label of the $name sample', ({ source, labels }) => {
     const text = drawnText(drawDiagram(source.join('\n'), noVars)!.svg);
     for (const label of labels) expect(text).toContain(label);
