@@ -32,7 +32,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   instead of refused, by `read` and an `@` mention too (#1515, #1518).
 - A scanned PDF is read again when `TMPDIR` is a folder of your own with the sandbox on (the macOS
   default): rendering a page staged its image in a temp folder the sandbox does not allow. `read`,
-  an `@` mention and a figure description of a scan were affected too (#1521).
+  an `@` mention and a figure description of a scan were affected too (#1521, #1533).
 
 ## [0.21.0] - 2026-12-30
 
