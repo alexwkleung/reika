@@ -343,7 +343,7 @@ export const History = memo(function History({
     }
   };
 
-  // A list arriving mid-load draws in the background lane, as the transcript does: a fresh reply
+  // A list arriving mid-load draws in the background lane: a fresh reply
   // landing in an urgent render is what makes the pane feel like it stops answering.
   const drawnList = useDeferredValue(list);
   const note = drawnList ? listNote(drawnList, query) : null;

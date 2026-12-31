@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -161,12 +160,9 @@ export function App({
 }) {
   const s = useFramed(state, schedule);
   const c = useFramed(connection, schedule);
-  // The transcript is the page's one heavy render: a resume or a reconnect redraws every row of the
-  // conversation at once. Deferring it puts that render in React's background lane, where it is
-  // time-sliced and dropped for anything the reader does — a keypress, a dialog, the live region —
-  // and the follow effect below reads the same deferred state, so the view moves for rows that are
-  // on the page and not for ones still waiting their turn.
-  const drawn = useDeferredValue(s);
+  // Never deferred (`useDeferredValue`): every streamed delta restarts a deferred render, so a long
+  // transcript stayed blank for as long as a reply streamed, and a finished reply vanished for a
+  // frame between its live text clearing and its row landing (#1524).
   const notice = connectionNotice(c);
   const version =
     s.versionMismatch !== null
@@ -175,7 +171,7 @@ export function App({
   const busy = s.session?.status === 'busy';
   const mode = s.session?.mode;
   const scroller = useRef<HTMLElement>(null);
-  const { following, jump } = useFollowBottom(drawn, drawn.replaced, scroller);
+  const { following, jump } = useFollowBottom(s, s.replaced, scroller);
   const title = pageTitle(s.dialogs);
   useEffect(() => {
     document.title = title;
@@ -214,11 +210,7 @@ export function App({
         aria-label="Transcript"
       >
         <div className="app-column app-main">
-          <Transcript
-            messages={drawn.messages}
-            idle={drawn.session?.status !== 'busy'}
-            offScreen={drawn.session?.offScreen}
-          />
+          <Transcript messages={s.messages} idle={!busy} offScreen={s.session?.offScreen} />
           {s.live ? (
             <LiveTurn
               live={s.live}

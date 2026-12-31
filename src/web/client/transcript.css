@@ -17,9 +17,9 @@
   /* A conversation holds thousands of rows, and a resume draws all of them at once. `content-visibility:
      auto` lets the browser skip style, layout and paint for the rows off screen, so the commit and the
      layout that jumping to the end forces only pay for what is on the page. The remembered size
-     (`auto`) keeps the scrollbar steady once a row has been drawn; until it has, a row is guessed at
-     3em, which moves the scrollbar and nothing else — the view is held at the bottom, whose rows are
-     always laid out. */
+     (`auto`) keeps a row's height once it has been drawn; until then it is guessed at 3em. At the
+     bottom that moves only the scrollbar. Scrolling up, rows grow above the reader, and only the
+     browser's scroll anchoring holds the text still. */
   content-visibility: auto;
   contain-intrinsic-size: auto 3em;
 }
