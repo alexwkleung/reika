@@ -21,7 +21,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   from a render that fails partway are deleted straight after; a PDF that could not be saved is not
   counted as a source of the final message; a file over 25MB the server did not declare as a PDF is
   called a file rather than a PDF; and a PDF with a `%PDF-` header a little into the file is read
-  instead of refused (#1515).
+  instead of refused (#1515, #1518).
 
 ## [0.21.0] - 2026-12-30
 
