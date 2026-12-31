@@ -13,7 +13,7 @@ const OUT = join(ROOT, 'dist', 'web');
 export async function buildWeb() {
   mkdirSync(OUT, { recursive: true });
   const result = await build({
-    entryPoints: { app: join(CLIENT, 'main.tsx') },
+    entryPoints: { app: join(CLIENT, 'main.tsx'), diagram: join(CLIENT, 'diagramsvg.ts') },
     outdir: OUT,
     bundle: true,
     format: 'esm',
@@ -26,6 +26,18 @@ export async function buildWeb() {
     jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
     legalComments: 'none',
+    // app.js fetches the diagram renderer by its served name. Not esbuild's own `splitting`, whose
+    // hashed chunk names the server's allowlist could not list.
+    plugins: [
+      {
+        name: 'diagram-on-demand',
+        setup(b) {
+          b.onResolve({ filter: /\/diagramsvg\.js$/ }, args =>
+            args.kind === 'dynamic-import' ? { path: '/diagram.js', external: true } : undefined,
+          );
+        },
+      },
+    ],
     metafile: true,
     logLevel: 'warning',
     absWorkingDir: ROOT,

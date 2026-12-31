@@ -83,6 +83,10 @@ and `reika web -c` opens on the project's latest session.
   New conversation is `/new`. Both wait until no prompt is running. On a wide window, history is a
   collapsible pane beside the chat; on a narrow one it opens over the page.
 
+A ` ```mermaid ` block holding a flowchart or a sequence diagram is drawn as a picture once the block
+is complete, with a **Show source** button under it. Any other kind of Mermaid diagram, or one with a
+syntax error, stays a code block. The terminal shows them all as code.
+
 Math is typeset by the browser. The [delimiters and the subset](usage.md#math-in-replies) are the
 terminal's.
 

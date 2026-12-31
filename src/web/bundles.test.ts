@@ -72,11 +72,23 @@ describe('bundle boundaries', () => {
         p =>
           !p.startsWith('src/') &&
           // All pure JS: intraline.ts pairs words with `diff` (jsdiff), languages.ts registers the
-          // grammars both highlighters use, and mathtokens.ts extends the lexer both front ends use.
-          !/node_modules\/(\.pnpm\/[^/]+\/node_modules\/)?(react|diff|highlight\.js|marked)\//.test(
+          // grammars both highlighters use, mathtokens.ts extends the lexer both front ends use, and
+          // diagrams.ts parses Mermaid with pele.
+          !/node_modules\/(\.pnpm\/[^/]+\/node_modules\/)?(react|diff|highlight\.js|marked|pele)\//.test(
             p,
           ),
       ),
     ).toEqual([]);
+    // Loaded on demand (scripts/build-web.mjs): a static import would put Pele in app.js.
+    const importersOf = (file: string) =>
+      Object.entries(result.metafile.inputs).flatMap(([from, input]) =>
+        input.imports.filter(i => i.path === file).map(i => `${from} ${i.kind}`),
+      );
+    expect(importersOf('src/web/client/diagramsvg.ts')).toEqual([
+      'src/web/client/Diagram.tsx dynamic-import',
+    ]);
+    expect(importersOf('src/display/diagrams.ts')).toEqual([
+      'src/web/client/diagramsvg.ts import-statement',
+    ]);
   });
 });

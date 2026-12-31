@@ -1,0 +1,33 @@
+/* The code block's box, so a diagram takes the place of its source without the page changing tone. */
+.md-diagram-scroll {
+  background: var(--reika-code-bg);
+  padding: 0.8em;
+  border-radius: var(--reika-radius-xs);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--reika-rule) transparent;
+}
+.md-diagram-scroll img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.md-diagram-toggle {
+  display: block;
+  margin: 0.3em 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--reika-muted);
+  font: inherit;
+  font-size: var(--reika-text-xs);
+  cursor: pointer;
+}
+.md-diagram-toggle:hover {
+  color: var(--reika-text);
+}
+.md-diagram-toggle:focus-visible {
+  outline: 2px solid var(--reika-accent);
+  outline-offset: 1px;
+}

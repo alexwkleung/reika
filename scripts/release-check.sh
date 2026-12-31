@@ -27,7 +27,7 @@ tgz="$work/$(echo "$name" | sed 's/^@//; s/\//-/')-$version.tgz"
 step "tarball contents"
 listing="$(tar -tzf "$tgz")"
 echo "$(echo "$listing" | wc -l | tr -d ' ') files, $(du -h "$tgz" | cut -f1) packed"
-for required in package/dist/cli.js package/dist/web/index.html package/dist/web/app.js package/LICENSE package/NOTICE package/README.md package/skills/; do
+for required in package/dist/cli.js package/dist/web/index.html package/dist/web/app.js package/dist/web/diagram.js package/LICENSE package/NOTICE package/README.md package/skills/; do
   echo "$listing" | grep -q "^$required" || fail "missing $required"
 done
 # Tests, sources and local config must never ship.

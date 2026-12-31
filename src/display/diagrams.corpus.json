@@ -1,0 +1,63 @@
+[
+  {
+    "name": "flowchart",
+    "type": "flowchart",
+    "source": [
+      "flowchart TD",
+      "  A[Read the file] --> B{Changed?}",
+      "  B -->|yes| C[Edit it]",
+      "  B -->|no| D((Stop))"
+    ],
+    "labels": ["Read the file", "Changed?", "yes", "Edit it", "no", "Stop"]
+  },
+  {
+    "name": "graph with a subgraph and a loop back",
+    "type": "flowchart",
+    "source": [
+      "graph LR",
+      "  subgraph harness",
+      "    P[Prompt] --> M[Model]",
+      "    M -- tool call --> T[Tool]",
+      "    T --> M",
+      "  end",
+      "  M --> R(Reply)"
+    ],
+    "labels": ["harness", "Prompt", "Model", "tool call", "Tool", "Reply"]
+  },
+  {
+    "name": "flowchart with odd labels",
+    "type": "flowchart",
+    "source": ["flowchart LR", "  A[\"a & b < c\"] --> B[\"日本語\"]"],
+    "labels": ["a & b < c", "日本語"]
+  },
+  {
+    "name": "sequence",
+    "type": "sequence",
+    "source": [
+      "sequenceDiagram",
+      "  participant U as User",
+      "  participant R as Reika",
+      "  U->>R: prompt",
+      "  loop until done",
+      "    R->>R: tool call",
+      "  end",
+      "  Note over R: checks types",
+      "  R-->>U: reply"
+    ],
+    "labels": ["User", "Reika", "prompt", "until done", "tool call", "checks types", "reply"]
+  },
+  {
+    "name": "sequence with a branch",
+    "type": "sequence",
+    "source": [
+      "sequenceDiagram",
+      "  A->>B: ask",
+      "  alt found",
+      "    B-->>A: result",
+      "  else missing",
+      "    B-->>A: error",
+      "  end"
+    ],
+    "labels": ["A", "B", "ask", "found", "result", "missing", "error"]
+  }
+]

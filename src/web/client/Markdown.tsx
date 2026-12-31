@@ -1,8 +1,10 @@
 import type { MarkedToken, Token, Tokens } from 'marked';
 import { memo, type ReactNode } from 'react';
+import { isDiagramFence } from '../../display/diagramfence.js';
 import { groupHtmlTags, type HtmlFormat, type HtmlNode } from '../../display/htmltags.js';
 import { completeLiveMarkdown } from '../../display/livemarkdown.js';
 import { lexInlineMarkdown, lexMarkdown, type MathToken } from '../../display/mathtokens.js';
+import { Diagram } from './Diagram.js';
 import { highlightCode } from './highlight.js';
 import { MathFormula } from './MathFormula.js';
 import './markdown.css';
@@ -201,12 +203,18 @@ function block(
         </Tag>
       );
     }
-    case 'code':
-      return (
+    case 'code': {
+      const code = (
         <pre key={key} className="md-code">
           <code>{highlightCode(token.text, token.lang)}</code>
         </pre>
       );
+      return isDiagramFence(token.lang, token.raw) ? (
+        <Diagram key={key} source={token.text} code={code} />
+      ) : (
+        code
+      );
+    }
     case 'hr':
       return <hr key={key} className="md-hr" />;
     case 'blockquote':

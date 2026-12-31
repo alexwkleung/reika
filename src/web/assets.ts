@@ -7,6 +7,8 @@ import type { WebAsset } from './server.js';
 const CLIENT_FILES: ReadonlyMap<string, { file: string; contentType: string }> = new Map([
   ['/', { file: 'index.html', contentType: 'text/html; charset=utf-8' }],
   ['/app.js', { file: 'app.js', contentType: 'text/javascript; charset=utf-8' }],
+  // The diagram renderer, which app.js fetches for a reply's first diagram (client/Diagram.tsx).
+  ['/diagram.js', { file: 'diagram.js', contentType: 'text/javascript; charset=utf-8' }],
   ['/app.css', { file: 'app.css', contentType: 'text/css; charset=utf-8' }],
   // Same-origin, so the page's CSP (default-src 'self') needs no data: exception for it.
   ['/favicon.svg', { file: 'favicon.svg', contentType: 'image/svg+xml' }],
