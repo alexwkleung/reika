@@ -1,0 +1,19 @@
+#!/bin/sh
+# Shape only: scope, length and the issue number are judgment calls (CONTRIBUTING.md).
+
+# Git strips leading blank lines and comments after this hook runs, so skip them here too.
+subject=$(grep -vE '^[[:space:]]*$|^#' "$1" | head -n 1)
+# An empty message is git's to refuse.
+[ -z "$subject" ] && exit 0
+
+# A merge can carry any subject, a hand-written one included.
+git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 0
+
+# Subjects git writes itself; fixup-style ones are squashed away before a merge.
+case "$subject" in
+  'Merge '* | 'Revert "'* | 'Reapply "'* | 'fixup! '* | 'squash! '* | 'amend! '*) exit 0 ;;
+esac
+
+printf '%s\n' "$subject" \
+  | grep -qE '^(fix|feat|docs|chore|test|perf|refactor|style|release)(\([^)]+\))?!?: .+' \
+  || { echo 'commit-msg: use `type(scope): summary`, e.g. `fix(ui): keep the cursor in place (#123)`; the types are in CONTRIBUTING.md.' >&2; exit 1; }
