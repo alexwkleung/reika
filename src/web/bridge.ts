@@ -69,6 +69,14 @@ import {
 // snapshot, which costs a reset rather than a replay.
 export const MAX_LOG_EVENTS = 2000;
 
+// A conversation replaced whole — a resume, /new, a reconnect's snapshot — goes out a chunk at a
+// time: the `reset` carries its first rows, each `messages` after it the next. One event holding a
+// whole transcript was a single unbroken task on the tab, parsing, folding and drawing every row of
+// it before it could paint, and on a long session that froze the page with the composer in it.
+// Small enough that one chunk's render is a frame's work, large enough that a long conversation is
+// dozens of frames rather than thousands.
+export const RESET_CHUNK_MESSAGES = 25;
+
 export type WebBridge = {
   // A snapshot (hello, reset, state, every open dialog, live) for a fresh tab or one whose
   // `afterSeq` the log no longer covers; otherwise the committed events after it, then live.
@@ -214,6 +222,21 @@ export function createWebBridge(
     seq,
     messages: all.map(wire),
   });
+  const messagesEvent = (seq: number, all: Message[]): CommittedEvent => ({
+    type: 'messages',
+    seq,
+    messages: all.map(wire),
+  });
+  // A conversation replaced whole, as the events that carry it: the `reset` with its first rows and
+  // a `messages` chunk each after that (RESET_CHUNK_MESSAGES). `next` hands out the seq of each, so
+  // a replayed log has one seq per chunk and a snapshot gives them all its own.
+  const conversationEvents = (all: Message[], next: () => number): CommittedEvent[] => {
+    const out: CommittedEvent[] = [resetEvent(next(), all.slice(0, RESET_CHUNK_MESSAGES))];
+    for (let at = RESET_CHUNK_MESSAGES; at < all.length; at += RESET_CHUNK_MESSAGES) {
+      out.push(messagesEvent(next(), all.slice(at, at + RESET_CHUNK_MESSAGES)));
+    }
+    return out;
+  };
   let messages = controller.messages;
   let state: WireState = scrubbedState();
   const scrubbedCatalog = (): WireCatalog => scrubCatalog(wireCatalog(controller), cwd());
@@ -393,11 +416,15 @@ export function createWebBridge(
       }
     }
   };
-  const commit = (make: (seq: number) => CommittedEvent): void => {
-    const event = make(++lastSeq);
+  const record = (event: CommittedEvent): void => {
     log.push(event);
     while (log.length > maxLogEvents) droppedThrough = log.shift()!.seq;
     emit(event);
+  };
+  const commit = (make: (seq: number) => CommittedEvent): void => record(make(++lastSeq));
+  // A conversation replaced whole: one event per chunk, each on its own seq, so the log replays it.
+  const commitReset = (all: Message[]): void => {
+    for (const event of conversationEvents(all, () => ++lastSeq)) record(event);
   };
 
   const scrubbedLive = (): ServerEvent => {
@@ -509,7 +536,7 @@ export function createWebBridge(
           log.length = 0;
           droppedThrough = lastSeq;
           catchUpStreams(true);
-          commit(seq => resetEvent(seq, messages));
+          commitReset(messages);
           state = scrubbedState();
           commit(seq => stateEvent(seq, state));
           for (const entry of dialogs.values()) {
@@ -524,7 +551,7 @@ export function createWebBridge(
           if (startsWithByIdentity(next, prev)) {
             for (const m of next.slice(prev.length)) commit(seq => messageEvent(seq, m));
           } else {
-            commit(seq => resetEvent(seq, next));
+            commitReset(next);
           }
         }
         syncDialogs();
@@ -936,7 +963,9 @@ export function createWebBridge(
     // Every snapshot event carries the newest seq, so a tab that reconnects with any seq it was
     // sent here is replayed exactly what came after the snapshot.
     helloEvent(lastSeq),
-    resetEvent(lastSeq, messages),
+    // The conversation as chunks, all on that seq: a tab that stopped reading halfway through one
+    // reconnects and is sent the snapshot again rather than the half it is missing.
+    ...conversationEvents(messages, () => lastSeq),
     stateEvent(lastSeq, state),
     catalogEvent(lastSeq, catalog),
     // The user's own lines, raw as the TUI's box holds them: a recalled one is sent again.

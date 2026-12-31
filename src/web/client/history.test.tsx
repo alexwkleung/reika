@@ -399,6 +399,21 @@ describe('History as a drawer', () => {
     expect(h.q<HTMLInputElement>('.history-filter')!.value).toBe('');
   });
 
+  it('keeps the rows as drawn while the filter is typed in', async () => {
+    const h = await mount();
+    await h.open();
+    const [first] = h.rows();
+    const box = h.q<HTMLInputElement>('.history-filter')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')!.set!;
+      setter.call(box, 'parser');
+      box.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    expect(box.value).toBe('parser');
+    // The same button, not one rebuilt: a keystroke redraws nothing below the filter.
+    expect(h.rows()[0]).toBe(first);
+  });
+
   it('closes on Escape', async () => {
     const h = await mount();
     await h.open();

@@ -302,6 +302,18 @@ describe('foldEvent: committed events', () => {
     expect(fold(s, { type: 'history', seq: 3, entries: ['fresh'] }).history).toEqual(['fresh']);
   });
 
+  it('messages appends the rest of a reset, a chunk at a time', () => {
+    const s = fold(
+      base,
+      { type: 'reset', seq: 1, messages: [user('one')] },
+      { type: 'messages', seq: 2, messages: [user('two'), user('three')] },
+      { type: 'messages', seq: 3, messages: [user('four')] },
+    );
+    expect(s.messages).toEqual([user('one'), user('two'), user('three'), user('four')]);
+    // Only the reset replaces the conversation: the chunks draw where the last one stopped.
+    expect(s.replaced).toBe(base.replaced + 1);
+  });
+
   it('an event this page does not know is taken for its seq and changes nothing else', () => {
     const unknown = { type: 'from-the-future', seq: 1, payload: 1 } as unknown as ServerEvent;
     const s = fold(base, unknown);

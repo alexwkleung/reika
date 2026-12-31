@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { ServerEvent } from '../protocol.js';
 import {
   backoffMs,
+  drainFrames,
+  FRAME_BUDGET_MS,
   MAX_BACKOFF_MS,
   openEventStream,
   parseSseChunk,
@@ -149,6 +151,54 @@ function harness(
 
 const frame = (event: ServerEvent) =>
   `${'seq' in event ? `id: ${event.seq}\n` : ''}data: ${JSON.stringify(event)}\n\n`;
+
+describe('drainFrames', () => {
+  const burst = (n: number): SseFrame[] =>
+    Array.from({ length: n }, (_, i) => ({
+      data: JSON.stringify({ type: 'messages', seq: i + 1, messages: [] }),
+    }));
+
+  it('hands the thread back between chunks once a task has run its budget', async () => {
+    let clock = 0;
+    const seen: number[] = [];
+    const yieldsAt: number[] = [];
+    // Each frame costs a fifth of the budget, so the fifth and the tenth end a task.
+    await drainFrames(
+      burst(10),
+      e => {
+        seen.push((e as { seq: number }).seq);
+        clock += 2;
+      },
+      { budgetMs: 10, now: () => clock, yieldTo: async () => void yieldsAt.push(clock) },
+    );
+    expect(seen).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(yieldsAt).toEqual([10, 20]);
+  });
+
+  it('drops the rest of a burst once the tab has let the stream go, and skips bad JSON', async () => {
+    const seen: number[] = [];
+    await drainFrames(
+      [{ data: '{nope' }, ...burst(3)],
+      e => {
+        seen.push((e as { seq: number }).seq);
+      },
+      { stopped: () => seen.length > 0 },
+    );
+    expect(seen).toEqual([1]);
+  });
+
+  it('folds a short burst in one task', async () => {
+    const seen: number[] = [];
+    let yields = 0;
+    await drainFrames(burst(2), e => seen.push((e as { seq: number }).seq), {
+      now: () => 0,
+      yieldTo: async () => void yields++,
+    });
+    expect(seen).toEqual([1, 2]);
+    expect(yields).toBe(0);
+    expect(FRAME_BUDGET_MS).toBeGreaterThan(0);
+  });
+});
 
 describe('openEventStream', () => {
   it('sends the token in a header only and reports open', async () => {

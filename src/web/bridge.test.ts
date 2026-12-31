@@ -9,7 +9,12 @@ import { TRANSCRIPT_VERSION } from '../store/transcript.js';
 import type { Config, Message, Mode, Profile } from '../types.js';
 import { clearIdentity, setIdentity } from '../ui/identity.js';
 import { compactThreshold } from '../agent/compaction.js';
-import { createWebBridge, MAX_PENDING_UPLOADS, WEB_HELP_KEYS } from './bridge.js';
+import {
+  createWebBridge,
+  MAX_PENDING_UPLOADS,
+  RESET_CHUNK_MESSAGES,
+  WEB_HELP_KEYS,
+} from './bridge.js';
 import {
   MAX_LISTED_SESSIONS,
   sessionId,
@@ -154,6 +159,53 @@ describe('committed events', () => {
       { type: 'message', seq: 2, message: note('b') },
       { type: 'message', seq: 3, message: note('c') },
     ]);
+  });
+
+  it('redraws a long conversation in chunks: the reset first, then a messages event each', () => {
+    const { controller, events } = setup();
+    controller.append(user('seed'));
+    const all = Array.from({ length: RESET_CHUNK_MESSAGES * 2 + 3 }, (_, i) => user(`m${i}`));
+    events.length = 0;
+    controller.replace(all);
+    expect(types(events)).toEqual(['reset', 'messages', 'messages']);
+    // Each chunk on its own seq, so the log replays the conversation from any chunk a tab took.
+    expect(committed(events).map(e => (e as { seq: number }).seq)).toEqual([2, 3, 4]);
+    const sent = events.flatMap(e =>
+      e.type === 'reset' || e.type === 'messages' ? e.messages : [],
+    );
+    expect(sent).toEqual(all);
+    expect((events[0] as { messages: unknown[] }).messages).toHaveLength(RESET_CHUNK_MESSAGES);
+  });
+
+  it('sends the rest of a chunked redraw to a tab that reconnects midway through it', () => {
+    const { controller, bridge, events } = setup();
+    controller.append(user('seed'));
+    events.length = 0;
+    const all = Array.from({ length: RESET_CHUNK_MESSAGES + 2 }, (_, i) => user(`m${i}`));
+    controller.replace(all);
+    const [reset, rest] = committed(events) as { seq: number; messages?: unknown[] }[];
+    // A tab that took the reset and dropped before the next chunk is sent just what follows.
+    expect(types(bridge.connect(reset!.seq))).toEqual(['messages', 'live']);
+    expect((bridge.connect(reset!.seq)[0] as { messages: unknown[] }).messages).toEqual(
+      rest!.messages,
+    );
+  });
+
+  it('chunks a snapshot too, all on its own seq', () => {
+    const { controller, bridge } = setup();
+    controller.replace(Array.from({ length: RESET_CHUNK_MESSAGES + 2 }, (_, i) => user(`m${i}`)));
+    const snapshot = bridge.connect();
+    expect(types(snapshot)).toEqual([
+      'hello',
+      'reset',
+      'messages',
+      'state',
+      'catalog',
+      'history',
+      'live',
+    ]);
+    const seqs = committed(snapshot).map(e => (e as { seq: number }).seq);
+    expect(new Set(seqs).size).toBe(1);
   });
 
   it('sends one reset for /new, a switch across the chat boundary and a replace', async () => {

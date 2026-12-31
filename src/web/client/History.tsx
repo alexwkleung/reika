@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { SessionScope, WireSessionList, WireState } from '../protocol.js';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
+import type { SessionScope, WireSessionEntry, WireSessionList, WireState } from '../protocol.js';
 import { switchBlocked, type Send } from './Composer.js';
 import { filterPlaceholder, listNote, sessionMeta, sessionTitle } from './sessionlist.js';
 import './history.css';
@@ -80,7 +88,64 @@ function useWide(): boolean {
   return wide;
 }
 
-export function History({
+// The list itself, memoised on what it draws. The panel re-renders on a keystroke in the filter, on
+// each reply and on the clock, and none of those change the rows; without this every one of them
+// rebuilt up to MAX_LISTED_SESSIONS buttons.
+const SessionRows = memo(function SessionRows({
+  entries,
+  blocked,
+  pending,
+  now,
+  cwd,
+  onResume,
+}: {
+  entries: WireSessionEntry[] | undefined;
+  blocked: string | null;
+  pending: string | null;
+  now: number;
+  cwd: string | null | undefined;
+  onResume: (id: string) => void;
+}) {
+  return (
+    <ul className="history-list" aria-label="Sessions" aria-busy={entries === undefined}>
+      {entries?.map(entry => {
+        const isCurrent = entry.current === true;
+        const reason = isCurrent ? 'The session you are in' : blocked;
+        return (
+          <li key={entry.id}>
+            <button
+              type="button"
+              className="history-row"
+              aria-current={isCurrent ? 'true' : undefined}
+              disabled={reason !== null}
+              aria-disabled={pending !== null || undefined}
+              // A title cut to the row's one line is still there to read. Why a row is off goes
+              // unsaid here: the current one is marked, and a running prompt is in the input box.
+              {...tip(sessionTitle(entry), { cut: '.history-title-text' })}
+              onMouseDown={keepComposerFocus}
+              onClick={() => onResume(entry.id)}
+            >
+              <span className="history-title">
+                <span className="history-title-text">{sessionTitle(entry)}</span>
+                {entry.chat ? <span className="history-tag">chat</span> : null}
+                {entry.basic ? <span className="history-tag">basic</span> : null}
+              </span>
+              {/* No "Opening…" in its place: a resume lands in a moment, and the swap read as a
+                  flicker. The disabled rows already say something is under way. */}
+              <span className="history-meta">{sessionMeta(entry, now, cwd)}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+});
+
+// Memoised: the page re-renders on every live update and on every chunk of a conversation being
+// redrawn, and none of that changes the list. Without this the whole panel — every row — was rebuilt
+// once per frame while a turn streamed and once per chunk while a session loaded, which is what made
+// the sidebar feel like it was locking up under the chat.
+export const History = memo(function History({
   session,
   waiting,
   locked,
@@ -175,20 +240,24 @@ export function History({
   }, [asPane, drawerOpen, wide]);
 
   // The filter goes with the panel: a list reopened under an old filter reads as sessions gone
-  // missing.
-  const hide = (returnFocus = true) => {
-    setError(null);
-    setFilter('');
-    setQuery('');
-    if (wide) {
-      setPinned(false);
-      writePinned(false);
-    } else {
-      setDrawerOpen(false);
-    }
-    focusShowButton.current = returnFocus;
-  };
-  const show = () => {
+  // missing. Kept by identity (`useCallback`) so the memoised rows below are not rebuilt on every
+  // keystroke in the filter or tick of the clock.
+  const hide = useCallback(
+    (returnFocus = true) => {
+      setError(null);
+      setFilter('');
+      setQuery('');
+      if (wide) {
+        setPinned(false);
+        writePinned(false);
+      } else {
+        setDrawerOpen(false);
+      }
+      focusShowButton.current = returnFocus;
+    },
+    [wide],
+  );
+  const show = useCallback(() => {
     focusOnShow.current = true;
     if (wide) {
       setPinned(true);
@@ -196,25 +265,7 @@ export function History({
     } else {
       setDrawerOpen(true);
     }
-  };
-
-  // A resume lands in a frame or two, and dimming every row for it read as a flicker: while one is
-  // in flight the rows look the same and ignore clicks (aria-disabled), and only a block the user
-  // must wait out (a running prompt) dims them.
-  const act = async (id: string, message: Parameters<Send>[0]) => {
-    if (pending !== null) return;
-    setPending(id);
-    setError(null);
-    const r = await send(message);
-    setPending(null);
-    if (r.kind === 'ok') {
-      // A pane stays where it is; the drawer gets out of the way of the conversation it opened.
-      const typing = focusComposerUnlessTouch();
-      if (!asPane) hide(!typing);
-      return;
-    }
-    refused(r);
-  };
+  }, [wide]);
   // A resume can ask which folder to open in (#1426), and the drawer would cover the question.
   useEffect(() => {
     if (!waiting || pending === null || asPane || !drawerOpen) return;
@@ -222,14 +273,38 @@ export function History({
     setQuery('');
     setDrawerOpen(false);
   }, [waiting, pending, asPane, drawerOpen]);
-  const refused = (r: Exclude<Awaited<ReturnType<Send>>, { kind: 'ok' }>) => {
+  const refused = useCallback((r: Exclude<Awaited<ReturnType<Send>>, { kind: 'ok' }>) => {
     if (r.kind === 'conflict') {
       setError(r.error.replace(/^./, c => c.toUpperCase()) + '.');
       setReload(n => n + 1);
       return;
     }
     setError(r.kind === 'signed-out' ? 'Signed out: open a fresh link.' : r.error);
-  };
+  }, []);
+  // A resume lands in a frame or two, and dimming every row for it read as a flicker: while one is
+  // in flight the rows look the same and ignore clicks (aria-disabled), and only a block the user
+  // must wait out (a running prompt) dims them.
+  const act = useCallback(
+    async (id: string, message: Parameters<Send>[0]) => {
+      if (pending !== null) return;
+      setPending(id);
+      setError(null);
+      const r = await send(message);
+      setPending(null);
+      if (r.kind === 'ok') {
+        // A pane stays where it is; the drawer gets out of the way of the conversation it opened.
+        const typing = focusComposerUnlessTouch();
+        if (!asPane) hide(!typing);
+        return;
+      }
+      refused(r);
+    },
+    [pending, asPane, hide, send, refused],
+  );
+  const onResume = useCallback(
+    (id: string) => void act(id, { type: 'resume', scope, id }),
+    [act, scope],
+  );
   // From the collapsed rail: nothing to close on success, and a refusal opens the panel, the one
   // place an error is drawn.
   const startNew = async () => {
@@ -269,7 +344,10 @@ export function History({
     }
   };
 
-  const note = list ? listNote(list, query) : null;
+  // A list arriving mid-load draws in the background lane, as the transcript does: a fresh reply
+  // landing in an urgent render is what makes the pane feel like it stops answering.
+  const drawnList = useDeferredValue(list);
+  const note = drawnList ? listNote(drawnList, query) : null;
   const body = (
     <aside
       ref={panel}
@@ -327,7 +405,7 @@ export function History({
         <input
           className="history-filter"
           type="search"
-          placeholder={filterPlaceholder(list)}
+          placeholder={filterPlaceholder(drawnList)}
           aria-label="Filter sessions by title"
           value={filter}
           maxLength={200}
@@ -342,37 +420,14 @@ export function History({
       {/* Above the list, where its first row would be: an empty list fills the column, so a note
           after it sat at the bottom, a screen away from the filter it answers. */}
       {note ? <p className="history-note">{note}</p> : null}
-      <ul className="history-list" aria-label="Sessions" aria-busy={list === null}>
-        {list?.entries.map(entry => {
-          const isCurrent = entry.current === true;
-          const reason = isCurrent ? 'The session you are in' : blocked;
-          return (
-            <li key={entry.id}>
-              <button
-                type="button"
-                className="history-row"
-                aria-current={isCurrent ? 'true' : undefined}
-                disabled={reason !== null}
-                aria-disabled={pending !== null || undefined}
-                // A title cut to the row's one line is still there to read. Why a row is off goes
-                // unsaid here: the current one is marked, and a running prompt is in the input box.
-                {...tip(sessionTitle(entry), { cut: '.history-title-text' })}
-                onMouseDown={keepComposerFocus}
-                onClick={() => void act(entry.id, { type: 'resume', scope, id: entry.id })}
-              >
-                <span className="history-title">
-                  <span className="history-title-text">{sessionTitle(entry)}</span>
-                  {entry.chat ? <span className="history-tag">chat</span> : null}
-                  {entry.basic ? <span className="history-tag">basic</span> : null}
-                </span>
-                {/* No "Opening…" in its place: a resume lands in a moment, and the swap read as a
-                    flicker. The disabled rows already say something is under way. */}
-                <span className="history-meta">{sessionMeta(entry, now, session?.cwd)}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      <SessionRows
+        entries={drawnList?.entries}
+        blocked={blocked}
+        pending={pending}
+        now={now}
+        cwd={session?.cwd}
+        onResume={onResume}
+      />
       <label className="history-scope">
         <input
           type="checkbox"
@@ -427,4 +482,4 @@ export function History({
       ) : null}
     </>
   );
-}
+});

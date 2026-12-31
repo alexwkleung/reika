@@ -10,6 +10,7 @@ import {
   DROPPED_MESSAGE_KEYS,
   helloEvent,
   messageEvent,
+  messagesEvent,
   modelDialog,
   MAX_COMPLETE_CHARS,
   MAX_SUBMIT_IMAGES,
@@ -173,6 +174,11 @@ describe('wireMessage', () => {
     expect(resetEvent(4, [fullTool, fullUser])).toEqual({
       type: 'reset',
       seq: 4,
+      messages: [wireMessage(fullTool), wireMessage(fullUser)],
+    });
+    expect(messagesEvent(5, [fullTool, fullUser])).toEqual({
+      type: 'messages',
+      seq: 5,
       messages: [wireMessage(fullTool), wireMessage(fullUser)],
     });
     expect(helloEvent(0)).toEqual({ type: 'hello', seq: 0, version: PROTOCOL_VERSION });

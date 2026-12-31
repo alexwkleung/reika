@@ -210,8 +210,12 @@ body.with-history {
   list-style: none;
 }
 /* One height for every row: the title and the details each hold one line, cut with an ellipsis
-   (the row's tooltip has the whole title), and a tag fits inside the title's line. */
+   (the row's tooltip has the whole title), and a tag fits inside the title's line. The list runs to
+   MAX_LISTED_SESSIONS rows, so `content-visibility: auto` lets the browser skip laying out and
+   painting the ones scrolled out of the pane; the height is its own, so the guess never shows. */
 .history-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 3.25rem;
   position: relative;
   display: flex;
   flex-direction: column;

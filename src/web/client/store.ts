@@ -81,6 +81,11 @@ function foldCommitted(state: ClientState, event: CommittedEvent): ClientState {
   switch (event.type) {
     case 'message':
       return { ...next, messages: [...state.messages, event.message] };
+    case 'messages':
+      // The rest of a `reset`'s conversation, a chunk at a time (bridge.ts): the transcript is
+      // drawn as the chunks land instead of in one render that holds the page for as long as it
+      // takes to build every row.
+      return { ...next, messages: [...state.messages, ...event.messages] };
     case 'reset':
       // Messages only: dialogs close by their own `resolved`, and live is sent on its own.
       // A reconnect's snapshot redraws the same conversation, so a reader scrolled up keeps their place.

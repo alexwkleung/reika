@@ -1,6 +1,7 @@
 import { parseHTML } from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION, type ServerEvent } from '../protocol.js';
+import type * as HistoryModule from './History.js';
 import type * as MessageRowModule from './MessageRow.js';
 
 // react-dom's client renderer on a linkedom document: the one test here that needs updates, which
@@ -20,6 +21,17 @@ vi.mock('./MessageRow.js', async importOriginal => {
     return <real.MessageRow {...props} />;
   });
   return { MessageRow: Counted };
+});
+
+const history = vi.hoisted(() => ({ renders: 0 }));
+vi.mock('./History.js', async importOriginal => {
+  const { memo } = await import('react');
+  const real = await importOriginal<typeof HistoryModule>();
+  const Counted = memo(function Counted(props: Parameters<typeof real.History>[0]) {
+    history.renders++;
+    return <real.History {...props} />;
+  });
+  return { History: Counted };
 });
 
 describe('committed rows are memoised', () => {
@@ -81,8 +93,11 @@ describe('committed rows are memoised', () => {
     });
     await send({ type: 'delta', channel: 'content', text: ' more' });
     expect(renders.rows).toBe(2);
+    // The sidebar is not redrawn by any of it: only a change to the session itself reaches it.
+    expect(history.renders).toBe(1);
     await send({ type: 'message', seq: 1, message: { role: 'system', content: 'three' } });
     expect(renders.rows).toBe(3);
+    expect(history.renders).toBe(1);
     expect(document.querySelectorAll('.row').length).toBeGreaterThanOrEqual(3);
     await act(async () => root.unmount());
   });
