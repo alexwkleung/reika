@@ -30,6 +30,17 @@ describe('commandRunKey', () => {
     expect(commandRunKey('npm test | tee out.log')).not.toBe(commandRunKey('npm test'));
     expect(commandRunKey('npm test > out.log')).not.toBe(commandRunKey('npm test'));
     expect(commandRunKey('npm test | tail -20 && echo done')).not.toBe(commandRunKey('npm test'));
+    // A display command that writes a file leaves something behind, so it is part of the run too.
+    for (const stage of ['tail -20 > out.log', 'sort -o out.log', 'sort --output=out.log']) {
+      expect(same(`npm test | ${stage}`, 'npm test')).toBe(false);
+    }
+    for (const stage of ['head -5', 'grep -E "FAIL|Error"', 'sort', 'uniq -c', 'wc -l', 'tr a b']) {
+      expect(same(`npm test 2>&1 | ${stage}`, 'npm test')).toBe(true);
+    }
+    expect(same('npm test 2>/dev/null | tail -5 2>&1', 'npm test')).toBe(true);
+    // Digits touching a word are the word's: this runs the script `test2`.
+    expect(same('npm run test2>/dev/null', 'npm test')).toBe(false);
+    expect(same('npm run test2>/dev/null', 'npm run test2')).toBe(true);
     // `cat`/`grep`/`sort` as the FIRST stage runs them; only a stage after a pipe is a filter.
     expect(commandRunKey('cat f | tail')).toBe('cat f');
     expect(commandRunKey('grep -r pat .')).toBe('grep -r pat .');
@@ -69,6 +80,17 @@ describe('commandRunKey', () => {
     expect(same('npm test', 'npm run test:unit')).toBe(false);
     expect(same('npm test', 'npm test -- --runInBand')).toBe(false);
     expect(same('npm run test -- src/a.test.ts', 'pnpm test -- src/a.test.ts')).toBe(true);
+    expect(same('npm run build', 'pnpm run build')).toBe(true);
+    // The manager's own commands are not the scripts that share their name, nor each other's.
+    for (const [a, b] of [
+      ['npm run ci', 'npm ci'],
+      ['npm run publish', 'npm publish'],
+      ['npm run build', 'bun build'],
+      ['npm install', 'pnpm install'],
+      ['npm run -r test', 'pnpm run -r test'],
+    ] as const) {
+      expect(same(a, b)).toBe(false);
+    }
     // Bare `npm` (installs on yarn) and a bare `npm run` are not script runs.
     expect(commandRunKey('yarn')).toBe('yarn');
     expect(commandRunKey('npm run')).toBe('npm run');

@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { scanQuotes } from './_heredoc.js';
 import { resolveUserPath } from './_paths.js';
-import { dequote, maskShellData, WORD_RE, words } from './_readonly.js';
+import { dequote, isProvablyReadOnly, maskShellData, WORD_RE, words } from './_readonly.js';
 
 // The identity of a shell RUN, for duplicate detection (#1174, #1519). Two spellings get one key
 // only when they start the same work: the wrapper around a run (`2>&1 | tail -20`, `> /dev/null`),
@@ -77,12 +77,12 @@ export function lastPipelineStart(masked: string): number {
 
 // A redirect that reroutes or quiets output without changing what runs. `>` to a file is NOT here:
 // which file it writes is a fact about the run, and the two sides would have to agree about it.
-const TAIL_REDIRECT_RE = /\d*>&\d+$|(?:\d*|&)>>?\s*\/dev\/null$/;
+// Digits are a descriptor only as a word of their own: `run test2>/dev/null` runs `test2`.
+const TAIL_REDIRECT_RE = /(?:(?<!\S)\d+)?>&\d+$|(?:(?<!\S)\d+|&)?>>?\s*\/dev\/null$/;
 
 // Commands whose only effect is to reshape the text arriving on stdin. Only ever read as the stage
-// AFTER a pipe, so `cat f` and `grep -r pat .` are never read as one. The stage's own words are not
-// read, so `| sort -o out` or `| tail -20 > out` keys like the display stage it is named after: one
-// refusal more than strictly needed, which is the direction the duplicate check errs in.
+// AFTER a pipe, so `cat f` and `grep -r pat .` are never read as one, and only when the stage is also
+// proven to write nothing: `| tail -20 > out` and `| sort -o out` leave a file the model may read.
 const DISPLAY_PIPES = new Set([
   'tail',
   'head',
@@ -98,12 +98,10 @@ const DISPLAY_PIPES = new Set([
   'egrep',
   'fgrep',
   'rg',
-  'less',
-  'more',
 ]);
 
 // Where the trailing display-only pipe stage of the last pipeline starts, or -1.
-function trailingDisplayPipe(struct: string): number {
+function trailingDisplayPipe(command: string, struct: string): number {
   const from = lastPipelineStart(struct);
   let at = -1;
   for (let i = from; i < struct.length; i++) {
@@ -116,7 +114,13 @@ function trailingDisplayPipe(struct: string): number {
   }
   if (at < 0) return -1;
   const name = /^\S+/.exec(struct.slice(at + 1).trim())?.[0] ?? '';
-  return DISPLAY_PIPES.has(name) ? at : -1;
+  if (!DISPLAY_PIPES.has(name)) return -1;
+  // `tr` has no way to name a file but is not on plan mode's list, so it is judged as a `cat` would be.
+  const stage = command
+    .slice(at + 1, struct.length)
+    .trim()
+    .replace(/^tr(?=\s|$)/, 'cat');
+  return isProvablyReadOnly(stage) ? at : -1;
 }
 
 // Cut the trailing `2>&1`, `> /dev/null` and `| tail -20` wrappers off a run, repeatedly so
@@ -132,7 +136,7 @@ function stripOutputWrappers(
     while (end > 0 && /\s/.test(command[end - 1]!)) end--;
     const tail = struct.slice(0, end);
     const redirect = TAIL_REDIRECT_RE.exec(tail);
-    const keep = redirect ? redirect.index : trailingDisplayPipe(tail);
+    const keep = redirect ? redirect.index : trailingDisplayPipe(command, tail);
     if (keep <= 0 || !command.slice(0, keep).trim()) break;
     end = keep;
   }
@@ -162,16 +166,17 @@ const PKG_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 // The package managers' spellings of one script: `npm test`, `npm run test`, `pnpm test`,
 // `yarn run test`, `bun test`. Everything from the script word on is kept as written, so a
 // different script (`test:unit`) or an argument (`-- src/a.test.ts`) stays a different key.
+// Without `run` only `test` is read as a script: any other word may be the manager's own command
+// (`npm ci` is not `npm run ci`, `bun build` is a bundler, `pnpm install` writes another lockfile).
 function scriptAliasKey(command: string): string {
   WORD_RE.lastIndex = 0;
   const spans = [...command.matchAll(WORD_RE)].map(m => ({
     text: dequote(m[0]),
     start: m.index ?? 0,
   }));
-  if (spans.length === 0 || !PKG_MANAGERS.has(spans[0]!.text)) return command;
-  const word = spans[1]?.text === 'run' ? 2 : 1;
-  const script = spans[word];
-  // `npm`/`yarn` alone (which prints help or installs) and a bare `npm run` are left as written.
-  if (!script) return command;
+  if (!spans[0] || !PKG_MANAGERS.has(spans[0].text)) return command;
+  const script = spans[1]?.text === 'run' ? spans[2] : spans[1]?.text === 'test' ? spans[1] : null;
+  // A flag after `run` belongs to the manager, not to the script.
+  if (!script || script.text.startsWith('-')) return command;
   return `${SCRIPT_PREFIX}${command.slice(script.start)}`;
 }
