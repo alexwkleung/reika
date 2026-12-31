@@ -33,6 +33,10 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A scanned PDF is read again when `TMPDIR` is a folder of your own with the sandbox on (the macOS
   default): rendering a page staged its image in a temp folder the sandbox does not allow. `read`,
   an `@` mention and a figure description of a scan were affected too (#1521, #1533).
+- A long command already running in the background is no longer started a second time because it
+  was written another way: `npm test 2>&1 | tail -20`, `cd <project dir> && npm test` and
+  `pnpm test` are all refused while `npm test` runs (`npx vitest run` and `npm test -- file` are
+  not, since what they run is not the same) (#1519).
 
 ## [0.21.0] - 2026-12-30
 

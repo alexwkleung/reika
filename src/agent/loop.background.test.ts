@@ -207,6 +207,34 @@ describe('background_task in a turn', () => {
     expect(contentOf(delivered)).toContain('only-once');
     expectAppendOnly(h.sent);
   });
+
+  it('refuses the same run written through a pipe or a cwd cd, and keeps the receipt command', async () => {
+    const command = 'sleep 0.4; echo only-once';
+    h.scripted = [
+      launch(command),
+      {
+        content: '',
+        toolCalls: [
+          { id: 'pipe', name: 'bash', args: { command: `${command} 2>&1 | tail -20` } },
+          { id: 'cd', name: 'background_task', args: { command: `cd ${tmpdir()} && ${command}` } },
+        ],
+        finishReason: 'tool_calls',
+      },
+      { content: 'waiting on the tests', finishReason: 'stop' },
+      { content: 'done', finishReason: 'stop' },
+    ];
+    const { history, emitted } = await run();
+    const refused = history.flatMap(m =>
+      m.role === 'tool' && m.summary.startsWith('Not run: task 1 is already running')
+        ? [m.callId]
+        : [],
+    );
+    expect(refused).toEqual(['pipe', 'cd']);
+    const finished = info(emitted).filter(l => l.startsWith('Background task'));
+    expect(finished).toHaveLength(1);
+    expect(finished[0]).toContain(command);
+    expectAppendOnly(h.sent);
+  });
 });
 
 // A run delivered from the background counts as a foreground one would (#1174): the files it wrote

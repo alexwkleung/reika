@@ -2,6 +2,7 @@ import type { ToolResult } from '../types.js';
 import { formatDurationMs } from '../display/format.js';
 import { spillResult } from '../tools/_spill.js';
 import { maskShellData } from '../tools/_readonly.js';
+import { commandRunKey, lastPipelineStart } from '../tools/_runkey.js';
 import { PIPEFAIL } from './plantrack.js';
 
 // #1174 (REIKA_BACKGROUND_TASK, default on; `0` is the baseline arm): shell commands the model started with
@@ -179,11 +180,13 @@ export class BackgroundTasks {
 
   // A command already running here, by either route. Refused at the call rather than asked of the
   // model: with both flags on, qwen4 wrote that it would wait for task 2 and started the same suite
-  // again in the same step. Whitespace-insensitive and nothing more, so it never refuses a different
-  // command that only looks alike.
-  alreadyRunning(command: string): string | undefined {
-    const key = normalizeCommand(command);
-    const same = [...this.running.values()].find(t => normalizeCommand(t.command) === key);
+  // again in the same step. `commandRunKey` decides what counts as the same run — the same script
+  // written with an output wrapper (`2>&1 | tail -20`), a `cd <cwd> &&` prefix, or another package
+  // manager's spelling — and nothing more, so it never refuses a different command that only looks
+  // alike (#1519). `cwd` is the project directory, needed to read a `cd … &&` prefix.
+  alreadyRunning(command: string, cwd?: string): string | undefined {
+    const key = commandRunKey(command, cwd);
+    const same = [...this.running.values()].find(t => commandRunKey(t.command, cwd) === key);
     if (!same) return undefined;
     return (
       `Not run: task ${same.id} is already running \`${same.command}\` in the background. ` +
@@ -309,26 +312,6 @@ function pipedSuccess(command: string): boolean {
   return !PIPEFAIL.test(masked) && masked.slice(lastPipelineStart(masked)).includes('|');
 }
 
-// Where a command's last pipeline begins: after the last `;`, newline, `&&`, `||` or lone `&` the
-// shell acts on. `npm test | tail; true` ends in `true` and `cat a | wc -l && npm test` in
-// `npm test`, so neither hides a status behind a pipe. `2>&1` and `&>f` are redirects, not `&`.
-function lastPipelineStart(masked: string): number {
-  let start = 0;
-  for (let i = 0; i < masked.length; i++) {
-    const c = masked[i];
-    const prev = masked[i - 1];
-    const next = masked[i + 1];
-    if (c === ';' || c === '\n') start = i + 1;
-    else if ((c === '|' || c === '&') && next === c) {
-      start = i + 2;
-      i++;
-    } else if (c === '&' && prev !== '>' && prev !== '<' && prev !== '|' && next !== '>') {
-      start = i + 1;
-    }
-  }
-  return start;
-}
-
 // The user's one-line receipt for a finished task. Its output is the model's; the user sees how it
 // ended.
 export function backgroundReceipt(t: FinishedTask): string {
@@ -387,7 +370,3 @@ export function movedToBackgroundResult(
 }
 
 const BARE_SLEEP_RE = /^\s*sleep\s+[\d.]+[smhd]?(\s*(;|&&)\s*sleep\s+[\d.]+[smhd]?)*\s*;?\s*$/;
-
-function normalizeCommand(command: string): string {
-  return command.trim().replace(/\s+/g, ' ');
-}
