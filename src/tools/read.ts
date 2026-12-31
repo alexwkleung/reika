@@ -54,7 +54,7 @@ export const readTool: Tool = {
     const limit = Math.max(1, Number(args.limit ?? READ_DEFAULT_LIMIT));
     const full = await resolveReadable(ctx.cwd, path);
     const bytes = await readFile(full);
-    const kind = binaryKind(bytes);
+    const kind = binaryKind(bytes, full);
     // A PDF reads as its text, through the same line window as any file; the hash is still the
     // file's own, so paging it is told apart from a change to it.
     const pdfHash = kind === 'a PDF' ? createHash('sha1').update(bytes).digest('hex') : null;

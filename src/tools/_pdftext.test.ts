@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { extractPdfText, ocrPdfPages, runConfined } from './_pdftext.js';
+import { extractPdfText, ocrPdfPages, renderPdfPages, runConfined } from './_pdftext.js';
 import type { OcrProvider } from '../ocr/types.js';
 import { runningSandboxed } from './_sandbox.js';
 
@@ -147,7 +147,7 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())(
         ok: false,
         reason: 'failed',
         detail: 'aborted',
-        stopped: true,
+        stopped: 'cancelled',
       });
     });
 
@@ -158,39 +158,64 @@ describe.skipIf(process.platform !== 'darwin' || runningSandboxed())(
         ok: false,
         reason: 'failed',
         detail: 'PDFKit: aborted',
-        stopped: true,
+        stopped: 'cancelled',
       });
     });
 
-    // The render timeout is the turn giving up, not the PDF being unreadable: the caller keeps the
-    // scan and retries the same batch, so the flag has to survive the spawn timeout too.
-    it('marks a timed-out render as stopped', async () => {
+    it('tells a timed-out run from a cancelled one', async () => {
       const run = await runConfined('/bin/sleep', ['5'], {
         dir: scanDir,
         sandbox: false,
         timeoutMs: 200,
       });
-      expect(run).toEqual({ failure: 'timed out after 0.2s', stopped: true });
+      expect(run).toEqual({ failure: 'timed out after 0.2s', stopped: 'timeout' });
     });
 
     // The render script prints its file list only at the end, so a run that fails partway leaves
     // images no caller has a name for (#1515). A directory at the second page's path makes the
-    // script fail after page 1 is written.
-    it('deletes the page images a render that failed partway left behind', async () => {
-      const blocker = join(scanDir, 'scan-p2.png');
+    // script fail after the pages before it are written.
+    const pageImages = async () =>
+      (await readdir(scanDir, { withFileTypes: true }))
+        .filter(e => e.isFile() && e.name.endsWith('.png'))
+        .map(e => e.name);
+
+    it.each([
+      { from: 0, batch: 3, what: 'a first batch with two pages written' },
+      { from: 1, batch: 2, what: 'a later batch' },
+    ])('deletes the page images a failed render left behind: $what', async ({ from, batch }) => {
+      const blocker = join(scanDir, 'scan-p3.png');
       await mkdir(blocker);
       try {
-        const result = await ocrPdfPages(scan, 0, {
+        const result = await ocrPdfPages(scan, from, {
           ocr: async () => ({ ok: true, text: 'x' }),
-          batch: 2,
+          batch,
         });
         expect(result).toMatchObject({ ok: false, reason: 'failed' });
-        const images = (await readdir(scanDir, { withFileTypes: true }))
-          .filter(e => e.isFile() && e.name.endsWith('.png'))
-          .map(e => e.name);
-        expect(images).toEqual([]);
+        expect(await pageImages()).toEqual([]);
       } finally {
         await rm(blocker, { recursive: true, force: true });
+      }
+    });
+
+    it("deletes a later batch's page images when the page list cannot be read", async () => {
+      const bin = await mkdtemp(join(tmpdir(), 'reika-fakebin-'));
+      const fake = join(bin, 'osascript');
+      const image = join(scanDir, 'scan-p21.png');
+      await writeFile(fake, `#!/bin/sh\necho x > "${image}"\necho not json\n`);
+      await chmod(fake, 0o755);
+      const path = process.env.PATH;
+      process.env.PATH = `${bin}:${path}`;
+      try {
+        const result = await renderPdfPages(scan, 20, 1, {
+          dir: scanDir,
+          name: 'scan',
+          sandbox: false,
+        });
+        expect(result).toEqual({ failure: 'PDFKit: unreadable page list' });
+        expect(await pageImages()).toEqual([]);
+      } finally {
+        process.env.PATH = path;
+        await rm(bin, { recursive: true, force: true });
       }
     });
 

@@ -58,16 +58,18 @@ async function chooseExtractor(
 // The PDF is a stranger's file and the parser is native code, so it runs under the same Seatbelt
 // profile as a model's bash command: no network, writes only in the spill dir it sits in. Off
 // macOS, or with REIKA_SANDBOX=0, it runs as a model's `pdftotext` would there, unconfined.
-// `stopped` marks a run the turn cancelled or the timeout killed, rather than one the command
-// itself failed: what it was asked to do is still worth retrying.
-type RunResult = { stdout: string; cut: boolean } | { failure: string; stopped?: boolean };
+// Set on a run that was killed rather than one the command itself failed: what it was asked to do is
+// still worth retrying. Kept apart because a cancel says nothing about the PDF, where a timeout may
+// come back every time.
+export type PdfStop = 'cancelled' | 'timeout';
+type RunResult = { stdout: string; cut: boolean } | { failure: string; stopped?: PdfStop };
 
 export function runConfined(
   cmd: string,
   args: string[],
   opts: { dir: string; sandbox?: boolean; timeoutMs: number; signal?: AbortSignal },
 ): Promise<RunResult> {
-  if (opts.signal?.aborted) return Promise.resolve({ failure: 'aborted', stopped: true });
+  if (opts.signal?.aborted) return Promise.resolve({ failure: 'aborted', stopped: 'cancelled' });
   if (opts.sandbox !== false) {
     const plan = sandboxPlan(opts.dir, { network: false });
     if ('args' in plan) {
@@ -110,7 +112,7 @@ export function runConfined(
       clearTimeout(timer);
       opts.signal?.removeEventListener('abort', abort);
       if (opts.signal?.aborted) {
-        resolve({ failure: 'aborted', stopped: true });
+        resolve({ failure: 'aborted', stopped: 'cancelled' });
         return;
       }
       if (!cut && (timedOut || code !== 0)) {
@@ -119,7 +121,7 @@ export function runConfined(
           failure: timedOut
             ? `timed out after ${opts.timeoutMs / 1000}s`
             : stderr.trim().split('\n').at(-1) || `exit ${code}`,
-          ...(timedOut ? { stopped: true } : {}),
+          ...(timedOut ? { stopped: 'timeout' as const } : {}),
         });
         return;
       }
@@ -207,7 +209,7 @@ export async function renderPdfPages(
   from: number,
   count: number,
   opts: { dir: string; name: string; sandbox?: boolean; signal?: AbortSignal },
-): Promise<{ total: number; files: string[] } | { failure: string; stopped?: boolean }> {
+): Promise<{ total: number; files: string[] } | { failure: string; stopped?: PdfStop }> {
   if (process.platform !== 'darwin') return { failure: 'page rendering needs macOS' };
   const prefix = join(opts.dir, opts.name);
   // The script names page N's image `<prefix>-pN.png` and only prints the list at the end, so a run
@@ -230,7 +232,7 @@ export async function renderPdfPages(
   );
   if ('failure' in run) {
     await sweep();
-    return { failure: `PDFKit: ${run.failure}`, ...(run.stopped ? { stopped: true } : {}) };
+    return { failure: `PDFKit: ${run.failure}`, ...(run.stopped ? { stopped: run.stopped } : {}) };
   }
   try {
     const rendered: { total: number; files: string[] } = JSON.parse(run.stdout);
@@ -244,9 +246,8 @@ export async function renderPdfPages(
 export type PdfOcr =
   // `next` is the first page (0-based) not yet recognized, or null when this batch reached the end.
   | { ok: true; total: number; from: number; pages: string[]; next: number | null }
-  // `stopped` is the turn cancelled or the renderer timed out, not a fault in the PDF: the caller
-  // keeps the batch's pages unread so the next attempt retries them.
-  | { ok: false; reason: 'unavailable' | 'failed'; detail: string; stopped?: boolean };
+  // With `stopped` the batch's pages are still unread, and the caller may retry them.
+  | { ok: false; reason: 'unavailable' | 'failed'; detail: string; stopped?: PdfStop };
 
 export async function ocrPdfPages(
   path: string,
@@ -279,7 +280,7 @@ export async function ocrPdfPages(
       ok: false,
       reason: 'failed',
       detail: rendered.failure,
-      ...(rendered.stopped ? { stopped: true } : {}),
+      ...(rendered.stopped ? { stopped: rendered.stopped } : {}),
     };
   }
   opts.onRendered?.(from + 1, from + rendered.files.length, rendered.total);
@@ -288,11 +289,11 @@ export async function ocrPdfPages(
   try {
     for (const file of rendered.files) {
       if (opts.signal?.aborted)
-        return { ok: false, reason: 'failed', detail: 'aborted', stopped: true };
+        return { ok: false, reason: 'failed', detail: 'aborted', stopped: 'cancelled' };
       const outcome = await ocr(await readFile(file), opts.signal);
       // Before the page is kept: the caller caches it, and a cancelled page would stay failed.
       if (opts.signal?.aborted)
-        return { ok: false, reason: 'failed', detail: 'aborted', stopped: true };
+        return { ok: false, reason: 'failed', detail: 'aborted', stopped: 'cancelled' };
       if (!outcome.ok && outcome.reason === 'unavailable') {
         return { ok: false, reason: 'unavailable', detail: 'system OCR is not available' };
       }

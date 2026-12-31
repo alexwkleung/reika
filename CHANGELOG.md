@@ -17,11 +17,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 - `fetch_url` on a PDF no longer drops work or misreports it: a scanned PDF whose OCR batch was
   cancelled or timed out keeps its progress and retries those pages from the saved PDF on the next
-  fetch; a batch longer than the tool cap says how much was shown and where the rest is; page images
+  fetch (a second timeout in a row gives it up); a batch longer than the tool cap says how much was shown and where the rest is; page images
   from a render that fails partway are deleted straight after; a PDF that could not be saved is not
   counted as a source of the final message; a file over 25MB the server did not declare as a PDF is
   called a file rather than a PDF; and a PDF with a `%PDF-` header a little into the file is read
-  instead of refused (#1515, #1518).
+  instead of refused, by `read` and an `@` mention too (#1515, #1518).
 
 ## [0.21.0] - 2026-12-30
 
