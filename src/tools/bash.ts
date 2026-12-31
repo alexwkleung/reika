@@ -72,7 +72,7 @@ export const bashTool: Tool = {
     // The same command already running in the background (#1174) is refused before approval, as
     // background_task refuses it: a second copy only competes with the first for the machine.
     const duplicate =
-      ctx.background?.alreadyRunning(command) ?? ctx.background?.sleepRefusal(command);
+      ctx.background?.alreadyRunning(command, ctx.cwd) ?? ctx.background?.sleepRefusal(command);
     if (duplicate) return { summary: duplicate };
     // macOS `/bin/sh` (bash 3.2) would mis-parse this one (#446), so it is refused here and not
     // after `clearBashCommand`: an approval modal for a command that cannot run as written is its

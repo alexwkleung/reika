@@ -337,12 +337,38 @@ describe('BackgroundTasks.sleepRefusal', () => {
 });
 
 describe('BackgroundTasks.alreadyRunning', () => {
-  it('names a running task with the same command, ignoring whitespace only', async () => {
+  // #1519: the same suite written another way is the same run and is refused; a different run that
+  // only looks alike (`-- src/a.test.ts`, `npx vitest run` — what `npm test` runs is in
+  // package.json) is not.
+  it('refuses the same run by another spelling, and never a different one', async () => {
+    const tasks = new BackgroundTasks();
+    let finish!: () => void;
+    tasks.start('npm test', () => new Promise(r => (finish = () => r({ summary: 'ok' }))));
+    for (const c of [
+      'npm test',
+      'npm  test ',
+      'npm test 2>&1 | tail -20',
+      'cd /repo && npm test',
+      'pnpm test',
+      'npm run test',
+      'yarn test',
+    ]) {
+      expect(tasks.alreadyRunning(c, '/repo')).toMatch(/^Not run: task 1 is already running/);
+    }
+    for (const c of ['npm test -- src/a.test.ts', 'pnpm test -- src/a.test.ts', 'npx vitest run']) {
+      expect(tasks.alreadyRunning(c, '/repo')).toBeUndefined();
+    }
+    finish();
+    await tasks.waitAll();
+    expect(tasks.alreadyRunning('npm test', '/repo')).toBeUndefined();
+  });
+
+  it('quotes the command it was given in the refusal, not the key', async () => {
     const tasks = new BackgroundTasks();
     let finish!: () => void;
     tasks.start('sh  test.sh', () => new Promise(r => (finish = () => r({ summary: 'ok' }))));
-    expect(tasks.alreadyRunning('sh test.sh ')).toMatch(/^Not run: task 1 is already running/);
-    expect(tasks.alreadyRunning('sh test.sh 2>&1 | tail')).toBeUndefined();
+    expect(tasks.alreadyRunning('sh test.sh ')).toMatch(/task 1 is already running `sh  test.sh`/);
+    expect(tasks.alreadyRunning('sh test.sh 2>&1 | tail')).toMatch(/already running/);
     finish();
     await tasks.waitAll();
     expect(tasks.alreadyRunning('sh test.sh')).toBeUndefined();
