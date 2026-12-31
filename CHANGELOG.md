@@ -36,7 +36,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - A long command already running in the background is no longer started a second time because it
   was written another way: `npm test 2>&1 | tail -20`, `cd <project dir> && npm test` and
   `pnpm test` are all refused while `npm test` runs (`npx vitest run` and `npm test -- file` are
-  not, since what they run is not the same) (#1519).
+  not, since what they run is not the same) (#1519, #1534).
 
 ## [0.21.0] - 2026-12-30
 
