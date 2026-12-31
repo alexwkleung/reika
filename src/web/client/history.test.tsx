@@ -2,6 +2,7 @@ import { parseHTML } from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClientMessage, WireSessionList, WireState } from '../protocol.js';
 import type { SendResult } from './send.js';
+import type * as SessionListModule from './sessionlist.js';
 
 const { window, document } = parseHTML('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, {
@@ -11,6 +12,20 @@ Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
 });
 Object.assign(document, { oninput: null });
+
+// Counts row renders rather than DOM node identity: React reuses DOM nodes on an unmemoised
+// re-render too, whereas a memoised SessionRows never calls sessionMeta again for unchanged rows.
+const rowRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./sessionlist.js', async importOriginal => {
+  const real = await importOriginal<typeof SessionListModule>();
+  return {
+    ...real,
+    sessionMeta: (...args: Parameters<typeof real.sessionMeta>) => {
+      rowRenders.count++;
+      return real.sessionMeta(...args);
+    },
+  };
+});
 
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
@@ -399,10 +414,11 @@ describe('History as a drawer', () => {
     expect(h.q<HTMLInputElement>('.history-filter')!.value).toBe('');
   });
 
-  it('keeps the rows as drawn while the filter is typed in', async () => {
+  it('does not re-render the rows for a keystroke before the filter query changes', async () => {
     const h = await mount();
     await h.open();
-    const [first] = h.rows();
+    expect(h.rows()).toHaveLength(2);
+    rowRenders.count = 0;
     const box = h.q<HTMLInputElement>('.history-filter')!;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')!.set!;
@@ -410,8 +426,7 @@ describe('History as a drawer', () => {
       box.dispatchEvent(new window.Event('input', { bubbles: true }));
     });
     expect(box.value).toBe('parser');
-    // The same button, not one rebuilt: a keystroke redraws nothing below the filter.
-    expect(h.rows()[0]).toBe(first);
+    expect(rowRenders.count).toBe(0);
   });
 
   it('closes on Escape', async () => {

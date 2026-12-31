@@ -963,8 +963,8 @@ export function createWebBridge(
     // Every snapshot event carries the newest seq, so a tab that reconnects with any seq it was
     // sent here is replayed exactly what came after the snapshot.
     helloEvent(lastSeq),
-    // The conversation as chunks, all on that seq: a tab that stopped reading halfway through one
-    // reconnects and is sent the snapshot again rather than the half it is missing.
+    // The conversation as chunks, all on that seq. A tab folds a snapshot aside until its closing
+    // `live`, so one dropped halfway was never taken and is sent whole again on reconnect.
     ...conversationEvents(messages, () => lastSeq),
     stateEvent(lastSeq, state),
     catalogEvent(lastSeq, catalog),

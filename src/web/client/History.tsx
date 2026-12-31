@@ -88,9 +88,8 @@ function useWide(): boolean {
   return wide;
 }
 
-// The list itself, memoised on what it draws. The panel re-renders on a keystroke in the filter, on
-// each reply and on the clock, and none of those change the rows; without this every one of them
-// rebuilt up to MAX_LISTED_SESSIONS buttons.
+// The list itself, memoised on what it draws. A filter keystroke or an unrelated prop change leaves
+// these props unchanged; the clock still reaches the rows once a minute, to move their ages.
 const SessionRows = memo(function SessionRows({
   entries,
   blocked,

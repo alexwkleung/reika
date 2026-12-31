@@ -214,7 +214,11 @@ export function App({
         aria-label="Transcript"
       >
         <div className="app-column app-main">
-          <Transcript messages={drawn.messages} idle={!busy} offScreen={drawn.session?.offScreen} />
+          <Transcript
+            messages={drawn.messages}
+            idle={drawn.session?.status !== 'busy'}
+            offScreen={drawn.session?.offScreen}
+          />
           {s.live ? (
             <LiveTurn
               live={s.live}

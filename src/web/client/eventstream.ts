@@ -103,7 +103,7 @@ export async function drainFrames(
   opts: DrainOptions = {},
 ): Promise<void> {
   const budget = opts.budgetMs ?? FRAME_BUDGET_MS;
-  const now = opts.now ?? Date.now;
+  const now = opts.now ?? (() => performance.now());
   const yieldTo = opts.yieldTo ?? yieldToMain;
   let since = now();
   for (const frame of frames) {
