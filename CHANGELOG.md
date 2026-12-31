@@ -17,6 +17,9 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 
 ### Fixed
 
+- `/resume` opens its picker at once instead of pausing after the command: the saved sessions are
+  read together rather than one file at a time, and the date column is formatted once for the
+  whole list (#1529).
 - Opening a long conversation on the web page is quick and lands on its last message, in Safari
   too: only the newest rows are drawn, and older ones are added as you scroll up. The browser's own
   find (cmd-F) sees only the rows drawn so far (#1524).

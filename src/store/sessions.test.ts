@@ -312,6 +312,18 @@ describe('listSessions', () => {
     expect((await listSessions(dir)).map(e => e.path)).toEqual([path]);
   });
 
+  // A listing reads a small first window of each file and widens it while the header line has no
+  // newline in it yet: a header carries the whole model-run table, so it can outgrow that window.
+  it('reads a header longer than the first window it reads', async () => {
+    const path = join(dir, 'long.jsonl');
+    const title = `long ${'x'.repeat(20_000)}`;
+    await writeFile(
+      path,
+      `${JSON.stringify({ ...meta('2026-09-22T10:00:00Z', 1), title })}\n${JSON.stringify({ role: 'user', content: 'first' })}\n`,
+    );
+    expect((await listSessions(dir))[0]?.title).toBe(title);
+  });
+
   it('is empty for a directory that does not exist', async () => {
     expect(await listSessions(join(dir, 'nope'))).toEqual([]);
   });
