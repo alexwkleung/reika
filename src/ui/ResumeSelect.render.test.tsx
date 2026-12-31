@@ -16,7 +16,10 @@ describe('ResumeSelect', () => {
   // A project collects hundreds of sessions, and formatting every stamp on every arrow key was
   // the picker's whole cost — the stamps are formatted once per list.
   it('formats the list once, not on every cursor move', () => {
-    const spy = vi.spyOn(Date.prototype, 'toLocaleString');
+    // `format` is an accessor: reading it is what formatting a stamp costs, so the read count is the
+    // number of stamps formatted. The lib types it as a method, hence the re-typed prototype.
+    const proto = Intl.DateTimeFormat.prototype as unknown as { format: string };
+    const spy = vi.spyOn(proto, 'format', 'get');
     const { rerender } = render(<ResumeSelect entries={entries} selectedIndex={0} heading="x" />);
     const afterMount = spy.mock.calls.length;
     for (let sel = 1; sel <= 20; sel++) {

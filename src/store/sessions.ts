@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { repoPlace, type RepoPlace } from '../context/gitdir.js';
 import { sessionStem } from '../debug.js';
+import { mapLimit } from '../limit.js';
 import type { Message } from '../types.js';
 import { deriveTitle, serializeJsonl, summarizeModels, type TranscriptMeta } from './transcript.js';
 
@@ -136,14 +137,12 @@ export async function listSessions(dir: string, root = false): Promise<SessionEn
   } catch {
     return [];
   }
-  const entries: SessionEntry[] = [];
-  for (const name of names) {
+  const entries = await mapLimit(names, HEADER_CONCURRENCY, async name => {
     const path = join(dir, name);
     const meta = await readHeader(path);
-    const entry = meta ? entryFromHeader(path, meta, root) : null;
-    if (entry) entries.push(entry);
-  }
-  return sortEntries(entries);
+    return meta ? entryFromHeader(path, meta, root) : null;
+  });
+  return sortEntries(entries.filter(e => e !== null));
 }
 
 function entryFromHeader(
@@ -223,45 +222,62 @@ export async function listProjectSessions(
     }
     return found;
   };
-  const entries: SessionEntry[] = [];
-  for (const name of names) {
-    const dir = join(projects, name);
-    let files: string[];
-    try {
-      files = (await readdir(dir)).filter(n => n.endsWith('.jsonl'));
-    } catch {
-      continue;
-    }
-    for (const file of files) {
-      const path = join(dir, file);
-      const meta = await readHeader(path);
-      if (!meta) continue;
-      const at = await sessionPlaceOf(meta, lookup);
-      const samePlace = at !== null && at.repo === place.repo && at.rel === place.rel;
-      if (!samePlace && dir !== ownDir) continue;
-      const entry = entryFromHeader(path, meta, false);
-      if (entry) entries.push({ ...entry, ...at });
-    }
-  }
-  return sortEntries(entries);
+  // Every project directory on disk is listed: a session's header is the only thing that says which
+  // repo it ran in. So the picker's wait is one read per session ever saved — done one at a time it
+  // was ~100ms on a machine with a thousand of them, which is the lag between `/resume` and the
+  // picker. The directories are read together and the headers through mapLimit (#338), over a
+  // small first window, so the same listing lands in a fraction of that.
+  const dirs = await Promise.all(
+    names.map(async name => {
+      const dir = join(projects, name);
+      const files = (await readdir(dir).catch(() => [] as string[])).filter(n =>
+        n.endsWith('.jsonl'),
+      );
+      return { dir, files };
+    }),
+  );
+  const jobs = dirs.flatMap(({ dir, files }) => files.map(file => ({ dir, file })));
+  const entries = await mapLimit(jobs, HEADER_CONCURRENCY, async ({ dir, file }) => {
+    const path = join(dir, file);
+    const meta = await readHeader(path);
+    if (!meta) return null;
+    const at = await sessionPlaceOf(meta, lookup);
+    const samePlace = at !== null && at.repo === place.repo && at.rel === place.rel;
+    if (!samePlace && dir !== ownDir) return null;
+    const entry = entryFromHeader(path, meta, false);
+    return entry ? { ...entry, ...at } : null;
+  });
+  return sortEntries(entries.filter(e => e !== null));
 }
 
 export async function readSessionHeader(path: string): Promise<Record<string, unknown> | null> {
   return readHeader(path);
 }
 
+// A header is a few hundred bytes in practice, so the first read takes a small window and widens
+// it (up to the ceiling) only while the line has no newline in it yet — a long title or a list of
+// model runs can push one past 4KB. Reading the full 64KB every time cost more in the copy than
+// the header did, over a thousand sessions in a listing.
 const HEADER_READ_BYTES = 64 * 1024;
+const HEADER_FIRST_BYTES = 4 * 1024;
+// Header reads in flight at once. A listing opens one file per session, which is an input property
+// (how much history the machine has), so the fan-out is capped rather than left to Promise.all.
+const HEADER_CONCURRENCY = 16;
 
 async function readHeader(path: string): Promise<Record<string, unknown> | null> {
   try {
     const fh = await open(path, 'r');
     try {
-      const buf = Buffer.alloc(HEADER_READ_BYTES);
-      const { bytesRead } = await fh.read(buf, 0, HEADER_READ_BYTES, 0);
-      const text = buf.subarray(0, bytesRead).toString('utf8');
-      const nl = text.indexOf('\n');
-      const parsed: unknown = JSON.parse(nl === -1 ? text : text.slice(0, nl));
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      for (let size = HEADER_FIRST_BYTES; ; size = Math.min(size * 2, HEADER_READ_BYTES)) {
+        const buf = Buffer.allocUnsafe(size);
+        const { bytesRead } = await fh.read(buf, 0, size, 0);
+        const text = buf.subarray(0, bytesRead).toString('utf8');
+        const nl = text.indexOf('\n');
+        // No newline and the window was filled: the header is longer than this, so read a wider one.
+        if (nl === -1 && bytesRead === size && size < HEADER_READ_BYTES) continue;
+        const parsed: unknown = JSON.parse(nl === -1 ? text : text.slice(0, nl));
+        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      }
     } finally {
       await fh.close();
     }
