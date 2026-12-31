@@ -222,6 +222,35 @@ describe('a pasted link to a PDF', () => {
       },
     );
 
+    it('marks the cut of a batch over the tool cap once', async () => {
+      extractPdfText.mockResolvedValue({ ok: false, reason: 'no-text', detail: 'no text layer' });
+      const pages = ['x'.repeat(70 * 1024)];
+      ocrPdfPages.mockResolvedValue({ ok: true, total: 1, from: 0, pages, next: null });
+      const [block] = (await expandPastedUrls(PROMPT, opts)).blocks;
+      expect(block).toContain('truncated — the full text is in');
+      expect(block).not.toContain('chars of this batch');
+    });
+
+    it.each([true, false])(
+      'warns and counts nothing fetched when the first batch is stopped (canFetch %s)',
+      async canFetch => {
+        extractPdfText.mockResolvedValue({ ok: false, reason: 'no-text', detail: 'no text layer' });
+        ocrPdfPages.mockResolvedValue({
+          ok: false,
+          reason: 'failed',
+          detail: 'PDFKit: timed out after 60s',
+          stopped: 'timeout',
+        });
+        const r = await expandPastedUrls(PROMPT, { ...opts, canFetch });
+        expect(r.fetched).toEqual([]);
+        expect(r.notices).toEqual([
+          { text: expect.stringContaining('Fetch failed'), tone: 'warn' },
+        ]);
+        expect(r.blocks[0]).toContain('The PDF is saved to');
+        expect(r.blocks[0].includes('Call fetch_url')).toBe(canFetch);
+      },
+    );
+
     it('keeps the full-text wording for a finished scan in a turn without fetch_url', async () => {
       scanned(null, 30);
       const [done] = (await expandPastedUrls(PROMPT, { ...opts, canFetch: false })).blocks;

@@ -76,7 +76,7 @@ export async function expandMentions(
     }
     try {
       const bytes = await readFile(full);
-      const kind = binaryKind(bytes);
+      const kind = binaryKind(bytes, full);
       let raw = '';
       let note = '';
       let figures = '';

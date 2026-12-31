@@ -324,7 +324,7 @@ export async function expandPastedUrls(
       if (opts.signal?.aborted) break;
       const name = pdfName(url);
       opts.onPdf?.(name);
-      const saved = await savePdf(url, res.pdf, {
+      const { ok, result: saved } = await savePdf(url, res.pdf, {
         cwd: opts.cwd,
         sandbox: opts.sandbox,
         ocrLangs: opts.ocrLangs,
@@ -347,8 +347,8 @@ export async function expandPastedUrls(
         continue;
       }
       blocks.push(pdfBlock(url, saved.summary, saved.payload));
-      fetched.push(url);
-      notices.push({ text: saved.summary, tone: 'info' });
+      if (ok) fetched.push(url);
+      notices.push({ text: saved.summary, tone: ok ? 'info' : 'warn' });
       if (saved.rowNote) notices.push({ text: `${name}: ${saved.rowNote}.`, tone: 'info' });
       continue;
     }
