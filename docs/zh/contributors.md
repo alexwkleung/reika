@@ -2,11 +2,17 @@
 
 > 本页是[英文页面](../contributors.md)的简体中文译文。英文为准，译文可能滞后。
 
-<!-- translated-from: eca3119 -->
+<!-- translated-from: c4c13c0 -->
 
 [← README](../../README.md)
 
-Reika 由一位开发者构建和维护，也有不少人帮助它变得更好。衷心感谢这里的每一位，以及每一位在本地 AI 工作流中使用 Reika 的人。
+Reika 由一位开发者构建和维护，并有领域维护者协助，也有不少人帮助它变得更好。衷心感谢这里的每一位，以及每一位在本地 AI 工作流中使用 Reika 的人。
+
+## 领域维护者
+
+领域维护者是 Reika 某一部分的联系人，负责审查该部分的 issue 和 pull request。最终合并由 [@alexwkleung](https://github.com/alexwkleung) 决定。
+
+- [@CoolCoder54323](https://github.com/CoolCoder54323)：Linux OCR
 
 ## 代码与文档
 
