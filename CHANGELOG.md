@@ -14,6 +14,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   click away. Other diagram types stay code blocks (#1514).
 - The terminal draws Mermaid flowcharts and sequence diagrams as box-drawing text. One with a
   subgraph, or too wide for the pane, is shown as its source (#1526).
+- Something small has a good deal more to say (#1544).
 
 ### Fixed
 
