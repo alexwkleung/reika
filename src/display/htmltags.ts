@@ -17,7 +17,9 @@ const FORMAT_TAGS = new Map<string, HtmlFormat>([
 ]);
 
 // All lowercase or all uppercase: `<Code>` and `<Strong>` are components a reply is naming.
-const BR_TAG = /^<(?:br|BR)\s*\/?>$/;
+// `</br>` is a break too: models write it for `<br>`, and a browser reads it as one.
+const BR_TAG = /^<\/?(?:br|BR)\s*\/?>$/;
+const BREAK_LINES = /^(?: {0,3}(?:<\/?(?:br|BR)\s*\/?>[ \t]*)+(?:\n|$))+/;
 // Bare tags only: `<b onclick="…">` is text about a tag, and a page carries no attribute over
 // either way (client/security.test.ts).
 const PAIRED_TAG = /^<(\/?)([a-z]+|[A-Z]+)\s*>$/;
@@ -30,6 +32,12 @@ export function htmlTag(text: string): HtmlTag | null {
   if (!tag) return null;
   const format = FORMAT_TAGS.get(tag[2]!.toLowerCase());
   return format ? { kind: tag[1] ? 'close' : 'open', format } : null;
+}
+
+// The lines holding only breaks that `src` opens with, or null. Between blocks a break has nothing to
+// split, and marked reads such a line as raw HTML up to the next blank line, markdown included.
+export function breakLinesAt(src: string): string | null {
+  return BREAK_LINES.exec(src)?.[0] ?? null;
 }
 
 // A token with its inline tags paired up. marked hands an opening tag and its closing tag over as

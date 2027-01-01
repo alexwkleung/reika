@@ -121,7 +121,15 @@ describe('Markdown: HTML formatting tags', () => {
 
   it('breaks the line at <br>, in a table cell too', () => {
     expect(md('one<br>two')).toContain('<p>one<br/>two</p>');
+    expect(md('one</br>two')).toContain('<p>one<br/>two</p>');
     expect(md('| a |\n|---|\n| one<br>two |')).toContain('<td>one<br/>two</td>');
+  });
+
+  it('draws nothing for a break on a line of its own between blocks', () => {
+    for (const br of ['<br>', '</br>', '<br><br>']) {
+      expect(md(`para\n\n${br}\n\nnext`)).toBe(md('para\n\nnext'));
+      expect(md(`${br}\n**bold**`)).toBe(md('**bold**'));
+    }
   });
 
   it('keeps <br> as text inside <code>', () => {

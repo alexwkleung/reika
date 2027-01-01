@@ -1,4 +1,5 @@
 import { Lexer, Marked, type Token, type Tokens } from 'marked';
+import { breakLinesAt } from './htmltags.js';
 import { parseMath, type MathNode } from './math.js';
 
 // Finds the math in markdown, as marked tokens, so code spans and fences are never searched:
@@ -119,6 +120,14 @@ function mathFenceAt(src: string): MathToken | null {
 
 const marked = new Marked({
   extensions: [
+    {
+      name: 'breakLines',
+      level: 'block',
+      tokenizer(src) {
+        const raw = breakLinesAt(src);
+        return raw ? { type: 'space', raw } : undefined;
+      },
+    },
     {
       name: 'math',
       level: 'block',
