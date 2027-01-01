@@ -15,9 +15,17 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - The terminal draws Mermaid flowcharts and sequence diagrams as box-drawing text. One with a
   subgraph, or too wide for the pane, is shown as its source (#1526).
 - Something small has a good deal more to say (#1544).
+- A background task can now be stopped on its own, without ending the turn: `/bg` drops whichever
+  tasks the running turn is waiting on, `/bg 2` only task 2 — and the busy label says so while the wait lasts — and the
+  model can drop one it no longer needs with `stop_background_task`, naming the task id from the
+  ledger. A stopped task is killed rather than failed, and its result never arrives (#1520, #1545).
 
 ### Fixed
 
+- A background (or foreground) command that leaves its own process group — a `setsid` or
+  double-forked grandchild — no longer hangs its promise forever: once the group has been killed,
+  the call resolves instead of waiting for pipes only that escaped child still holds. Quitting
+  reika now SIGKILLs a command group that ignores SIGTERM instead of leaving it running (#1520, #1545).
 - `/resume` opens its picker at once instead of pausing after the command: the saved sessions are
   read together rather than one file at a time, and the date column is formatted once for the
   whole list (#1529).

@@ -42,6 +42,9 @@ const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const DEFAULT_IDLE_MS = 5 * 60_000;
 // After SIGTERM to the group, how long a holdout gets before SIGKILL.
 const KILL_GRACE_MS = 2_000;
+// After that SIGKILL, how long a killed run waits for its pipes to close before the promise is
+// settled anyway: only a process that left the group still holds them (see `stop`).
+const DRAIN_GRACE_MS = 500;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
 // Retained for the UI chip's last-lines view (display/commandtail.ts). Larger than OUTPUT_TAIL_BYTES so the slice to 10
 // lines always has enough to work with even when lines are long, and small enough to be free.
@@ -375,15 +378,40 @@ export class TailWindow {
 // its own group (that is what makes the kill below reach the whole pipeline), and a group of its own
 // is one the terminal's hangup no longer sweeps up.
 const liveGroups = new Set<number>();
-process.once('exit', () => {
-  for (const pid of liveGroups) {
-    try {
-      process.kill(-pid, 'SIGTERM');
-    } catch {
-      // Already gone.
-    }
+// How long a group still alive at exit gets between SIGTERM and SIGKILL. The `exit` hook cannot
+// await, so the grace is a blocking wait, and it only runs when something is still in `liveGroups`
+// — an ordinary exit pays nothing. Without the follow-up a child that ignores SIGTERM outlives
+// reika: `detached` keeps it out of the terminal's hangup, and a SIGKILLed reika runs no hook at
+// all, so this is the one sweep that does happen.
+export const EXIT_KILL_GRACE_MS = 200;
+function signalGroup(pid: number, sig: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, sig);
+  } catch {
+    // Already gone.
   }
-});
+}
+// Whether any process is left in the group: the leader may have exited while a child it forked is
+// still in it, and `kill(-pgid, 0)` succeeds as long as one is.
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+// What the `exit` hook runs, exported because the hook itself cannot be waited on in a test.
+export function sweepLiveGroups(graceMs = EXIT_KILL_GRACE_MS): void {
+  if (liveGroups.size === 0) return;
+  const live = [...liveGroups];
+  for (const pid of live) signalGroup(pid, 'SIGTERM');
+  // Synchronous on purpose: an 'exit' listener runs once the event loop has stopped, so a timer
+  // armed there never fires. Atomics.wait is the only sleep available at that point.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, graceMs);
+  for (const pid of live) if (groupAlive(pid)) signalGroup(pid, 'SIGKILL');
+}
+process.once('exit', () => sweepLiveGroups());
 
 type StopReason = 'ceiling' | 'idle' | 'abort';
 
@@ -544,11 +572,19 @@ export function execStream(
       }
     };
     let killId: NodeJS.Timeout | undefined;
+    let drainId: NodeJS.Timeout | undefined;
     const stop = (reason: StopReason): void => {
       if (stopped) return;
       stopped = reason;
       killGroup('SIGTERM');
       killId = setTimeout(() => killGroup('SIGKILL'), KILL_GRACE_MS);
+      // `close` fires only when every holder of the pipes is gone, and the group kill reaches only
+      // the group: a grandchild that called setsid or double-forked out of it survives and keeps the
+      // pipe open, so the ceiling and the idle bound both fire, `killGroup` finds nothing left to
+      // kill, and `close` never comes — an unbounded hang rather than a 30-minute one. Once the
+      // group has been SIGKILLed there is nothing left to wait for, so the promise settles here.
+      // No false positive: this task was already being killed.
+      drainId = setTimeout(() => settle(null, 'SIGKILL', true), KILL_GRACE_MS + DRAIN_GRACE_MS);
     };
     const ceilingId = timeoutMs > 0 ? setTimeout(() => stop('ceiling'), timeoutMs) : undefined;
     let idleId: NodeJS.Timeout | undefined;
@@ -564,12 +600,25 @@ export function execStream(
       clearTimeout(ceilingId);
       clearTimeout(idleId);
       clearTimeout(killId);
+      clearTimeout(drainId);
       ctx.signal?.removeEventListener('abort', onAbort);
       if (proc.pid != null) liveGroups.delete(proc.pid);
     };
 
-    proc.on('close', (code, signal) => {
+    // One settle per run, whether it comes from `close` or from the drain above: the work below
+    // (spill, receipts, the sandbox notices) may run once and only once.
+    let settled = false;
+    const settle = (code: number | null, signal: NodeJS.Signals | null, drained = false): void => {
+      if (settled) return;
+      settled = true;
       cleanup();
+      // After a drained settle the pipes are still open — that is what the drain is for — and
+      // whatever holds them may write again. Nothing may come of it: a chunk past this point would
+      // reach `onProgress` for a call that has already resolved (the live tool block of whichever
+      // call is streaming by then), and would re-arm the idle timer `cleanup` just cleared. With no
+      // listener the stream keeps flowing and discards, so the writer is not held up on a full pipe.
+      proc.stdout.removeListener('data', append);
+      proc.stderr.removeListener('data', append);
       const rawOutput = buffer.join('');
       const capped = totalBytes >= MAX_PAYLOAD_BYTES;
       const truncated = capped ? '\n…(truncated)' : '';
@@ -638,7 +687,7 @@ export function execStream(
           const [summary, note] = stoppedResult(command, stopped, timeoutMs, idleMs);
           resolve({
             summary,
-            payload: `${payload}\n${note}`,
+            payload: `${payload}\n${note}${drained ? ESCAPED_GROUP_NOTE : ''}`,
             command: display,
             exitCode: code,
             ...(notice ? { notice } : {}),
@@ -711,9 +760,12 @@ export function execStream(
                 })),
         );
       })();
-    });
+    };
+    proc.on('close', (code, signal) => settle(code, signal));
 
     proc.on('error', err => {
+      if (settled) return;
+      settled = true;
       cleanup();
       resolve({
         summary: `Bash failed: ${command} (${err.message})`,
@@ -746,6 +798,12 @@ function stoppedResult(
       return [`Bash aborted: ${command} (killed by user)`, '…(killed by the user)'];
   }
 }
+
+// Said when the run settled on the drain rather than on `close`: the group is dead, but something
+// it started outside the group still holds the pipes, so it may still be running. A fact about the
+// machine, not about the command — the model's next move is the same either way.
+const ESCAPED_GROUP_NOTE =
+  "\n…(the command's process group was killed; anything it started in a session of its own may still be running.)";
 
 // A bare line-search (grep/rg/etc.) returns only matching lines, never the surrounding
 // code. Weak models tend to re-run the search with new flags instead of opening the file.

@@ -99,6 +99,48 @@ describe('BackgroundTasks', () => {
     expect(seen).toEqual([1, 2, 1, 0]);
   });
 
+  // #1520: what neither ctrl-c nor the turn's own exit could do — drop one task and keep the other.
+  it('stops one task by id, leaving the other running and delivered', async () => {
+    const tasks = new BackgroundTasks();
+    const first = deferred();
+    let watcherSignal: AbortSignal | undefined;
+    tasks.start('pnpm build', () => first.promise);
+    tasks.start('tail -f dev.log', signal => {
+      watcherSignal = signal;
+      return new Promise(resolve =>
+        signal.addEventListener('abort', () => resolve({ summary: 'Bash aborted' })),
+      );
+    });
+    expect(tasks.stop(2)).toEqual({ id: 2, command: 'tail -f dev.log' });
+    expect(watcherSignal?.aborted).toBe(true);
+    // Already stopped, and never a task at all: neither is a second stop.
+    expect(tasks.stop(2)).toBeUndefined();
+    expect(tasks.stop(9)).toBeUndefined();
+    first.resolve({ summary: 'Ran: pnpm build (0 bytes output)', exitCode: 0 });
+    await tasks.waitAll();
+    expect(tasks.runningCount()).toBe(0);
+    // The stopped one is not delivered and does not count as finished; the other one is both.
+    expect(tasks.takeFinished().map(t => t.id)).toEqual([1]);
+    expect(tasks.hasFinished()).toBe(false);
+  });
+
+  // A stopped task is registered until its stream settles, but its result never arrives, so no
+  // refusal may tell the model to wait for it.
+  it('holds nothing against a task that is stopped but still settling', () => {
+    const tasks = new BackgroundTasks(undefined, 1);
+    tasks.start('npm run dev', () => deferred().promise);
+    expect(tasks.alreadyRunning('npm run dev')).toBeDefined();
+    expect(tasks.sleepRefusal('sleep 5')).toBeDefined();
+    expect(tasks.refusal()).toBeDefined();
+    expect(tasks.canAdopt()).toBe(false);
+    tasks.stop(1);
+    expect(tasks.runningList()).toMatchObject([{ id: 1, stopping: true }]);
+    expect(tasks.alreadyRunning('npm run dev')).toBeUndefined();
+    expect(tasks.sleepRefusal('sleep 5')).toBeUndefined();
+    expect(tasks.refusal()).toBeUndefined();
+    expect(tasks.canAdopt()).toBe(true);
+  });
+
   it('reports the count when a bash call is moved to the background, and again when it ends', async () => {
     const tasks = new BackgroundTasks();
     const seen: number[] = [];
@@ -159,6 +201,24 @@ describe('buildBackgroundTaskLedger', () => {
     const text = buildBackgroundTaskLedger([{ id: 2, command: 'pnpm build', elapsedMs: 42_000 }]);
     expect(text).toContain('- task 2: `pnpm build` (running 42s)');
     expect(text).toContain('do not start them again or wait for them');
+  });
+
+  // The ledger says results will arrive, which is false for a task already stopped.
+  it('leaves out a stopped task that is still settling', () => {
+    const stopped = { id: 1, command: 'npm run dev', elapsedMs: 1000, stopping: true };
+    const live = { id: 2, command: 'npm test', elapsedMs: 1000, stopping: false };
+    expect(buildBackgroundTaskLedger([stopped])).toBeUndefined();
+    expect(buildBackgroundTaskLedger([stopped, live])).not.toContain('npm run dev');
+  });
+
+  // The stop tool is named only where the turn has it: the registry also exists for the auto route
+  // with REIKA_BACKGROUND_TASK=0, where naming a tool the model cannot call costs it a round.
+  it('names the stop tool only when the turn offers it', () => {
+    const running = [{ id: 1, command: 'npm test', elapsedMs: 1000 }];
+    expect(buildBackgroundTaskLedger(running)).not.toContain('stop_background_task');
+    expect(buildBackgroundTaskLedger(running, true)).toContain(
+      'call stop_background_task with its task id',
+    );
   });
 });
 

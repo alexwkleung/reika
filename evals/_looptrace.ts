@@ -127,6 +127,7 @@ const CALLBACKS: Record<keyof SessionEvents, true> = {
   onRecovering: true,
   onBackgroundWait: true,
   onBackgroundRunning: true,
+  onBackground: true,
   onReasoningStatus: true,
   onReasoningReset: true,
   onUsage: true,

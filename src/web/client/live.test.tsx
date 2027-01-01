@@ -153,7 +153,7 @@ describe('busyLabel', () => {
   it('ranks harness actions over the soft hint', () => {
     expect(busyLabel(live({ typechecking: true, looping: true })).text).toBe('Typechecking');
     expect(busyLabel(live({ backgroundWait: 2, looping: true })).text).toBe(
-      'Waiting for 2 background tasks',
+      'Waiting for 2 background tasks — /bg stops them',
     );
     expect(
       busyLabel(

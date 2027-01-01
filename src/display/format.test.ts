@@ -90,6 +90,7 @@ describe('formatTokensPerSecond', () => {
 describe('callGlyphSlot', () => {
   it('marks only a background call with the info slot', () => {
     expect(callGlyphSlot('background_task')).toBe('info');
+    expect(callGlyphSlot('stop_background_task')).toBe('info');
     expect(callGlyphSlot('bash')).toBe('tool');
     expect(callGlyphSlot('subagent')).toBe('tool');
   });
@@ -111,6 +112,11 @@ describe('toolLabel', () => {
   it('capitalizes tools with no override', () => {
     expect(toolLabel('bash')).toBe('Bash');
     expect(toolLabel('edit')).toBe('Edit');
+  });
+
+  // #1520: its only argument is a task id, so the label has to name what the id is of.
+  it('names the background stop after the pair it belongs to', () => {
+    expect(toolLabel('stop_background_task')).toBe('Stop Background');
   });
 
   // MCP tools (#265) arrive as `mcp__server__tool`; the chip is read by a human, who types
@@ -143,6 +149,7 @@ describe('toolVerb', () => {
     expect(toolVerb('search')).toBe('Searching');
     expect(toolVerb('ask_user')).toBe('Asking');
     expect(toolVerb('subagent')).toBe('Delegating');
+    expect(toolVerb('stop_background_task')).toBe('Stopping');
   });
 
   it('gives an MCP call the verb its own summary starts with', () => {
@@ -341,9 +348,9 @@ describe('background chips', () => {
     expect(backgroundChipCount(0, 0)).toBe(0);
   });
 
-  it('names the wait the busy label shows while the turn is held', () => {
-    expect(backgroundWaitLabel(1)).toBe('Waiting for a background task');
-    expect(backgroundWaitLabel(3)).toBe('Waiting for 3 background tasks');
+  it('names the wait the busy label shows while the turn is held, and how to end it', () => {
+    expect(backgroundWaitLabel(1)).toBe('Waiting for a background task — /bg stops it');
+    expect(backgroundWaitLabel(3)).toBe('Waiting for 3 background tasks — /bg stops them');
   });
 });
 
@@ -455,6 +462,13 @@ describe('outcomeRuns', () => {
     expect(toned('Background task not started: npm test (not available here; use bash)')).toEqual(
       [],
     );
+  });
+  it('marks a background task stop, and not a stop that found nothing', () => {
+    expect(outcomeRuns('Stopped background task 1: npm test — killed, not failed')).toEqual([
+      { text: 'Stopped background task 1', tone: 'info' },
+      { text: ': npm test — killed, not failed' },
+    ]);
+    expect(toned('Not stopped: no background task 7 is running.')).toEqual([]);
   });
   it('marks an MCP failure and a tool that threw', () => {
     const mcp = { text: 'mcp docs:find failed', tone: 'error' };

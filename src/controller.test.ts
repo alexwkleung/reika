@@ -26,6 +26,7 @@ import type { QueuedMessage } from './agent/busyqueue.js';
 import type { ImageAttachment } from './agent/attachments.js';
 import type * as PastedUrls from './agent/pastedurls.js';
 import { IMPLEMENT_MODES } from './agent/turncommands.js';
+import { BackgroundTasks } from './agent/backgroundtasks.js';
 import { MODE_BANNERS } from './agent/modes.js';
 import type * as Bash from './tools/bash.js';
 import type * as Identity from './ui/identity.js';
@@ -3742,6 +3743,105 @@ describe('controller.submit', () => {
       controller.setStatus('busy');
       await controller.submit('/save', inputFront().front);
       expect(controller.getSnapshot().history).toEqual(['/save']);
+    });
+
+    // #1520: the user's lever on a hung background task. It runs at once for /save's reason — a turn
+    // held for the task is exactly when it is needed — and it stops the task, never the turn.
+    it('runs /bg mid-turn instead of queueing it, and leaves the turn running', async () => {
+      const { controller, session } = idle();
+      const background = new BackgroundTasks();
+      let seen: AbortSignal | undefined;
+      background.start('echo alive; sleep 30', signal => {
+        seen = signal;
+        return new Promise(resolve =>
+          signal.addEventListener('abort', () => resolve({ summary: 'Bash aborted' })),
+        );
+      });
+      session!.turn = async (_text, opts) => {
+        opts.onTurnStart?.();
+        opts.events?.onBackground?.(background);
+        // Held, as a turn waiting on its background task is.
+        return new Promise<Message[]>(() => {});
+      };
+      void controller.submit('run the tests', inputFront().front);
+      await new Promise(r => setTimeout(r, 0));
+      expect(controller.getSnapshot().status).toBe('busy');
+      await controller.submit('/bg', inputFront().front);
+      expect(seen?.aborted).toBe(true);
+      expect(controller.getSnapshot().queue).toEqual([]);
+      expect(controller.getSnapshot().status).toBe('busy');
+      expect(controller.messages).toEqual(
+        expect.arrayContaining([
+          {
+            role: 'system',
+            tone: 'info',
+            emphasis: 'lead',
+            content: 'Background task 1 stopped by you: echo alive; sleep 30 (the turn continues).',
+          },
+        ]),
+      );
+    });
+
+    it('stops only the task /bg names, and nothing for an id it cannot place', async () => {
+      const { controller, session } = idle();
+      const background = new BackgroundTasks();
+      const signals: AbortSignal[] = [];
+      for (const command of ['npm test', 'npm run dev']) {
+        background.start(command, signal => {
+          signals.push(signal);
+          // Never settles: a stopped task stays registered until its stream does.
+          return new Promise(() => {});
+        });
+      }
+      session!.turn = async (_text, opts) => {
+        opts.onTurnStart?.();
+        opts.events?.onBackground?.(background);
+        return new Promise<Message[]>(() => {});
+      };
+      void controller.submit('run the tests', inputFront().front);
+      await new Promise(r => setTimeout(r, 0));
+      const reply = async (line: string): Promise<string | undefined> => {
+        await controller.submit(line, inputFront().front);
+        const last = controller.messages.at(-1);
+        return last?.role === 'system' ? last.content : undefined;
+      };
+      const aborted = (): boolean[] => signals.map(s => s.aborted);
+
+      expect(await reply('/bg 7')).toBe(
+        'Background task 7 is not running — still running: task 1 (`npm test`), task 2 (`npm run dev`).',
+      );
+      expect(await reply('/bg dev')).toMatch(
+        /^\/bg takes one task id, or none for all — still running: /,
+      );
+      expect(aborted()).toEqual([false, false]);
+
+      expect(await reply('/bg 2')).toBe(
+        'Background task 2 stopped by you: npm run dev (the turn continues).',
+      );
+      expect(aborted()).toEqual([false, true]);
+      expect(await reply('/bg 2')).toBe(
+        'Background task 2 was already stopped — its result will not arrive.',
+      );
+      expect(controller.getSnapshot().status).toBe('busy');
+
+      expect(await reply('/bg')).toBe(
+        'Background task 1 stopped by you: npm test (the turn continues).',
+      );
+      expect(aborted()).toEqual([true, true]);
+    });
+
+    it('says so for /bg with nothing running', async () => {
+      const { controller } = idle();
+      await controller.submit('/bg', inputFront().front);
+      expect(controller.messages).toEqual([
+        { role: 'user', content: '/bg', meta: true },
+        {
+          role: 'system',
+          tone: 'info',
+          emphasis: 'lead',
+          content: 'No background tasks are running.',
+        },
+      ]);
     });
 
     it('keeps it across /new', async () => {

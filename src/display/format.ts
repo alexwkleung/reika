@@ -148,6 +148,9 @@ const TOOL_LABELS: Record<string, string> = {
   ask_user: 'Ask',
   fetch_url: 'Fetch',
   background_task: 'Background',
+  // The family's second call (#1520): its args are only the id, so the label has to say what the
+  // id belongs to — `Stop (id: 1)` on its own names nothing.
+  stop_background_task: 'Stop Background',
 };
 
 export function toolLabel(name: string): string {
@@ -159,9 +162,9 @@ export function toolLabel(name: string): string {
 
 // The palette slot a call's glyph is drawn in. Every call is `tool` grey but `background_task`,
 // whose result does not land under its row: it arrives later as an `info` receipt, so the glyph
-// takes that receipt's color and the two read as a pair. The label stays grey, as on every call.
+// takes that receipt's color and the two read as a pair. Its stop takes it as the same family. The label stays grey, as on every call.
 export function callGlyphSlot(name: string): 'tool' | 'info' {
-  return name === 'background_task' ? 'info' : 'tool';
+  return name === 'background_task' || name === 'stop_background_task' ? 'info' : 'tool';
 }
 
 // `fs__read_file` → `fs:read_file`. The first `__` after the prefix is the one the namespace
@@ -193,6 +196,7 @@ const TOOL_VERBS: Record<string, string> = {
   ask_user: 'Asking',
   subagent: 'Delegating',
   background_task: 'Starting',
+  stop_background_task: 'Stopping',
 };
 
 // Anything unlisted still gets an honest row rather than none: the label is ephemeral and carries
@@ -294,11 +298,13 @@ const MOVED_LABEL = /^Moved to background(?=:)/;
 // A `background_task` launch (tools/background.ts): same family as MOVED_LABEL, and the receipt it
 // pairs with is `info` too. The id rides in the label so the tint never breaks mid-phrase.
 const STARTED_LABEL = /^Started background task \d+(?=:)/;
+const STOPPED_LABEL = /^Stopped background task \d+(?=:)/;
 const OUTCOME_LABELS = [
   [FAILED_LABEL, 'error'],
   [REFUSED_LABEL, 'warn'],
   [MOVED_LABEL, 'info'],
   [STARTED_LABEL, 'info'],
+  [STOPPED_LABEL, 'info'],
 ] as const;
 
 // The words of a result summary that say the call went wrong, or has not finished. A non-zero exit is a warning, not an
@@ -394,8 +400,13 @@ export function streamStallLabel(
 }
 
 // The busy label while a turn is held for its background tasks (#1174), in both front ends.
+// It names the way out (#1520): the hold waits out bash's own ceiling, so a chatty hang — a watcher
+// or a dev server with a heartbeat, which never goes idle — can keep the user here for half an hour
+// with ctrl-c, and with it the whole turn, as the only thing to press. `/bg` stops the task and
+// leaves the turn running, and this label is where a user learns that while it matters.
 export function backgroundWaitLabel(tasks: number): string {
-  return tasks === 1 ? 'Waiting for a background task' : `Waiting for ${tasks} background tasks`;
+  const what = tasks === 1 ? 'a background task' : `${tasks} background tasks`;
+  return `Waiting for ${what} — /bg stops ${tasks === 1 ? 'it' : 'them'}`;
 }
 
 // The standing chip while the turn still has background tasks running (#1174), in both front ends.

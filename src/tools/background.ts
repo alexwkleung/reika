@@ -1,6 +1,7 @@
 import type { Tool } from '../types.js';
 import { clearBashCommand, execStream, withTreeChanges } from './bash.js';
 import { snapshotTree } from './_treediff.js';
+import { backgroundRunningPhrase, backgroundStopReceipt } from '../agent/backgroundtasks.js';
 
 // #1174: on by default, REIKA_BACKGROUND_TASK=0 takes this tool out of agent mode's list.
 // Read per call like REIKA_ASK, and only ever at session start by the tool list, which is part of
@@ -57,6 +58,74 @@ export const backgroundTaskTool: Tool = {
       payload:
         `Background task ${id} is running. Its output will be sent to you in a later message ` +
         'when it finishes. Continue with work that does not depend on it.',
+    };
+  },
+};
+
+// #1520: stopping one task. Not a status tool — the model gets the ids from the running-tasks
+// ledger (`buildBackgroundTaskLedger`), and this is the one action it can take on them, so a task it
+// no longer needs (a watcher, a build that will not end, a run whose answer a later edit made
+// moot) does not hold the turn to the ceiling. Only ever offered beside `background_task`.
+//
+// No approval prompt: it kills a command the model was already allowed to start, which is strictly
+// less than starting one. The wording after a kill is as careful as `refusal`'s: the task did not
+// fail and its result will not arrive, so a model that reads "stopped" as a red run or as a pending
+// one would start it again and spend the round the stop was meant to save.
+export const stopBackgroundTaskTool: Tool = {
+  name: 'stop_background_task',
+  description:
+    'Stop a running background task by id when its result is no longer worth waiting for. It is ' +
+    'killed, not failed: its output never arrives, so do not start it again unless you still need it.',
+  parameters: {
+    type: 'object',
+    properties: {
+      id: {
+        type: 'integer',
+        description: 'The task id, as the running-tasks ledger names it.',
+      },
+    },
+    required: ['id'],
+  },
+  async run(args, ctx) {
+    const tasks = ctx.background;
+    const id = Number(args.id);
+    if (!tasks) {
+      return {
+        summary: `Not stopped: no background tasks run in this turn (asked for task ${String(args.id)})`,
+      };
+    }
+    // What the model can still act on. A task it just stopped stays in the registry until its
+    // stream settles, and is left out here: it cannot be stopped again, and named as still running
+    // right after "no task 1 is running" (a second stop in the same round) it reads as a contradiction.
+    const live = (): { id: number; command: string }[] =>
+      tasks.runningList().filter(t => !t.stopping);
+    const listing = (): string => backgroundRunningPhrase(live());
+    if (!Number.isInteger(id)) {
+      return {
+        summary: `Not stopped: the task id must be a whole number, got ${String(args.id)}. ${listing()}`,
+      };
+    }
+    const stopped = tasks.stop(id);
+    if (!stopped) {
+      // Two ways to find nothing to stop: a task this turn (or the user's /bg) already stopped, and
+      // an id that never ran. The first still owes the model the rule that a stopped task is not a
+      // failed one to re-send; the second, what there is to stop instead.
+      const already = tasks.runningList().some(t => t.id === id && t.stopping);
+      return {
+        summary: already
+          ? `Background task ${id} was already stopped: its result will not arrive, and do not start it again unless you still need it.`
+          : `Not stopped: no background task ${id} is running. ${listing()}`,
+      };
+    }
+    return {
+      summary:
+        `Stopped background task ${stopped.id}: ${stopped.command} — killed, not failed; its result ` +
+        'will not arrive, and do not start it again unless you still need it.',
+      notice: {
+        tone: 'info',
+        emphasis: 'lead',
+        content: backgroundStopReceipt(stopped, 'model'),
+      },
     };
   },
 };

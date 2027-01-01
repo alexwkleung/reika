@@ -17,7 +17,7 @@ export const palette = {
   tool: '#d4d4d4',
   // The `⏺` on a reply: a grey with a hint of orchid. Brightness alone (secondary against a call's
   // tool grey) left the two marks indistinguishable on some themes; a tint this faint claims no
-  // meaning, so the cyan background call stays the one coloured exception. It sits ~10 L* under
+  // meaning, so the cyan background calls stay the one coloured exception. It sits ~10 L* under
   // tool (the step it kept when tool was #c8c8c8) so the marker still reads on a dark page while
   // staying clear of the call's dot, and well above secondary.
   reply: '#c4b4c4',
