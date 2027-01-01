@@ -326,6 +326,38 @@ describe('subagent bounded return (#340)', () => {
     expect(toolMsg.payload).toContain('hand them to subagent again');
   });
 
+  // #1520: the stop goes with the task it stops. The subagent's list drops `background_task` (#1174);
+  // the pair is one capability, so `stop_background_task` must not survive that filter on its own —
+  // a stop with nothing to stop is a tool definition every subagent request pays for, and a model
+  // that calls it spends one of the subagent's few rounds on "no background tasks run in this turn".
+  it('offers a subagent neither background_task nor its stop', async () => {
+    const { backgroundTaskTool, stopBackgroundTaskTool } = await import('../tools/background.js');
+    const history: Message[] = [];
+    h.scripted.push(
+      subagentResponse('Trace src/a.ts; report the chain.'),
+      // Subagent: the report at once.
+      final('Chain: a.'),
+      // Parent round 1: answer.
+      final('done'),
+    );
+    await runTurn({
+      userInput: 'trace a',
+      history,
+      bundle: makeBundle(cwd),
+      config: makeConfig(),
+      tools: [readTool, subagentTool, backgroundTaskTool, stopBackgroundTaskTool],
+      payloads: new PayloadStore(),
+      onMessage: () => {},
+    });
+    expect(h.captured[0].tools.map(t => t.name)).toEqual([
+      'read',
+      'subagent',
+      'background_task',
+      'stop_background_task',
+    ]);
+    expect(h.captured[1].tools.map(t => t.name)).toEqual(['read']);
+  });
+
   // #342: the subagent streams into the parent's live region. The parent is blocked inside the
   // tool call with its own assistant message committed, so the region is idle for the duration.
   it('forwards streaming/phase callbacks and brackets the run with onSubagent', async () => {

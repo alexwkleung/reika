@@ -146,6 +146,38 @@ describe('execStream — a process that leaves the group', () => {
     expect(result.payload).toContain('may still be running');
   }, 15_000);
 
+  // The drain leaves the pipes open, and whatever holds them may write again. Past the settle
+  // nothing may come of it: a chunk would reach `onProgress` for a call that has already resolved —
+  // the live tool block of whichever call is streaming by then — and would re-arm the idle timer
+  // the settle cleared. The grandchild writes 300KB at 3s, past the 2.5s drain, then a marker file:
+  // the marker is the proof the write happened, and that the pipe, with no listener, still drains.
+  it('sends nothing to onProgress after the drain settles, and keeps the pipe draining', async () => {
+    const marker = join(tmpdir(), `reika-drain-${process.pid}.done`);
+    const late =
+      `setTimeout(()=>{process.stdout.write('x'.repeat(300*1024));` +
+      `require('node:fs').writeFileSync(${JSON.stringify(marker)},'');},3000)`;
+    const escape =
+      'const{spawn}=require("node:child_process");' +
+      `spawn(process.execPath,["-e",${JSON.stringify(late)}],{detached:true,stdio:"inherit"}).unref()`;
+    const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(escape)}; sleep 30`;
+    // Only what arrives after the settle is a fault; on a slow machine the write may land first.
+    const after: string[] = [];
+    let resolved = false;
+    await execStream(command, {
+      cwd,
+      bashTimeoutMs: 200,
+      onProgress: chunk => {
+        if (resolved) after.push(chunk);
+      },
+    });
+    resolved = true;
+    await new Promise(r => setTimeout(r, 2000));
+    const wrote = existsSync(marker);
+    rmSync(marker, { force: true });
+    expect(wrote).toBe(true);
+    expect(after.join('')).not.toContain('xxxx');
+  }, 15_000);
+
   // What the exit hook does. SIGTERM alone left a child that ignores it alive for good: `detached`
   // puts the group out of the terminal's hangup reach, and a SIGKILLed reika runs no hook at all.
   // The child sleeps 10s, so without the SIGKILL this does not settle inside the test's own bound.

@@ -108,13 +108,13 @@ describe('isBackgroundStopCommand', () => {
     const bg = COMMANDS.find(c => c.name === 'bg');
     expect(bg).toBeDefined();
     expect(bg?.desc).toMatch(/background tasks/i);
-    // It takes nothing: a stray word must not make it look like it has an argument.
-    expect(bg?.args).toBeUndefined();
+    expect(bg?.args).toBe('[id]');
   });
 
-  it('matches /bg alone, whole-word, ignoring case and padding', () => {
+  it('matches /bg with or without an id, whole-word, ignoring case and padding', () => {
     expect(isBackgroundStopCommand('/bg')).toBe(true);
     expect(isBackgroundStopCommand('  /BG ')).toBe(true);
+    expect(isBackgroundStopCommand('/bg 2')).toBe(true);
     expect(isBackgroundStopCommand('/bgs')).toBe(false);
     expect(isBackgroundStopCommand('/bg-stop')).toBe(false);
     expect(isBackgroundStopCommand('bg')).toBe(false);

@@ -8,7 +8,11 @@ import {
   type SubmitAnswers,
 } from './agent/busyqueue.js';
 import { frozenStreamMessage } from './agent/frozenstream.js';
-import { backgroundStopReceipt, type BackgroundTasks } from './agent/backgroundtasks.js';
+import {
+  backgroundStopReceipt,
+  stopBackgroundForUser,
+  type BackgroundTasks,
+} from './agent/backgroundtasks.js';
 import { buildLaunchNotices } from './agent/launchnotices.js';
 import type { ShrinkCounts } from './agent/loop.js';
 import {
@@ -654,9 +658,10 @@ export type Controller = {
   abort(): boolean;
   // Stops the background tasks the running turn is holding for, and leaves the turn itself alone
   // (#1520): the only lever there was ctrl-c, which ends the turn and takes every task with it.
-  // Returns what it stopped, for the receipt; nothing when no task was running. It appends nothing
-  // of its own: the caller owns the lines, as `/bg`'s own branch does.
-  stopBackgroundTasks(): { id: number; command: string }[];
+  // `args` is what was typed after `/bg`: a task id, or empty for all of them. Returns what it
+  // stopped, for the receipt, or why it stopped nothing. It appends nothing of its own: the caller
+  // owns the lines, as `/bg`'s own branch does.
+  stopBackgroundTasks(args: string): ReturnType<typeof stopBackgroundForUser>;
   // A line the user cleared without sending, kept for ↑ so an accidental clear costs nothing.
   keepDraft(line: string): void;
   // For a front end shutting down: aborts what runs and refuses every later turn, shell run and
@@ -1580,17 +1585,17 @@ export function createController(opts: {
       await controller.saveTranscript(args.trim().toLowerCase() === '--raw', echo);
       return;
     }
-    // /bg (#1520): drops the running turn's background tasks and nothing else. The tasks are per-turn
+    // /bg [id] (#1520): drops the running turn's background tasks, or one, and nothing else. The tasks are per-turn
     // and the registry is the turn's own, so an idle /bg has nothing to stop and says so rather than
     // looking like it did something. The model is not sent a round about it: the user stopped waiting,
     // and a round after that would be spent on work they just cancelled.
     if (name === 'bg') {
-      const stoppedNow = controller.stopBackgroundTasks();
+      const outcome = controller.stopBackgroundTasks(args);
       append(
         echo,
-        ...(stoppedNow.length === 0
-          ? [{ role: 'system' as const, content: 'No background tasks are running.' }]
-          : stoppedNow.map(t => ({
+        ...('refused' in outcome
+          ? [{ role: 'system' as const, content: outcome.refused }]
+          : outcome.stopped.map(t => ({
               role: 'system' as const,
               tone: 'info' as const,
               emphasis: 'lead' as const,
@@ -2772,7 +2777,7 @@ export function createController(opts: {
       aborter.abort();
       return true;
     },
-    stopBackgroundTasks: () => turnBackground?.killAll() ?? [],
+    stopBackgroundTasks: args => stopBackgroundForUser(turnBackground, args),
     stop: () => {
       stopped = true;
       warmer.cancel('stop');

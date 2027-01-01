@@ -4510,9 +4510,16 @@ async function runTurnRounds(opts: {
           debugLog(`[reika:debug] round=${i} background-hold tasks=${running.length}\n`);
           opts.onPhase?.('tool');
           opts.onBackgroundWait?.(running.length);
+          // One of two tasks can end or be stopped (`/bg 2`) while the other still holds the turn.
+          const reportRunning = background.onRunning;
+          background.onRunning = left => {
+            reportRunning?.(left);
+            if (left > 0) opts.onBackgroundWait?.(left);
+          };
           try {
             await background.waitAll();
           } finally {
+            background.onRunning = reportRunning;
             opts.onBackgroundWait?.(0);
           }
         }
@@ -5580,14 +5587,20 @@ function makeSpawnSubagent(
           : parent.config.maxOutputTokens,
     };
     // No `background_task` either (#1174): a subagent's run is short and its report is all the parent
-    // gets, so a task outliving the report would have nowhere to land.
+    // gets, so a task outliving the report would have nowhere to land. Its stop (#1520) goes with it:
+    // the pair is one capability, and a stop offered with nothing to stop is a tool definition the
+    // request pays for and a model may spend one of the subagent's few rounds calling.
     // No `subagent` (no recursion) and no `ask_user`: a subagent runs underneath a tool call the
     // parent is already blocked on, so a question from down here would stack a second prompt on the
     // user with no context for where it came from. It degrades to "decide it yourself" instead.
     const subTools = parallel
       ? parallelSubagentTools(parent.tools, parallel.files, parallel.beforeEdit)
       : parent.tools.filter(
-          t => t.name !== 'subagent' && t.name !== 'ask_user' && t.name !== 'background_task',
+          t =>
+            t.name !== 'subagent' &&
+            t.name !== 'ask_user' &&
+            t.name !== 'background_task' &&
+            t.name !== 'stop_background_task',
         );
     const subHistory: Message[] = [];
     // The tok/s chip sits beside the token counts, and onUsage already reports the subagent's, so

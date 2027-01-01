@@ -108,6 +108,20 @@ describe('stop_background_task', () => {
     await background.waitAll();
   });
 
+  // Two stops in one round: the first task has not settled when the second call runs.
+  it('calls a task it just stopped already stopped, and never lists it as running', async () => {
+    const background = new BackgroundTasks();
+    background.start('npm test', () => new Promise(() => {}));
+    await stopBackgroundTaskTool.run({ id: 1 }, ctx({ background }));
+    const again = await stopBackgroundTaskTool.run({ id: 1 }, ctx({ background }));
+    expect(again.summary).toMatch(/^Background task 1 was already stopped: its result will not/);
+    expect(again.notice).toBeUndefined();
+    const other = await stopBackgroundTaskTool.run({ id: 4 }, ctx({ background }));
+    expect(other.summary).toBe(
+      'Not stopped: no background task 4 is running. No background tasks are running.',
+    );
+  });
+
   it('says so where the turn has no registry at all', async () => {
     const result = await stopBackgroundTaskTool.run({ id: 1 }, ctx());
     expect(result.summary).toMatch(/^Not stopped: no background tasks run in this turn/);

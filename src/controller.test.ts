@@ -3782,6 +3782,52 @@ describe('controller.submit', () => {
       );
     });
 
+    it('stops only the task /bg names, and nothing for an id it cannot place', async () => {
+      const { controller, session } = idle();
+      const background = new BackgroundTasks();
+      const signals: AbortSignal[] = [];
+      for (const command of ['npm test', 'npm run dev']) {
+        background.start(command, signal => {
+          signals.push(signal);
+          // Never settles: a stopped task stays registered until its stream does.
+          return new Promise(() => {});
+        });
+      }
+      session!.turn = async (_text, opts) => {
+        opts.onTurnStart?.();
+        opts.events?.onBackground?.(background);
+        return new Promise<Message[]>(() => {});
+      };
+      void controller.submit('run the tests', inputFront().front);
+      await new Promise(r => setTimeout(r, 0));
+      const reply = async (line: string): Promise<string | undefined> => {
+        await controller.submit(line, inputFront().front);
+        const last = controller.messages.at(-1);
+        return last?.role === 'system' ? last.content : undefined;
+      };
+      const aborted = (): boolean[] => signals.map(s => s.aborted);
+
+      expect(await reply('/bg 7')).toBe(
+        'No background task 7 is running. Still running: task 1 (`npm test`), task 2 (`npm run dev`).',
+      );
+      expect(await reply('/bg dev')).toMatch(
+        /^\/bg takes one task id, or nothing to stop them all\./,
+      );
+      expect(aborted()).toEqual([false, false]);
+
+      expect(await reply('/bg 2')).toBe(
+        'Background task 2 stopped by you: npm run dev (the turn continues).',
+      );
+      expect(aborted()).toEqual([false, true]);
+      expect(await reply('/bg 2')).toBe('Background task 2 was already stopped.');
+      expect(controller.getSnapshot().status).toBe('busy');
+
+      expect(await reply('/bg')).toBe(
+        'Background task 1 stopped by you: npm test (the turn continues).',
+      );
+      expect(aborted()).toEqual([true, true]);
+    });
+
     it('says so for /bg with nothing running', async () => {
       const { controller } = idle();
       await controller.submit('/bg', inputFront().front);

@@ -66,6 +66,13 @@ export class BackgroundTasks {
   // time a task runs, so a front end can stand a chip up while the model is still streaming.
   onRunning?: (running: number) => void;
 
+  // Running and not stopped. A stopped task stays in `running` until its stream settles, seconds
+  // later, but its result never arrives: a refusal that counts it tells the model to wait for
+  // something that is not coming, and blocks the restart it may have stopped the task for.
+  private live(): RunningTask[] {
+    return [...this.running.values()].filter(t => !t.controller.signal.aborted);
+  }
+
   private notifyRunning(): void {
     this.onRunning?.(this.running.size);
   }
@@ -82,10 +89,11 @@ export class BackgroundTasks {
   // small model can act on, and it is the moment it also learns whether it still wants it.
   refusal(): string | undefined {
     if (this.turnSignal?.aborted) return 'Background task not started: the turn was stopped.';
-    if (this.running.size < this.maxRunning) return undefined;
-    const list = [...this.running.values()].map(t => `task ${t.id} (\`${t.command}\`)`).join(', ');
+    const live = this.live();
+    if (live.length < this.maxRunning) return undefined;
+    const list = live.map(t => `task ${t.id} (\`${t.command}\`)`).join(', ');
     return (
-      `Background task not started: ${this.running.size} already running (${list}), the most ` +
+      `Background task not started: ${live.length} already running (${list}), the most ` +
       'allowed at once — this command is not queued. Do not call background_task for it again: ' +
       'wait for their results, which are sent to you in a later message, then start it if it is ' +
       'still needed. Until then, work on what does not depend on it, or finish your reply — the ' +
@@ -185,9 +193,10 @@ export class BackgroundTasks {
   // manager's spelling — and nothing more, so it never refuses a different command that only looks
   // alike (#1519). `cwd` is the project directory, needed to read a `cd … &&` prefix.
   alreadyRunning(command: string, cwd?: string): string | undefined {
-    if (this.running.size === 0) return undefined;
+    const live = this.live();
+    if (live.length === 0) return undefined;
     const key = commandRunKey(command, cwd);
-    const same = [...this.running.values()].find(t => commandRunKey(t.command, cwd) === key);
+    const same = live.find(t => commandRunKey(t.command, cwd) === key);
     if (!same) return undefined;
     return (
       `Not run: task ${same.id} is already running \`${same.command}\` in the background. ` +
@@ -200,8 +209,8 @@ export class BackgroundTasks {
   // then moved here as a task of its own that held the turn). Only a whole command of sleeps, so a
   // sleep that paces real work (`sleep 5 && gh pr view …`) still runs.
   sleepRefusal(command: string): string | undefined {
-    if (this.running.size === 0 || !BARE_SLEEP_RE.test(command)) return undefined;
-    const ids = [...this.running.keys()];
+    const ids = this.live().map(t => t.id);
+    if (ids.length === 0 || !BARE_SLEEP_RE.test(command)) return undefined;
     const which = ids.length === 1 ? `Task ${ids[0]} is` : `Tasks ${ids.join(', ')} are`;
     return (
       `Not run: nothing to wait for. ${which} running in the background, and the result is sent ` +
@@ -212,7 +221,7 @@ export class BackgroundTasks {
 
   // Whether a run may be moved here at all: the same cap a launch is held to.
   canAdopt(): boolean {
-    return !this.turnSignal?.aborted && this.running.size < this.maxRunning;
+    return !this.turnSignal?.aborted && this.live().length < this.maxRunning;
   }
 
   runningCount(): number {
@@ -223,11 +232,18 @@ export class BackgroundTasks {
     return this.finished.length > 0;
   }
 
-  runningList(now = Date.now()): { id: number; command: string; elapsedMs: number }[] {
+  // What is running right now, oldest first. `stopping` marks a task that was stopped (`stop`,
+  // `killAll`) and whose stream has not settled yet: it is still waited for, but nothing more will
+  // happen to it — no result, nothing left to stop — so a list of what the model or the user can
+  // still act on leaves it out.
+  runningList(
+    now = Date.now(),
+  ): { id: number; command: string; elapsedMs: number; stopping: boolean }[] {
     return [...this.running.values()].map(t => ({
       id: t.id,
       command: t.command,
       elapsedMs: now - t.startedAt,
+      stopping: t.controller.signal.aborted,
     }));
   }
 
@@ -249,7 +265,8 @@ export class BackgroundTasks {
   // Stops one task by id, and returns what it stopped for the receipt (#1520). The task is killed,
   // not failed: its result is never pushed to `finished` (its signal is aborted, which `start`
   // checks), so nothing is delivered for it and it does not count as finished. Undefined when the
-  // id is not running — an unknown id, or one already stopped.
+  // id is not running — an unknown id, or one already stopped; `runningList` tells the two apart,
+  // since a stopped task stays listed with `stopping: true` until its stream settles.
   stop(id: number): { id: number; command: string } | undefined {
     const t = this.running.get(id);
     if (!t || t.controller.signal.aborted) return undefined;
@@ -260,7 +277,7 @@ export class BackgroundTasks {
   // Stops everything still running and returns what was stopped, for the user's receipt.
   // A task the turn's ctrl-c already stopped is not listed: the user stopped it and knows.
   killAll(): { id: number; command: string }[] {
-    const live = [...this.running.values()].filter(t => !t.controller.signal.aborted);
+    const live = this.live();
     for (const t of live) t.controller.abort();
     return live.map(t => ({ id: t.id, command: t.command }));
   }
@@ -272,15 +289,14 @@ export class BackgroundTasks {
 // registry can exist without the tool being offered (REIKA_BACKGROUND_TASK=0 with the auto route
 // on), and a ledger naming a tool the turn does not have is worse than one that says nothing.
 export function buildBackgroundTaskLedger(
-  running: { id: number; command: string; elapsedMs: number }[],
+  running: { id: number; command: string; elapsedMs: number; stopping?: boolean }[],
   canStop = false,
 ): string | undefined {
-  if (running.length === 0) return undefined;
+  const live = running.filter(t => !t.stopping);
+  if (live.length === 0) return undefined;
   return [
     'Background tasks still running (auto-generated — not user input):',
-    ...running.map(
-      t => `- task ${t.id}: \`${t.command}\` (running ${formatDurationMs(t.elapsedMs)})`,
-    ),
+    ...live.map(t => `- task ${t.id}: \`${t.command}\` (running ${formatDurationMs(t.elapsedMs)})`),
     'Their results arrive in a later message when they finish. Keep working on what does not ' +
       'depend on them; do not start them again or wait for them.' +
       (canStop
@@ -364,6 +380,41 @@ export function backgroundStopReceipt(
   return by === 'user'
     ? `Background task ${t.id} stopped by you: ${t.command} (the turn continues).`
     : `Background task ${t.id} stopped: ${t.command} (the model stopped it).`;
+}
+
+// What a stop found instead of its task: the tasks that can still be acted on, for the model's tool
+// result and the user's /bg alike. A stopped task still settling is the caller's to leave out — it
+// cannot be stopped again, and named beside "no task 4 is running" it reads as a contradiction.
+export function backgroundRunningPhrase(running: { id: number; command: string }[]): string {
+  return running.length === 0
+    ? 'No background tasks are running.'
+    : `Still running: ${running.map(t => `task ${t.id} (\`${t.command}\`)`).join(', ')}.`;
+}
+
+// /bg's half of a stop: every task with no argument, one with its id. Anything else stops nothing:
+// dropping the argument would kill the task the user meant to keep.
+export function stopBackgroundForUser(
+  tasks: BackgroundTasks | null,
+  args: string,
+): { stopped: { id: number; command: string }[] } | { refused: string } {
+  const arg = args.trim();
+  const running = tasks?.runningList() ?? [];
+  const listing = backgroundRunningPhrase(running.filter(t => !t.stopping));
+  if (arg === '') {
+    const stopped = tasks?.killAll() ?? [];
+    return stopped.length > 0 ? { stopped } : { refused: listing };
+  }
+  if (!/^\d+$/.test(arg)) {
+    return { refused: `/bg takes one task id, or nothing to stop them all. ${listing}` };
+  }
+  const id = Number(arg);
+  const one = tasks?.stop(id);
+  if (one) return { stopped: [one] };
+  return {
+    refused: running.some(t => t.id === id)
+      ? `Background task ${id} was already stopped.`
+      : `No background task ${id} is running. ${listing}`,
+  };
 }
 
 // The line under a slow `bash` result while background_task is offered. In the payload, never the

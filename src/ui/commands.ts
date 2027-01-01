@@ -106,7 +106,8 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: 'bg',
-    desc: 'stop the background tasks the running turn is waiting on, without ending the turn',
+    args: '[id]',
+    desc: 'stop the background tasks the running turn is waiting on (or one, by id), without ending the turn',
   },
   {
     name: 'resume',
@@ -139,7 +140,7 @@ export function isSaveCommand(input: string): boolean {
   return /^\/save(?:\s|$)/i.test(input.trim());
 }
 
-// Whether a submitted line is `/bg`, the same whole-word match: it runs at once for `/save`'s
+// Whether a submitted line is `/bg` (with or without a task id), the same whole-word match: it runs at once for `/save`'s
 // reason (#1520) — a turn held for a background task is exactly when the user needs it, and queued
 // behind that turn it would act on a task the turn has already stopped.
 export function isBackgroundStopCommand(input: string): boolean {

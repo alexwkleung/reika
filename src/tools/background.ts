@@ -1,7 +1,7 @@
 import type { Tool } from '../types.js';
 import { clearBashCommand, execStream, withTreeChanges } from './bash.js';
 import { snapshotTree } from './_treediff.js';
-import { backgroundStopReceipt } from '../agent/backgroundtasks.js';
+import { backgroundRunningPhrase, backgroundStopReceipt } from '../agent/backgroundtasks.js';
 
 // #1174: on by default, REIKA_BACKGROUND_TASK=0 takes this tool out of agent mode's list.
 // Read per call like REIKA_ASK, and only ever at session start by the tool list, which is part of
@@ -94,12 +94,12 @@ export const stopBackgroundTaskTool: Tool = {
         summary: `Not stopped: no background tasks run in this turn (asked for task ${String(args.id)})`,
       };
     }
-    const listing = (): string => {
-      const running = tasks.runningList();
-      return running.length === 0
-        ? 'No background tasks are running.'
-        : `Still running: ${running.map(t => `task ${t.id} (\`${t.command}\`)`).join(', ')}.`;
-    };
+    // What the model can still act on. A task it just stopped stays in the registry until its
+    // stream settles, and is left out here: it cannot be stopped again, and named as still running
+    // right after "no task 1 is running" (a second stop in the same round) it reads as a contradiction.
+    const live = (): { id: number; command: string }[] =>
+      tasks.runningList().filter(t => !t.stopping);
+    const listing = (): string => backgroundRunningPhrase(live());
     if (!Number.isInteger(id)) {
       return {
         summary: `Not stopped: the task id must be a whole number, got ${String(args.id)}. ${listing()}`,
@@ -107,7 +107,15 @@ export const stopBackgroundTaskTool: Tool = {
     }
     const stopped = tasks.stop(id);
     if (!stopped) {
-      return { summary: `Not stopped: no background task ${id} is running. ${listing()}` };
+      // Two ways to find nothing to stop: a task this turn (or the user's /bg) already stopped, and
+      // an id that never ran. The first still owes the model the rule that a stopped task is not a
+      // failed one to re-send; the second, what there is to stop instead.
+      const already = tasks.runningList().some(t => t.id === id && t.stopping);
+      return {
+        summary: already
+          ? `Background task ${id} was already stopped: its result will not arrive, and do not start it again unless you still need it.`
+          : `Not stopped: no background task ${id} is running. ${listing()}`,
+      };
     }
     return {
       summary:

@@ -612,6 +612,13 @@ export function execStream(
       if (settled) return;
       settled = true;
       cleanup();
+      // After a drained settle the pipes are still open — that is what the drain is for — and
+      // whatever holds them may write again. Nothing may come of it: a chunk past this point would
+      // reach `onProgress` for a call that has already resolved (the live tool block of whichever
+      // call is streaming by then), and would re-arm the idle timer `cleanup` just cleared. With no
+      // listener the stream keeps flowing and discards, so the writer is not held up on a full pipe.
+      proc.stdout.removeListener('data', append);
+      proc.stderr.removeListener('data', append);
       const rawOutput = buffer.join('');
       const capped = totalBytes >= MAX_PAYLOAD_BYTES;
       const truncated = capped ? '\n…(truncated)' : '';

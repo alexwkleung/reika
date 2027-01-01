@@ -16,7 +16,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   subgraph, or too wide for the pane, is shown as its source (#1526).
 - Something small has a good deal more to say (#1544).
 - A background task can now be stopped on its own, without ending the turn: `/bg` drops whichever
-  tasks the running turn is waiting on — and the busy label says so while the wait lasts — and the
+  tasks the running turn is waiting on, `/bg 2` only task 2 — and the busy label says so while the wait lasts — and the
   model can drop one it no longer needs with `stop_background_task`, naming the task id from the
   ledger. A stopped task is killed rather than failed, and its result never arrives (#1520, #1545).
 

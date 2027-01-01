@@ -247,6 +247,41 @@ describe('background_task in a turn', () => {
     expect(info(emitted).filter(l => l.startsWith('Background task'))).toEqual([]);
   });
 
+  it('recounts the hold when one of two tasks is stopped', async () => {
+    h.scripted = [
+      {
+        content: '',
+        toolCalls: ['echo a; sleep 30', 'echo b; sleep 31'].map((command, n) => ({
+          id: `bg${n}`,
+          name: 'background_task',
+          args: { command },
+        })),
+        finishReason: 'tool_calls',
+      },
+      { content: 'waiting', finishReason: 'stop' },
+    ];
+    let registry: Parameters<NonNullable<Parameters<typeof runTurn>[0]['onBackground']>>[0];
+    const counts: number[] = [];
+    await runTurn({
+      userInput: 'run both',
+      history: [],
+      bundle: makeBundle(),
+      config: makeConfig(),
+      tools: [backgroundTaskTool, stopBackgroundTaskTool, pauseTool, bashTool],
+      payloads: new PayloadStore(),
+      onMessage: () => {},
+      onBackground: background => {
+        registry = background ?? registry;
+      },
+      onBackgroundWait: n => {
+        counts.push(n);
+        if (n > 0) registry?.stop(n);
+      },
+      promptMode: 'agent',
+    });
+    expect(counts).toEqual([2, 1, 0]);
+  });
+
   it('refuses the same command while it runs, by either route, and still delivers the one copy', async () => {
     const command = 'sleep 0.4; echo only-once';
     h.scripted = [
