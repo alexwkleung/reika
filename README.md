@@ -167,4 +167,4 @@ If Reika is useful to you, consider supporting it via [GitHub Sponsors](https://
 
 ## Contact
 
-Bugs go to [GitHub Issues](https://github.com/alexwkleung/reika/issues), questions and ideas to [Discussions](https://github.com/alexwkleung/reika/discussions), and security reports go through [SECURITY.md](SECURITY.md). For anything else, email [hello@reikacode.com](mailto:hello@reikacode.com).
+Tried Reika? Say how it went in [the feedback thread](https://github.com/alexwkleung/reika/discussions/1536); one line is enough. Bugs go to [GitHub Issues](https://github.com/alexwkleung/reika/issues), questions and ideas to [Discussions](https://github.com/alexwkleung/reika/discussions), and security reports go through [SECURITY.md](SECURITY.md). For anything else, email [hello@reikacode.com](mailto:hello@reikacode.com).

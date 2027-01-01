@@ -154,6 +154,9 @@ Then, in the session: `/` lists the slash commands, `Shift+Tab` cycles modes, an
 everything. [Modes and commands](usage.md) covers each mode; [Configuration](configuration.md) is the
 full key list.
 
+Once you've tried it, or if you got stuck on the way, say how it went in
+[the feedback thread](https://github.com/alexwkleung/reika/discussions/1536). One line is enough.
+
 ## From a checkout
 
 For running a version you're changing:

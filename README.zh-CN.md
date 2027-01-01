@@ -167,4 +167,4 @@ Apache License 2.0。见 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。
 
 ## 联系
 
-Bug 请提交到 [GitHub Issues](https://github.com/alexwkleung/reika/issues)，问题和想法请发到 [Discussions](https://github.com/alexwkleung/reika/discussions)，安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。其他事情可以发邮件到 [hello@reikacode.com](mailto:hello@reikacode.com)。
+用过 Reika？欢迎在[反馈帖](https://github.com/alexwkleung/reika/discussions/1536)里说说感受，一句话就够。Bug 请提交到 [GitHub Issues](https://github.com/alexwkleung/reika/issues)，问题和想法请发到 [Discussions](https://github.com/alexwkleung/reika/discussions)，安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。其他事情可以发邮件到 [hello@reikacode.com](mailto:hello@reikacode.com)。
