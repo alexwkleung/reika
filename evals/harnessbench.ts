@@ -7,7 +7,13 @@ import type { AddressInfo } from 'node:net';
 // much of each request an engine's prefix cache could reuse — never how well a model does.
 
 export type ScriptedCall = { name: string; args: Record<string, unknown> };
-export type ScriptedReply = { content?: string; reasoning?: string; toolCalls?: ScriptedCall[] };
+export type ScriptedReply = {
+  content?: string;
+  reasoning?: string;
+  toolCalls?: ScriptedCall[];
+  // Answer with this HTTP status instead of a stream.
+  failWith?: number;
+};
 
 type ChatMessage = { role: string; [key: string]: unknown };
 export type ChatBody = {
@@ -27,20 +33,28 @@ export type MockModel = {
 // the mock reports chars/3, deterministic, and the bench exercises the calibrated path.
 const MOCK_CHARS_PER_TOKEN = 3;
 
-export async function startMockModel(reply: (body: ChatBody) => ScriptedReply): Promise<MockModel> {
+export async function startMockModel(
+  reply: (body: ChatBody) => ScriptedReply | Promise<ScriptedReply>,
+  // Awaited once the reply's text and calls are sent and before its finish reason.
+  beforeFinish?: (reply: ScriptedReply) => Promise<void>,
+): Promise<MockModel> {
   const requests: ChatBody[] = [];
   let callSeq = 0;
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', chunk => (raw += chunk));
-    req.on('end', () => {
+    req.on('end', async () => {
       if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) {
         res.writeHead(404).end();
         return;
       }
       const body = JSON.parse(raw) as ChatBody;
       requests.push(body);
-      const out = reply(body);
+      const out = await reply(body);
+      if (out.failWith) {
+        res.writeHead(out.failWith).end('scripted failure');
+        return;
+      }
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (chunk: unknown): void => void res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       if (out.reasoning) send({ choices: [{ delta: { reasoning_content: out.reasoning } }] });
@@ -63,6 +77,7 @@ export async function startMockModel(reply: (body: ChatBody) => ScriptedReply): 
           ],
         }),
       );
+      await beforeFinish?.(out);
       const promptTokens = Math.ceil(raw.length / MOCK_CHARS_PER_TOKEN);
       send({
         choices: [{ delta: {}, finish_reason: out.toolCalls?.length ? 'tool_calls' : 'stop' }],
