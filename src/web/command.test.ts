@@ -10,6 +10,9 @@ import { runWeb, terminalLink, WINDOW_TIMINGS, type WebHandle, type WebIo } from
 import { parseWebArgs } from './webargs.js';
 import { MAX_BACKOFF_MS } from './client/eventstream.js';
 import { PROTOCOL_VERSION, type ServerEvent } from './protocol.js';
+import { resumeLine } from '../ui/resumeline.js';
+import { projectHistoryDir } from '../store/sessions.js';
+import chalk from 'chalk';
 
 describe('parseWebArgs', () => {
   it('is null unless the first word is web', () => {
@@ -667,6 +670,34 @@ describe('--continue and --resume', () => {
     expect(await t.run.done).toBe(0);
     expect(t.session().loadHistory).not.toHaveBeenCalled();
     expect(t.session().mcp.close).toHaveBeenCalled();
+  });
+
+  it('leaves the resume line in the terminal, painted like the TUI’s', async () => {
+    // In this project's own history dir: only then does the session carry on in its file, which is
+    // what makes it nameable at exit.
+    const dir = projectHistoryDir('/repo/app');
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, '2026-12-01T00-00-00-000Z-8d90ed.jsonl');
+    await writeFile(path, ['{"version":1}', '{"role":"user","content":"hi"}'].join('\n'));
+    const level = chalk.level;
+    chalk.level = 3;
+    try {
+      const t = await start({
+        resume: { kind: 'entry', entry: { path, savedAt: '2026-12-01', messageCount: 1 } },
+      });
+      // Let the resume settle before the exit, as a user would.
+      await vi.waitFor(() => expect(t.session().loadHistory).toHaveBeenCalled());
+      await t.run.shutdown();
+      const line = t.out.at(-1)!;
+      expect(line).toBe(resumeLine('reika web --resume 8d90ed'));
+      // The label is styled, not bare: the grey the TUI exits with.
+      expect(line).toMatch(
+        /\x1b\[[\d;]*mResume this session:\x1b\[[\d;]*m reika web --resume 8d90ed\n$/,
+      );
+    } finally {
+      chalk.level = level;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('exits with an error when the file cannot be read', async () => {
