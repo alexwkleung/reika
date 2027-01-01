@@ -37,6 +37,8 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
   was written another way: `npm test 2>&1 | tail -20`, `cd <project dir> && npm test` and
   `pnpm test` are all refused while `npm test` runs (`npx vitest run` and `npm test -- file` are
   not, since what they run is not the same) (#1519, #1534).
+- The history drawer on the web page dates sessions older than a week by your local day. It used the
+  UTC date, so an evening session could show the next day (#1540).
 
 ## [0.21.0] - 2026-12-30
 
