@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WireSessionEntry, WireSessionList } from '../protocol.js';
 import { filterPlaceholder, listNote, savedAgo, sessionMeta, sessionTitle } from './sessionlist.js';
 
@@ -19,6 +19,8 @@ const list = (over: Partial<WireSessionList> = {}): WireSessionList => ({
 });
 
 describe('savedAgo', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it.each([
     [5, 'just now'],
     [59, 'just now'],
@@ -36,6 +38,15 @@ describe('savedAgo', () => {
   it('reads a time ahead of the clock as just now, and a bad date as nothing', () => {
     expect(savedAgo(at(-30), now)).toBe('just now');
     expect(savedAgo('soon', now)).toBe('');
+  });
+
+  it.each([
+    ['America/Edmonton', '2026-11-02T03:45:00Z', '2026-11-01'],
+    ['UTC', '2026-11-02T03:45:00Z', '2026-11-02'],
+    ['Asia/Tokyo', '2026-11-02T20:00:00Z', '2026-11-03'],
+  ])('dates an old session by the local day in %s', (tz, savedAt, text) => {
+    vi.stubEnv('TZ', tz);
+    expect(savedAgo(savedAt, now)).toBe(text);
   });
 });
 
