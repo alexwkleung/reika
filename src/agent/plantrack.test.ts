@@ -880,3 +880,47 @@ describe('a numbered answer to a follow-up question is not a plan', () => {
     expect(latestPlanMarker(history)?.steps).toHaveLength(2);
   });
 });
+
+describe('deletion-only edits do not check off additive steps (#1516)', () => {
+  const removeOneLine = { added: 0, removed: 1 };
+
+  it.each([
+    ['Add an undo stack to `src/a.ts`', 'src/a.ts'],
+    ['Add a merge helper in `src/a.ts`', 'src/a.ts'],
+    ['Add a guard to src/remove.ts', 'src/remove.ts'],
+    ['Add a dropdown to `src/a.ts`', 'src/a.ts'],
+  ])('keeps %s unchecked after a deletion-only edit', (text, file) => {
+    const steps = parsePlanSteps(`1. ${text}`);
+    expect(applyEdit(steps, file, undefined, removeOneLine)).toBeNull();
+    expect(steps[0].done).toBe(false);
+  });
+
+  it('does not check off an additive step for deleted binary or empty files', () => {
+    const steps = parsePlanSteps(
+      '1. Add a logo to `assets/logo.png`\n2. Add notes to `docs/empty.md`',
+    );
+    applyTreeChanges(steps, {
+      files: [
+        { path: 'assets/logo.png', kind: 'deleted', hunks: [], added: 0, removed: 0 },
+        { path: 'docs/empty.md', kind: 'deleted', hunks: [], added: 0, removed: 0 },
+      ],
+      more: 0,
+    });
+    expect(steps[0].done).toBe(false);
+    expect(steps[1].done).toBe(false);
+  });
+
+  it('still checks off real removal steps', () => {
+    const steps = parsePlanSteps(
+      '1. Remove the unused flag from `src/a.ts`\n2. Delete `assets/old.png`',
+    );
+    expect(applyEdit(steps, 'src/a.ts', undefined, removeOneLine)).toEqual({ index: 0, by: 'path' });
+    expect(
+      applyTreeChanges(steps, {
+        files: [{ path: 'assets/old.png', kind: 'deleted', hunks: [], added: 0, removed: 0 }],
+        more: 0,
+      }),
+    ).toEqual({ index: 1, by: 'path' });
+    expect(steps.every(s => s.done)).toBe(true);
+  });
+});

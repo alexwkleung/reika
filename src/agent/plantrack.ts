@@ -146,6 +146,9 @@ const MAX_SNIPPETS_PER_STEP = 6;
 // over-match (`drop` in dropdown, `mov` in movie); a move, rename, inline or extract deletes on one
 // side, so those count too. Read on the step's prose only — code in a fence or a backtick span
 // (`delete obj.key`) is not a request.
+const ADDITIVE_LEAD =
+  /^\s*(?:\d+[.)]\s*|step\s+\d+[:.)—–-]\s*)?[*_]*\s*(?:add|create|implement|support)\b/i;
+
 const REMOVAL_INTENT =
   /\b(?:remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing|ion)|drop(?:s|ped|ping)?|strip(?:s|ped|ping)?|prun(?:e|es|ed|ing)|eliminat(?:e|es|ed|ing|ion)|get(?:ting)? rid|clean(?:s|ed|ing)?[ -]?up|unused|dead code|revert(?:s|ed|ing)?|undo(?:es|ing)?|mov(?:e|es|ed|ing)|renam(?:e|es|ed|ing)|inlin(?:e|es|ed|ing)|extract(?:s|ed|ing)?|consolidat(?:e|es|ed|ing)|merg(?:e|es|ed|ing)|de-?dup\w*|simplif(?:y|ies|ied|ying)|trim(?:s|med|ming)?|collaps(?:e|es|ed|ing)|shorten(?:s|ed|ing)?)\b/i;
 
@@ -216,7 +219,9 @@ function extractStepRefs(body: string): {
   }
   const prose = noFences.replace(/`[^`\n]*`/g, ' ');
   for (const m of prose.matchAll(BARE_PATH)) addPath(m[1]);
-  return { paths, snippets, commands, removes: REMOVAL_INTENT.test(prose) };
+  const proseNoPaths = prose.replace(BARE_PATH, ' ');
+  const removes = !ADDITIVE_LEAD.test(proseNoPaths) && REMOVAL_INTENT.test(proseNoPaths);
+  return { paths, snippets, commands, removes };
 }
 
 // A top-level bullet line. `+` is deliberately excluded — unfenced diff lines start with it.
@@ -312,7 +317,7 @@ function pathsMatch(planPath: string, editedPath: string): boolean {
 export type StepMatch = { index: number; by: 'path' | 'content' };
 
 // What an edit changed: the diff's own line counts. Absent when a message carries none.
-export type EditCounts = { added: number; removed: number };
+export type EditCounts = { added: number; removed: number; kind?: string };
 
 // The diff's changed lines (`+ `/`- `), prefix dropped. Context rows are left out: a snippet in
 // the three lines around an edit is code the edit sat beside, not code it wrote or replaced.
@@ -341,7 +346,9 @@ export function applyEdit(
   diffText?: string,
   counts?: EditCounts,
 ): StepMatch | null {
-  const deletionOnly = counts !== undefined && counts.added === 0 && counts.removed > 0;
+  const deletionOnly =
+    counts !== undefined &&
+    (counts.kind === 'deleted' || (counts.added === 0 && counts.removed > 0));
   const eligible = (s: PlanStep) => !s.done && !s.waived && (!deletionOnly || s.removes === true);
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
