@@ -3,7 +3,9 @@ import { exitAfterDrain } from '../drainexit.js';
 import type { LaunchResume } from '../store/launchresume.js';
 import { App } from './App.js';
 import { createSyncedStdout } from './syncframe.js';
-import { theme, themeChalk } from './theme.js';
+import { resumeLine } from './resumeline.js';
+
+export { resumeLine };
 
 export function startTui(opts: { profile?: string; resume?: LaunchResume } = {}): void {
   let resumeWith: string | null = null;
@@ -29,10 +31,6 @@ export function startTui(opts: { profile?: string; resume?: LaunchResume } = {})
     if (resumeWith) process.stdout.write(resumeLine(resumeWith));
     return exitAfterDrain(code);
   });
-}
-
-export function resumeLine(command: string): string {
-  return `\n${themeChalk(theme.secondary)('Resume this session:')} ${command}\n`;
 }
 
 // Explicit, because waiting for the event loop to empty also waits for whatever is in flight: a

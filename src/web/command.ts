@@ -6,6 +6,7 @@ import { startMode, type LastState } from '../laststate.js';
 import type { createSession } from '../session.js';
 import type { Config, Mode } from '../types.js';
 import { theme, themeChalk } from '../ui/theme.js';
+import { resumeLine } from '../ui/resumeline.js';
 import { PACKAGE_ROOT } from '../version.js';
 import { clientAssets } from './assets.js';
 import { createWebBridge } from './bridge.js';
@@ -196,7 +197,7 @@ export async function runWeb(args: WebArgs, io: WebIo): Promise<WebHandle | numb
           { launch: io.cwd, current: session!.bundle.cwd },
           'reika web',
         );
-        if (command) io.stdout(`Resume this session: ${command}\n`);
+        if (command) io.stdout(resumeLine(command));
       } finally {
         resolveDone(code);
       }
