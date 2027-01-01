@@ -40,7 +40,7 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - The history drawer on the web page dates sessions older than a week by your local day. It used the
   UTC date, so an evening session could show the next day (#1540).
 - A `<br>` on a line of its own in a reply or a thought is no longer printed as text, and `</br>` is
-  read as a line break too, in the terminal and on the web page.
+  read as a line break too, in the terminal and on the web page (#1542).
 
 ## [0.21.0] - 2026-12-30
 
