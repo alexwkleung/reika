@@ -1594,7 +1594,14 @@ export function createController(opts: {
       append(
         echo,
         ...('refused' in outcome
-          ? [{ role: 'system' as const, content: outcome.refused }]
+          ? [
+              {
+                role: 'system' as const,
+                tone: 'info' as const,
+                emphasis: 'lead' as const,
+                content: outcome.refused,
+              },
+            ]
           : outcome.stopped.map(t => ({
               role: 'system' as const,
               tone: 'info' as const,

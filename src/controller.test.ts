@@ -3808,10 +3808,10 @@ describe('controller.submit', () => {
       const aborted = (): boolean[] => signals.map(s => s.aborted);
 
       expect(await reply('/bg 7')).toBe(
-        'No background task 7 is running. Still running: task 1 (`npm test`), task 2 (`npm run dev`).',
+        'Background task 7 is not running — still running: task 1 (`npm test`), task 2 (`npm run dev`).',
       );
       expect(await reply('/bg dev')).toMatch(
-        /^\/bg takes one task id, or nothing to stop them all\./,
+        /^\/bg takes one task id, or none for all — still running: /,
       );
       expect(aborted()).toEqual([false, false]);
 
@@ -3819,7 +3819,9 @@ describe('controller.submit', () => {
         'Background task 2 stopped by you: npm run dev (the turn continues).',
       );
       expect(aborted()).toEqual([false, true]);
-      expect(await reply('/bg 2')).toBe('Background task 2 was already stopped.');
+      expect(await reply('/bg 2')).toBe(
+        'Background task 2 was already stopped — its result will not arrive.',
+      );
       expect(controller.getSnapshot().status).toBe('busy');
 
       expect(await reply('/bg')).toBe(
@@ -3833,7 +3835,12 @@ describe('controller.submit', () => {
       await controller.submit('/bg', inputFront().front);
       expect(controller.messages).toEqual([
         { role: 'user', content: '/bg', meta: true },
-        { role: 'system', content: 'No background tasks are running.' },
+        {
+          role: 'system',
+          tone: 'info',
+          emphasis: 'lead',
+          content: 'No background tasks are running.',
+        },
       ]);
     });
 

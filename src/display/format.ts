@@ -150,7 +150,7 @@ const TOOL_LABELS: Record<string, string> = {
   background_task: 'Background',
   // The family's second call (#1520): its args are only the id, so the label has to say what the
   // id belongs to — `Stop (id: 1)` on its own names nothing.
-  stop_background_task: 'Stop background',
+  stop_background_task: 'Stop Background',
 };
 
 export function toolLabel(name: string): string {
@@ -162,9 +162,9 @@ export function toolLabel(name: string): string {
 
 // The palette slot a call's glyph is drawn in. Every call is `tool` grey but `background_task`,
 // whose result does not land under its row: it arrives later as an `info` receipt, so the glyph
-// takes that receipt's color and the two read as a pair. The label stays grey, as on every call.
+// takes that receipt's color and the two read as a pair. Its stop takes it as the same family. The label stays grey, as on every call.
 export function callGlyphSlot(name: string): 'tool' | 'info' {
-  return name === 'background_task' ? 'info' : 'tool';
+  return name === 'background_task' || name === 'stop_background_task' ? 'info' : 'tool';
 }
 
 // `fs__read_file` → `fs:read_file`. The first `__` after the prefix is the one the namespace
@@ -298,11 +298,13 @@ const MOVED_LABEL = /^Moved to background(?=:)/;
 // A `background_task` launch (tools/background.ts): same family as MOVED_LABEL, and the receipt it
 // pairs with is `info` too. The id rides in the label so the tint never breaks mid-phrase.
 const STARTED_LABEL = /^Started background task \d+(?=:)/;
+const STOPPED_LABEL = /^Stopped background task \d+(?=:)/;
 const OUTCOME_LABELS = [
   [FAILED_LABEL, 'error'],
   [REFUSED_LABEL, 'warn'],
   [MOVED_LABEL, 'info'],
   [STARTED_LABEL, 'info'],
+  [STOPPED_LABEL, 'info'],
 ] as const;
 
 // The words of a result summary that say the call went wrong, or has not finished. A non-zero exit is a warning, not an

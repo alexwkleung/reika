@@ -90,6 +90,7 @@ describe('formatTokensPerSecond', () => {
 describe('callGlyphSlot', () => {
   it('marks only a background call with the info slot', () => {
     expect(callGlyphSlot('background_task')).toBe('info');
+    expect(callGlyphSlot('stop_background_task')).toBe('info');
     expect(callGlyphSlot('bash')).toBe('tool');
     expect(callGlyphSlot('subagent')).toBe('tool');
   });
@@ -115,7 +116,7 @@ describe('toolLabel', () => {
 
   // #1520: its only argument is a task id, so the label has to name what the id is of.
   it('names the background stop after the pair it belongs to', () => {
-    expect(toolLabel('stop_background_task')).toBe('Stop background');
+    expect(toolLabel('stop_background_task')).toBe('Stop Background');
   });
 
   // MCP tools (#265) arrive as `mcp__server__tool`; the chip is read by a human, who types
@@ -461,6 +462,13 @@ describe('outcomeRuns', () => {
     expect(toned('Background task not started: npm test (not available here; use bash)')).toEqual(
       [],
     );
+  });
+  it('marks a background task stop, and not a stop that found nothing', () => {
+    expect(outcomeRuns('Stopped background task 1: npm test — killed, not failed')).toEqual([
+      { text: 'Stopped background task 1', tone: 'info' },
+      { text: ': npm test — killed, not failed' },
+    ]);
+    expect(toned('Not stopped: no background task 7 is running.')).toEqual([]);
   });
   it('marks an MCP failure and a tool that threw', () => {
     const mcp = { text: 'mcp docs:find failed', tone: 'error' };

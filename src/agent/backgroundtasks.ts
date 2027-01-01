@@ -400,20 +400,22 @@ export function stopBackgroundForUser(
   const arg = args.trim();
   const running = tasks?.runningList() ?? [];
   const listing = backgroundRunningPhrase(running.filter(t => !t.stopping));
+  // After a ` — `, which ends the words the front ends tint (`noticeLead`).
+  const detail = listing[0]!.toLowerCase() + listing.slice(1);
   if (arg === '') {
     const stopped = tasks?.killAll() ?? [];
     return stopped.length > 0 ? { stopped } : { refused: listing };
   }
   if (!/^\d+$/.test(arg)) {
-    return { refused: `/bg takes one task id, or nothing to stop them all. ${listing}` };
+    return { refused: `/bg takes one task id, or none for all — ${detail}` };
   }
   const id = Number(arg);
   const one = tasks?.stop(id);
   if (one) return { stopped: [one] };
   return {
     refused: running.some(t => t.id === id)
-      ? `Background task ${id} was already stopped.`
-      : `No background task ${id} is running. ${listing}`,
+      ? `Background task ${id} was already stopped — its result will not arrive.`
+      : `Background task ${id} is not running — ${detail}`,
   };
 }
 
