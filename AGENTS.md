@@ -1108,6 +1108,7 @@ repetition tells you the _rate_ — so if the question is "does X happen", instr
 
 The boundaries that actually bite:
 
+- **A refactor of the turn loop is checked against the old loop, not only the suite** (#1435): `npx tsx evals/loop-compare.ts` runs the same scripted turns through `main` and the working tree and prints the first difference in requests, callbacks, history, files or debug log. It finds a change, never a bug both builds share, and sees only the paths its scenarios drive, so add a scenario for a block before moving it.
 - **An eval cannot answer a frequency question.** `evals/fixtures/09-10` show a model follows a
   spill locator when the answer is only in the artifact; nothing in them says what share of a
   week's `bash` calls exceed 64KB, which is the number that sizes the window. That is why
