@@ -2,7 +2,7 @@
 
 > 本页是[英文页面](../support.md)的简体中文译文。英文为准，译文可能滞后。
 
-<!-- translated-from: fccdde4 -->
+<!-- translated-from: 8fffb35 -->
 
 [← README](../../README.md)
 
@@ -24,6 +24,7 @@ Reika 以 [Apache 2.0 许可证](../../LICENSE)免费开源，由一位独立开
 
 ## 其他可以出力的方式
 
+- **说说用得怎么样。** 在[反馈帖](https://github.com/alexwkleung/reika/discussions/1536)里写一句话就够，装到一半放弃了也可以说。
 - **报告出问题的地方。** 一份带有复现步骤、所用模型和推理引擎的 bug 报告，比大多数补丁更有价值。[issue 模板](../../.github/ISSUE_TEMPLATE/issue.md)要的正是这些。
 - **分享一个尚未列出的模型上的运行结果。** [已测试的模型](models.md)来自真实运行；在一个还没人试过的模型上，哪些跑通了、哪些没跑通，两种结果都有用。
 - **参与贡献。** 先读 [CONTRIBUTING.md](../../CONTRIBUTING.md)，里面讲了环境搭建、约定，以及什么样的改动更容易被接受。
