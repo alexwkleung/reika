@@ -274,6 +274,24 @@ describe('renderMarkdown HTML formatting tags', () => {
 
   it('breaks the line at <br>, which has no closer to wait for', () => {
     expect(renderMarkdown('one<br>two<br/>three', 80)).toBe('one\ntwo\nthree');
+    expect(renderMarkdown('one</br>two', 80)).toBe('one\ntwo');
+  });
+
+  it('draws nothing for a break on a line of its own between blocks', () => {
+    for (const br of ['<br>', '</br>', '<br />', '<br><br>', '<br>\n<br>']) {
+      expect(renderMarkdown(`${br}\n\nnext`, 80)).toBe('next');
+      expect(renderMarkdown(`para\n\n${br}\n\nnext`, 80)).toBe('para\n\nnext');
+      // With no blank line after it, marked would take the next line in as raw HTML.
+      expect(renderMarkdown(`${br}\n**bold**`, 80)).toBe(renderMarkdown('**bold**', 80));
+      expect(renderMarkdown(`- a\n\n  ${br.replace('\n', '\n  ')}\n\n  b`, 80)).toBe(
+        renderMarkdown('- a\n\n  b', 80),
+      );
+      expect(renderReasoningMarkdown(`## Scope\n${br}\n\nnext`, 80)).toBe('Scope\n\nnext');
+    }
+  });
+
+  it('keeps a break on its own line in a code block', () => {
+    expect(stripAnsi(renderMarkdown('```\n<br>\n```', 80))).toBe('<br>');
   });
 
   it('breaks the line inside a table cell and sizes the column to its longest line', () => {

@@ -28,8 +28,8 @@ describe('htmlTag', () => {
     expect(htmlTag('</code>')).toEqual({ kind: 'close', format: 'code' });
   });
 
-  it('reads <br> written either way', () => {
-    for (const tag of ['<br>', '<br/>', '<br />', '<BR>'])
+  it('reads <br> however it is written', () => {
+    for (const tag of ['<br>', '<br/>', '<br />', '<BR>', '</br>', '</BR>'])
       expect(htmlTag(tag)).toEqual({ kind: 'br' });
   });
 
@@ -49,6 +49,7 @@ describe('htmlTag', () => {
       '<Code>',
       '</Strong>',
       '<Br />',
+      '</Br>',
     ]) {
       expect(htmlTag(tag)).toBeNull();
     }
