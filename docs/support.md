@@ -25,6 +25,8 @@ GitHub Sponsors accepts sponsorships from organizations as well as from individu
 
 ## Other ways to help
 
+- **Say how it went.** One line in [the feedback thread](https://github.com/alexwkleung/reika/discussions/1536) is
+  enough, including if you gave up at setup.
 - **Report what broke.** A bug report with the steps to reproduce it, the model and the inference
   engine is worth more than most patches. The [issue template](../.github/ISSUE_TEMPLATE/issue.md)
   asks for exactly that.
