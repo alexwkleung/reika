@@ -26,6 +26,7 @@ import type { QueuedMessage } from './agent/busyqueue.js';
 import type { ImageAttachment } from './agent/attachments.js';
 import type * as PastedUrls from './agent/pastedurls.js';
 import { IMPLEMENT_MODES } from './agent/turncommands.js';
+import { BackgroundTasks } from './agent/backgroundtasks.js';
 import { MODE_BANNERS } from './agent/modes.js';
 import type * as Bash from './tools/bash.js';
 import type * as Identity from './ui/identity.js';
@@ -3742,6 +3743,52 @@ describe('controller.submit', () => {
       controller.setStatus('busy');
       await controller.submit('/save', inputFront().front);
       expect(controller.getSnapshot().history).toEqual(['/save']);
+    });
+
+    // #1520: the user's lever on a hung background task. It runs at once for /save's reason — a turn
+    // held for the task is exactly when it is needed — and it stops the task, never the turn.
+    it('runs /bg mid-turn instead of queueing it, and leaves the turn running', async () => {
+      const { controller, session } = idle();
+      const background = new BackgroundTasks();
+      let seen: AbortSignal | undefined;
+      background.start('echo alive; sleep 30', signal => {
+        seen = signal;
+        return new Promise(resolve =>
+          signal.addEventListener('abort', () => resolve({ summary: 'Bash aborted' })),
+        );
+      });
+      session!.turn = async (_text, opts) => {
+        opts.onTurnStart?.();
+        opts.events?.onBackground?.(background);
+        // Held, as a turn waiting on its background task is.
+        return new Promise<Message[]>(() => {});
+      };
+      void controller.submit('run the tests', inputFront().front);
+      await new Promise(r => setTimeout(r, 0));
+      expect(controller.getSnapshot().status).toBe('busy');
+      await controller.submit('/bg', inputFront().front);
+      expect(seen?.aborted).toBe(true);
+      expect(controller.getSnapshot().queue).toEqual([]);
+      expect(controller.getSnapshot().status).toBe('busy');
+      expect(controller.messages).toEqual(
+        expect.arrayContaining([
+          {
+            role: 'system',
+            tone: 'info',
+            emphasis: 'lead',
+            content: 'Background task 1 stopped by you: echo alive; sleep 30 (the turn continues).',
+          },
+        ]),
+      );
+    });
+
+    it('says so for /bg with nothing running', async () => {
+      const { controller } = idle();
+      await controller.submit('/bg', inputFront().front);
+      expect(controller.messages).toEqual([
+        { role: 'user', content: '/bg', meta: true },
+        { role: 'system', content: 'No background tasks are running.' },
+      ]);
     });
 
     it('keeps it across /new', async () => {

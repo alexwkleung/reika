@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMMANDS, isSaveCommand, planWritten } from './commands.js';
+import { COMMANDS, isBackgroundStopCommand, isSaveCommand, planWritten } from './commands.js';
 import { isImplementCommand } from '../agent/turncommands.js';
 import { MODE_CYCLE, modeTakesPrompt } from '../agent/modes.js';
 import type { Message } from '../types.js';
@@ -99,6 +99,26 @@ describe('isSaveCommand', () => {
     expect(isSaveCommand('/save-notes')).toBe(false);
     expect(isSaveCommand('save')).toBe(false);
     expect(isSaveCommand('')).toBe(false);
+  });
+});
+
+// #1520: the user's lever on a hung background task, routed past the busy queue like /save.
+describe('isBackgroundStopCommand', () => {
+  it('is registered so it autocompletes and shows in suggestions', () => {
+    const bg = COMMANDS.find(c => c.name === 'bg');
+    expect(bg).toBeDefined();
+    expect(bg?.desc).toMatch(/background tasks/i);
+    // It takes nothing: a stray word must not make it look like it has an argument.
+    expect(bg?.args).toBeUndefined();
+  });
+
+  it('matches /bg alone, whole-word, ignoring case and padding', () => {
+    expect(isBackgroundStopCommand('/bg')).toBe(true);
+    expect(isBackgroundStopCommand('  /BG ')).toBe(true);
+    expect(isBackgroundStopCommand('/bgs')).toBe(false);
+    expect(isBackgroundStopCommand('/bg-stop')).toBe(false);
+    expect(isBackgroundStopCommand('bg')).toBe(false);
+    expect(isBackgroundStopCommand('/save')).toBe(false);
   });
 });
 

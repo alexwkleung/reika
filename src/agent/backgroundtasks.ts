@@ -246,6 +246,17 @@ export class BackgroundTasks {
     await Promise.all([...this.running.values()].map(t => t.done));
   }
 
+  // Stops one task by id, and returns what it stopped for the receipt (#1520). The task is killed,
+  // not failed: its result is never pushed to `finished` (its signal is aborted, which `start`
+  // checks), so nothing is delivered for it and it does not count as finished. Undefined when the
+  // id is not running — an unknown id, or one already stopped.
+  stop(id: number): { id: number; command: string } | undefined {
+    const t = this.running.get(id);
+    if (!t || t.controller.signal.aborted) return undefined;
+    t.controller.abort();
+    return { id: t.id, command: t.command };
+  }
+
   // Stops everything still running and returns what was stopped, for the user's receipt.
   // A task the turn's ctrl-c already stopped is not listed: the user stopped it and knows.
   killAll(): { id: number; command: string }[] {
@@ -257,8 +268,12 @@ export class BackgroundTasks {
 
 // The model's copy of what is still running, in the regenerated suffix (or the trailing note), so a
 // task whose launch has aged out of the window is not forgotten — and not started a second time.
+// `canStop` names the stop tool (#1520), the way the slow-bash footer names background_task: a
+// registry can exist without the tool being offered (REIKA_BACKGROUND_TASK=0 with the auto route
+// on), and a ledger naming a tool the turn does not have is worse than one that says nothing.
 export function buildBackgroundTaskLedger(
   running: { id: number; command: string; elapsedMs: number }[],
+  canStop = false,
 ): string | undefined {
   if (running.length === 0) return undefined;
   return [
@@ -267,7 +282,10 @@ export function buildBackgroundTaskLedger(
       t => `- task ${t.id}: \`${t.command}\` (running ${formatDurationMs(t.elapsedMs)})`,
     ),
     'Their results arrive in a later message when they finish. Keep working on what does not ' +
-      'depend on them; do not start them again or wait for them.',
+      'depend on them; do not start them again or wait for them.' +
+      (canStop
+        ? ' To stop one you no longer need, call stop_background_task with its task id.'
+        : ''),
   ].join('\n');
 }
 
@@ -333,6 +351,19 @@ export function backgroundReceipt(t: FinishedTask): string {
     ? `; changed ${files.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
     : '';
   return `Background task ${t.id} finished: ${t.command} (${status}${formatDurationMs(t.durationMs)}${changed})`;
+}
+
+// The user's one-line receipt for a task that was stopped rather than finished (#1520). Two
+// spellings because who stopped it is the whole difference to the reader: the model dropping a task
+// it no longer needs is news, and the user's own /bg is not. Killed, never "failed" — nothing about
+// the command is known, and its result will never arrive, so nothing is delivered for it.
+export function backgroundStopReceipt(
+  t: { id: number; command: string },
+  by: 'user' | 'model',
+): string {
+  return by === 'user'
+    ? `Background task ${t.id} stopped by you: ${t.command} (the turn continues).`
+    : `Background task ${t.id} stopped: ${t.command} (the model stopped it).`;
 }
 
 // The line under a slow `bash` result while background_task is offered. In the payload, never the

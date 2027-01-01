@@ -113,6 +113,11 @@ describe('toolLabel', () => {
     expect(toolLabel('edit')).toBe('Edit');
   });
 
+  // #1520: its only argument is a task id, so the label has to name what the id is of.
+  it('names the background stop after the pair it belongs to', () => {
+    expect(toolLabel('stop_background_task')).toBe('Stop background');
+  });
+
   // MCP tools (#265) arrive as `mcp__server__tool`; the chip is read by a human, who types
   // `/server:tool` to invoke the same tool.
   it('spells an MCP tool the way its slash command does', () => {
@@ -143,6 +148,7 @@ describe('toolVerb', () => {
     expect(toolVerb('search')).toBe('Searching');
     expect(toolVerb('ask_user')).toBe('Asking');
     expect(toolVerb('subagent')).toBe('Delegating');
+    expect(toolVerb('stop_background_task')).toBe('Stopping');
   });
 
   it('gives an MCP call the verb its own summary starts with', () => {
@@ -341,9 +347,9 @@ describe('background chips', () => {
     expect(backgroundChipCount(0, 0)).toBe(0);
   });
 
-  it('names the wait the busy label shows while the turn is held', () => {
-    expect(backgroundWaitLabel(1)).toBe('Waiting for a background task');
-    expect(backgroundWaitLabel(3)).toBe('Waiting for 3 background tasks');
+  it('names the wait the busy label shows while the turn is held, and how to end it', () => {
+    expect(backgroundWaitLabel(1)).toBe('Waiting for a background task — /bg stops it');
+    expect(backgroundWaitLabel(3)).toBe('Waiting for 3 background tasks — /bg stops them');
   });
 });
 

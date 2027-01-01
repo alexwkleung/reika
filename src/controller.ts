@@ -8,6 +8,7 @@ import {
   type SubmitAnswers,
 } from './agent/busyqueue.js';
 import { frozenStreamMessage } from './agent/frozenstream.js';
+import { backgroundStopReceipt, type BackgroundTasks } from './agent/backgroundtasks.js';
 import { buildLaunchNotices } from './agent/launchnotices.js';
 import type { ShrinkCounts } from './agent/loop.js';
 import {
@@ -115,7 +116,7 @@ import {
 import { execStream } from './tools/bash.js';
 import { isOffline } from './tools/_net.js';
 import { clearIdentity, enableAnon, isAnon } from './ui/identity.js';
-import { COMMANDS, isSaveCommand } from './ui/commands.js';
+import { COMMANDS, isBackgroundStopCommand, isSaveCommand } from './ui/commands.js';
 import { expandPastes, type PastedText } from './display/pastes.js';
 import { buildModelTargets, type ModelTarget } from './ui/models.js';
 import type { CommandHints } from './display/commandhint.js';
@@ -651,6 +652,11 @@ export type Controller = {
   // Stops the turn, shell command or MCP call that is running, or the prompt still being expanded.
   // False when nothing was.
   abort(): boolean;
+  // Stops the background tasks the running turn is holding for, and leaves the turn itself alone
+  // (#1520): the only lever there was ctrl-c, which ends the turn and takes every task with it.
+  // Returns what it stopped, for the receipt; nothing when no task was running. It appends nothing
+  // of its own: the caller owns the lines, as `/bg`'s own branch does.
+  stopBackgroundTasks(): { id: number; command: string }[];
   // A line the user cleared without sending, kept for ↑ so an accidental clear costs nothing.
   keepDraft(line: string): void;
   // For a front end shutting down: aborts what runs and refuses every later turn, shell run and
@@ -763,6 +769,10 @@ export function createController(opts: {
   const listeners = new Set<() => void>();
   // Whatever is running: a turn, a shell command or an MCP call.
   let aborter: AbortController | null = null;
+  // The running turn's background registry (#1520), handed in by the loop when the turn builds it
+  // and cleared when the turn ends: it lives exactly as long as its turn, so /bg can only ever reach
+  // the tasks of the turn that is running.
+  let turnBackground: BackgroundTasks | null = null;
   // Shell-mode runs since the last prompt, prepended to the next one (agent/shellruns.ts).
   let heldShellRuns: ShellRun[] = [];
   // A hint the user declined once is noise the second time, and the user who wanted it typed the
@@ -1301,6 +1311,11 @@ export function createController(opts: {
           setLive({ backgroundRunning });
           front.events?.onBackgroundRunning?.(backgroundRunning);
         },
+        // Not forwarded to the front end: the registry is a live object, and a front end that wants
+        // one stopped asks the controller (`stopBackgroundTasks`), which is what /bg calls (#1520).
+        onBackground: background => {
+          turnBackground = background ?? null;
+        },
         onPlanProgress: steps => {
           // Copied: the loop mutates its tracker array in place.
           setLive({ plan: steps.map(step => ({ ...step })) });
@@ -1563,6 +1578,25 @@ export function createController(opts: {
     }
     if (name === 'save') {
       await controller.saveTranscript(args.trim().toLowerCase() === '--raw', echo);
+      return;
+    }
+    // /bg (#1520): drops the running turn's background tasks and nothing else. The tasks are per-turn
+    // and the registry is the turn's own, so an idle /bg has nothing to stop and says so rather than
+    // looking like it did something. The model is not sent a round about it: the user stopped waiting,
+    // and a round after that would be spent on work they just cancelled.
+    if (name === 'bg') {
+      const stoppedNow = controller.stopBackgroundTasks();
+      append(
+        echo,
+        ...(stoppedNow.length === 0
+          ? [{ role: 'system' as const, content: 'No background tasks are running.' }]
+          : stoppedNow.map(t => ({
+              role: 'system' as const,
+              tone: 'info' as const,
+              emphasis: 'lead' as const,
+              content: backgroundStopReceipt(t, 'user'),
+            }))),
+      );
       return;
     }
     // /approvals, /unattended and /anon (agent/togglecommands.ts). The bare command asks (#625);
@@ -1900,10 +1934,13 @@ export function createController(opts: {
     // /save runs immediately even while a turn is in flight (#226): the point of saving mid-run is
     // to snapshot the conversation the moment something looks off and hand it to another agent,
     // without aborting the turn to get there. It only reads the scrollback and the counts, nothing
-    // the loop is writing to. Every other command still waits: the rest either change what the
-    // running turn is doing (mode, model, cwd) or reset it. Before boot there is nothing to save.
+    // the loop is writing to. /bg runs immediately for the same reason (#1520): a turn held for a
+    // background task is exactly when the user wants it, and queued behind that turn it would be
+    // read after the turn had already stopped the task itself. Every other command still waits: the
+    // rest either change what the running turn is doing (mode, model, cwd) or reset it. Before boot
+    // there is nothing to save.
     const held = snapshot.status !== 'idle' || snapshot.preparing;
-    if (session && held && isSaveCommand(input)) {
+    if (session && held && (isSaveCommand(input) || isBackgroundStopCommand(input))) {
       front.onTaken(trimmed);
       recordHistory(trimmed);
       await runCommand(trimmed, front);
@@ -2735,6 +2772,7 @@ export function createController(opts: {
       aborter.abort();
       return true;
     },
+    stopBackgroundTasks: () => turnBackground?.killAll() ?? [],
     stop: () => {
       stopped = true;
       warmer.cancel('stop');

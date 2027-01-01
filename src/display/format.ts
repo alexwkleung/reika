@@ -148,6 +148,9 @@ const TOOL_LABELS: Record<string, string> = {
   ask_user: 'Ask',
   fetch_url: 'Fetch',
   background_task: 'Background',
+  // The family's second call (#1520): its args are only the id, so the label has to say what the
+  // id belongs to — `Stop (id: 1)` on its own names nothing.
+  stop_background_task: 'Stop background',
 };
 
 export function toolLabel(name: string): string {
@@ -193,6 +196,7 @@ const TOOL_VERBS: Record<string, string> = {
   ask_user: 'Asking',
   subagent: 'Delegating',
   background_task: 'Starting',
+  stop_background_task: 'Stopping',
 };
 
 // Anything unlisted still gets an honest row rather than none: the label is ephemeral and carries
@@ -394,8 +398,13 @@ export function streamStallLabel(
 }
 
 // The busy label while a turn is held for its background tasks (#1174), in both front ends.
+// It names the way out (#1520): the hold waits out bash's own ceiling, so a chatty hang — a watcher
+// or a dev server with a heartbeat, which never goes idle — can keep the user here for half an hour
+// with ctrl-c, and with it the whole turn, as the only thing to press. `/bg` stops the task and
+// leaves the turn running, and this label is where a user learns that while it matters.
 export function backgroundWaitLabel(tasks: number): string {
-  return tasks === 1 ? 'Waiting for a background task' : `Waiting for ${tasks} background tasks`;
+  const what = tasks === 1 ? 'a background task' : `${tasks} background tasks`;
+  return `Waiting for ${what} — /bg stops ${tasks === 1 ? 'it' : 'them'}`;
 }
 
 // The standing chip while the turn still has background tasks running (#1174), in both front ends.

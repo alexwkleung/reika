@@ -99,6 +99,31 @@ describe('BackgroundTasks', () => {
     expect(seen).toEqual([1, 2, 1, 0]);
   });
 
+  // #1520: what neither ctrl-c nor the turn's own exit could do — drop one task and keep the other.
+  it('stops one task by id, leaving the other running and delivered', async () => {
+    const tasks = new BackgroundTasks();
+    const first = deferred();
+    let watcherSignal: AbortSignal | undefined;
+    tasks.start('pnpm build', () => first.promise);
+    tasks.start('tail -f dev.log', signal => {
+      watcherSignal = signal;
+      return new Promise(resolve =>
+        signal.addEventListener('abort', () => resolve({ summary: 'Bash aborted' })),
+      );
+    });
+    expect(tasks.stop(2)).toEqual({ id: 2, command: 'tail -f dev.log' });
+    expect(watcherSignal?.aborted).toBe(true);
+    // Already stopped, and never a task at all: neither is a second stop.
+    expect(tasks.stop(2)).toBeUndefined();
+    expect(tasks.stop(9)).toBeUndefined();
+    first.resolve({ summary: 'Ran: pnpm build (0 bytes output)', exitCode: 0 });
+    await tasks.waitAll();
+    expect(tasks.runningCount()).toBe(0);
+    // The stopped one is not delivered and does not count as finished; the other one is both.
+    expect(tasks.takeFinished().map(t => t.id)).toEqual([1]);
+    expect(tasks.hasFinished()).toBe(false);
+  });
+
   it('reports the count when a bash call is moved to the background, and again when it ends', async () => {
     const tasks = new BackgroundTasks();
     const seen: number[] = [];
@@ -159,6 +184,16 @@ describe('buildBackgroundTaskLedger', () => {
     const text = buildBackgroundTaskLedger([{ id: 2, command: 'pnpm build', elapsedMs: 42_000 }]);
     expect(text).toContain('- task 2: `pnpm build` (running 42s)');
     expect(text).toContain('do not start them again or wait for them');
+  });
+
+  // The stop tool is named only where the turn has it: the registry also exists for the auto route
+  // with REIKA_BACKGROUND_TASK=0, where naming a tool the model cannot call costs it a round.
+  it('names the stop tool only when the turn offers it', () => {
+    const running = [{ id: 1, command: 'npm test', elapsedMs: 1000 }];
+    expect(buildBackgroundTaskLedger(running)).not.toContain('stop_background_task');
+    expect(buildBackgroundTaskLedger(running, true)).toContain(
+      'call stop_background_task with its task id',
+    );
   });
 });
 

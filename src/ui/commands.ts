@@ -105,6 +105,10 @@ export const COMMANDS: CommandSpec[] = [
     desc: 'save the full conversation to ~/.config/reika/history, even mid-turn (--raw skips redaction)',
   },
   {
+    name: 'bg',
+    desc: 'stop the background tasks the running turn is waiting on, without ending the turn',
+  },
+  {
     name: 'resume',
     args: '[all|root]',
     desc: 'resume a saved session — this project auto-saves as you go (chat mode: chats; all; root: the /save files)',
@@ -133,4 +137,11 @@ export function planWritten(messages: Message[]): boolean {
 // `/save-notes` still queue like anything else.
 export function isSaveCommand(input: string): boolean {
   return /^\/save(?:\s|$)/i.test(input.trim());
+}
+
+// Whether a submitted line is `/bg`, the same whole-word match: it runs at once for `/save`'s
+// reason (#1520) — a turn held for a background task is exactly when the user needs it, and queued
+// behind that turn it would act on a task the turn has already stopped.
+export function isBackgroundStopCommand(input: string): boolean {
+  return /^\/bg(?:\s|$)/i.test(input.trim());
 }

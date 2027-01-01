@@ -10,7 +10,7 @@ import { writeTool } from './write.js';
 import { bashTool, grindBashTool, minimalBashTool, readOnlyBashTool } from './bash.js';
 import { parallelSubagentTool, subagentTool } from './subagent.js';
 import { canRunSubagentsInParallel } from '../agent/parallelsubagents.js';
-import { backgroundTaskEnabled, backgroundTaskTool } from './background.js';
+import { backgroundTaskEnabled, backgroundTaskTool, stopBackgroundTaskTool } from './background.js';
 import { askUserTool } from './ask.js';
 import { fetchUrlTool } from './fetch.js';
 import { createSearchTool } from './search.js';
@@ -46,8 +46,10 @@ export function defaultTools(config?: Config, opts: ToolListOptions = {}): Tool[
   if (askEnabled()) tools.push(askUserTool);
   // Agent mode and grind (#1174): plan mode cannot mutate, and minimal is a fixed work surface whose
   // runs are what is being measured. Grind is not — its step 5 runs the suite, the slow command this
-  // tool exists for, so it carries the tool exactly as agent mode does.
-  if (backgroundTaskEnabled()) tools.push(backgroundTaskTool);
+  // tool exists for, so it carries the tool exactly as agent mode does. Its stop (#1520) goes with
+  // it and never without it: the pair is one capability, and the ledger names the stop only where
+  // the tool is in the list.
+  if (backgroundTaskEnabled()) tools.push(backgroundTaskTool, stopBackgroundTaskTool);
   return tools;
 }
 
@@ -159,7 +161,7 @@ export function grindTools(config?: Config, opts: ToolListOptions = {}): Tool[] 
   const tools: Tool[] = [readToolFor(config), editToolForSession(), grindBashTool];
   if (askEnabled()) tools.push(askUserTool);
   tools.push(...webTools(config, opts));
-  if (backgroundTaskEnabled()) tools.push(backgroundTaskTool);
+  if (backgroundTaskEnabled()) tools.push(backgroundTaskTool, stopBackgroundTaskTool);
   return tools;
 }
 

@@ -108,6 +108,7 @@ export function helpText(keys: readonly string[] = TUI_HELP_KEYS): string {
     '  /stats             show full session summary',
     '  /copy [n|code]     copy the last reply (or the nth back, or its last code block) as markdown',
     '  /save              save the full conversation to history, even mid-turn (--raw skips redaction)',
+    '  /bg                stop the background tasks the running turn is waiting on, without ending it',
     '  /resume [all|root] resume a saved session of this project (chat and basic modes list that side only;',
     '                     all lists every session; root lists the /save files)',
     '  /skills            list available skills (loaded from your skill directories)',

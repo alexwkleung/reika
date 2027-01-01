@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelResponse } from '../provider/client.js';
 import { PayloadStore } from '../store/payloads.js';
 import type { Config, ContextBundle, Message, Tool } from '../types.js';
-import { backgroundTaskTool } from '../tools/background.js';
+import { backgroundTaskTool, stopBackgroundTaskTool } from '../tools/background.js';
 import { bashTool } from '../tools/bash.js';
 import { writeTool } from '../tools/write.js';
 
@@ -84,7 +84,7 @@ async function run(maxTurns?: number): Promise<{ history: Message[]; emitted: Me
     history,
     bundle: makeBundle(),
     config: makeConfig(maxTurns),
-    tools: [backgroundTaskTool, pauseTool, bashTool],
+    tools: [backgroundTaskTool, stopBackgroundTaskTool, pauseTool, bashTool],
     payloads: new PayloadStore(),
     onMessage: m => emitted.push(m),
     onBackgroundWait: n => waits.push(n),
@@ -176,6 +176,75 @@ describe('background_task in a turn', () => {
     expect(warns).toContain(
       'Background task 1 stopped: the turn ended before it finished (sleep 30).',
     );
+  });
+
+  // #1520: the model dropping a task it no longer needs. The kill is the tool's own result — there
+  // is nothing to deliver for a task that was stopped — and the turn is not held for it.
+  it('lets the model stop a running task by id, without being held for it', async () => {
+    h.scripted = [
+      launch('echo alive; sleep 30'),
+      {
+        content: '',
+        toolCalls: [{ id: 'stop', name: 'stop_background_task', args: { id: 1 } }],
+        finishReason: 'tool_calls',
+      },
+      { content: 'dropped it', finishReason: 'stop' },
+    ];
+    const t0 = Date.now();
+    const { history, emitted } = await run();
+    expect(Date.now() - t0).toBeLessThan(5000);
+    const row = history.find(m => m.role === 'tool' && m.callId === 'stop');
+    expect(row?.role === 'tool' && row.summary).toMatch(
+      /^Stopped background task 1: echo alive; sleep 30 — killed, not failed/,
+    );
+    // The model's copy is the tool result; the user gets a line saying what the model dropped.
+    expect(info(emitted)).toContain(
+      'Background task 1 stopped: echo alive; sleep 30 (the model stopped it).',
+    );
+    // Nothing was delivered for it. The hold, if it opens at all, is only waiting out the kill's own
+    // settle — the task leaves the running set a moment after the abort, not at the command's end.
+    expect(history.some(m => m.role === 'user' && m.harness)).toBe(false);
+    expect(waits.at(-1) ?? 0).toBe(0);
+    expect(history.at(-1)).toMatchObject({ role: 'assistant', content: 'dropped it' });
+    expectAppendOnly(h.sent);
+  });
+
+  // #1520: the user's `/bg` reaches the registry the loop builds, and the hold ends on the stop
+  // rather than on the command's own exit (here 30s away) or bash's ceiling (30 minutes).
+  it('ends the hold when the running task is stopped, and keeps the turn', async () => {
+    h.scripted = [
+      launch('echo alive; sleep 30'),
+      { content: 'waiting on the tests', finishReason: 'stop' },
+    ];
+    const history: Message[] = [];
+    const emitted: Message[] = [];
+    let stopped: { id: number; command: string }[] = [];
+    let registry: Parameters<NonNullable<Parameters<typeof runTurn>[0]['onBackground']>>[0];
+    const t0 = Date.now();
+    await runTurn({
+      userInput: 'run the tests and fix things',
+      history,
+      bundle: makeBundle(),
+      config: makeConfig(),
+      tools: [backgroundTaskTool, stopBackgroundTaskTool, bashTool],
+      payloads: new PayloadStore(),
+      onMessage: m => emitted.push(m),
+      onBackground: background => {
+        registry = background;
+      },
+      // Fired as the hold starts: what the user's /bg does from the other end of the keyboard.
+      onBackgroundWait: n => {
+        if (n > 0) stopped = registry?.killAll() ?? [];
+      },
+      promptMode: 'agent',
+    });
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(stopped).toEqual([{ id: 1, command: 'echo alive; sleep 30' }]);
+    expect(registry).toBeUndefined();
+    // No result arrived, so no round about one: the turn ends on the model's own reply.
+    expect(h.sent).toHaveLength(2);
+    expect(history.at(-1)).toMatchObject({ role: 'assistant', content: 'waiting on the tests' });
+    expect(info(emitted).filter(l => l.startsWith('Background task'))).toEqual([]);
   });
 
   it('refuses the same command while it runs, by either route, and still delivers the one copy', async () => {

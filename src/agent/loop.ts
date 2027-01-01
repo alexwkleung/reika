@@ -1618,6 +1618,7 @@ export async function runTurn(
       ? new BackgroundTasks(opts.signal)
       : undefined;
   if (background) background.onRunning = running => opts.onBackgroundRunning?.(running);
+  opts.onBackground?.(background);
   try {
     await runTurnRounds({ ...opts, background });
   } finally {
@@ -1631,6 +1632,8 @@ export async function runTurn(
         content: `Background task ${t.id} stopped: the turn ended before it finished (${t.command}).`,
       });
     }
+    // Before the registry goes out of scope: nothing outside the turn may stop what it no longer has.
+    opts.onBackground?.(undefined);
   }
 }
 
@@ -1745,6 +1748,11 @@ async function runTurnRounds(opts: {
   // The hold's count above only exists once the model has stopped; this one covers the rounds
   // before it, so a front end can stand a chip up while the model is still streaming.
   onBackgroundRunning?: (running: number) => void;
+  // The registry itself, for a front end that has to act on it while the turn runs (#1520): the
+  // user's /bg stops the running tasks without ending the turn, which ctrl-c cannot do. Handed over
+  // when the turn builds it, and undefined again when the turn is over — the registry lives exactly
+  // as long as its turn, so a caller must never keep it past that.
+  onBackground?: (background: BackgroundTasks | undefined) => void;
   // Ephemeral, human-only hint that the current reasoning block looks like it may be spinning (long
   // AND locally repetitive). Drives a busy-indicator relabel so the user can decide to abort or wait
   // — a soft signal, never an automated cutoff (mid-stream we can't know if a semantic spiral will
@@ -2903,7 +2911,9 @@ async function runTurnRounds(opts: {
       if (answered) suffixParts.push(answered);
       // Only while a task runs, which is never round 0 (tasks are per-turn), so the warm prefix and
       // buildSteadySystem need no mirror of it.
-      const backgroundLedger = background && buildBackgroundTaskLedger(background.runningList());
+      const backgroundLedger =
+        background &&
+        buildBackgroundTaskLedger(background.runningList(), toolNames.has('stop_background_task'));
       if (backgroundLedger) suffixParts.push(backgroundLedger);
       if (PLAN_ALIGN && planSteps && planSteps.some(s => !s.done)) {
         suffixParts.push(buildPlanProgressLedger(planSteps));
@@ -5647,6 +5657,9 @@ function makeSpawnSubagent(
         onSubagentRows: undefined,
         onBackgroundWait: undefined,
         onBackgroundRunning: undefined,
+        // Not forwarded, and not merely because a subagent has no tasks: forwarding it would hand
+        // the subagent's (undefined) registry to the parent's hook, wiping the parent's own (#1520).
+        onBackground: undefined,
         // The parent's own context gauge, shrink counts, learned rates and plan checklist.
         onContextEstimate: undefined,
         onShrink: undefined,
