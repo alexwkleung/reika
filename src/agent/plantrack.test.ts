@@ -914,7 +914,10 @@ describe('deletion-only edits do not check off additive steps (#1516)', () => {
     const steps = parsePlanSteps(
       '1. Remove the unused flag from `src/a.ts`\n2. Delete `assets/old.png`',
     );
-    expect(applyEdit(steps, 'src/a.ts', undefined, removeOneLine)).toEqual({ index: 0, by: 'path' });
+    expect(applyEdit(steps, 'src/a.ts', undefined, removeOneLine)).toEqual({
+      index: 0,
+      by: 'path',
+    });
     expect(
       applyTreeChanges(steps, {
         files: [{ path: 'assets/old.png', kind: 'deleted', hunks: [], added: 0, removed: 0 }],
