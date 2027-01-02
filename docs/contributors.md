@@ -23,6 +23,9 @@ everyone here and anyone who uses Reika in their local AI workflow.
   ([#1304](https://github.com/alexwkleung/reika/pull/1304)).
 - [@SaberElixis](https://github.com/SaberElixis): the saved PDF is still named when a pasted scan's
   text cannot be saved ([#1500](https://github.com/alexwkleung/reika/pull/1500)).
+- [@EnKoRevenge](https://github.com/EnKoRevenge): a change that only deletes lines or files no longer
+  checks off a plan step that adds something
+  ([#1535](https://github.com/alexwkleung/reika/pull/1535)).
 
 ## Reviews, reports and testing
 

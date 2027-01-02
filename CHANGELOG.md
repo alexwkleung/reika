@@ -57,6 +57,11 @@ keys, commands and tools. Reika is 0.x, so a minor version may change behavior a
 - Leaving `reika web` prints the `Resume this session: …` line in the same grey as the terminal UI's
   instead of plain text (#1543).
 
+### Contributors
+
+- @EnKoRevenge: a change that only deletes lines or files no longer checks off a plan step that adds
+  something (#1535)
+
 ## [0.21.0] - 2026-12-30
 
 This release is the end of year update for Reika. A handful of fixes and small QoL improvements.
