@@ -142,13 +142,14 @@ const MIN_SNIPPET_CHARS = 8;
 const NON_IDENTIFIER_CHAR = /[^A-Za-z0-9_$.]/;
 const MAX_SNIPPETS_PER_STEP = 6;
 
+// A step that opens by asking for something new is not a removal, whatever nouns follow (#1516).
+const ADDITIVE_LEAD =
+  /^\s*(?:\d+[.)]\s*|step\s+\d+[:.)—–-]\s*)?[*_]*\s*(?:add|create|implement|support)\b/i;
+
 // Prose that asks for lines or files to go away. Word forms are spelled out because a stem would
 // over-match (`drop` in dropdown, `mov` in movie); a move, rename, inline or extract deletes on one
 // side, so those count too. Read on the step's prose only — code in a fence or a backtick span
 // (`delete obj.key`) is not a request.
-const ADDITIVE_LEAD =
-  /^\s*(?:\d+[.)]\s*|step\s+\d+[:.)—–-]\s*)?[*_]*\s*(?:add|create|implement|support)\b/i;
-
 const REMOVAL_INTENT =
   /\b(?:remov(?:e|es|ed|ing|al)|delet(?:e|es|ed|ing|ion)|drop(?:s|ped|ping)?|strip(?:s|ped|ping)?|prun(?:e|es|ed|ing)|eliminat(?:e|es|ed|ing|ion)|get(?:ting)? rid|clean(?:s|ed|ing)?[ -]?up|unused|dead code|revert(?:s|ed|ing)?|undo(?:es|ing)?|mov(?:e|es|ed|ing)|renam(?:e|es|ed|ing)|inlin(?:e|es|ed|ing)|extract(?:s|ed|ing)?|consolidat(?:e|es|ed|ing)|merg(?:e|es|ed|ing)|de-?dup\w*|simplif(?:y|ies|ied|ying)|trim(?:s|med|ming)?|collaps(?:e|es|ed|ing)|shorten(?:s|ed|ing)?)\b/i;
 
