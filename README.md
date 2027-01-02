@@ -48,7 +48,7 @@ Reika's design choices were measured rather than assumed, and the results are pu
 
 - Node.js 22 or newer (macOS 11+ or glibc 2.28+ Linux — see [Platforms](docs/platforms.md)).
 - An OpenAI-compatible model server: llama.cpp, MLX, vLLM, or a cloud API.
-- macOS is the primary platform. Linux works without the shell sandbox; ctrl-v image paste needs `wl-clipboard` or `xclip` there, and local image OCR uses `tesseract` if installed (or set `REIKA_VISION_MODEL` to describe images with a vision model). Windows may work under WSL2.
+- macOS is the primary platform. Linux works without the shell sandbox; ctrl-v image paste needs `wl-clipboard` or `xclip` there, and local image OCR uses `tesseract` if installed (or set `REIKA_VISION_MODEL` to describe images with a vision model). Windows works inside WSL; running Reika directly on Windows isn't supported.
 - A modern terminal such as iTerm2, Ghostty or Kitty, so the TUI renders properly.
 
 ## Quick start
@@ -128,6 +128,7 @@ The same pages are on the website, [reikacode.com](https://reikacode.com).
 | [Tested models](docs/models.md)                  | Local quants and APIs Reika has been run against                                            |
 | [Findings](docs/findings.md)                     | The measured record: what broke, what held, and how each number was obtained                |
 | [Platforms](docs/platforms.md)                   | Requirements, running on a weak machine, what differs on Linux and Windows                  |
+| [Running in a container](docs/containers.md)     | An unattended session in Docker, and what a container does not protect                      |
 | [Troubleshooting](docs/troubleshooting.md)       | Common problems by the message you see, and how to get a debug log                          |
 | [Limitations](docs/limitations.md)               | Where a model still struggles, what helps, and what the harness can't do                    |
 | [Architecture and caveats](docs/architecture.md) | How the harness works                                                                       |

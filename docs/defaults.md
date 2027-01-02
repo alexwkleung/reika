@@ -37,6 +37,9 @@ Each default below is labeled with the kind of evidence behind it.
   and visible. These are the ones most worth re-checking.
 - **Unmeasured.** No run has answered the question yet. Experiments in this state stay off.
 
+A row adds to its label where that changes how much it is worth — `Measured, small n.`,
+`Measured null`, `Measured, against`, `Measurement only` — or uses **Design.**, for a choice that
+rests on the argument in its cell rather than on a run.
 A measured null can still be on by default when it costs nothing and has no measured downside (payload
 dedup). A feature can also be measured to work while its value turns out smaller than expected (spill
 avoids a re-run more often than it answers an unanswerable question). In both cases the entry says so.
@@ -95,8 +98,7 @@ rather than experiments, and are covered in [Tools](tools.md) and [Configuration
 ## Removed or never built
 
 The coherence anchor was measured and removed, and recall tools were rejected without a bench. Both
-are in
-[Findings → What didn't work](findings.md#what-didnt-work).
+are in [Findings → What didn't work](findings.md#what-didnt-work).
 
 ## How these were measured
 

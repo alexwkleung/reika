@@ -114,8 +114,8 @@ window.
   sandbox inside this one, so a model launching one passes `--no-sandbox` (the GPU still works) and a
   temp `--user-data-dir`; Reika tells it so when a launch fails. Building a DMG writes into the
   mounted image under `/Volumes`, which stays refused unless `REIKA_SANDBOX_WRITE_PATHS` allows it.
-  macOS only: on Linux it reports unavailable
-  and behaves as before, since bubblewrap's `--unshare-net` gives the child its own loopback and would block the host's model server. `0`
+  macOS only: on Linux it reports unavailable and behaves as before, since bubblewrap's
+  `--unshare-net` gives the child its own loopback and would block the host's model server. `0`
   disables
 - **`REIKA_SANDBOX_WRITE_PATHS`** — Paths outside the project that sandboxed commands may also
   write, for a workflow that needs one: an app's own state dir
@@ -331,13 +331,10 @@ connects from, not Reika's. All options are in
   `initialize`, then `tools/list`) and defaults to 15000. It is separate because it is paid before
   anything else: a server that hangs at startup must not hold up the session, and one behind a cold
   `npx` install can need longer than the default to answer
-- **Transport** — Reika speaks MCP's **stdio** transport (JSON-RPC 2.0, newline-framed) in both
-  protocol eras: `2026-07-28` to a server that answers `server/discover`, and otherwise the
-  `initialize` handshake (`2025-11-25` back to `2024-11-05`). Then come `tools/list` (paginated)
-  and `tools/call`
-- **Environment** — A server inherits only `HOME`, `PATH`, `SHELL`, `TERM`, `USER`, `LOGNAME`,
-  `TMPDIR` and the locale from Reika's environment, never its API keys, so give it anything else
-  through `env`
+- **Transport** — stdio only: remote HTTP/SSE servers are not supported. [MCP
+  servers](tools.md#mcp-servers) has the protocol eras, the handshake and the calls that follow
+- **Environment** — A server never inherits Reika's API keys, and gets a fixed minimal environment
+  plus its own `env`. [MCP servers](tools.md#mcp-servers) lists what that environment holds
 - **Tools** — Every tool it finds joins the **agent** tool list as `mcp__<server>__<tool>` and
   becomes a `/<server>:<tool>` slash command; `/mcp` lists them. Agent mode only: Reika can't see
   what an MCP tool does, so plan, chat, minimal and grind never get one: each makes a promise that
@@ -350,7 +347,7 @@ connects from, not Reika's. All options are in
   gives the ordinary behavior; any other value, such as a typo like `"alway"`, is reported as a
   config error
 - **Failure** — A server that fails to start is reported at startup and skipped, and the session
-  opens anyway. Stdio only; remote HTTP/SSE servers are not supported
+  opens anyway
 
 ## Diagnostics
 
@@ -594,10 +591,9 @@ connects from, not Reika's. All options are in
 
 ## Experimental flags
 
-These features are still being trialled, and all are **off by default** in code (set `1` to
-enable). [`.env.example`](../.env.example) lists each one commented out
-(`REIKA_SUBAGENT_NUDGE` is superseded by `REIKA_SUBAGENT_PRESSURE` above). A flag
-becomes a default once tested further. That is what
+These features are still being trialled, and all are **off by default** in code (set `1` to enable).
+[`.env.example`](../.env.example) lists each one commented out (`REIKA_SUBAGENT_NUDGE` is superseded
+by `REIKA_SUBAGENT_PRESSURE` above). A flag becomes a default once tested further. That is what
 happened to `REIKA_SPILL`, `REIKA_PLAN_HANDOFF`, `REIKA_SUBAGENT_PRESSURE`, `REIKA_PLAN_VERIFY`,
 `REIKA_PLAN_ALIGN`, `REIKA_LOGIT_RECOVERY`, `REIKA_CONVERGE_RETRY`, `REIKA_VERBATIM_ABORT` and
 `REIKA_PARALLEL_SUBAGENTS`, which is why they sit in the table above rather than here. The "Loop
@@ -727,7 +723,7 @@ What it does, in order:
 Reika remembers the mode and profile you last used in `~/.config/reika/state.json` and opens the
 next session on them, so a `/model kimi`, `/plan` or chat mode carries over without touching `.env` (shell mode is
 not remembered: the next session opens in the mode before it). When it
-does, the scrollback says so (`Resumed plan mode and profile 'kimi' (kimi-k3) from the last
+does, the scrollback says so (`Resumed plan mode and profile 'kimi' (kimi-k2.6) from the last
 session.`). The precedence is:
 
 1. **Given at launch** — `reika --mode plan`, `reika --profile kimi`, `REIKA_MODEL=x reika`, or an `export` in your shell rc. A model the shell

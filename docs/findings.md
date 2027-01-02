@@ -4,10 +4,9 @@
 
 Reika was designed around small, heavily quantized local models, and this page records what that
 taught: what broke, what was tried, and what held, running 8–35B models at Q2–Q4 on 16–32k windows,
-with some runs at 64k.
-It measures the harness, not the models. None of it makes a small model smarter. The result that keeps
-recurring is that a harness does little for how often a small model succeeds, and a lot for how much
-its failures cost and how clearly they show.
+with some runs at 64k. It measures the harness, not the models. None of it makes a small model
+smarter. The result that keeps recurring is that a harness does little for how often a small model
+succeeds, and a lot for how much its failures cost and how clearly they show.
 
 The numbers come from real sessions and from the eval fixtures, instrumented with `REIKA_DEBUG` log
 lines and with A/B arms behind environment flags. [`AGENTS.md`](../AGENTS.md) holds the rules that came
@@ -58,11 +57,12 @@ Three follow-on findings came out of the same accounting:
   on the real request that was going to diverge from the top anyway. That reordering shipped on the
   arithmetic; the live fold that confirms it is still to be logged.
 - **A tool list is part of the prefix.** The note round first shipped with `tools: []`, on the reasoning
-  that it forbids tool calls anyway. A Qwen-family template renders the tool list into the system turn —
-  the same prompt with and without tools shared 228 bytes — so the note round re-prefilled the entire
-  request (~7–11k tokens, 6–9 min at 20 tok/s) right before the fold re-prefilled it again. Sending the
-  tools with `tool_choice: 'none'` keeps the rendered prompt byte-identical and forbids the call at the
-  sampler instead. Neither re-prefill showed up in the cache trace, because the trace compared messages
+  that it forbids tool calls anyway. A Qwen-family template renders the tool list into the system
+  turn (Qwen3.8 puts it before the system prompt) — the same prompt with and without tools shared
+  228 bytes — so the note round re-prefilled the entire request (~7–11k tokens, 6–9 min at 20 tok/s)
+  right before the fold re-prefilled it again. Sending the tools with `tool_choice: 'none'` keeps
+  the rendered prompt byte-identical and forbids the call at the sampler instead. Neither re-prefill
+  showed up in the cache trace, because the trace compared messages
   while the tool list lives in the rendering.
 - **chars ÷ 4 is not a token count.** It is the usual estimate, and it is close on prose. On SVG path
   data, CSS and code it was 2.5× low — about 1.6 characters per token. One run estimated ~10k prompt
@@ -177,7 +177,7 @@ question yourself") converged in ~500 reasoning tokens where the others had reac
 And one prompt rule measured as a clear win, which shows both where wording works and where it stops.
 On two fixtures where a change has to reach the callers of a function, one of them behind an alias, an
 API-hosted DeepSeek V4.1 Flash in agent mode passed 4 of 10 runs, and none of the six failures had
-opened a single caller. [Grind mode](usage.md), a fixed seven-step procedure prompt, passed 8 of 10,
+opened a single caller. [Grind mode](usage.md#grind), a fixed seven-step procedure prompt, passed 8 of 10,
 and its gain traced to one step: review the diff and check the callers. That step alone, added to agent
 mode as a rule, passed 10 of 10 and cost nothing on the other fixtures, so it is now on by default. On
 a local Qwen3.8 27B the rule changed behavior but not much of the outcome. On the direct-call fixture

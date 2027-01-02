@@ -55,8 +55,8 @@ and `reika web -c` opens on the project's latest session.
   your vision model or system OCR, or sent as-is to a model that can see (see
   [Images](configuration.md#images)). The chip shows how many characters came out, or why the
   image could not be read. Click its thumbnail to see the image full size, or × to remove it.
-  Enter waits until every image is read. Once sent, a line under your prompt says what was read
-  from each image.
+  Enter waits until every image is read. Once sent, a line under your prompt says what was read from
+  each image.
   An image can also go into your answer to a question, the note on a picked option, or the reason
   you give when declining an approval, the same way.
 - **Two pills in the input box** switch the mode and the model. They are disabled while a prompt runs or
@@ -125,5 +125,6 @@ link:
 | --------------------- | ------- | ---------------------------------------------------------------------------------- |
 | `REIKA_CHROME_PATH`   | _unset_ | The browser `--window` opens (and web search drives), instead of searching for one |
 | `REIKA_WORKING_WORDS` | `1`     | `0` shows "Working…" on the busy line instead of rotating verbs                    |
+| `REIKA_PR_BADGE`      | `1`     | `0` drops the branch's pull request from the status line, and stops the `gh` calls |
 
 Everything else is shared with the terminal; see [Configuration](configuration.md).

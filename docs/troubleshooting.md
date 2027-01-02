@@ -182,9 +182,9 @@ when colors come out wrong over ssh.
 ## Getting a log
 
 Start Reika with `REIKA_DEBUG=1 reika` and reproduce the problem. The log is at
-`~/.config/reika/logs/latest.log`, and
-[`reika debug`](usage.md#watching-a-session) reads it to you in plain words. `/save` writes the conversation to `~/.config/reika/history/`, with
-secrets it recognizes redacted (`/save --raw` keeps them).
+`~/.config/reika/logs/latest.log`, and [`reika debug`](usage.md#watching-a-session) reads it to you
+in plain words. `/save` writes the conversation to `~/.config/reika/history/`, with secrets it
+recognizes redacted (`/save --raw` keeps them).
 
 If a command ran and you don't remember approving it, look for the `approval` lines in the log. Each
 says whether the action was flagged (`warnings=`), and how it was settled: `via=enter` or `via=y` is a

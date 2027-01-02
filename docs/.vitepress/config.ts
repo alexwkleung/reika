@@ -198,10 +198,10 @@ export default defineConfigWithTheme<TranslationTheme>({
       description: '面向本地和托管模型的编程智能体 CLI，优先围绕小型本地模型设计。',
       themeConfig: {
         nav: [
-          { text: '安装', link: '/zh/getting-started' },
-          { text: '使用', link: '/zh/usage' },
-          { text: '配置', link: '/zh/configuration' },
-          { text: '研究结果', link: '/zh/findings' },
+          { text: '安装（英文）', link: '/zh/getting-started' },
+          { text: '使用（英文）', link: '/zh/usage' },
+          { text: '配置（英文）', link: '/zh/configuration' },
+          { text: '研究结果（英文）', link: '/zh/findings' },
           { text: '支持项目', link: '/zh/support' },
           {
             text: '更新日志',

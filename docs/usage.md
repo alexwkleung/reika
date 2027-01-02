@@ -526,6 +526,15 @@ type, and is never sent. A command with a second argument hints it after the nex
 | `! <command>`                                                                                                                                       | Run one shell command and stay in the current mode, in any mode but chat and basic. See [Shell](#shell).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `@<path>`                                                                                                                                           | Outside shell mode, inlines a file as context (a PDF as its text), up to 50,000 bytes; the rest is cut, with a note to the model saying how much. A binary file (a zip, a database) is left out, and a line says so. Tab autocomplete from the file index.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
+`/bg 2` stops only task 2, the number its launch row shows (#1520); an id that is not running stops
+nothing and lists what is. A turn held for a background task is otherwise bounded only by `bash`'s
+own limits — the 30-minute ceiling, and a 5-minute idle timer that re-arms on every chunk, so a
+watcher or a dev server with a heartbeat never goes idle. Ctrl-c was the only lever, and it ends the
+turn and every task with it. The busy label says `/bg` while the wait lasts, and each stopped task
+leaves a receipt in the scrollback (`Background task 1 stopped by you: …`). The model is not given a
+round about it: the user stopped waiting, and a round after that would be spent on work they
+cancelled.
+
 ## Session transcripts
 
 A saved transcript is titled with the first prompt you typed (`title` on the JSONL meta line,
@@ -546,16 +555,6 @@ turn carries on, so you can capture a run that looks off and hand the file to an
 aborting first. A transcript saved this way is marked (`midTurn` on the JSONL meta line,
 `# state: mid-turn` in the `.txt`).
 
-`/bg` works the same way (#1520): it stops the background tasks the running turn is waiting on, and
-the turn carries on. `/bg 2` stops only task 2, the number its launch row shows; an id that is not
-running stops nothing and lists what is. A turn held for a background task is otherwise bounded only by `bash`'s own
-limits — the 30-minute ceiling, and a 5-minute idle timer that re-arms on every chunk, so a watcher
-or a dev server with a heartbeat never goes idle. Ctrl-c was the only lever, and it ends the turn
-and every task with it. The busy label says `/bg` while the wait lasts, and each stopped task leaves
-a receipt in the scrollback (`Background task 1 stopped by you: …`). The model is not given a round
-about it: the user stopped waiting, and a round after that would be spent on work they cancelled.
-
-The header also records the session's numbers at save time (turn count, session tokens sent and
 received, current context against the window, and how much of the last prompt came from cache), so a
 shared transcript carries them without a screenshot of the footer:
 

@@ -59,9 +59,9 @@ it runs without asking. To be asked before every command, set `REIKA_AUTO_APPROV
 ## What the table doesn't show
 
 - **The models.dev lookup has no off switch for a hosted endpoint.** Reika needs the model's output
-  limit even when you set `REIKA_CONTEXT_WINDOW`. A server at `localhost`, a `.local` name or a
-  private IP address is never looked up. A LAN machine reached by another name (`gpu-box:8080`) is
-  treated as hosted.
+  limit even when you set `REIKA_CONTEXT_WINDOW`. A server at `localhost`, a `.local` name, a
+  private IP address or a dotless name (`gpu-box:8080`) is never looked up, since none of them can be
+  public. A LAN machine reached by a dotted name (`box.corp.example:8080`) is treated as hosted.
 - **The browsers Reika opens are real browsers, and they make their own requests** to their vendor
   (updates, Safe Browsing and the like), whatever Reika does with them. That is the Chrome web search
   drives, and the Chrome, Edge, Brave or Chromium window `reika web --window` opens. Reika launches

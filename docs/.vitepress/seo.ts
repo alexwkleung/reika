@@ -13,7 +13,7 @@ export const pageDescriptions: Record<string, string> = {
   'getting-started.md':
     'Install Reika with npm, pnpm or Homebrew, serve a model with llama.cpp, MLX or vLLM, or point it at a hosted API, and run your first turn.',
   'usage.md':
-    "Reika's modes (agent, plan, minimal, vibe, grind, chat, shell), headless runs for scripts and CI, slash commands and session transcripts.",
+    "Reika's modes (agent, plan, minimal, vibe, grind, chat, basic, shell), headless runs for scripts and CI, slash commands and session transcripts.",
   'web.md':
     'reika web serves the coding agent to a browser tab or its own app window on this machine: the page, session history, what is not supported yet, and how the local server is locked down.',
   'configuration.md':

@@ -76,9 +76,8 @@ pick an option it cannot ask that question again. An answer you typed yourself m
 open ("can you search for it?"), so there it may ask about what is left. Each answer is pinned into
 context afterwards so it isn't forgotten later in the same turn. Small models can and do frame a
 question around a misreading, so the options are not a summary of the request; that last row is the
-way out.
-`Ctrl-C` backs out of the answer field and puts the list back, so an answer started by mistake costs a
-keystroke rather than the question; from the list itself it drops the question.
+way out. `Ctrl-C` backs out of the answer field and puts the list back, so an answer started by
+mistake costs a keystroke rather than the question; from the list itself it drops the question.
 
 ## The web tools
 
