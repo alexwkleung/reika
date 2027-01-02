@@ -48,7 +48,7 @@ Reika 的设计取舍是测量出来的，而不是假设的，结果公开在 [
 
 - Node.js 22 或更新版本（macOS 11+，或 glibc 2.28+ 的 Linux —— 见[平台](docs/zh/platforms.md)）。
 - 一个 OpenAI 兼容的模型服务器：llama.cpp、MLX、vLLM 或云端 API。
-- macOS 是主要平台。Linux 可用，但没有 shell 沙箱；在那里用 ctrl-v 粘贴图片需要 `wl-clipboard` 或 `xclip`，本地图像 OCR 在安装了 `tesseract` 时可用（也可以设置 `REIKA_VISION_MODEL`，用视觉模型描述图像）。Windows 或许能在 WSL2 下运行。
+- macOS 是主要平台。Linux 可用，但没有 shell 沙箱；在那里用 ctrl-v 粘贴图片需要 `wl-clipboard` 或 `xclip`，本地图像 OCR 在安装了 `tesseract` 时可用（也可以设置 `REIKA_VISION_MODEL`，用视觉模型描述图像）。Windows 可在 WSL 中运行；不支持直接在 Windows 上运行 Reika。
 - 现代终端，例如 iTerm2、Ghostty 或 Kitty，以便 TUI 正确渲染。
 
 ## 快速开始
@@ -120,14 +120,15 @@ cd your-project && reika
 | 文档                                                 | 内容                                                             |
 | ---------------------------------------------------- | ---------------------------------------------------------------- |
 | [安装与首次运行（英文）](docs/getting-started.md)    | 运行要求、安装、启动模型和第一次运行                             |
-| [配置](docs/configuration.md)                        | 每一个 `.env` 键、实验性开关、具名 profile、上次会话状态         |
-| [模式、无头与命令](docs/usage.md)                    | 各模式详解、`reika -p`、斜杠命令、`/save` 会话记录               |
-| [网页前端](docs/web.md)                              | `reika web` 与 `--window`：页面、历史、尚未支持的功能、如何锁定  |
-| [工具](docs/tools.md)                                | 模型可用的工具、审批提示、网络搜索设置、MCP 服务器、`.gitignore` |
-| [指令与技能](docs/skills.md)                         | `AGENTS.md`、作为斜杠命令的技能、自然语言路由、粘贴的链接        |
+| [配置（英文）](docs/configuration.md)                | 每一个 `.env` 键、实验性开关、具名 profile、上次会话状态         |
+| [模式、无头与命令（英文）](docs/usage.md)            | 各模式详解、`reika -p`、斜杠命令、`/save` 会话记录               |
+| [网页前端（英文）](docs/web.md)                      | `reika web` 与 `--window`：页面、历史、尚未支持的功能、如何锁定  |
+| [工具（英文）](docs/tools.md)                        | 模型可用的工具、审批提示、网络搜索设置、MCP 服务器、`.gitignore` |
+| [指令与技能（英文）](docs/skills.md)                 | `AGENTS.md`、作为斜杠命令的技能、自然语言路由、粘贴的链接        |
 | [测试过的模型](docs/zh/models.md)                    | Reika 实际跑过的本地量化版本和 API                               |
-| [测量结果](docs/findings.md)                         | 实测记录：什么坏了、什么撑住了，以及每个数字是怎么得到的         |
+| [测量结果（英文）](docs/findings.md)                 | 实测记录：什么坏了、什么撑住了，以及每个数字是怎么得到的         |
 | [平台](docs/zh/platforms.md)                         | 运行要求、在弱机器上运行、Linux 和 Windows 上的差异              |
+| [在容器中运行（英文）](docs/containers.md)           | 在 Docker 中无人值守地运行，以及容器保护不了什么                 |
 | [故障排查（英文）](docs/troubleshooting.md)          | 按屏幕提示查找常见问题，以及如何获取调试日志                     |
 | [局限（英文）](docs/limitations.md)                  | 模型仍会遇到困难的地方、什么有帮助，以及框架做不到的事           |
 | [架构与注意事项](docs/zh/architecture.md)            | 框架如何工作，以及已知限制                                       |
@@ -135,7 +136,7 @@ cd your-project && reika
 | [基于 Reika 构建（英文）](docs/building-on-reika.md) | 面向框架构建者：哪些模块可以直接拿走，以及哪些决定经过测量       |
 | [默认值的决定方式（英文）](docs/defaults.md)         | 一项实验如何成为默认值，以及每个默认值背后的依据                 |
 | [隐私与数据（英文）](docs/privacy.md)                | Reika 发起的每一次网络请求、写入的每一个文件，以及如何逐一关闭   |
-| [贡献](CONTRIBUTING.md)                              | 脚本、设计理念、`AGENTS.md` 指引，以及外部贡献者指南             |
+| [贡献（英文）](CONTRIBUTING.md)                      | 脚本、设计理念、`AGENTS.md` 指引，以及外部贡献者指南             |
 | [更新日志](CHANGELOG.md)（英文）                     | 每个版本的变更                                                   |
 
 ## 灵感来自

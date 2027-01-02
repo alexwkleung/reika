@@ -176,11 +176,10 @@ and a dead link is reported as one rather than silently dropped.
 
 A link is fetched without asking only when it is what the prompt is about: the link on its own, or a
 request like "read this link", "summarize https://…" or "read this pdf and tell me what it contains?
-https://…" — the verb has to open the message, and the
-list is English-only, so a prompt in another language asks first. A link that merely appears in the
-prompt — inside a pasted error or log, or one that only starts or ends a short sentence — gets a
-confirm dialog first, since opening some links (an unsubscribe or confirm link) already does
-something.
+https://…" — the verb has to open the message, and the list is English-only, so a prompt in another
+language asks first. A link that merely appears in the prompt — inside a pasted error or log, or one
+that only starts or ends a short sentence — gets a confirm dialog first, since opening some links
+(an unsubscribe or confirm link) already does something.
 The dialog has three rows. `Send as typed` (selected) fetches nothing up front, and the model can
 still open the link itself. `Fetch the link` fetches it before the turn. `Send, but don't open the
 link` also stops the model from fetching it with `fetch_url` for the rest of the turn.

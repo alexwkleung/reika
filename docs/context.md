@@ -53,11 +53,10 @@ In tokens, with the default reserve unless noted:
 
 <sup>A 24k window at two reserves. The fixed system prompt and bootstrap context sit at the left of every bar, so what is left for history is smaller than the colored span.</sup>
 
-A larger reserve gives the model more room to think, and the shed point moves down to pay for it. The
-reserve doesn't cap the reply: `max_tokens` is whatever the window has left, so it only binds on a
-spiral. It is
-also held under the model's output limit when the catalog lists one, and under `REIKA_MAX_TOKENS` when
-that is set.
+A larger reserve gives the model more room to think, and the shed point moves down to pay for it.
+The reserve doesn't cap the reply: `max_tokens` is whatever the window has left, so it only binds on
+a spiral. It is also held under the model's output limit when the catalog lists one, and under
+`REIKA_MAX_TOKENS` when that is set.
 
 The first part of every request is fixed for the session: the system prompt, the tool definitions, and
 the bootstrap context. The repo map takes 5% of the window, between 3200 and 12000 characters. The
@@ -93,11 +92,10 @@ the result with a marker between them saying it hit the context limit. A long `b
 `fetch_url` result is also saved to a temp file the model can page through.
 
 **At the shed point, the model writes a note first.** If the coming shrink would fold something, one
-extra round, with tool calls forbidden, asks the model what it has established while it can still see
-the full history. Reasoning does not survive a fold, so without the note its conclusions would go with
-it. A failed
-or empty note folds without one, and a request already too large for the window skips the round. The
-note costs one generation per fold.
+extra round, with tool calls forbidden, asks the model what it has established while it can still
+see the full history. Reasoning does not survive a fold, so without the note its conclusions would
+go with it. A failed or empty note folds without one, and a request already too large for the window
+skips the round. The note costs one generation per fold.
 
 **Then old output is shed, oldest first, down to the shed target.** Large payloads go first, then small
 ones, and old reasoning goes along with them. A shed result collapses to its summary, such as
