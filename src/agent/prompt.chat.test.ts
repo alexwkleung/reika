@@ -2,7 +2,7 @@ import ignore from 'ignore';
 import { describe, expect, it } from 'vitest';
 import type { Config, ContextBundle } from '../types.js';
 import { chatTools } from '../tools/index.js';
-import { promptGates } from './loop.js';
+import { promptGates } from './roundzero.js';
 import { buildSystemPrompt, READ_IMAGES_RULE } from './prompt.js';
 
 const bundle: ContextBundle = {

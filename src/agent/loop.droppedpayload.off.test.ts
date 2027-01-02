@@ -4,9 +4,10 @@ import type { Message } from '../types.js';
 // The dropped-payload notice (#227) is on by default; `=0` is the A/B baseline arm and must be a
 // strict no-op. DROPPED_LEDGER is a module const read at loop.js import time, so the flag is set
 // before the import — which is why this lives in its own file rather than beside the default check
-// in loop.test.ts.
+// in roundzero.test.ts.
 process.env.REIKA_DROPPED_LEDGER = '0';
-const { DROPPED_LEDGER_MARKER, buildSteadySystem } = await import('./loop.js');
+const { DROPPED_LEDGER_MARKER } = await import('./droppedledger.js');
+const { buildSteadySystem } = await import('./roundzero.js');
 
 const dropped: Message[] = [
   { role: 'user', content: 'work on issue 213' },

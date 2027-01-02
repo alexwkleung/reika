@@ -4,14 +4,11 @@ import type { Message } from '../types.js';
 // The dropped-payload notice (#227) is gated by DROPPED_LEDGER, a module const read at loop.js
 // import time, so the flag must be set before the import. This file covers the two DEFAULT-mode
 // compositions (system suffix); the prefix-stable pair, which runs through a different code path in
-// each mode, is in loop.droppedpayload.prefixstable.test.ts. loop.test.ts holds the flag-off guard.
+// each mode, is in loop.droppedpayload.prefixstable.test.ts. roundzero.test.ts holds the default-on guard.
 process.env.REIKA_DROPPED_LEDGER = '1';
-const {
-  DROPPED_LEDGER_MARKER,
-  DROPPED_LEDGER_MAX_LISTED,
-  buildDroppedPayloadLedger,
-  buildSteadySystem,
-} = await import('./loop.js');
+const { DROPPED_LEDGER_MARKER, DROPPED_LEDGER_MAX_LISTED, buildDroppedPayloadLedger } =
+  await import('./droppedledger.js');
+const { buildSteadySystem } = await import('./roundzero.js');
 
 const explored: Message[] = [
   { role: 'user', content: 'work on issue 213' },

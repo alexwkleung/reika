@@ -1,6 +1,6 @@
 import type { Config, ContextBundle, Message, Tool } from '../types.js';
 import type { PromptMode } from './prompt.js';
-import { buildRoundZeroPrefix, prefixStableActive } from './loop.js';
+import { buildRoundZeroPrefix, prefixStableActive } from './roundzero.js';
 import { shouldCompact } from './compaction.js';
 import { latchesFor } from '../provider/latches.js';
 import { estimateRequestTokens } from '../provider/tokens.js';
@@ -12,7 +12,7 @@ import { debugLog } from '../debug.js';
 // history minus the not-yet-typed user message — so a llama.cpp-style server prefills the KV
 // cache in the typing gap. The engine matches by longest common token prefix and keeps
 // processed KV in the slot cache even on client disconnect, so the real submit re-processes
-// only the user message (and an aborted warm still helps). buildRoundZeroPrefix (agent/loop.ts)
+// only the user message (and an aborted warm still helps). buildRoundZeroPrefix (agent/roundzero.ts)
 // single-sources the prefix with runTurn's round 0; the drift test in warm.test.ts locks the
 // two together. Strict no-op when the flag is off; every failure is swallowed (debugLog only) —
 // a warm must never affect a turn, the UI, or the caller's history array.
@@ -28,7 +28,7 @@ export type WarmContext = {
   tools: Tool[];
   promptMode: PromptMode;
   // Minimal mode (#391). Separate from promptMode because a minimal turn sends promptMode 'agent'
-  // with a very different system prompt — see loop.ts buildRoundZeroPrefix.
+  // with a very different system prompt — see roundzero.ts buildRoundZeroPrefix.
   minimalPrompt?: boolean;
   // Grind mode (#556), for the same reason.
   grindPrompt?: boolean;

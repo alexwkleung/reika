@@ -12,7 +12,7 @@ import type { TreeChanges } from '../types.js';
 
 vi.mock('../provider/client.js', () => ({ callModel: vi.fn() }));
 
-const { willMutate, didMutate, typecheckAnchor, mayAffectTypes } = await import('./loop.js');
+const { willMutate, didMutate, typecheckAnchor, mayAffectTypes } = await import('./mutations.js');
 
 const CWD = '/repo';
 const changes = (...paths: string[]): TreeChanges => ({

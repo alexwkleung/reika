@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import ignore from 'ignore';
 import { buildSystemPrompt } from './prompt.js';
-import { promptGates } from './loop.js';
+import { promptGates } from './roundzero.js';
 import { defaultTools, grindTools } from '../tools/index.js';
 import type { ContextBundle } from '../types.js';
 

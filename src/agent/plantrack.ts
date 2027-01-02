@@ -11,7 +11,7 @@ import type { ChangedFile, Message, TreeChanges } from '../types.js';
 // yields the same checklist, and it's recomputed from history each turn (the same stateless
 // recompute discipline as distillPlanHandoff) so progress survives across turns without stored
 // state. The checklist feeds the UI unconditionally; the model-facing pieces (the progress ledger
-// + the done-gate) are gated behind REIKA_PLAN_ALIGN in loop.ts.
+// + the done-gate) are gated behind REIKA_PLAN_ALIGN (roundzero.ts).
 
 export type PlanStep = {
   // Ordinal position in the plan (1-based), NOT the written number — sections restart written

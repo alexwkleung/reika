@@ -12,8 +12,8 @@ import type { PromptMode } from './prompt.js';
 // plan-mode-under-prefix-stable composes its own suffix inline and was missed entirely on the first
 // pass. So this file drives runTurn under both flags and reads what actually got dispatched.
 // Both gate consts (PREFIX_STABLE, DROPPED_LEDGER) are read at loop.js import time, so set the env
-// before the import. The default-mode pair is in loop.droppedpayload.test.ts; loop.test.ts holds
-// the flag-off guard.
+// before the import. The default-mode pair is in loop.droppedpayload.test.ts; roundzero.test.ts
+// holds the default-on guard.
 const PRIOR = process.env.REIKA_PREFIX_STABLE;
 process.env.REIKA_PREFIX_STABLE = '1';
 process.env.REIKA_DROPPED_LEDGER = '1';

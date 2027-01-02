@@ -10,7 +10,7 @@ import { grepTool } from '../tools/grep.js';
 import type { Config } from '../types.js';
 
 // #1299 through the real tools: the repeat key leans on what their summaries leave out, which a
-// hand-written summary in loop.test.ts cannot show.
+// hand-written summary in repeatedcall.test.ts cannot show.
 
 const h = vi.hoisted(() => ({ scripted: [] as ModelResponse[] }));
 vi.mock('../provider/client.js', () => ({

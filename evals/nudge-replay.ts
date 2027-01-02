@@ -35,7 +35,7 @@ process.env.REIKA_MCP = '0';
 process.env.REIKA_CDP_SEARCH = '0';
 
 const { continueNudge } = await import('../src/agent/continuation.js');
-const { buildRoundZeroPrefix } = await import('../src/agent/loop.js');
+const { buildRoundZeroPrefix } = await import('../src/agent/roundzero.js');
 const { callModel } = await import('../src/provider/client.js');
 const { createSession } = await import('../src/session.js');
 const { loadSession } = await import('../src/store/sessions.js');

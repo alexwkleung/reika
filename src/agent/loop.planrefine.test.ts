@@ -24,8 +24,9 @@ vi.mock('../provider/client.js', () => ({
   callModel: vi.fn(async () => h.scripted.shift() ?? { content: 'done', toolCalls: undefined }),
 }));
 
-const { runTurn, buildSteadySystem, buildPlanTransformInput, buildPlanWritePrompt } =
-  await import('./loop.js');
+const { runTurn } = await import('./loop.js');
+const { buildSteadySystem } = await import('./roundzero.js');
+const { buildPlanTransformInput, buildPlanWritePrompt } = await import('./planprompts.js');
 const { callModel } = await import('../provider/client.js');
 const { refineTarget } = await import('./plantrack.js');
 

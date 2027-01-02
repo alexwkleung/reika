@@ -46,7 +46,8 @@ vi.mock('../provider/client.js', () => ({
   }),
 }));
 
-const { runTurn, buildConvergeSteer } = await import('./loop.js');
+const { runTurn } = await import('./loop.js');
+const { buildConvergeSteer } = await import('./loopledger.js');
 
 function makeBundle(): ContextBundle {
   return {

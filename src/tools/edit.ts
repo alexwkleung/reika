@@ -112,7 +112,7 @@ export const editTool: Tool = {
         return {
           summary: `Edit failed: old_string not found in ${display}.${fuzzy.hint}`,
           // Surface the structured divergence the hint was built from, so the agent loop can ground a
-          // recovery round on it (see agent/loop.ts buildEditRecoveryLedger) instead of re-parsing the
+          // recovery round on it (see agent/editrecovery.ts buildEditRecoveryLedger) instead of re-parsing the
           // summary string. `absent` here means re-reading won't help — the target isn't in the file.
           editFailure: withPath(fuzzy.failure, display),
         };
