@@ -4,7 +4,7 @@
 
 Config sources, in precedence order (higher wins):
 
-1. **Shell env vars** (e.g. `export REIKA_MODEL=qwen3.5-9b` in `~/.zshrc`).
+1. **Shell env vars** (e.g. `export REIKA_MODEL=qwen3.8-27b` in `~/.zshrc`).
 2. **Project `.env`** (cwd where you run `reika`) — per-project overrides.
 3. **Global `~/.config/reika/.env`** — defaults for a global install.
 
@@ -30,7 +30,7 @@ window.
 | `REIKA_MODEL`        | _required_                 | Model name, or a comma-separated list of models served by the same `REIKA_BASE_URL`.                                                                                                        |
 | `REIKA_API_KEY`      | `no-key`                   | Cloud API key (any non-empty for local)                                                                                                                                                     |
 | `REIKA_PROFILES`     | _unset_                    | Comma-separated names of extra profiles, each defined by `REIKA_<NAME>_MODEL` / `_BASE_URL` / `_API_KEY` (plus optional `_MAX_TOKENS` / `_CONTEXT_WINDOW` / `_MIN_GEN_TOKENS` / `_VISION`). |
-| `REIKA_MODE_MODELS`  | _unset_                    | Model each mode runs on, as `<mode>=<model\|profile>` pairs: `plan=kimi,grind=qwen3-coder`.                                                                                                 |
+| `REIKA_MODE_MODELS`  | _unset_                    | Model each mode runs on, as `<mode>=<model\|profile>` pairs: `plan=kimi,grind=qwen3.8-27b`.                                                                                                 |
 | `REIKA_DEFAULT_MODE` | `agent`                    | Mode the session starts in: `agent`, `plan`, `vibe`, `minimal`, `grind`, `chat` or `basic` (shell isn't a launchable default).                                                              |
 
 - **`REIKA_MODEL`** — First is the default; switch with `/model <name>`
@@ -577,7 +577,7 @@ connects from, not Reika's. All options are in
 | `REIKA_SYNC_OUTPUT`   | `1`     | Wraps every Ink frame in one synchronized write (DEC mode 2026) so the terminal paints it atomically.                                                                                                          |
 | `REIKA_INPUT_FLOOR`   | `1`     | Experimental. Keeps the input box on the terminal's bottom rows: the live frame fills the screen from startup and never gets shorter than the space it holds. `0` restores the frame that follows its content. |
 | `REIKA_BASIC_GLYPHS`  | auto    | Draws the UI with glyphs a basic console font carries (`●`, `└`, `│`, square borders, an ASCII spinner) in place of the ones it lacks (`⏺`, `↳`, `▎`, rounded borders, braille).                               |
-| `REIKA_WORKING_WORDS` | `1`     | Rotates garden, perfumery and plain verbs on the busy line ("Blooming…", "Steeping…", "Pondering…"); `0` shows "Working". The web page follows it too.                                                         |
+| `REIKA_WORKING_WORDS` | `1`     | Rotates garden, perfumery and plain verbs on the busy line ("Blooming…", "Steeping…", "Pondering…"); `0` shows "Working…". The web page follows it too.                                                        |
 | `REIKA_BLOOM`         | unset   | `1` lets something bloom at startup. It has been known to answer to its name, too.                                                                                                                             |
 | `REIKA_PR_BADGE`      | `1`     | Shows the current branch's pull request in the status bar, looked up with `gh pr view`. `0` turns it off, and Reika then makes no GitHub requests of its own. The web page follows it too.                     |
 
@@ -640,7 +640,7 @@ catalogue changes:
 
 ```ini
 REIKA_BASE_URL=http://localhost:9931/v1
-REIKA_MODEL=qwen3-coder,kimi-k2,glm-4.6   # /model kimi-k2 to switch
+REIKA_MODEL=qwen3.8-27b,kimi-k3,glm-5.2   # /model kimi-k3 to switch
 ```
 
 A router has to forward the stream as it arrives. One that reads fixed-size blocks holds it back, so
@@ -651,7 +651,7 @@ key, define a full profile and switch between them at runtime with `/model <name
 
 ```ini
 # Default profile (existing keys — always available as "default")
-REIKA_MODEL=qwen3.5-9b
+REIKA_MODEL=qwen3.8-27b
 REIKA_BASE_URL=http://localhost:9931/v1
 REIKA_API_KEY=no-key
 
@@ -674,13 +674,12 @@ when unset. When a context window is known, `max_tokens` is computed each turn a
 left (`window − prompt − margin`), capped by `REIKA_MAX_TOKENS` if you set one. So you usually don't
 need `_MAX_TOKENS` at all; size `_MIN_GEN_TOKENS` instead to reserve room to think. If you _do_ pin
 `_MAX_TOKENS`, **set it generously**: a value low enough to cut a tool call off mid-JSON breaks it
-silently, and reasoning models (DeepSeek-R1, Kimi K2) need extra headroom because the thinking counts
-toward the cap.
+silently, and reasoning models need extra headroom because the thinking counts toward the cap.
 
 Then in-session:
 
 - `/model` — show the current selection and list available models (default base URL) and named profiles
-- `/model kimi-k2` — switch to a model on the default base URL (model name only swaps)
+- `/model kimi-k3` — switch to a model on the default base URL (model name only swaps)
 - `/model kimi` — switch to a named profile (model + endpoint + key swap as a unit)
 - `/model some-new-model` — a name that isn't in your config still switches, using the current base URL and key, so you can try a model without touching `.env`. The switch message and picker mark it `(not in config)`
 - `/new` — starts a new conversation on the same model
@@ -728,7 +727,7 @@ What it does, in order:
 Reika remembers the mode and profile you last used in `~/.config/reika/state.json` and opens the
 next session on them, so a `/model kimi`, `/plan` or chat mode carries over without touching `.env` (shell mode is
 not remembered: the next session opens in the mode before it). When it
-does, the scrollback says so (`Resumed plan mode and profile 'kimi' (kimi-k2) from the last
+does, the scrollback says so (`Resumed plan mode and profile 'kimi' (kimi-k3) from the last
 session.`). The precedence is:
 
 1. **Given at launch** — `reika --mode plan`, `reika --profile kimi`, `REIKA_MODEL=x reika`, or an `export` in your shell rc. A model the shell
