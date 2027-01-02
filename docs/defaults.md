@@ -40,6 +40,7 @@ Each default below is labeled with the kind of evidence behind it.
 A row adds to its label where that changes how much it is worth — `Measured, small n.`,
 `Measured null`, `Measured, against`, `Measurement only` — or uses **Design.**, for a choice that
 rests on the argument in its cell rather than on a run.
+
 A measured null can still be on by default when it costs nothing and has no measured downside (payload
 dedup). A feature can also be measured to work while its value turns out smaller than expected (spill
 avoids a re-run more often than it answers an unanswerable question). In both cases the entry says so.
