@@ -124,6 +124,6 @@ link:
 | Key                   | Default | What                                                                               |
 | --------------------- | ------- | ---------------------------------------------------------------------------------- |
 | `REIKA_CHROME_PATH`   | _unset_ | The browser `--window` opens (and web search drives), instead of searching for one |
-| `REIKA_WORKING_WORDS` | `1`     | `0` shows "Working" on the busy line instead of rotating verbs                     |
+| `REIKA_WORKING_WORDS` | `1`     | `0` shows "Working…" on the busy line instead of rotating verbs                    |
 
 Everything else is shared with the terminal; see [Configuration](configuration.md).
