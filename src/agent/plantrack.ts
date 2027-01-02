@@ -142,6 +142,10 @@ const MIN_SNIPPET_CHARS = 8;
 const NON_IDENTIFIER_CHAR = /[^A-Za-z0-9_$.]/;
 const MAX_SNIPPETS_PER_STEP = 6;
 
+// A step that opens by asking for something new is not a removal, whatever nouns follow (#1516).
+const ADDITIVE_LEAD =
+  /^\s*(?:\d+[.)]\s*|step\s+\d+[:.)—–-]\s*)?[*_]*\s*(?:add|create|implement|support)\b/i;
+
 // Prose that asks for lines or files to go away. Word forms are spelled out because a stem would
 // over-match (`drop` in dropdown, `mov` in movie); a move, rename, inline or extract deletes on one
 // side, so those count too. Read on the step's prose only — code in a fence or a backtick span
@@ -216,7 +220,9 @@ function extractStepRefs(body: string): {
   }
   const prose = noFences.replace(/`[^`\n]*`/g, ' ');
   for (const m of prose.matchAll(BARE_PATH)) addPath(m[1]);
-  return { paths, snippets, commands, removes: REMOVAL_INTENT.test(prose) };
+  const proseNoPaths = prose.replace(BARE_PATH, ' ');
+  const removes = !ADDITIVE_LEAD.test(proseNoPaths) && REMOVAL_INTENT.test(proseNoPaths);
+  return { paths, snippets, commands, removes };
 }
 
 // A top-level bullet line. `+` is deliberately excluded — unfenced diff lines start with it.
@@ -312,7 +318,7 @@ function pathsMatch(planPath: string, editedPath: string): boolean {
 export type StepMatch = { index: number; by: 'path' | 'content' };
 
 // What an edit changed: the diff's own line counts. Absent when a message carries none.
-export type EditCounts = { added: number; removed: number };
+export type EditCounts = { added: number; removed: number; kind?: string };
 
 // The diff's changed lines (`+ `/`- `), prefix dropped. Context rows are left out: a snippet in
 // the three lines around an edit is code the edit sat beside, not code it wrote or replaced.
@@ -341,7 +347,9 @@ export function applyEdit(
   diffText?: string,
   counts?: EditCounts,
 ): StepMatch | null {
-  const deletionOnly = counts !== undefined && counts.added === 0 && counts.removed > 0;
+  const deletionOnly =
+    counts !== undefined &&
+    (counts.kind === 'deleted' || (counts.added === 0 && counts.removed > 0));
   const eligible = (s: PlanStep) => !s.done && !s.waived && (!deletionOnly || s.removes === true);
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];

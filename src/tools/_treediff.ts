@@ -259,7 +259,8 @@ export function homeRelative(path: string, home = homedir()): string {
 
 function describeChange(path: string, before: Bytes, after: Bytes): FileChange {
   if (before?.binary || after?.binary) {
-    return { path, kind: 'binary', hunks: [], added: 0, removed: 0 };
+    const kind = after === null ? 'deleted' : 'binary';
+    return { path, kind, hunks: [], added: 0, removed: 0 };
   }
   // A created or deleted file has nothing to pair, so it never goes through Myers: its rows are
   // one side's lines, and the cap below must not be able to bail on a 2k-line file the command

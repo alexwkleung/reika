@@ -249,7 +249,7 @@ export function changeLabel(f: {
     case 'created':
       return `(new, +${f.added})`;
     case 'deleted':
-      return `(deleted, -${f.removed})`;
+      return f.removed > 0 ? `(deleted, -${f.removed})` : '(deleted)';
     case 'rewritten':
       return `(rewritten, ${f.removed} → ${f.added} lines)`;
     default:
